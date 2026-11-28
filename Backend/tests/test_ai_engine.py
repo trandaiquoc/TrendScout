@@ -1941,6 +1941,17 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(len(provider.calls), 1)
         self.assertEqual(_error(AIExecutionError("AI_INPUT_CHANGED")).status_code, 409)
 
+    def test_ai_route_error_mapping_distinguishes_internal_from_storage(self):
+        internal = _error(KeyError("private implementation detail"))
+        self.assertEqual(internal.status_code, 500)
+        self.assertEqual(internal.detail, {"code": "AI_INTERNAL_ERROR"})
+
+        storage = RuntimeError("private driver detail")
+        storage.storage_failure = True
+        unavailable = _error(storage)
+        self.assertEqual(unavailable.status_code, 503)
+        self.assertEqual(unavailable.detail, {"code": "AI_STORAGE_UNAVAILABLE"})
+
     def test_reclassify_api_supports_collection_scope_and_preview_apply_routes(self):
         provider = FakeProvider([classification_response])
         service = AIService(MemoryAtomicState(), config=config(), provider=provider,

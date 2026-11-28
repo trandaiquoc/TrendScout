@@ -157,6 +157,12 @@ class RecommendationCaptureProvider:
         return json.dumps(response), {"input_tokens": 12, "output_tokens": 9}, None
 
 
+def test_unexpected_ai_errors_are_not_mislabeled_as_storage_failures():
+    assert AIService._safe_error(KeyError("observed_at")) == (
+        "AI_INTERNAL_ERROR", "FAILED", None,
+    )
+
+
 def _seed_proposal_keywords(connection, schema, count=3):
     tables = {name: sql.Identifier(schema, name) for name in (
         "sources", "keywords", "source_evidence", "evidence_keywords",
@@ -743,8 +749,18 @@ def test_postgres_ai_recommendation_uses_active_lineage_and_bounded_algorithm_pr
         provider = RecommendationCaptureProvider()
         service = AIService(PostgresAtomicStateStore(environment, schema=schema),
                             config=_ai_config(), provider=provider, utcnow=lambda: now)
+        read_context = store.ai_recommendation_context
+
+        def context_without_observation_time(*args, **kwargs):
+            value = read_context(*args, **kwargs)
+            for keyword in value["keywords"]:
+                keyword["observed_at"] = None
+            return value
+
+        store.ai_recommendation_context = context_without_observation_time
         result = service.recommend(store, [keyword_id], idempotency_key="pg-recommendation-contract")
         assert result["status"] == "COMPLETED"
+        assert result["evidence_scope"][0]["observed_at"] is None
         assert len(result["lineage"]["input_digest"]) == 64
         assert len(result["lineage"]["source_policy_digest"]) == 64
         assert result["lineage"]["model_provider"]["status"] == "RECORDED"

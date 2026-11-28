@@ -91,7 +91,9 @@ def _collection_service(request):
 
 
 def _error(exc):
-    code = exc.code if isinstance(exc, AIExecutionError) else "AI_STORAGE_UNAVAILABLE"
+    code = (exc.code if isinstance(exc, AIExecutionError) else
+            "AI_STORAGE_UNAVAILABLE" if getattr(exc, "storage_failure", False) else
+            "AI_INTERNAL_ERROR")
     status = {
         "AI_KEYWORD_NOT_FOUND": 404,
         "AI_COLLECTION_NOT_FOUND": 404,
@@ -106,6 +108,7 @@ def _error(exc):
         "AI_STORAGE_UNAVAILABLE": 503,
         "AI_DISABLED": 503,
         "AI_POLICY_DENIED": 403,
+        "AI_INTERNAL_ERROR": 500,
     }.get(code, 422)
     return HTTPException(status, {"code": code})
 
@@ -124,7 +127,9 @@ def ai_capabilities(request: Request):
             "error_code": "AI_STORAGE_UNAVAILABLE"}
     try:
         return service.capabilities()
-    except Exception:
+    except Exception as exc:
+        error_code = ("AI_STORAGE_UNAVAILABLE" if getattr(exc, "storage_failure", False)
+                      else "AI_INTERNAL_ERROR")
         return {"enabled": False, "storage": "UNAVAILABLE", "models": {
             "classification": None, "recommendation": None}, "metadata_verification": {
                 "classification": {"status": "NOT_CHECKED", "verified_at": None},
@@ -132,7 +137,7 @@ def ai_capabilities(request: Request):
             "quota": {"daily_used": None, "daily_limit": 40, "minute_used": None,
                       "minute_limit": 20}, "provider_retry_at": None,
             "source_policy": None, "provider_quota": None,
-            "error_code": "AI_STORAGE_UNAVAILABLE"}
+            "error_code": error_code}
 
 
 @router.post("/ai/classifications/reclassify")
@@ -166,8 +171,8 @@ def reclassify(value: ClassificationInput, request: Request,
                             {"code": code}) from None
     except AIExecutionError as exc:
         raise _error(exc) from None
-    except Exception:
-        raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+    except Exception as exc:
+        raise _error(exc) from None
 
 
 @router.post("/ai/classifications/previews/{preview_job_id}/apply")
@@ -180,8 +185,8 @@ def apply_classification_preview(preview_job_id: str, request: Request):
         return service.apply_classification_preview(collection_service.store, preview_job_id)
     except AIExecutionError as exc:
         raise _error(exc) from None
-    except Exception:
-        raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+    except Exception as exc:
+        raise _error(exc) from None
 
 
 @router.post("/ai/recommendations")
@@ -201,8 +206,8 @@ def recommendations(value: RecommendationInput, request: Request,
         )
     except AIExecutionError as exc:
         raise _error(exc) from None
-    except Exception:
-        raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+    except Exception as exc:
+        raise _error(exc) from None
 
 
 @router.get("/ai/jobs/{job_id}")
@@ -229,8 +234,8 @@ def resume_ai_job(job_id: str, request: Request):
         return service.resume_job(collection_service.store, job_id)
     except AIExecutionError as exc:
         raise _error(exc) from None
-    except Exception:
-        raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+    except Exception as exc:
+        raise _error(exc) from None
 
 
 @router.patch("/ai/proposals/{proposal_id}")
@@ -255,8 +260,8 @@ def patch_ai_proposal(proposal_id: str, value: ProposalPatch, request: Request):
                   409 if code in {"AI_PROPOSAL_EXPIRED", "AI_INPUT_CHANGED",
                                   "COLLECTION_NAME_CONFLICT", "COLLECTION_CONTENT_CONFLICT"} else 422)
         raise HTTPException(status, {"code": code}) from None
-    except Exception:
-        raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+    except Exception as exc:
+        raise _error(exc) from None
     if not changed:
         raise HTTPException(404, {"code": "AI_JOB_NOT_RESUMABLE"})
     return {"proposal_id": proposal_id, "updated": True}

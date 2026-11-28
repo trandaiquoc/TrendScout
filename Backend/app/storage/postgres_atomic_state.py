@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from copy import deepcopy
 from datetime import datetime, timezone
 
@@ -25,10 +26,55 @@ _KEY = re.compile(r"^[A-Za-z0-9._~-]{1,128}$")
 _REFERENCE_DIGEST = re.compile(r"^[a-f0-9]{64}$")
 _MAX_BYTES = 8_000_000
 _MAX_REFERENCES = 10_000
+_SAFE_EXCEPTION_TYPE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
+_SAFE_SQLSTATE = re.compile(r"^[0-9A-Z]{5}$")
 
 
 class PostgresCoordinationError(RuntimeError):
     """A coordination transaction could not be completed."""
+
+    def __init__(self, message, *, failure_phase=None, exception_type=None, sqlstate=None,
+                 state_size_bytes=None, latency_ms=None):
+        super().__init__(message)
+        self.failure_phase = failure_phase
+        self.exception_type = exception_type
+        self.sqlstate = sqlstate
+        self.state_size_bytes = state_size_bytes
+        self.latency_ms = latency_ms
+        self.storage_failure = True
+
+
+class PostgresCoordinationStateError(ValueError):
+    """A coordination payload violates the finite JSON or storage budget contract."""
+
+    def __init__(self, message, *, state_size_bytes=None, storage_failure=False):
+        super().__init__(message)
+        self.failure_phase = "STATE_VALIDATION"
+        self.exception_type = type(self).__name__
+        self.sqlstate = None
+        self.state_size_bytes = state_size_bytes
+        self.latency_ms = None
+        self.storage_failure = storage_failure
+
+
+def _record_failure(error, *, original_error, phase, state_size_bytes, started,
+                    storage_failure):
+    exception_type = type(original_error).__name__
+    if not _SAFE_EXCEPTION_TYPE.fullmatch(exception_type):
+        exception_type = "PostgresError"
+    sqlstate = getattr(original_error, "sqlstate", None)
+    if not isinstance(sqlstate, str) or not _SAFE_SQLSTATE.fullmatch(sqlstate):
+        sqlstate = None
+    measured_size = getattr(original_error, "state_size_bytes", state_size_bytes)
+    if type(measured_size) is not int or measured_size < 0:
+        measured_size = None
+    latency_ms = max(0, min(int((time.perf_counter() - started) * 1000), 86_400_000))
+    error.failure_phase = phase
+    error.exception_type = exception_type
+    error.sqlstate = sqlstate
+    error.state_size_bytes = measured_size
+    error.latency_ms = latency_ms
+    error.storage_failure = storage_failure
 
 
 def _valid_key(key):
@@ -54,9 +100,15 @@ def _validate(value):
         encoded = json.dumps(value, ensure_ascii=False, allow_nan=False,
                              separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError, UnicodeError, RecursionError):
-        raise ValueError("coordination state must be finite UTF-8 JSON") from None
+        raise PostgresCoordinationStateError(
+            "coordination state must be finite UTF-8 JSON",
+        ) from None
     if len(encoded) > _MAX_BYTES:
-        raise ValueError("coordination state exceeds storage budget")
+        raise PostgresCoordinationStateError(
+            "coordination state exceeds storage budget",
+            state_size_bytes=len(encoded), storage_failure=True,
+        )
+    return len(encoded)
 
 
 def _flatten(state):
@@ -245,36 +297,86 @@ class PostgresAtomicStateStore:
     def transact(self, key, operation):
         if not _valid_key(key) or not callable(operation):
             raise ValueError("valid state key and operation required")
+        started = time.perf_counter()
+        phase = "CONNECT"
+        state_size_bytes = None
         wrote = False
         try:
             with postgres_connection(self._environment) as connection:
                 with connection.transaction():
+                    phase = "TRANSACTION_SETUP"
                     connection.execute("""SELECT set_config('lock_timeout', '10s', true),
                         set_config('statement_timeout', '30s', true),
                         set_config('idle_in_transaction_session_timeout', '30s', true)""")
+                    phase = "ADVISORY_LOCK"
                     connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                                        ("trendscout-coordination:" + self._schema + ":" + key,))
+                    phase = "STATE_LOAD"
                     current = self._load(connection, [key])[key]
+                    phase = "STATE_OPERATION"
                     updated, result = operation(deepcopy(current))
-                    _validate(updated)
-                    if not _same(updated, current):
+                    phase = "STATE_VALIDATION"
+                    state_size_bytes = _validate(updated)
+                    phase = "STATE_CHANGE_CHECK"
+                    changed = not _same(updated, current)
+                    if changed:
                         wrote = True
+                        phase = "STATE_WRITE"
                         self._write(connection, key, current, updated)
+                    phase = "COMMIT"
             return result
-        except psycopg.Error:
+        except psycopg.Error as exc:
             if wrote:
-                raise CommitOutcomeUnknown("coordination commit outcome unknown") from None
-            raise PostgresCoordinationError("coordination transaction failed") from None
+                error = CommitOutcomeUnknown("coordination commit outcome unknown")
+            else:
+                error = PostgresCoordinationError("coordination transaction failed")
+            _record_failure(error, original_error=exc, phase=phase,
+                            state_size_bytes=state_size_bytes, started=started,
+                            storage_failure=True)
+            raise error from None
+        except Exception as exc:
+            _record_failure(
+                exc, original_error=exc,
+                phase=getattr(exc, "failure_phase", phase),
+                state_size_bytes=getattr(exc, "state_size_bytes", state_size_bytes),
+                started=started,
+                storage_failure=bool(getattr(exc, "storage_failure", False)),
+            )
+            raise
 
     def read_many(self, keys):
         if (not isinstance(keys, (tuple, list)) or not keys or len(keys) > 1000
                 or any(not _valid_key(key) for key in keys) or len(keys) != len(set(keys))):
             raise ValueError("unique valid state keys required")
+        started = time.perf_counter()
+        phase = "CONNECT"
+        state_size_bytes = None
         try:
             with postgres_connection(self._environment) as connection:
                 with connection.transaction():
+                    phase = "READ_TRANSACTION_SETUP"
                     connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                     connection.execute("SELECT set_config('statement_timeout', '30s', true)")
-                    return self._load(connection, list(keys))
-        except psycopg.Error:
-            raise PostgresCoordinationError("coordination read failed") from None
+                    phase = "STATE_READ"
+                    result = self._load(connection, list(keys))
+                    state_size_bytes = len(json.dumps(
+                        result, ensure_ascii=False, allow_nan=False,
+                        separators=(",", ":"),
+                    ).encode("utf-8"))
+                    phase = "READ_COMMIT"
+            return result
+        except psycopg.Error as exc:
+            error = PostgresCoordinationError("coordination read failed")
+            _record_failure(error, original_error=exc, phase=phase,
+                            state_size_bytes=state_size_bytes, started=started,
+                            storage_failure=True)
+            raise error from None
+        except Exception as exc:
+            _record_failure(
+                exc, original_error=exc,
+                phase=getattr(exc, "failure_phase", phase),
+                state_size_bytes=getattr(exc, "state_size_bytes", state_size_bytes),
+                started=started,
+                storage_failure=bool(getattr(exc, "storage_failure", False)),
+            )
+            raise

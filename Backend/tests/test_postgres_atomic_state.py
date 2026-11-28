@@ -15,7 +15,11 @@ from psycopg import sql
 from app.jobs.public_admission import AdmissionDenied, AdmissionPolicy, PoolLimit, PublicAdmission
 from app.ports.atomic_state import CommitOutcomeUnknown
 from app.sources.catalog import GOOGLE_SOURCE_ID
-from app.storage.postgres_atomic_state import PostgresAtomicStateStore, _same
+from app.storage.postgres_atomic_state import (
+    PostgresAtomicStateStore,
+    PostgresCoordinationError,
+    _same,
+)
 from app.storage.postgres_connection import postgres_connection
 from app.storage.postgres_migrations import apply_migrations
 from app.workers.guarded_attempt import GuardedAttemptRunner
@@ -47,6 +51,39 @@ def test_ambiguous_commit_is_not_reported_success():
         with pytest.raises(CommitOutcomeUnknown) as captured:
             store.transact("scope", lambda _state: ({"reserved": 1}, "NEW"))
     assert "secret" not in str(captured.value)
+
+
+def test_postgres_failure_exposes_only_safe_phase_diagnostics():
+    class Connection:
+        calls = 0
+
+        def execute(self, *_args):
+            self.calls += 1
+            if self.calls == 2:
+                raise psycopg.errors.LockNotAvailable("private driver details")
+            return None
+
+        @contextmanager
+        def transaction(self):
+            yield
+
+    connection = Connection()
+
+    @contextmanager
+    def fake_connection(_environment):
+        yield connection
+
+    with patch("app.storage.postgres_atomic_state.postgres_connection", fake_connection):
+        with pytest.raises(PostgresCoordinationError) as captured:
+            PostgresAtomicStateStore({}).transact("scope", lambda state: (state, None))
+
+    failure = captured.value
+    assert failure.exception_type == "LockNotAvailable"
+    assert failure.sqlstate == "55P03"
+    assert failure.failure_phase == "ADVISORY_LOCK"
+    assert failure.state_size_bytes is None
+    assert isinstance(failure.latency_ms, int) and failure.latency_ms >= 0
+    assert "private driver details" not in str(failure)
 
 
 def test_atomic_quota_and_incremental_checkpoints_in_isolated_schema():

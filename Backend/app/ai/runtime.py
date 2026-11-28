@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import time
@@ -98,7 +99,10 @@ _TARGETED_RUN_PREFIX = "TRENDSCOUT_AI_TARGETED_V1:"
 _COUNTRY_CODE = re.compile(r"^[A-Z]{2}$")
 _REGION_CODE = re.compile(r"^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$")
 _LANGUAGE_CODE = re.compile(r"^[a-z]{2,3}(?:-[A-Z]{2})?$")
+_SAFE_EXCEPTION_TYPE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
+_SAFE_SQLSTATE = re.compile(r"^[0-9A-Z]{5}$")
 _SUPPORTED_AI_SOURCES = known_ai_source_ids()
+_logger = logging.getLogger(__name__)
 _PUBLIC_CONTEXT_PRIVATE_MARKERS = re.compile(
     r"(?:\bprivate\b|\bconfidential\b|\binternal\b|\bproprietary\b|"
     r"\btrade secret\b|\bnon.public\b|\bcustomer.specific\b|\bclient.specific\b|"
@@ -224,6 +228,39 @@ def _canonical(value) -> str:
 
 def _digest(value) -> str:
     return sha256(_canonical(value).encode("utf-8", "strict")).hexdigest()
+
+
+def _safe_state_size(value):
+    try:
+        return len(json.dumps(value, ensure_ascii=False, allow_nan=False,
+                              separators=(",", ":")).encode("utf-8"))
+    except (TypeError, ValueError, UnicodeError, RecursionError):
+        return None
+
+
+def _log_ai_failure(exc, *, phase, state_size_bytes, latency_ms):
+    """Log fixed-form storage diagnostics without exception text, payloads, or DSNs."""
+    exception_type = getattr(exc, "exception_type", None) or type(exc).__name__
+    if not isinstance(exception_type, str) or not _SAFE_EXCEPTION_TYPE.fullmatch(exception_type):
+        exception_type = "Exception"
+    sqlstate = getattr(exc, "sqlstate", None)
+    if not isinstance(sqlstate, str) or not _SAFE_SQLSTATE.fullmatch(sqlstate):
+        sqlstate = None
+    safe_phase = getattr(exc, "failure_phase", None) or phase
+    if not isinstance(safe_phase, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", safe_phase):
+        safe_phase = "UNKNOWN"
+    measured_size = getattr(exc, "state_size_bytes", state_size_bytes)
+    if type(measured_size) is not int or measured_size < 0:
+        measured_size = None
+    safe_latency = getattr(exc, "latency_ms", latency_ms)
+    if type(safe_latency) is not int or safe_latency < 0:
+        safe_latency = max(0, min(int(latency_ms), 86_400_000))
+    _logger.error(
+        "AI workflow failure exception_type=%s sqlstate=%s failure_phase=%s "
+        "state_size_bytes=%s latency_ms=%s",
+        exception_type, sqlstate or "none", safe_phase,
+        measured_size if measured_size is not None else "unknown", safe_latency,
+    )
 
 
 def _iso_now(now: datetime) -> str:
@@ -371,6 +408,7 @@ class AIService:
             data_profile=config.data_profile,
         )
         self._utcnow = utcnow
+        self._last_state_size_bytes = None
 
     def _now(self):
         value = self._utcnow()
@@ -495,15 +533,43 @@ class AIService:
         return current
 
     def _transact(self, operation):
+        started = time.monotonic()
+        phase = "STATE_OPERATION"
+        state_size_bytes = self._last_state_size_bytes
+
         def wrapped(current):
-            return operation(self._prepare_state(current))
-        return self.state_store.transact(STATE_KEY, wrapped)
+            nonlocal state_size_bytes
+            state_size_bytes = _safe_state_size(current)
+            prepared = self._prepare_state(current)
+            updated, result = operation(prepared)
+            if isinstance(updated, dict):
+                state_size_bytes = _safe_state_size(updated)
+                self._last_state_size_bytes = state_size_bytes
+            return updated, result
+
+        try:
+            return self.state_store.transact(STATE_KEY, wrapped)
+        except Exception as exc:
+            _log_ai_failure(
+                exc, phase=phase, state_size_bytes=state_size_bytes,
+                latency_ms=int((time.monotonic() - started) * 1000),
+            )
+            raise
 
     def _read_state(self):
         read_many = getattr(self.state_store, "read_many", None)
         if callable(read_many):
-            state = read_many([STATE_KEY])[STATE_KEY]
+            started = time.monotonic()
+            try:
+                state = read_many([STATE_KEY])[STATE_KEY]
+            except Exception as exc:
+                _log_ai_failure(
+                    exc, phase="STATE_READ", state_size_bytes=self._last_state_size_bytes,
+                    latency_ms=int((time.monotonic() - started) * 1000),
+                )
+                raise
             state = _ensure_state(state)
+            self._last_state_size_bytes = _safe_state_size(state)
             if (self._is_synthetic_test_store()
                     and state["quota_admission"].get("status") == "UNINITIALIZED"):
                 self._transact(lambda current: (current, None))
@@ -1039,7 +1105,9 @@ class AIService:
                       else "POLICY_DENIED" if exc.code == "AI_POLICY_DENIED"
                       else "MODEL_UNAVAILABLE")
             return exc.code, status, exc.retry_at
-        return "AI_STORAGE_UNAVAILABLE", "DEFERRED", None
+        if getattr(exc, "storage_failure", False):
+            return "AI_STORAGE_UNAVAILABLE", "DEFERRED", None
+        return "AI_INTERNAL_ERROR", "FAILED", None
 
     def _verify_model(self, model_id):
         if getattr(self.provider, "data_profile", STRICT_PRIVATE) != self.config.data_profile:
@@ -1357,10 +1425,7 @@ class AIService:
                 job["lease_until"] = None
             return state, True
 
-        try:
-            return self._transact(operation)
-        except Exception:
-            return False
+        return self._transact(operation)
 
     def _reserve(self, job_id, task):
         now = self._now()
@@ -1549,12 +1614,7 @@ class AIService:
                     state["provider_retry_at"] = retry_time.isoformat()
             return state, True
 
-        try:
-            self._transact(operation)
-        except Exception:
-            # The request is already accounted as a reservation. Do not conceal
-            # the original provider outcome or issue an unreserved retry.
-            return False
+        return self._transact(operation)
 
     def _reserve_and_verify_model(self, *, job_id, task, model_id):
         attempt_id = self._reserve(job_id, task)
@@ -3056,7 +3116,7 @@ class AIService:
                            "canonical_keyword_identity": item["canonical_keyword_identity"],
                            "source_id": source_record["source_id"],
                            "data_mode": source_record["data_mode"],
-                           "observed_at": next((row["observed_at"]
+                           "observed_at": next((row.get("observed_at")
                                                 for row in source_record["observed_at_by_keyword"]
                                                 if row["durable_keyword_id"] == durable_keyword_id), None),
                            "evidence_context": [reference for source in item["source_evidence_profile"]
@@ -3109,8 +3169,10 @@ class AIService:
                 "expires_at": expires_at.astimezone(timezone.utc).isoformat()}
         try:
             self._transact(lambda state: (state, state["recommendations"].__setitem__(key, item) or True))
-        except Exception:
-            raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
+        except Exception as exc:
+            if getattr(exc, "storage_failure", False):
+                raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
+            raise
 
     def get_job(self, job_id):
         if not isinstance(job_id, str) or len(job_id) > 80:
