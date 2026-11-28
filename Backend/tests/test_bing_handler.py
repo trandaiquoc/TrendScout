@@ -14,6 +14,7 @@ from app.jobs.public_admission import (
     AdmissionDenied,
 )
 from app.jobs.shared_cache import CacheGrant, SharedCache
+from app.orchestration.normal_google_live_composition import _persisted_google_candidate_rows
 from app.sources.bing_search.handler import BingSavedCandidateHandler
 from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID
 from app.sources.google_trends.trending_now import normalize_keyword
@@ -145,6 +146,30 @@ class BingSavedCandidateHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evidence["bing_verification"]["query"], "Pleated tote")
         self.assertEqual(len(evidence["bing_verification_history"]), 1)
         self.assertIn(BING_SOURCE_ID, json.loads(snapshot["source_manifest"])[0]["source_id"])
+
+    async def test_manual_refresh_uses_persisted_google_candidate_without_shared_cache(self):
+        result = await self.handler(work_context(request_metadata={
+            "sources": [BING_SOURCE_ID],
+            "manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER,
+        }))
+
+        self.assertEqual(result["status"], "SUCCESS")
+        self.assertEqual(result["records"][0]["candidate_keyword_id"], self.candidate["id"])
+        self.assertEqual(self.gateway.calls[0]["context"].canonical_query, "Pleated tote")
+        self.assertEqual(len(self.budget_calls), 1)
+
+    async def test_persisted_google_candidate_loader_enforces_live_retention(self):
+        loaded = _persisted_google_candidate_rows(self.collections, now=NOW)
+
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0]["record_id"], self.candidate["id"])
+        self.assertEqual(loaded[0]["source_id"], GOOGLE_SOURCE_ID)
+        self.assertEqual(loaded[0]["data_mode"], "LIVE")
+
+        stale = _persisted_google_candidate_rows(
+            self.collections, now=NOW + timedelta(days=8),
+        )
+        self.assertEqual(stale, ())
 
     async def test_bing_request_does_not_require_serpapi_account_api_preflight(self):
         handler = BingSavedCandidateHandler(

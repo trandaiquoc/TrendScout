@@ -503,19 +503,18 @@ async def create_fetch(
         requested_sources = (selected_sources if selected_sources is not None
                              else sorted(available_sources))
         effective_sources = set(requested_sources)
-        # Bing verification requires a saved Google Trends observation. Make
-        # that dependency explicit only when no fresh Google candidate cache
-        # exists. A fresh LIVE discovery is already sufficient for Bing and
-        # must not be refreshed just to satisfy the source dependency.
+        # Bing verification requires a saved Google Trends observation. Reuse
+        # retained LIVE candidates from Collections or the shared cache; do not
+        # schedule Google discovery again just because its one-hour cache expired.
         if (BING_SOURCE_ID in effective_sources
                 and getattr(distributed, "data_mode", None) == "LIVE"
                 and getattr(distributed, "normal_bing_live", False)):
-            has_fresh_candidates = getattr(
-                distributed, "has_fresh_google_candidates", None
-            )
+            has_candidates = getattr(distributed, "has_saved_google_candidates", None)
+            if not callable(has_candidates):
+                has_candidates = getattr(distributed, "has_fresh_google_candidates", None)
             try:
                 google_candidates_available = (
-                    callable(has_fresh_candidates) and bool(has_fresh_candidates())
+                    callable(has_candidates) and bool(has_candidates())
                 )
             except Exception:
                 google_candidates_available = False

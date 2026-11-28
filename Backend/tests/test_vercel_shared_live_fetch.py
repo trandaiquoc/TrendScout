@@ -1684,7 +1684,7 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
                          sorted([GOOGLE_SOURCE_ID, BING_SOURCE_ID]))
         self.assertTrue(facade.submitted_manual_source_refresh)
 
-    async def test_bing_only_request_reuses_fresh_google_candidates(self):
+    async def test_bing_only_request_reuses_saved_google_candidates(self):
         app, _events, _client, facade, _client_factory = self.app(enabled=True)
         facade.available_sources = frozenset({
             WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
@@ -1692,7 +1692,7 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         facade.admission.policy.enabled_sources = facade.available_sources
         facade.data_mode = "LIVE"
         facade.normal_bing_live = True
-        facade.has_fresh_google_candidates = lambda: True
+        facade.has_saved_google_candidates = lambda: True
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),

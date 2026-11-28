@@ -124,6 +124,80 @@ def _shared_google_candidate_rows(cache, resolve_cache_grant, *, now, require_fr
     return _google_candidate_rows(records)
 
 
+def _persisted_google_candidate_rows(collection_store, *, now):
+    """Read retained LIVE Google candidates from durable Collections storage."""
+    read_rows = getattr(collection_store, "keyword_evidence_rows", None)
+    if not callable(read_rows):
+        return ()
+    try:
+        rows = read_rows(
+            source_id=GOOGLE_SOURCE_ID, project_prefix="google_trends:",
+            data_mode="LIVE", eligible_only=True, limit=_MAX_CANDIDATE_HISTORY,
+        )
+    except Exception:
+        return ()
+    now = now.astimezone(timezone.utc)
+    cutoff = now - timedelta(seconds=_MAX_CACHE_RETENTION_SECONDS)
+    candidates = {}
+    for row in rows:
+        if (not isinstance(row, dict) or row.get("data_mode") != "LIVE"
+                or not isinstance(row.get("project"), str)
+                or not row["project"].startswith("google_trends:")):
+            continue
+        evidence = row.get("evidence")
+        if isinstance(evidence, str):
+            try:
+                evidence = json.loads(evidence)
+            except ValueError:
+                continue
+        if not isinstance(evidence, dict):
+            continue
+        fetched_value = evidence.get("fetched_at")
+        if not isinstance(fetched_value, str):
+            continue
+        try:
+            fetched_at = datetime.fromisoformat(fetched_value.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if fetched_at.tzinfo is None or fetched_at.utcoffset() is None:
+            continue
+        fetched_at = fetched_at.astimezone(timezone.utc)
+        if not cutoff <= fetched_at <= now:
+            continue
+        record = {
+            **evidence,
+            "canonical_keyword": row.get("keyword"),
+            "data_mode": "LIVE",
+        }
+        loaded = _google_candidate_rows([record])
+        row_id = row.get("id")
+        if (not loaded or not isinstance(row_id, str) or len(row_id) != 64
+                or any(char not in "0123456789abcdef" for char in row_id)):
+            continue
+        candidate = dict(loaded[0])
+        candidate["record_id"] = row_id
+        candidate["project"] = row["project"]
+        if isinstance(row.get("observed_at"), str):
+            candidate["observed_at"] = row["observed_at"]
+        candidate["fetched_at"] = fetched_at.isoformat()
+        candidate["evidence"] = evidence
+        candidates[row_id] = candidate
+    return tuple(candidates.values())
+
+
+def _bing_google_candidate_rows(cache, resolve_cache_grant, collection_store, *, now):
+    """Combine durable saved candidates with the shared source cache."""
+    candidates = list(_persisted_google_candidate_rows(collection_store, now=now))
+    candidates.extend(_shared_google_candidate_rows(
+        cache, resolve_cache_grant, now=now,
+    ))
+    by_id = {}
+    for candidate in candidates:
+        if isinstance(candidate, dict) and isinstance(candidate.get("record_id"), str):
+            by_id.setdefault(candidate["record_id"], candidate)
+    return tuple(by_id.values())
+
+
 def _google_candidate_rows(records):
     """Project bounded, normalized LIVE Google records into Bing provenance rows."""
     if not isinstance(records, list) or len(records) > _MAX_CANDIDATE_HISTORY:
@@ -926,8 +1000,8 @@ async def normal_google_live_composition(*, user_agent,
             # On Shared LIVE, the preceding Google source receipt is the
             # authoritative candidate input. Reading its shared cache again
             # would fetch the same payload twice before Bing can use it.
-            candidate_loader=(None if uses_firestore else lambda now: _shared_google_candidate_rows(
-                cache, resolve_cache_grant, now=now
+            candidate_loader=(None if uses_firestore else lambda now: _bing_google_candidate_rows(
+                cache, resolve_cache_grant, collection_store, now=now
             )),
             checkpoint_candidate_loader=checkpoint_google_candidates,
         ) if bing_gateway is not None and budget is not None else None)
@@ -1158,9 +1232,9 @@ async def normal_google_live_composition(*, user_agent,
         # respect to providers and never reserves quota or consumes acceptance.
         facade.read_cached_source_result = source_handlers.read_cached_source_result
         facade.normal_bing_live = bing_gateway is not None
-        facade.has_fresh_google_candidates = lambda: bool(
-            _shared_google_candidate_rows(
-                cache, resolve_cache_grant, now=utcnow(), require_fresh=True
+        facade.has_saved_google_candidates = lambda: bool(
+            _bing_google_candidate_rows(
+                cache, resolve_cache_grant, collection_store, now=utcnow()
             )
         )
         facade.normal_youtube_live = youtube_gateway is not None

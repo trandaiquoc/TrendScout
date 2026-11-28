@@ -342,8 +342,7 @@ class BingSavedCandidateHandler:
         if raw_now.tzinfo is None or raw_now.utcoffset() is None:
             raise ValueError("timezone-aware Bing handler clock required")
         now = raw_now.astimezone(timezone.utc)
-        if (not acceptance_fresh and not manual_refresh
-                and self.collection_store is not None):
+        if not acceptance_fresh and self.collection_store is not None:
             rows, recently_verified, cached = _read_saved_candidates(
                 self.collection_store, now=now
             )
