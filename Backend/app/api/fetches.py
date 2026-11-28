@@ -504,12 +504,23 @@ async def create_fetch(
                              else sorted(available_sources))
         effective_sources = set(requested_sources)
         # Bing verification requires a saved Google Trends observation. Make
-        # that dependency explicit in the durable job so a Bing-only click
-        # first serves/refreshes Google through the shared cache, then runs Bing.
+        # that dependency explicit only when no fresh Google candidate cache
+        # exists. A fresh LIVE discovery is already sufficient for Bing and
+        # must not be refreshed just to satisfy the source dependency.
         if (BING_SOURCE_ID in effective_sources
                 and getattr(distributed, "data_mode", None) == "LIVE"
                 and getattr(distributed, "normal_bing_live", False)):
-            effective_sources.add(GOOGLE_SOURCE_ID)
+            has_fresh_candidates = getattr(
+                distributed, "has_fresh_google_candidates", None
+            )
+            try:
+                google_candidates_available = (
+                    callable(has_fresh_candidates) and bool(has_fresh_candidates())
+                )
+            except Exception:
+                google_candidates_available = False
+            if not google_candidates_available:
+                effective_sources.add(GOOGLE_SOURCE_ID)
         request_sources = sorted(effective_sources)
         vercel_shared_live = (
             (getattr(distributed, "firestore_shared_live", False)

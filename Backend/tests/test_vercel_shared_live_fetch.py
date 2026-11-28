@@ -1684,6 +1684,36 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
                          sorted([GOOGLE_SOURCE_ID, BING_SOURCE_ID]))
         self.assertTrue(facade.submitted_manual_source_refresh)
 
+    async def test_bing_only_request_reuses_fresh_google_candidates(self):
+        app, _events, _client, facade, _client_factory = self.app(enabled=True)
+        facade.available_sources = frozenset({
+            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
+        })
+        facade.admission.policy.enabled_sources = facade.available_sources
+        facade.data_mode = "LIVE"
+        facade.normal_bing_live = True
+        facade.has_fresh_google_candidates = lambda: True
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="https://trend-scout.example",
+            ) as browser:
+                response = await browser.post(
+                    "/api/v1/fetches",
+                    headers={
+                        "Origin": "https://trend-scout.example",
+                        "x-vercel-oidc-token": "synthetic-test-token",
+                        "Idempotency-Key": "vercel-bing-reuse-google-cache-0001",
+                    },
+                    json={"sources": [BING_SOURCE_ID]},
+                )
+
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(response.json()["requested_sources"], [BING_SOURCE_ID])
+        self.assertEqual(response.json()["sources"], [BING_SOURCE_ID])
+        self.assertEqual(facade.submitted_sources, [BING_SOURCE_ID])
+        self.assertTrue(facade.submitted_manual_source_refresh)
+
     async def test_search_fetch_uses_platform_protection_without_browser_operator_token(self):
         app, _events, _client, facade, _client_factory = self.app(enabled=True)
         facade.available_sources = frozenset({

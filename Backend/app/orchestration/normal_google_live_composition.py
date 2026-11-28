@@ -100,7 +100,7 @@ _MAX_CACHE_RETENTION_SECONDS = 7 * 24 * 60 * 60
 _MAX_CANDIDATE_HISTORY = 5_000
 
 
-def _shared_google_candidate_rows(cache, resolve_cache_grant, *, now):
+def _shared_google_candidate_rows(cache, resolve_cache_grant, *, now, require_fresh=False):
     """Read Google candidates from the shared source cache for a bounded Bing run."""
     try:
         grant = resolve_cache_grant(GOOGLE_SOURCE_ID, now)
@@ -113,6 +113,7 @@ def _shared_google_candidate_rows(cache, resolve_cache_grant, *, now):
     except Exception:
         return ()
     if (not isinstance(cached, dict) or cached.get("status") not in {"CACHED", "STALE"}
+            or require_fresh and cached.get("status") != "CACHED"
             or cached.get("origin") != "LIVE"):
         return ()
     payload = cached.get("payload")
@@ -1157,6 +1158,11 @@ async def normal_google_live_composition(*, user_agent,
         # respect to providers and never reserves quota or consumes acceptance.
         facade.read_cached_source_result = source_handlers.read_cached_source_result
         facade.normal_bing_live = bing_gateway is not None
+        facade.has_fresh_google_candidates = lambda: bool(
+            _shared_google_candidate_rows(
+                cache, resolve_cache_grant, now=utcnow(), require_fresh=True
+            )
+        )
         facade.normal_youtube_live = youtube_gateway is not None
         facade.google_account_quota_state = quota_state
         facade.google_capabilities = {
