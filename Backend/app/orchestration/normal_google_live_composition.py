@@ -202,6 +202,7 @@ def _google_candidate_rows(records):
     """Project bounded, normalized LIVE Google records into Bing provenance rows."""
     if not isinstance(records, list) or len(records) > _MAX_CANDIDATE_HISTORY:
         return ()
+    from app.collections.store import keyword_identity
     from app.sources.google_trends.trending_now import normalize_keyword
 
     rows = []
@@ -221,9 +222,17 @@ def _google_candidate_rows(records):
         if (not isinstance(fetched_at, str) or not isinstance(observed_at, str)
                 or not isinstance(record.get("trend_clusters"), list)):
             continue
-        project = f"google_trends:{record.get('plan_id', 'trending-now')}:{record.get('plan_version', 1)}"
+        # Cache/checkpoint rows must use the same durable ID and project as the
+        # Google keyword row that Collections persists. The normalized-term
+        # digest alone is an identity, not the keyword's storage ID.
+        project = "google_trends:US:en"
+        record_id = keyword_identity(
+            {**record, "canonical_keyword": keyword, "project": project}, GOOGLE_SOURCE_ID,
+        )
+        if not isinstance(record_id, str):
+            continue
         rows.append({
-            "record_id": identity,
+            "record_id": record_id,
             "canonical_keyword": keyword,
             "source_id": GOOGLE_SOURCE_ID,
             "project": project,
@@ -233,6 +242,26 @@ def _google_candidate_rows(records):
             "evidence": record,
         })
     return tuple(rows)
+
+
+def _checkpoint_google_candidates(context, _now):
+    """Use only Google checkpoints selected by this Fetch request."""
+    request_metadata = getattr(context, "request_metadata", None)
+    selected_sources = (request_metadata.get("sources")
+                        if isinstance(request_metadata, dict) else None)
+    if isinstance(selected_sources, list) and GOOGLE_SOURCE_ID not in selected_sources:
+        return ()
+    result = getattr(context, "completed_sources", {}).get(GOOGLE_SOURCE_ID)
+    if not isinstance(result, dict) or result.get("data_mode") != "LIVE":
+        raise AdmissionDenied("GOOGLE_SOURCE_CHECKPOINT_INVALID")
+    records = result.get("records")
+    if (not isinstance(records, list) or len(records) > _MAX_CANDIDATE_HISTORY
+            or type(result.get("record_count")) is not int
+            or result["record_count"] != len(records)):
+        raise AdmissionDenied("GOOGLE_SOURCE_CHECKPOINT_INVALID")
+    if result.get("status") not in {"SUCCESS", "PARTIAL"}:
+        return ()
+    return _google_candidate_rows(records)
 
 
 class _GoogleRuntimeApproval:
@@ -753,21 +782,6 @@ async def normal_google_live_composition(*, user_agent,
                 now + timedelta(seconds=policy.receipt_seconds), policy.receipt_seconds, True,
             )
 
-        def checkpoint_google_candidates(context, now):
-            # The worker has already loaded and validated completed source
-            # receipts from its fenced claim. Reuse that result in memory.
-            result = getattr(context, "completed_sources", {}).get(GOOGLE_SOURCE_ID)
-            if not isinstance(result, dict) or result.get("data_mode") != "LIVE":
-                raise AdmissionDenied("GOOGLE_SOURCE_CHECKPOINT_INVALID")
-            records = result.get("records")
-            if (not isinstance(records, list) or len(records) > _MAX_CANDIDATE_HISTORY
-                    or type(result.get("record_count")) is not int
-                    or result["record_count"] != len(records)):
-                raise AdmissionDenied("GOOGLE_SOURCE_CHECKPOINT_INVALID")
-            if result.get("status") not in {"SUCCESS", "PARTIAL"}:
-                return ()
-            return _google_candidate_rows(records)
-
         def resolve_processing(now):
             processed_sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
             if BING_SOURCE_ID in policy.enabled_sources:
@@ -983,6 +997,19 @@ async def normal_google_live_composition(*, user_agent,
             cached_fallback=(trends_handler.cached_result_for_fallback
                              if trends_handler is not None else None),
         ) if trends_handler or rss_handler else None)
+        if uses_firestore:
+            bing_candidate_loader = None
+        elif uses_postgres:
+            # PostgreSQL is authoritative for standalone Bing refreshes. Cache
+            # records can be newer than the persisted Google observation and
+            # cannot be attached to that row safely.
+            def bing_candidate_loader(now):
+                return _persisted_google_candidate_rows(collection_store, now=now)
+        else:
+            def bing_candidate_loader(now):
+                return _bing_google_candidate_rows(
+                    cache, resolve_cache_grant, collection_store, now=now,
+                )
         bing_handler = (BingSavedCandidateHandler(
             gateway=bing_gateway,
             collection_store=collection_store,
@@ -1000,10 +1027,8 @@ async def normal_google_live_composition(*, user_agent,
             # On Shared LIVE, the preceding Google source receipt is the
             # authoritative candidate input. Reading its shared cache again
             # would fetch the same payload twice before Bing can use it.
-            candidate_loader=(None if uses_firestore else lambda now: _bing_google_candidate_rows(
-                cache, resolve_cache_grant, collection_store, now=now
-            )),
-            checkpoint_candidate_loader=checkpoint_google_candidates,
+            candidate_loader=bing_candidate_loader,
+            checkpoint_candidate_loader=_checkpoint_google_candidates,
         ) if bing_gateway is not None and budget is not None else None)
 
         def resolve_youtube_provider_batch(source_id, now, *,

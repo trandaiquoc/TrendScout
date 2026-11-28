@@ -14,7 +14,11 @@ from app.jobs.public_admission import (
     AdmissionDenied,
 )
 from app.jobs.shared_cache import CacheGrant, SharedCache
-from app.orchestration.normal_google_live_composition import _persisted_google_candidate_rows
+from app.orchestration.normal_google_live_composition import (
+    _checkpoint_google_candidates,
+    _google_candidate_rows,
+    _persisted_google_candidate_rows,
+)
 from app.sources.bing_search.handler import BingSavedCandidateHandler
 from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID
 from app.sources.google_trends.trending_now import normalize_keyword
@@ -170,6 +174,49 @@ class BingSavedCandidateHandlerTests(unittest.IsolatedAsyncioTestCase):
             self.collections, now=NOW + timedelta(days=8),
         )
         self.assertEqual(stale, ())
+
+    async def test_google_checkpoint_candidate_id_matches_durable_row_and_selected_sources(self):
+        _, normalized = normalize_keyword("Miss Universo")
+        record = {
+            "canonical_keyword": "Miss Universo",
+            "canonical_keyword_identity": hashlib.sha256(normalized.encode()).hexdigest(),
+            "data_source": "GOOGLE_TRENDS",
+            "provider_id": "serpapi_google_trends_trending_now",
+            "transport_id": "serpapi",
+            "discovery_mode": "SERPAPI_TRENDING_NOW",
+            "region": "US",
+            "language": "en",
+            "time_window_hours": 24,
+            "provider_data_at": "2026-11-28T19:27:35Z",
+            "provider_created_at": "2026-11-28T19:27:35Z",
+            "fetched_at": "2026-11-28T19:27:38Z",
+            "source_url": "https://trends.google.com/trending?geo=US",
+            "delivery_state": "FRESH",
+            "trend_clusters": [{
+                "started_at": "2026-11-28T19:27:35Z",
+                "active": True,
+                "increase_percentage": 400,
+                "categories": [{"name": "Fashion"}],
+            }],
+            "quality_flags": [],
+            "data_mode": "LIVE",
+        }
+        persisted = keyword_record(record, GOOGLE_SOURCE_ID, "LIVE")
+        projected = _google_candidate_rows([record])
+        self.assertIsNotNone(persisted)
+        self.assertEqual(len(projected), 1)
+        self.assertEqual(projected[0]["record_id"], persisted["id"])
+        self.assertEqual(projected[0]["project"], persisted["project"])
+
+        context = type("Context", (), {})()
+        context.request_metadata = {"sources": [BING_SOURCE_ID]}
+        context.completed_sources = {GOOGLE_SOURCE_ID: {
+            "status": "SUCCESS", "data_mode": "LIVE", "records": [record],
+            "record_count": 1,
+        }}
+        self.assertEqual(_checkpoint_google_candidates(context, NOW), ())
+        context.request_metadata = {"sources": [GOOGLE_SOURCE_ID, BING_SOURCE_ID]}
+        self.assertEqual(_checkpoint_google_candidates(context, NOW), projected)
 
     async def test_bing_request_does_not_require_serpapi_account_api_preflight(self):
         handler = BingSavedCandidateHandler(
