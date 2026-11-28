@@ -3066,12 +3066,20 @@ class AIService:
                           for durable_keyword_id in source_record["durable_keyword_ids"]
                       ],
                       "retry_at": None, "error_code": None}
+            if not self._update_job(
+                    job_id, status="COMPLETED", processed=len(ids),
+                    result=result if result_expiry is not None else None,
+                    lineage=result_lineage, result_expires_at=result_expiry_value,
+                    error_code=None, retry_at=None):
+                raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED")
             if result_expiry is not None:
-                self._write_recommendation(cache_digest, result, expires_at=result_expiry)
-            self._update_job(job_id, status="COMPLETED", processed=len(ids),
-                             result=result if result_expiry is not None else None,
-                             lineage=result_lineage, result_expires_at=result_expiry_value,
-                             error_code=None, retry_at=None)
+                try:
+                    self._write_recommendation(cache_digest, result, expires_at=result_expiry)
+                except AIExecutionError as exc:
+                    if exc.code != "AI_STORAGE_UNAVAILABLE":
+                        raise
+                    # The durable job result is already saved. Cache failure must
+                    # not turn a valid provider response into a lost recommendation.
             return result
         except InvalidAIOutput as exc:
             return self._complete_with_error(

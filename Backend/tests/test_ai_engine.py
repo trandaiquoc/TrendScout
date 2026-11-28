@@ -1811,6 +1811,25 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(regenerated["lineage"]["model_provider"]["generation_id"], "gen-mock-2")
         self.assertEqual(len(provider.calls), 2)
 
+    def test_recommendation_cache_failure_preserves_durable_result(self):
+        service, provider, store, _atomic = self.build(
+            responses=[recommendation_response],
+        )
+        with patch.object(
+                service, "_write_recommendation",
+                side_effect=AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED")):
+            result = service.recommend(
+                store, ["keyword-1"], idempotency_key="recommend-cache-failure",
+            )
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["processed"], 1)
+        self.assertEqual(len(result["recommendations"]), 1)
+        self.assertEqual(len(provider.calls), 1)
+        job = service.get_job(result["job_id"])
+        self.assertEqual(job["status"], "COMPLETED")
+        self.assertEqual(job["result_summary"]["processed"], 1)
+
     def test_legacy_recommendation_cache_marks_missing_model_lineage(self):
         provider = FakeProvider([recommendation_response])
         atomic = MemoryAtomicState()
