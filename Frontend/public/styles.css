@@ -1259,3 +1259,8 @@ button:disabled { filter:saturate(.65); }
 .industry-workspace .dashboard-highlight-list a { display:grid; gap:3px; }
 .industry-workspace .dashboard-highlight-list a span { color:var(--muted); font-size:var(--type-caption); }
 @media(max-width:700px) { .industry-workspace .data-table { min-width:100%; } }
+.dashboard-recent-keywords { display:grid; gap:var(--space-2); margin:0; padding:0; list-style:none; }
+.dashboard-recent-keyword { display:grid; gap:3px; min-width:0; padding:8px 0; border-bottom:1px solid var(--line); }
+.dashboard-recent-keyword:last-child { border-bottom:0; }
+.dashboard-recent-keyword > a { width:fit-content; max-width:100%; color:var(--ink-strong); font-weight:700; overflow-wrap:anywhere; text-underline-offset:3px; }
+.dashboard-recent-keyword > span { color:var(--muted); font-size:var(--type-caption); line-height:1.5; }

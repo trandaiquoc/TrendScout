@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 const appUrl = new URL('../public/app.js', import.meta.url);
+const indexUrl = new URL('../public/index.html', import.meta.url);
 
 test('initial dashboard uses one bootstrap read and does not preflight a separate dataset read', async () => {
   const app = await readFile(appUrl, 'utf8');
@@ -54,17 +55,27 @@ test('initial dashboard uses one bootstrap read and does not preflight a separat
   assert.doesNotMatch(startup, /if \(item\) void loadKeywords\(\)/);
 });
 
-test('top observed dashboard chart opens the persisted keyword detail when an ID is available', async () => {
+test('Dashboard shows persisted cross-source observations instead of a Wikimedia-only chart', async () => {
+  const [app, html] = await Promise.all([readFile(appUrl, 'utf8'), readFile(indexUrl, 'utf8')]);
+  assert.match(html, /id="dashboard-recent-keywords"/);
+  assert.doesNotMatch(html, /id="pageviews-chart"|id="overview-top-keywords"|id="main-source-status"/);
+  assert.match(app, /renderDashboardRecentKeywords\(data\.keywords\)/);
+  assert.doesNotMatch(app, /renderObservedVolumeChart|top_observed_context/);
+});
+
+test('dashboard recent observations use persisted keyword IDs and source-specific evidence', async () => {
   const app = await readFile(appUrl, 'utf8');
-  const start = app.indexOf('function renderObservedVolumeChart(');
-  const end = app.indexOf('\nfunction renderObservationHistoryChart', start);
+  const start = app.indexOf('function renderDashboardRecentKeywords(');
+  const end = app.indexOf('\nfunction renderDashboardHighlight', start);
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
-  const chart = app.slice(start, end);
-  assert.match(chart, /rowData\.id \|\| rowData\.keyword_id/);
-  assert.match(chart, /element\('button', rowData\.keyword/);
-  assert.match(chart, /label\.addEventListener\('click', \(\) => openDetail\(keywordId\)\)/);
-  assert.match(chart, /: element\('span', rowData\.keyword/);
+  const recent = app.slice(start, end);
+  assert.match(recent, /result\?\.items/);
+  assert.match(recent, /keyword_id=\$\{encodeURIComponent\(row\.id\)\}/);
+  assert.match(recent, /source\.name\.wikimedia/);
+  assert.match(recent, /source\.name\.google/);
+  assert.match(recent, /overview\.views-evidence/);
+  assert.doesNotMatch(recent, /top_observed|trend_score|fake/i);
 });
 
 test('persisted PostgreSQL keyword rows open the durable keyword detail endpoint', async () => {

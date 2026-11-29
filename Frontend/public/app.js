@@ -283,6 +283,46 @@ function renderDashboardIndustryDistribution(rows) {
   root.replaceChildren(list);
 }
 
+function renderDashboardRecentKeywords(result) {
+  const root = $('#dashboard-recent-keywords');
+  if (!root) return;
+  const rows = Array.isArray(result?.items) ? result.items : [];
+  root.replaceChildren();
+  if (!rows.length) {
+    root.append(element('li', t('analysis.no-data'), 'analysis-state--empty'));
+    return;
+  }
+  const sorted = [...rows].sort((a, b) => String(b.observed_at || '').localeCompare(String(a.observed_at || '')));
+  for (const row of sorted.slice(0, 8)) {
+    const item = element('li', null, 'dashboard-recent-keyword');
+    const link = element('a', row.keyword || t('common.unavailable'));
+    if (typeof row.id === 'string' && /^[a-f0-9]{64}$/i.test(row.id)) {
+      link.href = `/keywords?keyword_id=${encodeURIComponent(row.id)}&q=${encodeURIComponent(row.keyword || '')}`;
+      link.dataset.deepRoute = 'true';
+    }
+    const sourceKey = ({
+      wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
+      youtube_video_search: 'source.name.youtube',
+      google_web_serp: 'source.name.google',
+      google_trends: 'source.name.google-trends',
+      bing_web_serp: 'source.name.bing',
+    })[row.source];
+    const source = sourceKey ? t(sourceKey) : t('overview.other-source');
+    const evidence = row.evidence && typeof row.evidence === 'object' ? row.evidence : {};
+    let metric = '';
+    if (Number.isFinite(evidence.views_ceil)) metric = t('overview.views-evidence', { value: number(evidence.views_ceil) });
+    else if (Number.isFinite(evidence.approximate_views)) metric = t('overview.approximate-views-evidence', { value: number(evidence.approximate_views) });
+    else if (Number.isInteger(evidence.provider_rank)) metric = t('overview.rank-evidence', { rank: number(evidence.provider_rank) });
+    else if (typeof evidence.search_volume_display === 'string' && evidence.search_volume_display) {
+      metric = t('overview.search-evidence', { value: evidence.search_volume_display });
+    }
+    const metadata = [source, row.observed_at ? date(row.observed_at) : t('common.unavailable'), metric]
+      .filter(Boolean).join(' · ');
+    item.append(link, element('span', metadata));
+    root.append(item);
+  }
+}
+
 function renderDashboardHighlight(id, rows, { emptyKey, getTitle, getMeta, getHref, getRoute }) {
   const root = $(`#${id}`);
   if (!root) return;
@@ -381,6 +421,7 @@ async function loadAnalytics(preloadedData = null) {
     renderQualitySnapshot(latest);
     renderDashboardSourceCoverage(data.source_volume);
     renderDashboardIndustryDistribution(data.industry_distribution);
+    renderDashboardRecentKeywords(data.keywords);
     const successful = data.last_successful_fetch;
     const lastFetchAt = successful?.created_at || successful?.fetched_at;
     if (lastFetchAt) {
@@ -428,15 +469,6 @@ async function loadAnalytics(preloadedData = null) {
       (data.observations_over_time || []).map(row => [row.observation_date, localizedSourceName(row.source), number(row.observed), number(row.unavailable)]), t('phoenix.quality-observations-note'));
     renderDataTable($('#quality-algorithms'), [t('analysis.evaluation'), t('analysis.reason')],
       [[translatedAlgorithmCode('evaluation',effectivenessStatus), effectivenessStatus==='NOT_YET_EVALUATED' ? t('analysis.no-comparable-evaluation') : (data.algorithm_effectiveness?.reason || t('analysis.no-comparable-evaluation'))]], t('analysis.effectiveness-note'));
-    const top = data.top_observed || [];
-    const target = $('#overview-top-keywords');
-    renderObservedVolumeChart(top, data.top_observed_context || {});
-    if (target) {
-      const c=data.top_observed_context || {};
-      const scope=Array.isArray(c.scope) ? c.scope.slice(1,4).join(' · ') : '—';
-      const note=t('analysis.top-observed-context',{source:c.source || '—',scope,date:c.observation_date || '—',cohort:number(c.cohort_size),flags:(c.quality_flags || []).join(', ')});
-      renderDataTable(target, [t('analysis.rank'),t('analysis.keyword'),t('analysis.metric'),t('analysis.value')], top.map(row => [number(row.rank),row.keyword,`${row.metric || '—'} (${row.unit || '—'})`,number(row.observed_value)]), note);
-    }
   } catch (error) {
     if (sequence !== analyticsSequence) return;
     for (const id of ['metric-records-stored','metric-topics-found','metric-unclassified','metric-last-fetch']) {
@@ -456,14 +488,6 @@ async function loadAnalytics(preloadedData = null) {
     for (const id of ['analysis-source-volume-chart','analysis-algorithm-chart','analysis-operations-chart','analysis-coverage-chart','analysis-history-chart']) {
       const root = $('#' + id); if (root) root.replaceChildren();
     }
-    const top = $('#overview-top-keywords');
-    if (top) top.replaceChildren(element('p', getErrorMessage(error, 'analysis.error')));
-    const chart = $('#pageviews-chart');
-    if (chart) chart.replaceChildren();
-    const scope = $('#overview-chart-scope');
-    if (scope) scope.textContent = t('common.unavailable');
-    const empty = $('#pageviews-empty');
-    if (empty) { empty.hidden = false; empty.textContent = getErrorMessage(error, 'analysis.error'); }
   }
 }
 
@@ -495,6 +519,7 @@ async function loadDashboardBootstrap() {
     if (!data?.analytics || !data?.keywords) throw new Error(t('analysis.error'));
     state.persistedDataset = data.item || null;
     state.persistedDatasetAvailable = Boolean(data.item);
+    renderDashboardRecentKeywords(data.keywords);
     renderDatasetFilterAvailability();
     if (data.item) renderPersistedDataset(data.item);
     else {
@@ -828,41 +853,6 @@ function renderCoverageHeatmap(rows) {
       cell.setAttribute('aria-label', cell.title);
       row.append(cell);
     }
-    chart.append(row);
-  }
-}
-
-function renderObservedVolumeChart(rows, context) {
-  const chart = $('#pageviews-chart');
-  const empty = $('#pageviews-empty');
-  const scope = $('#overview-chart-scope');
-  if (!chart || !empty) return;
-  if(scope)scope.textContent=context.source ? [localizedSourceName(context.source),...(Array.isArray(context.scope)?context.scope.slice(1,4):[])].filter(Boolean).join(' · ') : t('common.unavailable');
-  chart.replaceChildren();
-  empty.textContent = t('chart.empty');
-  const comparable = (Array.isArray(rows) ? rows : []).filter((row) => Number.isFinite(row.observed_value) && row.observed_value >= 0).slice(0, 5);
-  empty.hidden = comparable.length > 0;
-  if (!comparable.length) return;
-  const maximum = Math.max(...comparable.map((row) => row.observed_value), 1);
-  chart.setAttribute('aria-label', t('analysis.top-observed-title'));
-  for (const rowData of comparable) {
-    const row = element('li', null, 'chart-row');
-    const keywordId = rowData.id || rowData.keyword_id;
-    const label = keywordId ? element('button', rowData.keyword || '—', 'chart-label chart-keyword-link')
-      : element('span', rowData.keyword || '—', 'chart-label');
-    if (keywordId) {
-      label.type = 'button';
-      label.setAttribute('aria-label', t('table.open-detail', { name: rowData.keyword || t('common.unavailable') }));
-      label.addEventListener('click', () => openDetail(keywordId));
-    }
-    const track = element('span', null, 'chart-track');
-    const bar = element('span', null, 'chart-bar');
-    bar.setAttribute('aria-hidden', 'true');
-    bar.style.width = `${(rowData.observed_value / maximum) * 100}%`;
-    track.append(bar);
-    const value = element('strong', number(rowData.observed_value), 'chart-value');
-    row.title = `${number(rowData.rank)} · ${rowData.metric || '—'} (${rowData.unit || '—'}) · ${context.observation_date || '—'}`;
-    row.append(label, track, value);
     chart.append(row);
   }
 }
@@ -3162,6 +3152,39 @@ async function openDetail(id) {
   }
 }
 
+function syncKeywordRouteFilters(url) {
+  if (url.pathname !== '/keywords') {
+    state.query = '';
+    state.sort = 'recent';
+    state.datasetSource = '';
+    state.datasetCategoryId = '';
+    state.datasetTopicCategoryId = '';
+    state.collectionFilters = new Set();
+    state.datasetClassification = 'all';
+    state.datasetEvidence = 'all';
+    state.datasetDateFrom = '';
+    state.datasetDateTo = '';
+    state.pendingKeywordId = '';
+    state.offset = 0;
+    return;
+  }
+  const params = url.searchParams;
+  state.query = params.get('q') || '';
+  state.sort = params.get('sort') || 'recent';
+  state.datasetSource = params.get('source') || '';
+  state.datasetCategoryId = params.get('category_id') || '';
+  state.datasetTopicCategoryId = params.get('topic_category_id') || '';
+  state.collectionFilters = new Set(params.getAll('collection_ids').filter((value) => value.length <= 64));
+  state.datasetClassification = params.get('classification') || 'all';
+  state.datasetEvidence = params.get('evidence') || 'all';
+  state.datasetDateFrom = params.get('date_from') || params.get('from') || '';
+  state.datasetDateTo = params.get('date_to') || params.get('to') || '';
+  state.pendingKeywordId = params.get('keyword_id') || '';
+  state.offset = Number(params.get('offset') || 0) || 0;
+  if ($('#search')) $('#search').value = state.query;
+  if ($('#sort')) $('#sort').value = state.sort;
+}
+
 function showView(name, { refresh = true, loadDashboard = true, updateRoute = true, replace = false } = {}) {
   if (name === 'main-content') {
     closeMobileNav();
@@ -3658,7 +3681,9 @@ function bindEvents() {
   });
   window.addEventListener('resize', () => setMobileNav($('#app-shell').classList.contains('menu-open')));
   const handleViewNavigation = () => {
-    const route = resolveLocation({ pathname: window.location.pathname, search: window.location.search, hash: window.location.hash });
+    const url = new URL(window.location.href);
+    syncKeywordRouteFilters(url);
+    const route = resolveLocation({ pathname: url.pathname, search: url.search, hash: url.hash });
     if (route.replace || route.invalid) window.history.replaceState(null, '', `${route.pathname}${route.search}`);
     renderRoute(route, { refresh: false });
   };
@@ -3675,6 +3700,7 @@ function bindEvents() {
     event.preventDefault();
     if (link.dataset.deepRoute) {
       window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      syncKeywordRouteFilters(url);
       renderRoute(resolveLocation({ pathname: url.pathname, search: url.search, hash: url.hash }));
       return;
     }

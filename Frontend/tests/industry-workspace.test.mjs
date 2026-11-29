@@ -39,6 +39,17 @@ test('initial Collection deep links retain their ID when the lazy workbench init
   assert.match(workbench.slice(start, end), /\|\| pathCollectionId/);
 });
 
+test('deep Keyword links synchronize saved filters before reloading the dashboard view', async () => {
+  const app = await readFile(appUrl, 'utf8');
+  const start = app.indexOf('function syncKeywordRouteFilters(url)');
+  const end = app.indexOf('\nfunction showView', start);
+  const filterState = app.slice(start, end);
+  assert.match(filterState, /state\.query = params\.get\('q'\)/);
+  assert.match(filterState, /state\.datasetTopicCategoryId = params\.get\('topic_category_id'\)/);
+  assert.match(filterState, /state\.pendingKeywordId = params\.get\('keyword_id'\)/);
+  assert.match(app, /syncKeywordRouteFilters\(url\);[\s\S]*renderRoute\(resolveLocation/);
+});
+
 test('industry taxonomy labels lead to dedicated drill-down and Product Library filters', async () => {
   const [html, app] = await Promise.all([readFile(htmlUrl, 'utf8'), readFile(appUrl, 'utf8')]);
   assert.match(html, /href="\/industries"[^>]*data-nav="industries"/);
