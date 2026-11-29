@@ -47,7 +47,12 @@ test('deep Keyword links synchronize saved filters before reloading the dashboar
   assert.match(filterState, /state\.query = params\.get\('q'\)/);
   assert.match(filterState, /state\.datasetTopicCategoryId = params\.get\('topic_category_id'\)/);
   assert.match(filterState, /state\.pendingKeywordId = params\.get\('keyword_id'\)/);
+  assert.match(filterState, /keyword-classification-filter'\)\.value = state\.datasetClassification/);
+  assert.match(filterState, /keyword-evidence-filter'\)\.value = state\.datasetEvidence/);
+  assert.match(filterState, /keyword-date-from'\)\.value = state\.datasetDateFrom/);
+  assert.match(filterState, /keyword-state-filter'\)\.value = \['all'/);
   assert.match(app, /syncKeywordRouteFilters\(url\);[\s\S]*renderRoute\(resolveLocation/);
+  assert.match(app, /syncKeywordRouteFilters\(url\);\s*showView\(link\.dataset\.route/);
 });
 
 test('industry taxonomy labels lead to dedicated drill-down and Product Library filters', async () => {

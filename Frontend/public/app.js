@@ -3201,6 +3201,15 @@ function syncKeywordRouteFilters(url) {
     state.datasetDateTo = '';
     state.pendingKeywordId = '';
     state.offset = 0;
+    if ($('#search')) $('#search').value = '';
+    if ($('#sort')) $('#sort').value = 'recent';
+    if ($('#keyword-state-filter')) $('#keyword-state-filter').value = 'all';
+    if ($('#keyword-source-filter')) $('#keyword-source-filter').value = '';
+    if ($('#keyword-category-filter')) $('#keyword-category-filter').value = '';
+    if ($('#keyword-classification-filter')) $('#keyword-classification-filter').value = 'all';
+    if ($('#keyword-evidence-filter')) $('#keyword-evidence-filter').value = 'all';
+    if ($('#keyword-date-from')) $('#keyword-date-from').value = '';
+    if ($('#keyword-date-to')) $('#keyword-date-to').value = '';
     return;
   }
   const params = url.searchParams;
@@ -3216,8 +3225,19 @@ function syncKeywordRouteFilters(url) {
   state.datasetDateTo = params.get('date_to') || params.get('to') || '';
   state.pendingKeywordId = params.get('keyword_id') || '';
   state.offset = Number(params.get('offset') || 0) || 0;
+  const keywordState = params.get('state') || 'all';
+  if ($('#keyword-state-filter')) {
+    $('#keyword-state-filter').value = ['all', 'unassigned', 'ai', 'manual', 'needs_review', 'excluded', 'non_topic']
+      .includes(keywordState) ? keywordState : 'all';
+  }
   if ($('#search')) $('#search').value = state.query;
   if ($('#sort')) $('#sort').value = state.sort;
+  if ($('#keyword-source-filter')) $('#keyword-source-filter').value = state.datasetSource;
+  if ($('#keyword-category-filter')) $('#keyword-category-filter').value = state.datasetTopicCategoryId;
+  if ($('#keyword-classification-filter')) $('#keyword-classification-filter').value = state.datasetClassification;
+  if ($('#keyword-evidence-filter')) $('#keyword-evidence-filter').value = state.datasetEvidence;
+  if ($('#keyword-date-from')) $('#keyword-date-from').value = state.datasetDateFrom;
+  if ($('#keyword-date-to')) $('#keyword-date-to').value = state.datasetDateTo;
 }
 
 function showView(name, { refresh = true, loadDashboard = true, updateRoute = true, replace = false } = {}) {
@@ -3744,6 +3764,7 @@ function bindEvents() {
       renderRoute(resolveLocation({ pathname: url.pathname, search: url.search, hash: url.hash }));
       return;
     }
+    syncKeywordRouteFilters(url);
     showView(link.dataset.route || link.dataset.goto || link.dataset.nav);
   });
   $$('[data-dashboard-tab]').forEach((button) => {
