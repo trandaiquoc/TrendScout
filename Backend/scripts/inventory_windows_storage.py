@@ -74,7 +74,9 @@ def _file_digest(path: Path):
 
 
 def _inspect_backup(path: Path):
-    with sqlite3.connect(path.absolute().as_uri() + "?mode=ro&immutable=1", uri=True) as db:
+    with closing(sqlite3.connect(
+        path.absolute().as_uri() + "?mode=ro&immutable=1", uri=True
+    )) as db:
         integrity = [row[0] for row in db.execute("PRAGMA integrity_check")]
         foreign_key_violations = sum(1 for _ in db.execute("PRAGMA foreign_key_check"))
         tables = []

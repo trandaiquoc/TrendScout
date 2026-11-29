@@ -4,6 +4,7 @@
 # the app package and shared test fixtures from that directory.
 # ruff: noqa: E402
 
+import os
 import sys
 import threading
 import unittest
@@ -46,6 +47,8 @@ class EmulatorClock:
         self.now += timedelta(seconds=seconds)
 
 
+@unittest.skipUnless(os.environ.get("FIRESTORE_EMULATOR_HOST"),
+                     "requires a configured local Firestore emulator")
 class FirestoreTransactionalEmulatorTests(unittest.TestCase):
     """Each test writes only synthetic, uniquely named documents and removes them."""
 

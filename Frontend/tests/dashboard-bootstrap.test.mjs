@@ -66,3 +66,25 @@ test('top observed dashboard chart opens the persisted keyword detail when an ID
   assert.match(chart, /label\.addEventListener\('click', \(\) => openDetail\(keywordId\)\)/);
   assert.match(chart, /: element\('span', rowData\.keyword/);
 });
+
+test('persisted PostgreSQL keyword rows open the durable keyword detail endpoint', async () => {
+  const app = await readFile(appUrl, 'utf8');
+  const rowsStart = app.indexOf('function renderRows(');
+  const rowsEnd = app.indexOf('\nfunction updateKeywordBulkUi', rowsStart);
+  assert.notEqual(rowsStart, -1);
+  assert.notEqual(rowsEnd, -1);
+  const rows = app.slice(rowsStart, rowsEnd);
+  assert.match(rows, /!state\.persistedDatasetAvailable/);
+  const detailStart = app.indexOf('async function openDetail(');
+  const detailEnd = app.indexOf('\nfunction showView', detailStart);
+  const detail = app.slice(detailStart, detailEnd);
+  assert.match(detail, /state\.persistedDatasetAvailable && !state\.dataRunId/);
+  assert.match(detail, /\/api\/v1\/collections\/keywords\//);
+  assert.match(detail, /__persistedKeyword: true/);
+  const rendererStart = app.indexOf('function renderPersistedKeywordDetail(');
+  const rendererEnd = app.indexOf('\nfunction renderPublicCandidateDetail', rendererStart);
+  const renderer = app.slice(rendererStart, rendererEnd);
+  assert.match(renderer, /detail\.evidence/);
+  assert.match(renderer, /detail\.algorithm_results/);
+  assert.match(renderer, /detail\.memberships/);
+});

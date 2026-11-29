@@ -25,6 +25,9 @@ TABLES = (
     "dataset_snapshots", "keyword_decisions", "entity_context", "classification_results",
     "membership_reconciliation_runs", "membership_reconciliation_items", "research_records",
 )
+_EMPTY_COMPATIBLE_TABLES = frozenset({
+    "product_niches", "seasonal_event_config", "watchlist_entries",
+})
 _NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 
@@ -64,7 +67,12 @@ def _check_source(source):
     tables = {row[0] for row in source.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
     )}
-    if tables != set(TABLES):
+    required = set(TABLES)
+    compatible_extras = tables - required
+    if (not required.issubset(tables)
+            or not compatible_extras.issubset(_EMPTY_COMPATIBLE_TABLES)
+            or any(source.execute(f'SELECT 1 FROM "{name}" LIMIT 1').fetchone()
+                   for name in compatible_extras)):
         raise InvalidBackup("source table inventory differs from supported Collections schema")
     if source.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
         raise InvalidBackup("source integrity check failed")

@@ -440,7 +440,7 @@ class BingSavedCandidateHandlerTests(unittest.IsolatedAsyncioTestCase):
                          same_job_candidate["fetched_at"])
         self.assertEqual(self.gateway.calls[0]["context"].canonical_query, "Pleated tote")
 
-    async def test_manual_bing_cooldown_reports_exact_next_eligible_time(self):
+    async def test_manual_bing_refresh_can_run_outside_automatic_schedule(self):
         reserve_manual_source_slot(
             self.atomic, BING_REFRESH_STATE_KEY, NOW,
             job_id="a" * 32, error_code="BING_SCHEDULE_STATE_INVALID",
@@ -475,11 +475,9 @@ class BingSavedCandidateHandlerTests(unittest.IsolatedAsyncioTestCase):
             job_id="c" * 32,
         ))
 
-        self.assertEqual(result["status"], "UNAVAILABLE")
-        self.assertEqual(result["error_code"], "MANUAL_REFRESH_COOLDOWN")
-        self.assertEqual(result["coverage"]["next_eligible_at"], "2026-11-16T08:05:00+00:00")
-        self.assertEqual(self.budget_calls, [])
-        self.assertEqual(self.gateway.calls, [])
+        self.assertEqual(result["status"], "SUCCESS")
+        self.assertEqual(len(self.budget_calls), 1)
+        self.assertEqual(len(self.gateway.calls), 1)
 
     async def test_owner_acceptance_bing_receipt_is_cached_for_a_new_provider_free_fetch(self):
         evidence = json.loads(self.candidate["evidence"])

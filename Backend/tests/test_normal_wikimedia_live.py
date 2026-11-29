@@ -290,7 +290,7 @@ class NormalWikimediaLiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cached["record_count"], 2000)
         self.assertEqual(len(self.requests), 2)
 
-    async def test_history_persists_each_observation_before_semantic_model_matching(self):
+    async def test_history_persists_each_observation_without_model_matching(self):
         from app.collections.service import CollectionService
 
         self.first_response_404 = False
@@ -302,10 +302,10 @@ class NormalWikimediaLiveTests(unittest.IsolatedAsyncioTestCase):
         result = self.worker.journal.completed_result(job, source_id=WIKIMEDIA_SOURCE_ID,
             grant=self.checkpoint_grant(WIKIMEDIA_SOURCE_ID, self.now), now=self.now)
         local_store = CollectionStore(Path(self.directory.name) / "history-collections.sqlite")
-        with patch.object(CollectionService, "_embed_cached",
-                          side_effect=RuntimeError("offline model intentionally unavailable")):
-            await CollectionService(local_store, NoEntityContext(local_store)).process_fetch(
-                accepted["job_id"], [{"source_id": WIKIMEDIA_SOURCE_ID, **result}])
+        processed = await CollectionService(
+            local_store, NoEntityContext(local_store), fetch_model_inference_enabled=False,
+        ).process_fetch(accepted["job_id"], [{"source_id": WIKIMEDIA_SOURCE_ID, **result}])
+        self.assertEqual(processed["status"], "MODEL_UNAVAILABLE")
         with local_store.connect() as db:
             rows = db.execute("SELECT observation_date,value,snapshot_status FROM algorithm_observations "
                 "ORDER BY observation_date").fetchall()
@@ -320,7 +320,7 @@ class NormalWikimediaLiveTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(tuple(snapshot), ("LIVE", (self.day - timedelta(days=1)).isoformat(),
                                                 self.day.isoformat()))
 
-    async def test_live_result_replays_after_model_failure_without_snapshot(self):
+    async def test_live_result_replay_keeps_original_observation_date(self):
         from app.collections.service import CollectionService
 
         accepted = self.admission.admit("normal-wikimedia-live-replay-after-model-failure",
@@ -331,29 +331,26 @@ class NormalWikimediaLiveTests(unittest.IsolatedAsyncioTestCase):
             grant=self.checkpoint_grant(WIKIMEDIA_SOURCE_ID, self.now), now=self.now)
         local_store = CollectionStore(Path(self.directory.name) / "retry-collections.sqlite",
                                       data_mode_scope="LIVE")
-        with local_store.connect() as db:
-            db.execute("INSERT INTO fetch_jobs(fetch_id,status,error_code,updated_at,stage) "
-                       "VALUES(?,'MODEL_UNAVAILABLE','LOCAL_MODEL_UNAVAILABLE',?,'MODEL_UNAVAILABLE')",
-                       (accepted["job_id"], self.now.isoformat()))
-        with patch.object(CollectionService, "_embed_cached",
-                          side_effect=RuntimeError("offline model intentionally unavailable")):
-            replayed = await CollectionService(local_store, NoEntityContext(local_store)).process_fetch(
-                accepted["job_id"], [{"source_id": WIKIMEDIA_SOURCE_ID, **result}])
-
+        service = CollectionService(local_store, NoEntityContext(local_store),
+                                    fetch_model_inference_enabled=False)
+        replayed = await service.process_fetch(
+            accepted["job_id"], [{"source_id": WIKIMEDIA_SOURCE_ID, **result}])
         self.assertEqual(replayed["status"], "MODEL_UNAVAILABLE")
+        repeated = await service.process_fetch(
+            accepted["job_id"], [{"source_id": WIKIMEDIA_SOURCE_ID, **result}])
+        self.assertEqual(repeated["status"], "MODEL_UNAVAILABLE")
         with local_store.connect() as db:
             snapshot = db.execute("SELECT data_mode,provider_record_count,received_record_count "
                 "FROM dataset_snapshots WHERE dataset_id=?", (accepted["job_id"],)).fetchone()
             self.assertEqual(tuple(snapshot), ("LIVE", 1, 1))
             self.assertEqual(db.execute("SELECT count(*) FROM keywords WHERE data_mode='LIVE'").fetchone()[0], 1)
-        with patch.object(CollectionService, "_embed_cached",
-                          side_effect=lambda texts, _versions: [[1.0, 0.0, 0.0] for _ in texts]):
-            retried = await CollectionService(local_store, NoEntityContext(local_store)).reclassify_unassigned(
-                accepted["job_id"])
-        self.assertEqual(retried["status"], "COMPLETED")
-        with local_store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM algorithm_observations WHERE keyword_id IN "
+                "(SELECT id FROM keywords WHERE data_mode='LIVE')").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT processing_status FROM dataset_snapshots WHERE dataset_id=?",
-                (accepted["job_id"],)).fetchone()[0], "COMPLETED")
+                (accepted["job_id"],)).fetchone()[0], "MODEL_UNAVAILABLE")
+        retried = await service.reclassify_unassigned(accepted["job_id"])
+        self.assertEqual(retried["status"], "MODEL_UNAVAILABLE")
+        with local_store.connect() as db:
             fetch_job = db.execute("SELECT available,skipped FROM fetch_jobs WHERE fetch_id=?",
                 (accepted["job_id"],)).fetchone()
             self.assertEqual(tuple(fetch_job), (1, 0))

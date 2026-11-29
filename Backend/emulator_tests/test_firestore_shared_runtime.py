@@ -3,6 +3,7 @@
 import asyncio
 import http.client
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -96,6 +97,8 @@ def admission_policy(*, request_limit=8, max_inflight=8, enabled_sources=None):
     )
 
 
+@unittest.skipUnless(os.environ.get("FIRESTORE_EMULATOR_HOST"),
+                     "requires a configured local Firestore emulator")
 class FirestoreSharedRuntimeEmulatorTests(unittest.TestCase):
     """Each test uses only the guarded synthetic project and unique documents."""
 

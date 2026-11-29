@@ -282,6 +282,10 @@ class CollectionService:
             keyword_id_map.update(persisted.get("id_remap", {}))
             skipped += persisted["skipped_bing_updates"]
         source_keyword_ids = tuple(record["id"] for record in records)
+        analysis_records = (
+            [record for _, batch in source_batches for record in batch]
+            if incremental_persistence else records
+        )
         # Entity context is enriched only on a successful provider update. Organize/replay
         # operations consume persisted context and never trigger a new provider request.
         if sources and self.entity_context_resolver is not None and not cached_context_only:
@@ -321,7 +325,7 @@ class CollectionService:
                 "skipped": skipped + policy_excluded,
             }
         analysis = self._analyze_persisted_keywords(
-            records, sources=sources, cache_only=cached_context_only,
+            analysis_records, sources=sources, cache_only=cached_context_only,
         )
         trends_analysis = self._analyze_google_trends_keywords(
             records, sources=sources, cache_only=cached_context_only,
@@ -827,6 +831,7 @@ class CollectionService:
             if source_collection_time:
                 break
         prepared_by_id = {}
+        prepared_history_by_key = {}
         for record in source_records:
             try:
                 evidence = json.loads(record.get("evidence") or "{}")
@@ -847,7 +852,7 @@ class CollectionService:
                 if (cache_only and source_evidence_timestamp_status(
                         WIKIMEDIA_SOURCE_ID, collected_at) != "CURRENT"):
                     continue
-                prepared_by_id[record["id"]] = {
+                value = {
                     "id": record["id"], "date": analysis_date,
                     "country": evidence.get("country_scope") or "US",
                     "access": evidence.get("access") or "all-access",
@@ -857,12 +862,17 @@ class CollectionService:
                     "evidence_url": evidence.get("source_url"),
                     "collected_at": collected_at,
                 }
+                prepared_history_by_key[(record["id"], analysis_date)] = value
+                previous = prepared_by_id.get(record["id"])
+                if previous is None or analysis_date >= previous["date"]:
+                    prepared_by_id[record["id"]] = value
             except (TypeError, ValueError, KeyError, IndexError):
                 continue
         if not prepared_by_id:
             return {"eligible_keywords": 0, "executed_keywords": 0, "unchanged_keywords": 0,
                     "recomputed_algorithms": 0, "registered_algorithms": registered_count,
                     "persisted_algorithms": 0, "analysis_status": "NO_VALID_OBSERVATIONS"}
+        prepared_history = list(prepared_history_by_key.values())
 
         keys = persisted_keys_for_source(engine.registry, WIKIMEDIA_SOURCE_ID)
         metadata_by_key = {key: engine.registry.get(key).metadata for key in keys}
@@ -895,7 +905,7 @@ class CollectionService:
                 snapshot_groups[group].append(value)
 
             observations = []
-            for value in prepared.values():
+            for value in prepared_history:
                 digest = hashlib.sha256(json.dumps([
                     value["id"], value["date"].isoformat(), value["value"], value["rank"],
                     value["snapshot_status"], WIKIMEDIA_SOURCE_ID, value["project"],
@@ -972,7 +982,8 @@ class CollectionService:
                     "article": value["article"],
                     "collected_at": value["collected_at"],
                     "evidence_url": value["evidence_url"],
-                } for value in sorted(prepared.values(), key=lambda item: item["id"])],
+                } for value in sorted(prepared_history,
+                                      key=lambda item: (item["id"], item["date"]))],
                 "missing_current": [{
                     "keyword_id": keyword_id,
                     "date": value["date"].isoformat(),
@@ -1022,7 +1033,7 @@ class CollectionService:
 
             observation_digest_by_id_date = {
                 (value["id"], value["date"].isoformat()): value["observation_digest"]
-                for value in prepared.values()
+                for value in prepared_history
             }
             observation_digest_by_id_date.update({
                 (keyword_id, value["date"].isoformat()): value["observation_digest"]

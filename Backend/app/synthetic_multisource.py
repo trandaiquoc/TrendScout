@@ -99,16 +99,8 @@ async def collect_synthetic_discovery():
                         "status": batch.status, "complete": batch.complete,
                         "stop_reason": batch.stop_reason or "QUERY_CAP_REACHED",
                         "record_count": len(batch.records)})
-        for record in batch.records:
-            observations.append(Observation(
-                source_id=record.source_id, provider_id=record.provider_id,
-                document_id=record.provider_video_id, text=record.title or "",
-                observed_at=record.published_at or record.fetched_at, fetched_at=record.fetched_at,
-                scope=_QUERY_SCOPE,
-                query_evidence=tuple(e.canonical_query for e in record.query_evidence),
-                market_evidence="US_FILTER_ONLY", data_mode="SYNTHETIC",
-                parser_version="youtube-v1", source_url=record.canonical_video_url,
-            ))
+        # Video search remains visible as source coverage, but extraction from
+        # YouTube is explicitly disabled by the source policy.
     candidates = prioritize_for_research(extract_candidates(tuple(observations), now=FIXTURE_TIME))
     results = []
     for candidate in candidates[:30]:

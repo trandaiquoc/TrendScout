@@ -44,12 +44,11 @@ class DemoDistributedFetchTests(unittest.IsolatedAsyncioTestCase):
         discovery = value["discovery"]
         self.assertEqual(discovery["status"], "INSUFFICIENT_EVIDENCE")
         candidate = next(item for item in discovery["candidates"]
-                         if item["keyword"] == "quiet luxury")
+                         if item["keyword"] == "Quiet luxury fashion guide")
         self.assertEqual(candidate["data_mode"], "SYNTHETIC")
         self.assertEqual(candidate["status"], "INSUFFICIENT_DATA")
         self.assertEqual({item["source_id"] for item in candidate["evidence"]}, {
-            "wikimedia_pageviews_top_per_country", "google_web_serp", "bing_web_serp",
-            "youtube_video_search",
+            "wikimedia_pageviews_top_per_country",
         })
         self.assertTrue(all(item["source_url"] is None for item in candidate["evidence"]))
         self.assertFalse(hasattr(application.state.settings, "api_key"))

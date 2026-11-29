@@ -2274,7 +2274,8 @@ function renderRows(items) {
     button.setAttribute('aria-label', t('table.open-detail', {
       name: item.display_keyword || item.canonical_keyword || t('common.keyword'),
     }));
-    button.disabled = !state.dataRunId && !state.publicFetchDiscovery;
+    button.disabled = !state.dataRunId && !state.publicFetchDiscovery
+      && !state.persistedDatasetAvailable;
     if (button.disabled) button.title = t('table.detail-unavailable');
     button.addEventListener('click', () => openDetail(item.keyword_id || item.id));
     action.append(button);
@@ -2949,6 +2950,10 @@ function renderDetail(detail) {
     renderPublicCandidateDetail(detail);
     return;
   }
+  if (detail?.__persistedKeyword === true) {
+    renderPersistedKeywordDetail(detail);
+    return;
+  }
   const content = $('#detail-content');
   content.replaceChildren();
   $('#detail-title').textContent = detail.display_keyword || detail.canonical_keyword || t('detail.title-fallback');
@@ -2999,6 +3004,54 @@ function renderDetail(detail) {
     link.rel = 'noopener noreferrer';
     evidence.append(link);
     content.append(evidence);
+  }
+}
+
+function renderPersistedKeywordDetail(detail) {
+  const content = $('#detail-content');
+  content.replaceChildren();
+  const keyword = detail.keyword || t('detail.title-fallback');
+  $('#detail-title').textContent = keyword;
+  $('#detail-subtitle').textContent = [localizedSourceName(detail.source), detail.project,
+    date(detail.observed_at)].filter(Boolean).join(' · ');
+  const evidence = detail.evidence && typeof detail.evidence === 'object' ? detail.evidence : {};
+  const metrics = [
+    ['views_ceil', evidence.views_ceil],
+    ['approximate_views', evidence.approximate_views],
+    ['provider_rank', evidence.provider_rank],
+    ['search_volume', evidence.search_volume],
+  ].filter(([, value]) => value != null)
+    .map(([label, value]) => `${label}: ${number(value)}`);
+  detailField(content, t('detail.source-evidence'), metrics.length
+    ? metrics.join(' · ') : t('detail.no-observations'), true);
+  const categories = Array.isArray(detail.classified_topic_categories)
+    ? detail.classified_topic_categories.map((item) => item.name || item.id)
+    : [];
+  const classification = [
+    detail.classification_status
+      ? t(`classification.${detail.classification_status}`) : '',
+    ...categories,
+    ...(Array.isArray(detail.classification_rule_evidence)
+      ? detail.classification_rule_evidence.map((item) => item.matched_text || item.rule_id).filter(Boolean)
+      : []),
+  ].filter(Boolean);
+  detailField(content, t('detail.classification'), classification.join(' · ')
+    || t('detail.no-classification'), true);
+  const memberships = Array.isArray(detail.memberships) ? detail.memberships : [];
+  detailField(content, t('detail.collections'), memberships.map((item) => item.name)
+    .filter(Boolean).join(' · ') || t('detail.no-collections'), true);
+  const algorithms = Array.isArray(detail.algorithm_results) ? detail.algorithm_results : [];
+  if (algorithms.length) {
+    const rows = algorithms.map((item) => {
+      const result = item.result && typeof item.result === 'object' ? item.result : {};
+      const measured = result.current_value ?? item.value;
+      return [localizedAlgorithmName(item.algorithm_id), translatedAlgorithmCode('result', item.status),
+        measured == null ? t('common.unavailable') : `${number(measured)} ${item.unit || ''}`.trim()];
+    });
+    renderDataTable(content, [t('detail.algorithm'), t('table.status'), t('table.evidence')], rows);
+  }
+  if (detail.user_decision?.decision) {
+    detailField(content, t('detail.user-decision'), detail.user_decision.decision);
   }
 }
 
@@ -3069,6 +3122,16 @@ async function openDetail(id) {
     dialog.showModal();
   }
   try {
+    if (state.persistedDatasetAvailable && !state.dataRunId) {
+      const detail = await getJson('/api/v1/collections/keywords/' + encodeURIComponent(id), {
+        locale: getLocale(),
+      });
+      if (sequence !== state.detailSequence || !dialog.open
+          || !state.persistedDatasetAvailable || state.dataRunId) return;
+      state.detail = { ...detail, __persistedKeyword: true };
+      renderDetail(state.detail);
+      return;
+    }
     const detail = await getJson('/api/runs/' + encodeURIComponent(runId) + '/keywords/' + encodeURIComponent(id), {
       locale: getLocale(),
     });

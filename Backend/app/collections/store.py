@@ -559,7 +559,8 @@ class CollectionStore:
                 AND NOT EXISTS(SELECT 1 FROM keyword_decisions kd
                     WHERE kd.keyword_id=k.id AND kd.decision='EXCLUDED')"""
                 + keyword_filter
-                + " GROUP BY categories.value ORDER BY keywords DESC,categories.value").fetchall()
+                + " GROUP BY categories.value ORDER BY keywords DESC,categories.value",
+                parameters).fetchall()
             source_rows = db.execute("""SELECT source,count(DISTINCT id) AS keywords,
                 min(substr(observed_at,1,10)) AS first_seen,max(substr(observed_at,1,10)) AS last_seen
                 FROM keywords k WHERE 1=1""" + keyword_filter

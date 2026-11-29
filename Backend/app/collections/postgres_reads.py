@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
+from time import perf_counter
 
 import psycopg
 from psycopg import sql
@@ -11,6 +13,12 @@ from psycopg.rows import dict_row
 
 from app.storage.postgres_connection import PostgresConnectionError, postgres_connection
 from app.storage.postgres_migrations import _SCHEMA_NAME
+
+_logger = logging.getLogger(__name__)
+_TIMED_READS = frozenset({
+    "analytics_overview_inputs", "latest_dataset", "search_keywords",
+    "keyword_detail_metadata", "multi_source_trend_profile",
+})
 
 
 class CollectionReadError(RuntimeError):
@@ -156,13 +164,28 @@ class PostgresCollectionReader:
         )"""
 
     def _read(self, operation):
+        operation_name = operation.__qualname__.split(".<locals>", 1)[0].rsplit(".", 1)[-1]
+        total_started = perf_counter()
         try:
             with postgres_connection(self._environment) as db:
+                connection_ready = perf_counter()
                 db.row_factory = dict_row
                 with db.transaction():
                     db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                     db.execute("SELECT set_config('statement_timeout', '30s', true)")
-                    return operation(db)
+                    query_started = perf_counter()
+                    result = operation(db)
+                    query_finished = perf_counter()
+                if operation_name in _TIMED_READS:
+                    _logger.info(
+                        "PostgreSQL persisted read timing operation=%s connection_ms=%d "
+                        "query_ms=%d total_ms=%d",
+                        operation_name,
+                        round((connection_ready - total_started) * 1000),
+                        round((query_finished - query_started) * 1000),
+                        round((query_finished - total_started) * 1000),
+                    )
+                return result
         except psycopg.Error as exc:
             state = getattr(exc, "sqlstate", None)
             raise CollectionReadError(f"collection database read failed ({state or 'database'})") from None

@@ -635,7 +635,10 @@ class FirestoreSharedCacheTests(unittest.TestCase):
         )
 
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["record_id"], identity)
+        from app.collections.store import keyword_identity
+        self.assertEqual(rows[0]["record_id"], keyword_identity({
+            **record, "project": "google_trends:US:en",
+        }, GOOGLE_SOURCE_ID))
         self.assertEqual(rows[0]["canonical_keyword"], keyword)
         self.assertEqual(rows[0]["source_id"], GOOGLE_SOURCE_ID)
         self.assertEqual(rows[0]["data_mode"], "LIVE")
