@@ -1032,112 +1032,127 @@ class PostgresCollectionReader:
             return item
 
         def read(db):
-            totals = db.execute(sql.SQL("""SELECT count(*) AS keywords,
-                sum(CASE WHEN k.eligible=1 AND COALESCE(cr.classification_status,'')<>'INELIGIBLE'
-                    THEN 1 ELSE 0 END) AS eligible,
-                sum(CASE WHEN (k.eligible=0 AND COALESCE(cr.classification_status,'')<>'INELIGIBLE')
-                    OR EXISTS(SELECT 1 FROM {} kd WHERE kd.keyword_id=k.id AND kd.decision='EXCLUDED')
-                    THEN 1 ELSE 0 END) AS excluded FROM {} k
-                LEFT JOIN {} cr ON cr.keyword_id=k.id {}""").format(
-                    self._table("keyword_decisions"), self._table("keywords"),
-                    self._table("classification_results"), keyword_where), parameters).fetchone()
-            classifications = db.execute(sql.SQL("""SELECT cr.classification_status,count(*) AS count
-                FROM {} cr JOIN {} k ON k.id=cr.keyword_id WHERE
-                (k.eligible=1 OR cr.classification_status='INELIGIBLE') AND NOT EXISTS(
-                    SELECT 1 FROM {} kd WHERE kd.keyword_id=k.id AND kd.decision='EXCLUDED') {}
-                GROUP BY cr.classification_status""").format(
-                    self._table("classification_results"), self._table("keywords"),
-                    self._table("keyword_decisions"), scope), parameters).fetchall()
-            industry_distribution = db.execute(sql.SQL("""SELECT categories.category_id,
-                count(DISTINCT k.id) AS keywords
-                FROM {} cr JOIN {} k ON k.id=cr.keyword_id
-                CROSS JOIN LATERAL jsonb_array_elements_text(cr.topic_category_ids)
-                    AS categories(category_id)
-                WHERE cr.classification_status='CLASSIFIED' AND k.eligible=1
-                AND NOT EXISTS(SELECT 1 FROM {} kd WHERE kd.keyword_id=k.id
-                    AND kd.decision='EXCLUDED') {}
-                GROUP BY categories.category_id ORDER BY keywords DESC,categories.category_id""")
-                .format(self._table("classification_results"), self._table("keywords"),
-                        self._table("keyword_decisions"), scope), parameters).fetchall()
-            source_rows = db.execute(sql.SQL("""SELECT source,count(DISTINCT id) AS keywords,
-                min(left(observed_at,10)) AS first_seen,max(left(observed_at,10)) AS last_seen
-                FROM {} k WHERE TRUE {} GROUP BY source ORDER BY keywords DESC,source""")
-                .format(self._table("keywords"), scope), parameters).fetchall()
-            verification_rows = db.execute(sql.SQL("""SELECT
-                count(*) FILTER (WHERE evidence->>'data_source'='GOOGLE_TRENDS') AS google_trends_candidates,
-            count(*) FILTER (WHERE jsonb_typeof(evidence->'serp_verification')='object') AS google_search_candidates,
-            count(*) FILTER (WHERE jsonb_typeof(evidence->'bing_verification')='object') AS bing_search_candidates
-                FROM {} k WHERE k.source='google_web_serp' {}""").format(
-                    self._table("keywords"), scope), parameters).fetchone()
-            algorithm_rows = db.execute(sql.SQL("""SELECT r.algorithm_id,r.version,r.status,count(*) AS count
-                FROM {} r JOIN {} k ON k.id=r.keyword_id LEFT JOIN {} cr ON cr.keyword_id=k.id
-                WHERE COALESCE(cr.classification_status,'')<>'INELIGIBLE'
-                  AND {} {}
-                GROUP BY r.algorithm_id,r.version,r.status ORDER BY r.algorithm_id,r.status""").format(
-                    self._table("algorithm_results"), self._table("keywords"),
-                    self._table("classification_results"),
-                    sql.SQL(self._algorithm_result_freshness_sql("r")), scope), parameters).fetchall()
-            observations = db.execute(sql.SQL("""SELECT o.source,o.observation_date,
-                count(DISTINCT o.keyword_id) AS keywords,
-                count(*) FILTER (WHERE o.status='OBSERVED') AS observed,
-                count(*) FILTER (WHERE o.status<>'OBSERVED') AS unavailable
-                FROM {} o JOIN {} k ON k.id=o.keyword_id WHERE TRUE {}
-                GROUP BY o.source,o.observation_date ORDER BY o.observation_date,o.source""").format(
-                    self._table("algorithm_observations"), self._table("keywords"), scope),
-                parameters).fetchall()
-            top = db.execute(sql.SQL("""SELECT k.id,k.keyword,k.source,k.project,k.observed_at,
-                r.value,r.metric,r.unit,r.updated_at,r.result_json FROM {} r JOIN {} k ON k.id=r.keyword_id
-                WHERE r.algorithm_id='observed-volume-rank' AND r.status='COMPLETED' AND r.value IS NOT NULL
-                AND k.eligible=1 AND COALESCE((SELECT classification_status FROM {} cr
-                    WHERE cr.keyword_id=k.id),'')<>'INELIGIBLE' {}
-                AND {}
-                ORDER BY r.updated_at DESC,
-                translate(k.keyword,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') COLLATE "C",
-                k.keyword COLLATE "C" LIMIT 1000""").format(
-                    self._table("algorithm_results"), self._table("keywords"),
-                    self._table("classification_results"), scope,
-                    sql.SQL(self._algorithm_result_freshness_sql("r"))), parameters).fetchall()
-            latest = db.execute(sql.SQL("""SELECT dataset_id,status,data_mode,source_manifest,
-                provider_record_count,received_record_count,retained_keyword_count,rejected_record_count,
-                observation_start,observation_end,fetched_at,created_at,quality_flags,processing_status,
-                eligible_keyword_count,assigned_keyword_count,unassigned_keyword_count FROM {} {}
-                ORDER BY created_at DESC LIMIT 1""").format(self._table("dataset_snapshots"), dataset_where),
-                parameters).fetchone()
-            history = db.execute(sql.SQL("""SELECT dataset_id,status,data_mode,source_manifest,
-                provider_record_count,received_record_count,retained_keyword_count,rejected_record_count,
-                observation_start,observation_end,fetched_at,quality_flags,processing_status FROM {} {}
-                ORDER BY created_at DESC LIMIT 30""").format(
-                    self._table("dataset_snapshots"), dataset_where), parameters).fetchall()
-            successful = db.execute(sql.SQL("""SELECT dataset_id,status,data_mode,source_manifest,fetched_at,
-                created_at,observation_start,observation_end,quality_flags FROM {}
-                WHERE status IN ('SUCCESS','PARTIAL') {} ORDER BY created_at DESC LIMIT 1""").format(
-                    self._table("dataset_snapshots"), successful_scope), parameters).fetchone()
-            membership_count = db.execute(sql.SQL("""SELECT count(DISTINCT m.keyword_id) FROM {} m
-                JOIN {} k ON k.id=m.keyword_id LEFT JOIN {} cr ON cr.keyword_id=k.id
-                WHERE COALESCE(cr.classification_status,'')<>'INELIGIBLE' {}""").format(
-                    self._table("memberships"), self._table("keywords"),
-                    self._table("classification_results"), scope), parameters).fetchone()["count"]
-            unassigned_topic_count = db.execute(sql.SQL("""SELECT count(*) FROM {} k
-                WHERE k.eligible=1 AND COALESCE((SELECT classification_status FROM {} cr
-                    WHERE cr.keyword_id=k.id),'')<>'INELIGIBLE' AND NOT EXISTS(
-                    SELECT 1 FROM {} m WHERE m.keyword_id=k.id) {}""").format(
-                    self._table("keywords"), self._table("classification_results"),
-                    self._table("memberships"), scope), parameters).fetchone()["count"]
-            return {
-                "totals": dict(totals),
-                "classifications": [dict(row) for row in classifications],
-                "industry_distribution": [dict(row) for row in industry_distribution],
-                "source_rows": [dict(row) for row in source_rows],
-                "verification_rows": _json_result(verification_rows) if verification_rows else {},
-                "algorithm_rows": [dict(row) for row in algorithm_rows],
-                "observations": [dict(row) for row in observations],
-                "top": [_json_result(row) for row in top],
-                "latest": legacy_row(latest, ("source_manifest", "quality_flags")),
-                "history": [legacy_row(row, ("source_manifest", "quality_flags")) for row in history],
-                "successful": legacy_row(successful, ("source_manifest", "quality_flags")),
-                "membership_count": membership_count,
-                "unassigned_topic_count": unassigned_topic_count,
-            }
+            with db.pipeline() as pipeline:
+                totals_cursor = db.execute(sql.SQL("""SELECT count(*) AS keywords,
+                    sum(CASE WHEN k.eligible=1 AND COALESCE(cr.classification_status,'')<>'INELIGIBLE'
+                        THEN 1 ELSE 0 END) AS eligible,
+                    sum(CASE WHEN (k.eligible=0 AND COALESCE(cr.classification_status,'')<>'INELIGIBLE')
+                        OR EXISTS(SELECT 1 FROM {} kd WHERE kd.keyword_id=k.id AND kd.decision='EXCLUDED')
+                        THEN 1 ELSE 0 END) AS excluded FROM {} k
+                    LEFT JOIN {} cr ON cr.keyword_id=k.id {}""").format(
+                        self._table("keyword_decisions"), self._table("keywords"),
+                        self._table("classification_results"), keyword_where), parameters)
+                classifications_cursor = db.execute(sql.SQL("""SELECT cr.classification_status,count(*) AS count
+                    FROM {} cr JOIN {} k ON k.id=cr.keyword_id WHERE
+                    (k.eligible=1 OR cr.classification_status='INELIGIBLE') AND NOT EXISTS(
+                        SELECT 1 FROM {} kd WHERE kd.keyword_id=k.id AND kd.decision='EXCLUDED') {}
+                    GROUP BY cr.classification_status""").format(
+                        self._table("classification_results"), self._table("keywords"),
+                        self._table("keyword_decisions"), scope), parameters)
+                industry_distribution_cursor = db.execute(sql.SQL("""SELECT categories.category_id,
+                    count(DISTINCT k.id) AS keywords
+                    FROM {} cr JOIN {} k ON k.id=cr.keyword_id
+                    CROSS JOIN LATERAL jsonb_array_elements_text(cr.topic_category_ids)
+                        AS categories(category_id)
+                    WHERE cr.classification_status='CLASSIFIED' AND k.eligible=1
+                    AND NOT EXISTS(SELECT 1 FROM {} kd WHERE kd.keyword_id=k.id
+                        AND kd.decision='EXCLUDED') {}
+                    GROUP BY categories.category_id ORDER BY keywords DESC,categories.category_id""")
+                    .format(self._table("classification_results"), self._table("keywords"),
+                            self._table("keyword_decisions"), scope), parameters)
+                source_rows_cursor = db.execute(sql.SQL("""SELECT source,count(DISTINCT id) AS keywords,
+                    min(left(observed_at,10)) AS first_seen,max(left(observed_at,10)) AS last_seen
+                    FROM {} k WHERE TRUE {} GROUP BY source ORDER BY keywords DESC,source""")
+                    .format(self._table("keywords"), scope), parameters)
+                verification_rows_cursor = db.execute(sql.SQL("""SELECT
+                    count(*) FILTER (WHERE evidence->>'data_source'='GOOGLE_TRENDS') AS google_trends_candidates,
+                count(*) FILTER (WHERE jsonb_typeof(evidence->'serp_verification')='object') AS google_search_candidates,
+                count(*) FILTER (WHERE jsonb_typeof(evidence->'bing_verification')='object') AS bing_search_candidates
+                    FROM {} k WHERE k.source='google_web_serp' {}""").format(
+                        self._table("keywords"), scope), parameters)
+                algorithm_rows_cursor = db.execute(sql.SQL("""SELECT r.algorithm_id,r.version,r.status,count(*) AS count
+                    FROM {} r JOIN {} k ON k.id=r.keyword_id LEFT JOIN {} cr ON cr.keyword_id=k.id
+                    WHERE COALESCE(cr.classification_status,'')<>'INELIGIBLE'
+                      AND {} {}
+                    GROUP BY r.algorithm_id,r.version,r.status ORDER BY r.algorithm_id,r.status""").format(
+                        self._table("algorithm_results"), self._table("keywords"),
+                        self._table("classification_results"),
+                        sql.SQL(self._algorithm_result_freshness_sql("r")), scope), parameters)
+                observations_cursor = db.execute(sql.SQL("""SELECT o.source,o.observation_date,
+                    count(DISTINCT o.keyword_id) AS keywords,
+                    count(*) FILTER (WHERE o.status='OBSERVED') AS observed,
+                    count(*) FILTER (WHERE o.status<>'OBSERVED') AS unavailable
+                    FROM {} o JOIN {} k ON k.id=o.keyword_id WHERE TRUE {}
+                    GROUP BY o.source,o.observation_date ORDER BY o.observation_date,o.source""").format(
+                        self._table("algorithm_observations"), self._table("keywords"), scope),
+                    parameters)
+                top_cursor = db.execute(sql.SQL("""SELECT k.id,k.keyword,k.source,k.project,k.observed_at,
+                    r.value,r.metric,r.unit,r.updated_at,r.result_json FROM {} r JOIN {} k ON k.id=r.keyword_id
+                    WHERE r.algorithm_id='observed-volume-rank' AND r.status='COMPLETED' AND r.value IS NOT NULL
+                    AND k.eligible=1 AND COALESCE((SELECT classification_status FROM {} cr
+                        WHERE cr.keyword_id=k.id),'')<>'INELIGIBLE' {}
+                    AND {}
+                    ORDER BY r.updated_at DESC,
+                    translate(k.keyword,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') COLLATE "C",
+                    k.keyword COLLATE "C" LIMIT 1000""").format(
+                        self._table("algorithm_results"), self._table("keywords"),
+                        self._table("classification_results"), scope,
+                        sql.SQL(self._algorithm_result_freshness_sql("r"))), parameters)
+                latest_cursor = db.execute(sql.SQL("""SELECT dataset_id,status,data_mode,source_manifest,
+                    provider_record_count,received_record_count,retained_keyword_count,rejected_record_count,
+                    observation_start,observation_end,fetched_at,created_at,quality_flags,processing_status,
+                    eligible_keyword_count,assigned_keyword_count,unassigned_keyword_count FROM {} {}
+                    ORDER BY created_at DESC LIMIT 1""").format(self._table("dataset_snapshots"), dataset_where),
+                    parameters)
+                history_cursor = db.execute(sql.SQL("""SELECT dataset_id,status,data_mode,source_manifest,
+                    provider_record_count,received_record_count,retained_keyword_count,rejected_record_count,
+                    observation_start,observation_end,fetched_at,quality_flags,processing_status FROM {} {}
+                    ORDER BY created_at DESC LIMIT 30""").format(
+                        self._table("dataset_snapshots"), dataset_where), parameters)
+                successful_cursor = db.execute(sql.SQL("""SELECT dataset_id,status,data_mode,source_manifest,fetched_at,
+                    created_at,observation_start,observation_end,quality_flags FROM {}
+                    WHERE status IN ('SUCCESS','PARTIAL') {} ORDER BY created_at DESC LIMIT 1""").format(
+                        self._table("dataset_snapshots"), successful_scope), parameters)
+                membership_count_cursor = db.execute(sql.SQL("""SELECT count(DISTINCT m.keyword_id) FROM {} m
+                    JOIN {} k ON k.id=m.keyword_id LEFT JOIN {} cr ON cr.keyword_id=k.id
+                    WHERE COALESCE(cr.classification_status,'')<>'INELIGIBLE' {}""").format(
+                        self._table("memberships"), self._table("keywords"),
+                        self._table("classification_results"), scope), parameters)
+                unassigned_topic_count_cursor = db.execute(sql.SQL("""SELECT count(*) FROM {} k
+                    WHERE k.eligible=1 AND COALESCE((SELECT classification_status FROM {} cr
+                        WHERE cr.keyword_id=k.id),'')<>'INELIGIBLE' AND NOT EXISTS(
+                        SELECT 1 FROM {} m WHERE m.keyword_id=k.id) {}""").format(
+                        self._table("keywords"), self._table("classification_results"),
+                        self._table("memberships"), scope), parameters)
+                pipeline.sync()
+                totals = totals_cursor.fetchone()
+                classifications = classifications_cursor.fetchall()
+                industry_distribution = industry_distribution_cursor.fetchall()
+                source_rows = source_rows_cursor.fetchall()
+                verification_rows = verification_rows_cursor.fetchone()
+                algorithm_rows = algorithm_rows_cursor.fetchall()
+                observations = observations_cursor.fetchall()
+                top = top_cursor.fetchall()
+                latest = latest_cursor.fetchone()
+                history = history_cursor.fetchall()
+                successful = successful_cursor.fetchone()
+                membership_count = membership_count_cursor.fetchone()["count"]
+                unassigned_topic_count = unassigned_topic_count_cursor.fetchone()["count"]
+                return {
+                    "totals": dict(totals),
+                    "classifications": [dict(row) for row in classifications],
+                    "industry_distribution": [dict(row) for row in industry_distribution],
+                    "source_rows": [dict(row) for row in source_rows],
+                    "verification_rows": _json_result(verification_rows) if verification_rows else {},
+                    "algorithm_rows": [dict(row) for row in algorithm_rows],
+                    "observations": [dict(row) for row in observations],
+                    "top": [_json_result(row) for row in top],
+                    "latest": legacy_row(latest, ("source_manifest", "quality_flags")),
+                    "history": [legacy_row(row, ("source_manifest", "quality_flags")) for row in history],
+                    "successful": legacy_row(successful, ("source_manifest", "quality_flags")),
+                    "membership_count": membership_count,
+                    "unassigned_topic_count": unassigned_topic_count,
+                }
         return self._read(read)
 
     def local_run_history_rows(self, *, limit=None, cursor=None, status=None, mode=None, fetch_id=None):
