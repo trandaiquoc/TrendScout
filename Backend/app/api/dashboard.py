@@ -23,6 +23,49 @@ from app.api.research import research_bootstrap_for_service
 
 router = APIRouter()
 _LATEST_SUMMARY_NOT_PROVIDED = object()
+_DASHBOARD_KEYWORD_FIELDS = frozenset({
+    "id", "keyword", "source", "project", "observed_at", "data_mode", "eligible",
+})
+_DASHBOARD_METRIC_FIELDS = frozenset({
+    "data_source", "views_ceil", "approximate_views", "provider_rank",
+    "search_volume_display", "search_volume", "search_volume_semantics",
+})
+
+
+def _dashboard_evidence_projection(value):
+    if not isinstance(value, dict):
+        return {}
+    projected = {key: value[key] for key in _DASHBOARD_METRIC_FIELDS if key in value}
+    clusters = value.get("trend_clusters")
+    if isinstance(clusters, list):
+        projected["trend_clusters"] = [
+            {key: item[key] for key in _DASHBOARD_METRIC_FIELDS if key in item}
+            for item in clusters[:4] if isinstance(item, dict)
+        ]
+    evidence = value.get("evidence")
+    if isinstance(evidence, list):
+        projected["evidence"] = [
+            {key: item[key] for key in ({"source_id"} | _DASHBOARD_METRIC_FIELDS)
+             if key in item}
+            for item in evidence[:8] if isinstance(item, dict)
+        ]
+    return projected
+
+
+def dashboard_keyword_projection(payload):
+    """Keep only the keyword fields rendered in Dashboard lists and links."""
+    if not isinstance(payload, dict):
+        return {"items": [], "total": 0, "limit": 0, "offset": 0, "next_offset": None}
+    result = {key: value for key, value in payload.items() if key != "items"}
+    items = payload.get("items")
+    result["items"] = [
+        {
+            **{key: row[key] for key in _DASHBOARD_KEYWORD_FIELDS if key in row},
+            "evidence": _dashboard_evidence_projection(row.get("evidence")),
+        }
+        for row in items if isinstance(row, dict)
+    ] if isinstance(items, list) else []
+    return result
 
 
 def build_default_dashboard_bootstrap(
@@ -134,6 +177,7 @@ async def dashboard_bootstrap(
         projection = _refresh_projection_ages(request.state.dashboard_bootstrap)
         result = {key: projection[key] for key in ("item", "analytics", "keywords")}
         result["analytics"] = dashboard_analytics_projection(result["analytics"])
+        result["keywords"] = dashboard_keyword_projection(result["keywords"])
         return result
 
     dataset, analytics, keywords = await asyncio.gather(
@@ -160,5 +204,5 @@ async def dashboard_bootstrap(
     return {
         "item": dataset.get("item"),
         "analytics": analytics,
-        "keywords": keywords,
+        "keywords": dashboard_keyword_projection(keywords),
     }

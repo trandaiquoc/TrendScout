@@ -9,7 +9,14 @@
   "browser_observation": {
     "http_status": 200,
     "elapsed_ms": 4918.8,
-    "response_bytes": 79224
+    "response_bytes": 79224,
+    "section_bytes": {"item": 1654, "analytics": 7268, "keywords": 70268},
+    "keyword_rows": 20,
+    "keyword_field_bytes": {
+      "evidence": 38037,
+      "classification_source_evidence": 5620,
+      "context": 1920
+    }
   },
   "vercel_handler_observation": {
     "http_status": 200,
@@ -22,5 +29,5 @@
     "analytics_overview_inputs": {"connection_ms": 0, "query_ms": 477, "total_ms": 1166},
     "search_keywords": {"connection_ms": 0, "query_ms": 888, "total_ms": 1549}
   },
-  "notes": "One warm-session observation only; not a controlled cold/warm benchmark. The three independently persisted GET projections were serialized before the subsequent local parallel-read change. No data was mutated."
+  "notes": "One warm-session observation only; not a controlled cold/warm benchmark. The three independently persisted GET projections were serialized before the subsequent local parallel-read change. Response profiling ran on the deployed 1bce1f2 revision before the local Dashboard keyword projection; section and field sizes are aggregates only and contain no Owner text. No data was mutated."
 }

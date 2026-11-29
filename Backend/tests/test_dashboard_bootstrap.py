@@ -1,6 +1,7 @@
 """Dashboard bootstrap reads its datasets through one SQLite-backed request."""
 
 import asyncio
+import json
 import threading
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -134,7 +135,7 @@ class DashboardBootstrapTests(unittest.TestCase):
         self.assertEqual(result, {
             "item": dataset["item"],
             "analytics": analytics,
-            "keywords": keywords,
+            "keywords": dashboard.dashboard_keyword_projection(keywords),
         })
         read_dataset.assert_called_once_with(request)
         read_analytics.assert_called_once_with(request, summary_only=True)
@@ -293,7 +294,57 @@ class DashboardBootstrapTests(unittest.TestCase):
             **projection,
             "analytics": analytics.dashboard_analytics_projection(projection["analytics"]),
             "item": {**projection["item"], "age_seconds": None},
+            "keywords": dashboard.dashboard_keyword_projection(projection["keywords"]),
         })
+
+    def test_dashboard_keyword_projection_keeps_rendered_metrics_and_drops_detail_metadata(self):
+        source_evidence = {
+            "source_id": "google_trends",
+            "data_source": "GOOGLE_TRENDS",
+            "search_volume": 75,
+            "search_volume_semantics": "PROVIDER_REPORTED_APPROXIMATE_BUCKET",
+            "private_query": "discarded from dashboard list",
+        }
+        payload = {
+            "items": [{
+                "id": "a" * 64,
+                "keyword": "winter coats",
+                "source": "google_trends",
+                "project": "US / English",
+                "observed_at": "2026-11-29T00:00:00Z",
+                "data_mode": "LIVE",
+                "eligible": 1,
+                "evidence": {
+                    "data_source": "GOOGLE_TRENDS",
+                    "search_volume": 75,
+                    "search_volume_semantics": "PROVIDER_REPORTED_APPROXIMATE_BUCKET",
+                    "trend_clusters": [source_evidence],
+                    "evidence": [source_evidence],
+                    "verbose_provider_payload": "discarded from dashboard list",
+                },
+                "classification_source_evidence": {"verbose": True},
+                "entity_description": "discarded from dashboard list",
+            }],
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "next_offset": None,
+        }
+
+        projected = dashboard.dashboard_keyword_projection(payload)
+
+        self.assertEqual(projected["items"][0]["id"], "a" * 64)
+        self.assertEqual(projected["items"][0]["evidence"]["search_volume"], 75)
+        self.assertEqual(projected["items"][0]["evidence"]["evidence"][0], {
+            "source_id": "google_trends",
+            "data_source": "GOOGLE_TRENDS",
+            "search_volume": 75,
+            "search_volume_semantics": "PROVIDER_REPORTED_APPROXIMATE_BUCKET",
+        })
+        encoded = json.dumps(projected, ensure_ascii=False)
+        self.assertNotIn("verbose_provider_payload", encoded)
+        self.assertNotIn("classification_source_evidence", encoded)
+        self.assertNotIn("private_query", encoded)
 
     def test_analytics_projection_skips_sqlite_and_refreshes_display_age(self):
         observed = datetime.now(timezone.utc) - timedelta(minutes=2)
