@@ -2,9 +2,9 @@
   "captured_at_utc": "2026-11-29T16:07:43Z",
   "environment": "Production, read-only checks",
   "browser": "Owner Chrome DevTools Protocol at 127.0.0.1:9223; page was /trends",
-  "commit": "4aeda99bf3df51a7a9a7bccfd77e7bc8a559ccc0",
+  "commit": "1a65496b8f99aa10b1e076a532cecd62360b481f",
   "deployment": {
-    "id": "dpl_jnqwxqiZ69K3bVt6gj137KyKZY6q",
+    "id": "dpl_6YDUBuxshhKKuX3LAkfVVkzsEVqG",
     "state": "READY",
     "target": "production",
     "regions": ["iad1"],
@@ -20,7 +20,20 @@
     "runs_history": {"first_http_status": 503, "later_http_status": 200, "later_latest_run_status": "PROCESSING", "outcome_status": "PARTIAL", "mode": "LIVE"},
     "latest_collections_job": {"http_status": 200, "status": "PROCESSING", "stage": "ANALYZING_SEMANTIC_MEANING", "algorithm_processing_status": "PENDING", "ai_classification_status": "PENDING", "ai_job_count": 0},
     "latest_collections_job_updated_at": "2026-11-29T12:49:52.6033+07:00",
-    "initial_503_runtime_log": "PostgresConnectionError; request region hkg1"
+    "initial_503_runtime_log": "PostgresConnectionError; request region hkg1",
+    "post_deploy_runs_history_http_status": 200,
+    "post_deploy_collections_job": {
+      "http_status": 200,
+      "status": "PROCESSING",
+      "stage": "ANALYZING_SEMANTIC_MEANING",
+      "recovery_available": true,
+      "algorithm_processing_status": "PENDING",
+      "ai_classification_status": "PENDING"
+    }
+  },
+  "post_deploy_static_assets": {
+    "/app.js": {"http_status": 200, "continuation_state_present": true},
+    "/modules/fetch-progress.js": {"http_status": 200, "resume_phase_present": true}
   },
   "mutations": 0,
   "provider_fetches": 0,

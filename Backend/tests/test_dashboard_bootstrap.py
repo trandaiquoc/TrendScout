@@ -1,5 +1,7 @@
 """Dashboard bootstrap reads its datasets through one SQLite-backed request."""
 
+import asyncio
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -112,7 +114,7 @@ class DashboardBootstrapTests(unittest.TestCase):
             patch.object(dashboard, "analytics_overview", return_value=analytics) as read_analytics,
             patch.object(dashboard, "latest_keywords", return_value=keywords) as read_keywords,
         ):
-            result = dashboard.dashboard_bootstrap(
+            result = asyncio.run(dashboard.dashboard_bootstrap(
                 request,
                 q="",
                 state="all",
@@ -127,7 +129,7 @@ class DashboardBootstrapTests(unittest.TestCase):
                 limit=20,
                 offset=0,
                 include_algorithm_results=False,
-            )
+            ))
 
         self.assertEqual(result, {
             "item": dataset["item"],
@@ -152,6 +154,30 @@ class DashboardBootstrapTests(unittest.TestCase):
             offset=0,
             include_algorithm_results=False,
         )
+
+    def test_bootstrap_reads_independent_persisted_projections_concurrently(self):
+        request = SimpleNamespace(state=SimpleNamespace())
+        barrier = threading.Barrier(3)
+
+        def concurrent_result(value):
+            barrier.wait(timeout=2)
+            return value
+
+        with (
+            patch.object(dashboard, "latest_dataset",
+                         side_effect=lambda *_args, **_kwargs: concurrent_result({"item": None})),
+            patch.object(dashboard, "analytics_overview",
+                         side_effect=lambda *_args, **_kwargs: concurrent_result({"view": "dashboard"})),
+            patch.object(dashboard, "latest_keywords",
+                         side_effect=lambda *_args, **_kwargs: concurrent_result({"items": []})),
+        ):
+            result = asyncio.run(dashboard.dashboard_bootstrap(request))
+
+        self.assertEqual(result, {
+            "item": None,
+            "analytics": {"view": "dashboard"},
+            "keywords": {"items": []},
+        })
 
     def test_bootstrap_uses_provider_free_collection_read_composition(self):
         settings = SimpleNamespace(
@@ -247,7 +273,7 @@ class DashboardBootstrapTests(unittest.TestCase):
             patch.object(dashboard, "latest_keywords", side_effect=AssertionError),
             patch.object(dashboard, "validate_public_request_origin"),
         ):
-            result = dashboard.dashboard_bootstrap(
+            result = asyncio.run(dashboard.dashboard_bootstrap(
                 request,
                 q="",
                 state="all",
@@ -262,7 +288,7 @@ class DashboardBootstrapTests(unittest.TestCase):
                 limit=20,
                 offset=0,
                 include_algorithm_results=False,
-            )
+            ))
         self.assertEqual(result, {
             **projection,
             "analytics": analytics.dashboard_analytics_projection(projection["analytics"]),

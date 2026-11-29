@@ -1,5 +1,6 @@
 """Combined read for the first dashboard view."""
 
+import asyncio
 from copy import deepcopy
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
@@ -101,7 +102,7 @@ def _refresh_projection_ages(payload):
 
 
 @router.get("/dashboard/bootstrap")
-def dashboard_bootstrap(
+async def dashboard_bootstrap(
     request: Request,
     q: str = Query(default="", max_length=100),
     state: str = Query(
@@ -135,23 +136,26 @@ def dashboard_bootstrap(
         result["analytics"] = dashboard_analytics_projection(result["analytics"])
         return result
 
-    dataset = latest_dataset(request)
-    analytics = analytics_overview(request, summary_only=True)
-    keywords = latest_keywords(
-        request,
-        q=q,
-        state=state,
-        classification=classification,
-        evidence=evidence,
-        topic_category_id=topic_category_id,
-        collection_ids=collection_ids,
-        source=source,
-        sort=sort,
-        date_from=date_from,
-        date_to=date_to,
-        limit=limit,
-        offset=offset,
-        include_algorithm_results=include_algorithm_results,
+    dataset, analytics, keywords = await asyncio.gather(
+        asyncio.to_thread(latest_dataset, request),
+        asyncio.to_thread(analytics_overview, request, summary_only=True),
+        asyncio.to_thread(
+            latest_keywords,
+            request,
+            q=q,
+            state=state,
+            classification=classification,
+            evidence=evidence,
+            topic_category_id=topic_category_id,
+            collection_ids=collection_ids,
+            source=source,
+            sort=sort,
+            date_from=date_from,
+            date_to=date_to,
+            limit=limit,
+            offset=offset,
+            include_algorithm_results=include_algorithm_results,
+        ),
     )
     return {
         "item": dataset.get("item"),
