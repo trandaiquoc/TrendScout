@@ -406,5 +406,29 @@
       "Neon compute wake, pool acquisition, network latency and actual database region remain unisolated.",
       "No provider Fetch, AI inference, Production mutation, or owner-data changes were performed during this measurement."
     ]
+  },
+  "collection_product_handoff_after_290debf": {
+    "observed_at_local": "2026-11-30 Asia/Bangkok",
+    "method": "Owner Chrome on port 9223, existing authenticated session, local CDP Runtime/Page commands",
+    "collection": {
+      "name": "Movies",
+      "id": "topic-2ff5c8989ee188b626e77fc6d40ba319",
+      "saved_keywords": 34
+    },
+    "action": "Collection Product Opportunities button",
+    "result_url": "/products?collection_id=topic-2ff5c8989ee188b626e77fc6d40ba319",
+    "products_result": {
+      "selected_collection": "Movies",
+      "saved_keyword_candidates_shown": 20,
+      "generation_disabled": true
+    },
+    "keyword_detail": {
+      "keyword": "winter storm warning",
+      "durable_id": "b1c4d4d6f6267f5bf7c5b9f29df3f9f99337a344a50a8c5360e9989544b81ab2",
+      "saved_google_evidence_rendered": true,
+      "product_action_in_detail_dialog": false
+    },
+    "data_safety": "Read-only GET and route navigation only; no selection, recommendation POST, inference, Fetch, or data mutation.",
+    "result": "Production Collection handoff verified. Fixed G7 bundle remains incomplete because Keyword and seasonal-event entry points remain unverified."
   }
 }
