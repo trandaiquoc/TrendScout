@@ -90,11 +90,14 @@ class VercelCollectionSnapshotPolicyTests(unittest.TestCase):
             ("GET", "/api/v1/analytics/overview"),
             ("GET", "/api/v1/algorithms/results"),
             ("GET", "/api/v1/research"),
+            ("GET", "/api/v1/watchlist"),
             ("GET", "/api/v1/collections"),
             ("GET", "/api/v1/collections/inbox"),
             ("GET", "/api/v1/datasets/latest"),
             ("GET", "/api/v1/datasets/latest/keywords"),
             ("POST", "/api/v1/collections"),
+            ("POST", "/api/v1/watchlist"),
+            ("DELETE", "/api/v1/watchlist/" + _JOB_ID),
             ("PATCH", "/api/v1/research/record-1"),
             ("POST", f"/api/v1/fetches/{_JOB_ID}/collections"),
         ):
@@ -107,6 +110,7 @@ class VercelCollectionSnapshotPolicyTests(unittest.TestCase):
             "/api/v1/analytics/overview",
             "/api/v1/algorithms/results",
             "/api/v1/research",
+            "/api/v1/watchlist",
             "/api/v1/collections",
             "/api/v1/collections/jobs/" + _JOB_ID,
             "/api/v1/datasets/latest",
@@ -116,6 +120,8 @@ class VercelCollectionSnapshotPolicyTests(unittest.TestCase):
                 self.assertTrue(_vercel_collection_read_composition_required("GET", path))
         for method, path in (
             ("POST", "/api/v1/collections"),
+            ("POST", "/api/v1/watchlist"),
+            ("DELETE", "/api/v1/watchlist/" + _JOB_ID),
             ("POST", "/api/v1/fetches"),
             ("GET", "/api/v1/capabilities"),
             ("GET", "/api/v1/runs/history"),
@@ -1594,6 +1600,22 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(_persists_vercel_collections(
             "PATCH", "/api/v1/research/research-id",
         ))
+
+    def test_watchlist_routes_use_snapshot_and_persist_mutations(self):
+        settings = self.settings(enabled=True)
+        for method, path in (
+            ("GET", "/api/v1/watchlist"),
+            ("POST", "/api/v1/watchlist"),
+            ("DELETE", "/api/v1/watchlist/" + _JOB_ID),
+        ):
+            with self.subTest(method=method, path=path):
+                self.assertTrue(_is_vercel_shared_live_request(
+                    settings, method, path, enabled=True,
+                ))
+                self.assertTrue(_vercel_collection_snapshot_required(method, path))
+        self.assertTrue(_vercel_collection_read_composition_required("GET", "/api/v1/watchlist"))
+        self.assertTrue(_persists_vercel_collections("POST", "/api/v1/watchlist"))
+        self.assertTrue(_persists_vercel_collections("DELETE", "/api/v1/watchlist/" + _JOB_ID))
 
     async def test_runtime_route_uses_request_scoped_collection_service(self):
         app, events, _client, facade, _client_factory = self.app(enabled=True)

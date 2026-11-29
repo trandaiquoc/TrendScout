@@ -68,6 +68,7 @@ _VERCEL_STATIC_API_TIMING_ROUTES = frozenset({
     "/api/v1/research",
     "/api/v1/runs/history",
     "/api/v1/runtime",
+    "/api/v1/watchlist",
 })
 _SAFE_SNAPSHOT_FAILURE_REASONS = frozenset({
     "INVALID_SHARED_POINTER",
@@ -125,6 +126,7 @@ def _is_vercel_shared_live_request(settings, method, path, *, enabled):
             or path == "/api/v1/runtime"
             or path == "/api/v1/research"
             or path == "/api/v1/research/bootstrap"
+            or path == "/api/v1/watchlist"
             # The Collections workbench reads keyword rows through these
             # legacy dataset routes. They must share its request-scoped
             # Firestore-backed CollectionService instead of the empty Vercel
@@ -141,6 +143,8 @@ def _is_vercel_shared_live_request(settings, method, path, *, enabled):
         and method in {"GET", "POST", "PATCH", "PUT", "DELETE"}
         or path == "/api/v1/research" and method == "POST"
         or path.startswith("/api/v1/research/") and method == "PATCH"
+        or path == "/api/v1/watchlist" and method in {"GET", "POST"}
+        or path.startswith("/api/v1/watchlist/") and method == "DELETE"
     )
 
 
@@ -158,6 +162,8 @@ def _vercel_collection_snapshot_required(method, path):
             or path == "/api/v1/algorithms/results"
             or path == "/api/v1/research"
             or path.startswith("/api/v1/research/")
+            or path == "/api/v1/watchlist"
+            or path.startswith("/api/v1/watchlist/")
             or path == "/api/v1/collections"
             or path.startswith("/api/v1/collections/")
             or path == "/api/v1/datasets/latest"
@@ -168,6 +174,8 @@ def _vercel_collection_snapshot_required(method, path):
         return (
             path == "/api/v1/collections"
             or path.startswith("/api/v1/collections/")
+            or path == "/api/v1/watchlist"
+            or path.startswith("/api/v1/watchlist/")
             or path == "/api/v1/research"
             or path.startswith("/api/v1/research/")
             or _is_vercel_fetch_collections_recovery(path)
@@ -456,6 +464,8 @@ def _persists_vercel_collections(method, path):
     ) or (
         path == "/api/v1/research" and method == "POST"
         or path.startswith("/api/v1/research/") and method == "PATCH"
+        or path == "/api/v1/watchlist" and method == "POST"
+        or path.startswith("/api/v1/watchlist/") and method == "DELETE"
     )
 
 
