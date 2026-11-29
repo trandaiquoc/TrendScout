@@ -1927,6 +1927,8 @@ export const en = {
   "product-library.collection": "Collection",
   "product-library.created-from": "Created from",
   "product-library.created-to": "Created to",
+  "product-library.updated-from": "Updated from",
+  "product-library.updated-to": "Updated to",
   "product-library.invalid-date-range": "The start date must be on or before the end date.",
   "product-library.status": "Workflow status",
   "product-library.all-statuses": "All statuses",

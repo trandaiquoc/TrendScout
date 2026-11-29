@@ -63,6 +63,8 @@ window.fetch=(path,opts={})=>{
     if(query.get('collection'))items=items.filter(item=>item.recommendation.related_context?.some(context=>context.collections?.some(collection=>(collection.name+' '+collection.id).toLowerCase().includes(query.get('collection').toLowerCase()))));
     if(query.get('created_from'))items=items.filter(item=>item.created_at.slice(0,10)>=query.get('created_from'));
     if(query.get('created_to'))items=items.filter(item=>item.created_at.slice(0,10)<=query.get('created_to'));
+    if(query.get('updated_from'))items=items.filter(item=>item.updated_at.slice(0,10)>=query.get('updated_from'));
+    if(query.get('updated_to'))items=items.filter(item=>item.updated_at.slice(0,10)<=query.get('updated_to'));
     return Promise.resolve(new Response(JSON.stringify({items,total:items.length,next_offset:null}),{status:200}));
   }
   if(p==='/api/v1/ai/recommendations'&&request.method==='POST'){
@@ -545,6 +547,11 @@ CHECK = r"""<script>
     const createdTo=document.querySelector('#product-library-created-to');createdTo.value='2026-11-20';const requestCountBeforeInvalidRange=testRequests.length;createdTo.dispatchEvent(new Event('change',{bubbles:true}));await wait(20);
     check(testRequests.length===requestCountBeforeInvalidRange&&document.querySelector('#product-library-status-message').textContent.includes('ngày kết thúc'),'invalid created-date range is caught without sending another request');
     industryFilter.value='';collectionFilter.value='';createdFrom.value='';createdTo.value='';createdTo.dispatchEvent(new Event('change',{bubbles:true}));await wait(50);
+    const updatedFrom=document.querySelector('#product-library-updated-from');updatedFrom.value='2026-11-29';updatedFrom.dispatchEvent(new Event('change',{bubbles:true}));await wait(50);
+    check(testRequests.some(request=>request.path.includes('updated_from=2026-11-29'))&&document.querySelectorAll('#product-library-records .product-idea-card').length===1,'updated-date range filters saved opportunities');
+    const updatedTo=document.querySelector('#product-library-updated-to');updatedTo.value='2026-11-20';const requestCountBeforeInvalidUpdatedRange=testRequests.length;updatedTo.dispatchEvent(new Event('change',{bubbles:true}));await wait(20);
+    check(testRequests.length===requestCountBeforeInvalidUpdatedRange&&document.querySelector('#product-library-status-message').textContent.includes('ngày kết thúc'),'invalid updated-date range is caught without sending another request');
+    updatedFrom.value='';updatedTo.value='';updatedTo.dispatchEvent(new Event('change',{bubbles:true}));await wait(50);
     ideaCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
     const editDetails=ideaCard.querySelectorAll('details')[1];editDetails.open=true;
     const editedName=editDetails.querySelector('input');editedName.value='Edited synthetic travel kit';

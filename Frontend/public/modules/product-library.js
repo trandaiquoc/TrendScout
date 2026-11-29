@@ -30,6 +30,8 @@ export function initializeProductLibrary() {
     const collection = $('#product-library-collection')?.value.trim();
     const createdFrom = $('#product-library-created-from')?.value;
     const createdTo = $('#product-library-created-to')?.value;
+    const updatedFrom = $('#product-library-updated-from')?.value;
+    const updatedTo = $('#product-library-updated-to')?.value;
     const status = $('#product-library-status')?.value;
     if (query) params.set('q', query);
     if (category) params.set('category', category);
@@ -37,6 +39,8 @@ export function initializeProductLibrary() {
     if (collection) params.set('collection', collection);
     if (createdFrom) params.set('created_from', createdFrom);
     if (createdTo) params.set('created_to', createdTo);
+    if (updatedFrom) params.set('updated_from', updatedFrom);
+    if (updatedTo) params.set('updated_to', updatedTo);
     if (status) params.set('status', status);
     if ($('#product-library-favorites')?.checked) params.set('favorite', 'true');
     return params;
@@ -296,7 +300,10 @@ export function initializeProductLibrary() {
     const offset = append ? state.nextOffset ?? 0 : 0;
     const createdFrom = $('#product-library-created-from')?.value;
     const createdTo = $('#product-library-created-to')?.value;
-    if (createdFrom && createdTo && createdFrom > createdTo) {
+    const updatedFrom = $('#product-library-updated-from')?.value;
+    const updatedTo = $('#product-library-updated-to')?.value;
+    if ((createdFrom && createdTo && createdFrom > createdTo)
+      || (updatedFrom && updatedTo && updatedFrom > updatedTo)) {
       $('#product-library-status-message').textContent = label('product-library.invalid-date-range', 'The start date must be on or before the end date.');
       return;
     }
@@ -334,6 +341,8 @@ export function initializeProductLibrary() {
   $('#product-library-collection')?.addEventListener('input', scheduleLoad);
   $('#product-library-created-from')?.addEventListener('change', () => void load());
   $('#product-library-created-to')?.addEventListener('change', () => void load());
+  $('#product-library-updated-from')?.addEventListener('change', () => void load());
+  $('#product-library-updated-to')?.addEventListener('change', () => void load());
   $('#product-library-status')?.addEventListener('change', () => void load());
   $('#product-library-favorites')?.addEventListener('change', () => void load());
   $('#product-library-more')?.addEventListener('click', () => void load({ append: true }));

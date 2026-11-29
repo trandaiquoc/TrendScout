@@ -248,6 +248,8 @@ def list_product_ideas(
     collection: str = Query(default="", max_length=120),
     created_from: date | None = None,
     created_to: date | None = None,
+    updated_from: date | None = None,
+    updated_to: date | None = None,
     status: Literal["SAVED", "SHORTLIST", "RESEARCHING", "NEEDS_REVIEW", "VALIDATED", "ARCHIVED"] | None = None,
     favorite: bool | None = None,
     limit: int = Query(default=50, ge=1, le=100),
@@ -258,12 +260,16 @@ def list_product_ideas(
         raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"})
     if created_from and created_to and created_from > created_to:
         raise HTTPException(422, {"code": "INVALID_PRODUCT_IDEA_DATE_RANGE"})
+    if updated_from and updated_to and updated_from > updated_to:
+        raise HTTPException(422, {"code": "INVALID_PRODUCT_IDEA_DATE_RANGE"})
     try:
         return service.list_product_ideas(
             query=q, category=category, industry=industry.casefold().strip(),
             collection=collection.casefold().strip(),
             created_from=created_from.isoformat() if created_from else "",
             created_to=created_to.isoformat() if created_to else "",
+            updated_from=updated_from.isoformat() if updated_from else "",
+            updated_to=updated_to.isoformat() if updated_to else "",
             status=status or "", favorite=favorite,
             limit=limit, offset=offset,
         )

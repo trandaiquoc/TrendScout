@@ -3250,6 +3250,7 @@ class AIService:
 
     def list_product_ideas(self, *, query="", category="", status="", favorite=None,
                            industry="", collection="", created_from="", created_to="",
+                           updated_from="", updated_to="",
                            limit=50, offset=0):
         state = self._read_state()
         query = " ".join(query.casefold().split())
@@ -3291,6 +3292,11 @@ class AIService:
             if created_from and (not created_date or created_date < created_from):
                 continue
             if created_to and (not created_date or created_date > created_to):
+                continue
+            updated_date = str(idea.get("updated_at", ""))[:10]
+            if updated_from and (not updated_date or updated_date < updated_from):
+                continue
+            if updated_to and (not updated_date or updated_date > updated_to):
                 continue
             searchable = " ".join(str(value) for value in (
                 display.get("product_name", ""), display.get("product_category", ""),

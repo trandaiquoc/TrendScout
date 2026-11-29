@@ -1927,6 +1927,8 @@ export const vi = {
   "product-library.collection": "Bộ sưu tập",
   "product-library.created-from": "Tạo từ ngày",
   "product-library.created-to": "Tạo đến ngày",
+  "product-library.updated-from": "Cập nhật từ ngày",
+  "product-library.updated-to": "Cập nhật đến ngày",
   "product-library.invalid-date-range": "Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.",
   "product-library.status": "Trạng thái quy trình",
   "product-library.all-statuses": "Mọi trạng thái",
