@@ -1,4 +1,4 @@
-# MVP progress — 9/100
+# MVP progress — 10/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
@@ -9,7 +9,7 @@ Only verified acceptance earns points. Work in progress earns none.
 - [ ] G5 (15): Keyword, industry and Collection workflows and links.
 - [ ] G6 (10): Niches, consumer topics, social and seasonal calendar.
 - [ ] G7 (10): Product opportunities and saved library (7 points verified).
-- [ ] G8 (10): Marketplace references, research and comparison (1 point verified).
+- [ ] G8 (10): Marketplace references, research and comparison (2 points verified).
 - [ ] G9 (5): History, watchlist, sources, scheduler and settings.
 - [ ] G10 (5): Full browser regression, production deployment and verification.
 
@@ -24,7 +24,7 @@ Only verified acceptance earns points. Work in progress earns none.
 - G5: [ ] keyword search/filter/bulk/detail [ ] industry and Collection links and operations.
 - G6: [ ] niches [ ] consumer/social evidence [ ] dated seasonal calendar and configurable lead times.
 - G7: [x] discover candidates from persisted keyword/industry/Collection/niche evidence [ ] recommendation entry points from keyword/Collection/industry/niche/event [x] save a completed recommendation by durable job reference without inference [x] reopen/search/category/status/favorite/paginate saved ideas [x] edit user fields separately from immutable AI snapshot [x] compare/delete saved ideas [x] expose evidence freshness [x] filter by industry/Collection/created/updated date [x] link saved ideas to related keyword and Collection details.
-- G8: [ ] marketplace references/comparison [ ] prefilled linked Research and workflow.
+- G8: [x] marketplace search links for Amazon/Etsy/Walmart/AliExpress/Alibaba (unverified listings) [ ] manual references/comparison [ ] prefilled linked Research and workflow.
 - G9: [ ] history and watchlist [ ] source catalog [ ] scheduler/settings reflect actual state.
 - G10: [ ] full browser regression and timing comparison [ ] commit/push [ ] deployed revision and Production verification.
 
@@ -53,3 +53,5 @@ Only verified acceptance earns points. Work in progress earns none.
 2026-11-29: Product Library filters now include both created and updated date ranges; reversed ranges are rejected before sending a request and the API validates them independently. Backend AI tests (70), frontend tests (78), Ruff, syntax and six-width offline Chrome fixtures pass. Production deployment `8bbfc6e` is READY. Chrome confirmed all four date inputs render, and a read-only GET carrying valid created/updated ranges returned HTTP 200 with the current empty-library total of 0; console has no errors. A nonempty Production record was not available to exercise updated-date matching, which remains covered by synthetic offline fixtures and backend tests. No Production rows were written. Overall verified acceptance remains 8/100.
 
 2026-11-29: Deployment `95a92bc` defers `keyword-workbench.js` and `product-library.js` until their workspace routes. Offline Chrome verified they are absent on Dashboard and both load when their routes open at six viewport widths. On Production, Chrome measured 21 initial resource entries at `/` with neither module, 23 at `/products` with Product Library but no Collections module, and 22 at `/collections` with Collections but no Product Library; console has no errors. These are resource-count observations and confirm route splitting; they do not isolate or prove lower Backend/DB latency. One G3 point is verified; overall acceptance is 9/100.
+
+2026-11-29: Marketplace research links now cover Amazon, Etsy, Walmart, AliExpress and Alibaba in generated product recommendations, with strict HTTPS host validation and safe new-tab behavior; hostile URLs are omitted. AI backend tests (70), frontend tests (78), Ruff, syntax checks and six-width offline Chrome interaction fixtures pass, including saved Product Library cards. Deployment `2267687` is READY for the matching commit, and Vercel's authenticated fetch returned HTTP 200 for `/products`. Chrome DevTools navigation redirected to Vercel login, so live browser rendering and console state for this deployment could not be checked. The links are search links, not verified listings; manual reference CRUD/comparison remains open. No provider or AI inference was used. Overall verified acceptance is 10/100.
