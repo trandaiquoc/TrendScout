@@ -937,10 +937,15 @@ class SmartCollectionsTests(unittest.TestCase):
         rows = [{"article_display": "Cache Only Test", "article_original": "Cache_Only_Test",
                  "project": "en.wikipedia", "observation_date": "2026-11-10",
                  "fetched_at": "2026-11-12T00:00:00Z", "views_ceil": 1000}]
-        result = service._process_fetch("cache-only-no-ai", live_source(rows),
-                                        cached_context_only=True, cache_only_fetch=True)
+        with self.assertLogs("app.collections.service", level="INFO") as captured:
+            result = service._process_fetch("cache-only-no-ai", live_source(rows),
+                                            cached_context_only=True, cache_only_fetch=True)
         self.assertEqual(result["status"], "MODEL_UNAVAILABLE")
         self.assertEqual(result["error_code"], "MODEL_INFERENCE_DEFERRED")
+        messages = "\n".join(captured.output)
+        self.assertIn("phase=algorithm_analysis state=START", messages)
+        self.assertIn("phase=algorithm_analysis state=COMPLETE", messages)
+        self.assertNotIn("phase=ai_classification state=START", messages)
 
     def test_cache_only_replay_preserves_observation_date_and_does_not_duplicate_or_infer(self):
         observation_date = "2026-11-10"

@@ -151,15 +151,23 @@ class CollectionService:
                        cache_only_fetch=False):
         phase_started = time.monotonic()
 
+        def begin_phase(phase):
+            _logger.info(
+                "collection_processing phase=%s state=START cache_only=%s cache_context=%s",
+                phase, cache_only_fetch, cached_context_only,
+            )
+
         def mark_phase(phase):
             nonlocal phase_started
-            if cached_context_only:
-                elapsed_ms = round((time.monotonic() - phase_started) * 1000)
-                _logger.warning("collection_cache_processing phase=%s elapsed_ms=%d", phase, elapsed_ms)
+            elapsed_ms = round((time.monotonic() - phase_started) * 1000)
+            _logger.info(
+                "collection_processing phase=%s state=COMPLETE cache_only=%s "
+                "cache_context=%s elapsed_ms=%d",
+                phase, cache_only_fetch, cached_context_only, elapsed_ms,
+            )
             phase_started = time.monotonic()
 
-        if cached_context_only:
-            _logger.warning("collection_cache_processing phase=start")
+        begin_phase("ingestion")
         if self.store.data_mode_scope:
             sources = [source for source in sources
                        if source.get("data_mode") == self.store.data_mode_scope]
@@ -300,6 +308,7 @@ class CollectionService:
         self._update_job(fetch_id, stage="ANALYZING_SEMANTIC_MEANING",
                          skipped=skipped + policy_excluded)
         mark_phase("ingestion")
+        begin_phase("snapshot")
         if sources and not fetch_id.startswith("organize-"):
             self._persist_dataset_snapshot(
                 fetch_id, sources, records, available, skipped, policy_excluded,
@@ -324,9 +333,12 @@ class CollectionService:
                 "created_collections": 0, "suggestions": 0,
                 "skipped": skipped + policy_excluded,
             }
+        begin_phase("algorithm_analysis")
         analysis = self._analyze_persisted_keywords(
             analysis_records, sources=sources, cache_only=cached_context_only,
         )
+        mark_phase("algorithm_analysis")
+        begin_phase("google_trends_analysis")
         trends_analysis = self._analyze_google_trends_keywords(
             records, sources=sources, cache_only=cached_context_only,
             processing_grants=processing_grants,
@@ -336,9 +348,10 @@ class CollectionService:
         if trends_analysis.get("analysis_status") not in {
                 "NO_COMPATIBLE_SOURCE_INPUT", "CACHE_ONLY"}:
             analysis.setdefault("source_profiles", {})["google_trends_us_en_24h"] = trends_analysis
-        mark_phase("analysis")
+        mark_phase("google_trends_analysis")
         # The source response can be capped or paginated. Classification operates on every
         # eligible persisted keyword still awaiting a decision, not only this response or UI page.
+        begin_phase("load_classification_inputs")
         loaded_keywords = self.store.load_keywords_for_fetch(
             source_keyword_ids if google_only_live_fetch or resume_model_unavailable else None,
         )
@@ -388,6 +401,8 @@ class CollectionService:
             classification_reader([record["id"] for record in classification_records])
             if callable(classification_reader) else {}
         )
+        mark_phase("load_classification_inputs")
+        begin_phase("classify_and_persist")
         classifications_to_persist = []
         for record in classification_records:
             context = {
@@ -426,7 +441,8 @@ class CollectionService:
             self.store.persist_classifications(classifications_to_persist)
             if classifications_to_persist else loaded_keywords["eligible"]
         )
-        mark_phase("classification")
+        mark_phase("classify_and_persist")
+        begin_phase("taxonomy")
         initial_roots = [resolve_category(category_id) for category_id in INITIAL_TOPIC_ROOTS]
         ensure_roots = getattr(self.store, "ensure_category_collections", None)
         if callable(ensure_roots):
@@ -500,6 +516,7 @@ class CollectionService:
             )
         self._update_job(fetch_id, stage="MATCHING_EXISTING_COLLECTIONS", eligible=eligible,
                          processed=len(records))
+        begin_phase("ai_classification")
         combined = {"assigned": [], "unassigned_keyword_ids": [], "proposal_ids": [],
                     "job_ids": [], "reconciliation_ids": []}
         ai_work = []
@@ -549,6 +566,7 @@ class CollectionService:
             if result.get("membership_reconciliation_id"):
                 combined["reconciliation_ids"].append(result["membership_reconciliation_id"])
 
+        mark_phase("ai_classification")
         assigned = self.store.count_ai_assigned_keywords()
         outcome = {"fetch_id": fetch_id, "status": "COMPLETED", "available": available,
                    "processed": len(records), "assigned": assigned,
