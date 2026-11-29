@@ -110,6 +110,23 @@ export function initializeSeasonalCalendar({ announce = () => {} } = {}) {
     }));
     card.append(evidence);
 
+    if (event.keyword_ids.length || event.collection_ids.length) {
+      const explore = node('button', label('calendar.explore-products', 'Explore product opportunities'), 'button button-primary');
+      explore.type = 'button';
+      explore.addEventListener('click', () => {
+        if (event.keyword_ids.length) {
+          document.dispatchEvent(new CustomEvent('trendscout:recommend-keywords', {
+            detail: { keywordIds: event.keyword_ids },
+          }));
+        } else {
+          document.dispatchEvent(new CustomEvent('trendscout:product-ideas-collection', {
+            detail: { collectionId: event.collection_ids[0] },
+          }));
+        }
+      });
+      card.append(explore);
+    }
+
     const configure = node('button', label('calendar.configure', 'Configure planning'), 'button button-secondary');
     configure.type = 'button'; configure.dataset.eventId = event.id;
     configure.addEventListener('click', () => openEditor(event));

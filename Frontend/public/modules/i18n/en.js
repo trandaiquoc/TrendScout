@@ -453,6 +453,7 @@ export const en = {
   'calendar.keywords': 'Related saved keywords',
   'calendar.collections': 'Related Collections',
   'calendar.products': 'Related saved product opportunities',
+  'calendar.explore-products': 'Explore product opportunities',
   'calendar.configure': 'Configure planning',
   'calendar.configure-kicker': 'USER PLANNING',
   'calendar.official-source': 'Official schedule',

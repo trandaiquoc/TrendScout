@@ -369,6 +369,9 @@ CHECK = r"""<script>
     await until(()=>window.fixtureCalendarConfig.production_lead_days===45&&document.querySelector('#calendar-events').textContent.includes('September 29, 2027'));
     check(testRequests.some(request=>request.path==='/api/v1/seasonal-calendar/thanksgiving'&&request.method==='PATCH'&&JSON.parse(request.body).shipping_lead_days===12&&JSON.parse(request.body).keyword_ids?.includes('c'.repeat(64))),'calendar persists configurable lead times and selected saved evidence links');
     check(document.querySelector('#calendar-events').textContent.includes('Home storage')&&document.querySelector('#calendar-events').textContent.includes('September 29, 2027'),'calendar renders user industry labels and lead-time preparation date');
+    document.querySelector('#calendar-events .calendar-event .button-primary').click();
+    await until(()=>window.location.pathname==='/products'&&window.location.search.includes('keyword_id='+('c'.repeat(64)))&&document.querySelector('#ai-product-selected-list').textContent.includes('Fixture topic'));
+    check(document.querySelector('#ai-product-selected-list').textContent.includes('Fixture topic'),'seasonal event opens Product Opportunities with its linked saved keyword selected');
     [...document.querySelectorAll('#watchlist-records .watchlist-entry')].find(card=>card.querySelector('h3')?.textContent==='Fixture topic')?.querySelector('button').click();await until(()=>!window.fixtureWatchlist.some(item=>item.id==='watch-keyword'));
     check(testRequests.some(request=>request.path==='/api/v1/watchlist/watch-keyword'&&request.method==='DELETE'),'Watchlist unfollow removes the selected entry');
     applyLocale('vi');await wait(80);

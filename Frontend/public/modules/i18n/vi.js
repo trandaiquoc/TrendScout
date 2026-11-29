@@ -453,6 +453,7 @@ export const vi = {
   'calendar.keywords': 'Từ khóa đã lưu liên quan',
   'calendar.collections': 'Bộ sưu tập liên quan',
   'calendar.products': 'Cơ hội sản phẩm đã lưu liên quan',
+  'calendar.explore-products': 'Khám phá cơ hội sản phẩm',
   'calendar.configure': 'Cấu hình kế hoạch',
   'calendar.configure-kicker': 'KẾ HOẠCH DO BẠN THIẾT LẬP',
   'calendar.official-source': 'Lịch chính thức',
