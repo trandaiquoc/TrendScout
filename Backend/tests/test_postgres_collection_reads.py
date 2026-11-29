@@ -115,6 +115,18 @@ def test_analytics_overview_batches_independent_reads_in_one_pipeline(monkeypatc
     assert connection.analytics_statements == 7
 
 
+def test_narrow_dashboard_read_omits_classification_join_only_when_unfiltered():
+    reader = PostgresCollectionReader({"DATABASE_URL": "postgresql://test"})
+
+    default_base, *_ = reader._keyword_search_plan(include_classification_join=False)
+    unassigned_base, *_ = reader._keyword_search_plan(
+        state="unassigned", include_classification_join=False,
+    )
+
+    assert "classification_results" not in default_base
+    assert "classification_results" in unassigned_base
+
+
 def test_summary_and_tree_match_legacy_on_isolated_postgres(tmp_path):
     url = os.environ.get("TRENDSCOUT_TEST_POSTGRES_URL")
     if not url:

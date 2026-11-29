@@ -1431,7 +1431,7 @@ class PostgresCollectionReader:
     def _keyword_search_plan(self, *, query="", state="all", collection_ids=(), source="",
                              sort="recent", classification="all", evidence="all",
                              date_from="", date_to="", keyword_id=None, evidence_source="",
-                             topic_category_id=""):
+                             topic_category_id="", include_classification_join=True):
         normalized = " ".join(query.casefold().split())
         clauses, parameters = [], []
         if self.data_mode_scope:
@@ -1529,9 +1529,15 @@ class PostgresCollectionReader:
         }.get(sort)
         if ordering is None:
             raise ValueError("INVALID_KEYWORD_SORT")
-        base = (" FROM " + self._table("keywords").as_string() + " k LEFT JOIN "
-                + self._table("classification_results").as_string()
-                + " cr ON cr.keyword_id=k.id WHERE " + where)
+        needs_classification = (
+            state != "all" or classification != "all" or bool(topic_category_id)
+        )
+        classification_join = (
+            " LEFT JOIN " + self._table("classification_results").as_string()
+            + " cr ON cr.keyword_id=k.id"
+            if include_classification_join or needs_classification else ""
+        )
+        base = " FROM " + self._table("keywords").as_string() + " k" + classification_join + " WHERE " + where
         return base, where, parameters, ordering
 
     def keyword_ids_query(self, **filters):
@@ -1635,7 +1641,7 @@ class PostgresCollectionReader:
             query=query, state=state, collection_ids=collection_ids, source=source,
             sort=sort, classification=classification, evidence=evidence,
             date_from=date_from, date_to=date_to, evidence_source=evidence_source,
-            topic_category_id=topic_category_id,
+            topic_category_id=topic_category_id, include_classification_join=False,
         )
 
         def read(db):
