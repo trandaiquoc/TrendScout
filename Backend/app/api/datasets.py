@@ -15,7 +15,7 @@ def topic_categories():
     from app.taxonomy.registry import CATEGORIES
     return {'items': [
         {'id': item.id, 'name': item.display_name, 'parent_id': item.parent_id}
-        for item in CATEGORIES.values() if item.status == 'active'
+        for item in CATEGORIES.values() if item.status == 'active' and item.id != 'unclassified'
     ]}
 
 
@@ -90,6 +90,8 @@ def latest_keywords_for_service(service, *, q="", state="all", classification="a
         from app.taxonomy.registry import resolve
         try:
             topic_category_id = resolve(topic_category_id).id
+            if topic_category_id == 'unclassified':
+                raise ValueError('not a topic category')
         except ValueError:
             raise HTTPException(422, {'code': 'INVALID_TOPIC_CATEGORY'}) from None
     try:

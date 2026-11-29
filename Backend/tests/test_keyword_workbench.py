@@ -763,6 +763,8 @@ class KeywordWorkbenchTests(unittest.TestCase):
                          (1, "k-classified"))
         invalid = self._request("GET", "/api/v1/datasets/latest/keywords?topic_category_id=not-a-topic")
         self.assertEqual(invalid.status_code, 422)
+        unclassified = self._request("GET", "/api/v1/datasets/latest/keywords?topic_category_id=unclassified")
+        self.assertEqual(unclassified.status_code, 422)
 
     def test_api_filtered_bulk_action_uses_same_filter_scope_and_detail_has_real_evidence(self):
         filtered = self._request("GET", "/api/v1/datasets/latest/keywords?classification=AMBIGUOUS&limit=1")
