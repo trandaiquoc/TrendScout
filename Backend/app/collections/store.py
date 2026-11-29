@@ -146,6 +146,11 @@ CREATE TABLE IF NOT EXISTS research_records (
  status TEXT NOT NULL CHECK(status IN ('DRAFT','RESEARCHING','NEEDS_REVIEW','VALIDATED','ARCHIVED')),
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS watchlist_entries (
+ id TEXT PRIMARY KEY, entity_type TEXT NOT NULL CHECK(entity_type IN ('KEYWORD','COLLECTION','NICHE','PRODUCT_OPPORTUNITY')),
+ entity_id TEXT NOT NULL, label TEXT NOT NULL, baseline TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL,
+ UNIQUE(entity_type,entity_id)
+);
 """
 
 
@@ -2005,6 +2010,38 @@ class CollectionStore:
                     "competitor_notes", "market_evidence", "ip_notes", "risk_notes", "findings",
                     "status", "created_at", "updated_at")))
         return {key: record[key] for key in ("id", "status", "created_at", "updated_at")}
+
+    def list_watchlist(self, *, limit=100, offset=0):
+        with self.connect() as db:
+            total = db.execute("SELECT count(*) FROM watchlist_entries").fetchone()[0]
+            rows = db.execute("SELECT * FROM watchlist_entries ORDER BY created_at DESC,id LIMIT ? OFFSET ?",
+                              (limit, offset)).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["baseline"] = json.loads(item.get("baseline") or "{}")
+            except (TypeError, json.JSONDecodeError):
+                item["baseline"] = {}
+            items.append(item)
+        return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+    def add_watchlist(self, record):
+        with self.connect() as db:
+            db.execute("""INSERT OR IGNORE INTO watchlist_entries
+                (id,entity_type,entity_id,label,baseline,created_at) VALUES(?,?,?,?,?,?)""",
+                (record["id"], record["entity_type"], record["entity_id"], record["label"],
+                 json.dumps(record["baseline"], ensure_ascii=False), record["created_at"]))
+            row = db.execute("SELECT * FROM watchlist_entries WHERE entity_type=? AND entity_id=?",
+                             (record["entity_type"], record["entity_id"])).fetchone()
+        item = dict(row)
+        item["baseline"] = json.loads(item["baseline"] or "{}")
+        return item
+
+    def remove_watchlist(self, identifier):
+        with self.connect() as db:
+            cursor = db.execute("DELETE FROM watchlist_entries WHERE id=?", (identifier,))
+        return cursor.rowcount > 0
 
     def update_research(self, identifier, updates, updated_at):
         allowed = {"subject", "hypothesis", "product_category", "niche", "competitor_notes",

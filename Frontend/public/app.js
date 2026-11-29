@@ -9,6 +9,7 @@ import { initializeTheme } from './modules/theme.js';
 import { initializeAiUi } from './modules/ai-ui.js';
 import { initializeSourceLibrary } from './modules/source-library.js';
 import { initializeResearchWorkspace } from './modules/research-workspace.js';
+import { initializeWatchlist } from './modules/watchlist.js';
 import { initializeRunHistory } from './modules/run-history.js';
 import { pathForView, resolveLocation } from './modules/router.js';
 import { createSourceMark } from './modules/source-brand.js';
@@ -2877,6 +2878,7 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
   if (shouldLoadView && selected === 'algorithms') loadAlgorithmCatalog();
   if (shouldLoadView && selected === 'runs') runHistory.load();
   if (shouldLoadView && selected === 'sources') sourceLibrary.load();
+  if (shouldLoadView && selected === 'watchlist') watchlistWorkspace.load();
   if (shouldLoadView && selected === 'settings') loadRuntimeStatus();
   if (shouldLoadView && selected === 'research') researchWorkspace.load();
   if (route.focus) document.getElementById(route.focus)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -3521,6 +3523,7 @@ initializeScheduleForm();
 initializeAiUi();
 const sourceLibrary = initializeSourceLibrary();
 const researchWorkspace = initializeResearchWorkspace({ announce, localizedSourceName });
+const watchlistWorkspace = initializeWatchlist({ announce });
 const runHistory = initializeRunHistory({
   localizedRunType, localizedRunMode, localizedRunOutcome, localizedSourceName, localizedStatus,
   onResumeRecovery: resumeRecoveredFetch,

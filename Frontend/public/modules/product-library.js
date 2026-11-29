@@ -2,6 +2,7 @@ import { getJson, requestJson } from './api.js';
 import { formatTimestamp } from './format.js';
 import { getLocale, t } from './i18n.js';
 import { safeMarketplaceUrl } from './ai-ui.js';
+import { followEntity, watchlistLabel } from './watchlist-actions.js';
 
 const $ = (selector) => document.querySelector(selector);
 const create = (tag, value = '', className = '') => {
@@ -375,6 +376,37 @@ export function initializeProductLibrary() {
     edit.append(save, editStatus); card.append(edit);
 
     const actions = create('div', '', 'product-idea-actions');
+    const followStatus = create('p', '', 'product-idea-meta');
+    followStatus.setAttribute('role', 'status');
+    const watchActions = create('div', '', 'product-idea-watch-actions');
+    const followProduct = create('button', label('watchlist.follow-product', 'Follow Product Opportunity'), 'button button-secondary');
+    followProduct.type = 'button';
+    followProduct.addEventListener('click', async () => {
+      followProduct.disabled = true;
+      try {
+        await followEntity('PRODUCT_OPPORTUNITY', item.id, display.product_name || 'Product Opportunity');
+        followStatus.textContent = watchlistLabel('watchlist.saved', 'Item added to the Watchlist.');
+      } catch (error) {
+        followProduct.disabled = false;
+        followStatus.textContent = error?.message || watchlistLabel('watchlist.error', 'Could not update the Watchlist.');
+      }
+    });
+    watchActions.append(followProduct);
+    if (typeof display.consumer_segment === 'string' && display.consumer_segment.trim()) {
+      const followNiche = create('button', label('watchlist.follow-niche', 'Follow niche'), 'button button-secondary');
+      followNiche.type = 'button';
+      followNiche.addEventListener('click', async () => {
+        followNiche.disabled = true;
+        try {
+          await followEntity('NICHE', display.consumer_segment, display.consumer_segment.trim());
+          followStatus.textContent = watchlistLabel('watchlist.saved', 'Item added to the Watchlist.');
+        } catch (error) {
+          followNiche.disabled = false;
+          followStatus.textContent = error?.message || watchlistLabel('watchlist.error', 'Could not update the Watchlist.');
+        }
+      });
+      watchActions.append(followNiche);
+    }
     const researchStatus = create('p', '', 'product-idea-meta');
     researchStatus.setAttribute('role', 'status'); researchStatus.setAttribute('aria-live', 'polite');
     const research = create('button', state.researchCreated.has(item.id)
@@ -402,7 +434,7 @@ export function initializeProductLibrary() {
         void removeIdea(item);
       }
     });
-    actions.append(research, favorite, compare, remove); card.append(actions, researchStatus);
+    actions.append(research, favorite, compare, remove); card.append(actions, watchActions, followStatus, researchStatus);
     return card;
   }
 

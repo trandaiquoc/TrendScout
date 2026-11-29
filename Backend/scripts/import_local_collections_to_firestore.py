@@ -35,7 +35,7 @@ IMPORT_TABLES = frozenset({
     "dataset_snapshots", "entity_context", "feedback", "fetch_jobs",
     "keyword_decisions", "keywords", "membership_reconciliation_items",
     "membership_reconciliation_runs", "memberships", "proposals",
-    "research_records", "suppression",
+    "research_records", "suppression", "watchlist_entries",
 })
 IDENTITY_COLUMNS = {
     "collections": ("id", ("name", "parent_id", "created_by", "category_id")),

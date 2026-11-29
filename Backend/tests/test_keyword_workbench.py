@@ -618,6 +618,61 @@ class KeywordWorkbenchTests(unittest.TestCase):
         })
         self.assertEqual(missing_product.status_code, 422)
 
+    def test_watchlist_tracks_followed_keyword_changes_without_fabricating_niche_observations(self):
+        followed = self._request("POST", "/api/v1/watchlist", json={
+            "entity_type": "KEYWORD", "entity_id": "k-classified", "label": "Ignored client label",
+        })
+        self.assertEqual(followed.status_code, 201)
+        item = followed.json()
+        self.assertEqual(item["label"], "Recycled denim")
+        self.assertEqual(item["change_state"], "UNCHANGED")
+        self.assertEqual(item["baseline"]["metric"], 0)
+        with self.store.connect() as db:
+            db.execute("UPDATE keywords SET observed_at=?,evidence=? WHERE id=?", (
+                "2026-11-29", json.dumps({"views_ceil": 14, "provider_rank": 2}), "k-classified",
+            ))
+        changed = self._request("GET", "/api/v1/watchlist?limit=10").json()["items"][0]
+        self.assertEqual(changed["change_state"], "CHANGED")
+        self.assertEqual(changed["current"]["metric"], 14)
+        collection = self._request("POST", "/api/v1/watchlist", json={
+            "entity_type": "COLLECTION", "entity_id": self.root, "label": "ignored",
+        })
+        self.assertEqual(collection.status_code, 201)
+        self.assertEqual(collection.json()["label"], "Research topics")
+        product_id = "e" * 32
+        self.app.state.ai_service = type("WatchlistAIStub", (), {
+            "list_product_ideas": staticmethod(lambda **_kwargs: {"items": [{"id": product_id,
+                "display": {"product_name": "Saved product"}, "updated_at": "2026-11-29",
+                "status": "SAVED", "evidence_status": "CURRENT"}], "total": 1}),
+        })()
+        product = self._request("POST", "/api/v1/watchlist", json={
+            "entity_type": "PRODUCT_OPPORTUNITY", "entity_id": product_id, "label": "ignored",
+        })
+        self.assertEqual(product.status_code, 201)
+        self.assertEqual(product.json()["label"], "Saved product")
+        niche = self._request("POST", "/api/v1/watchlist", json={
+            "entity_type": "NICHE", "entity_id": "  handmade organizers  ", "label": "Handmade organizers",
+        })
+        self.assertEqual(niche.status_code, 201)
+        self.assertEqual(niche.json()["change_state"], "UNAVAILABLE")
+        self.assertEqual(niche.json()["baseline"]["observation_status"], "NOT_AVAILABLE")
+        duplicate = self._request("POST", "/api/v1/watchlist", json={
+            "entity_type": "KEYWORD", "entity_id": "k-classified", "label": "Another label",
+        })
+        self.assertEqual(duplicate.status_code, 201)
+        self.assertEqual(duplicate.json()["id"], item["id"])
+        deleted = self._request("DELETE", f"/api/v1/watchlist/{item['id']}")
+        self.assertEqual(deleted.status_code, 204)
+
+    def test_watchlist_rejects_missing_source_entities(self):
+        for entity_type, entity_id in (("KEYWORD", "missing"), ("COLLECTION", "missing"),
+                                       ("PRODUCT_OPPORTUNITY", "a" * 32)):
+            with self.subTest(entity_type=entity_type):
+                response = self._request("POST", "/api/v1/watchlist", json={
+                    "entity_type": entity_type, "entity_id": entity_id, "label": "Unavailable item",
+                })
+                self.assertEqual(response.status_code, 422)
+
     def test_search_filters_use_server_totals_and_zero_is_available_metric(self):
         ambiguous = self.store.search_keywords(classification="AMBIGUOUS", limit=1)
         self.assertEqual((ambiguous["total"], ambiguous["items"][0]["id"], ambiguous["next_offset"]),

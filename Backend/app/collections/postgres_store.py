@@ -329,6 +329,34 @@ class PostgresCollectionStore(PostgresCollectionReader):
             return {key: record[key] for key in ("id", "status", "created_at", "updated_at")}
         return self._write(operation)
 
+    def list_watchlist(self, *, limit=100, offset=0):
+        def read(db):
+            total = db.execute(sql.SQL("SELECT count(*) FROM {}")
+                               .format(self._table("watchlist_entries"))).fetchone()["count"]
+            rows = db.execute(sql.SQL("SELECT * FROM {} ORDER BY created_at DESC,id LIMIT %s OFFSET %s")
+                              .format(self._table("watchlist_entries")), (limit, offset)).fetchall()
+            return {"items": [_json_result(row) for row in rows], "total": total,
+                    "limit": limit, "offset": offset}
+        return self._read(read)
+
+    def add_watchlist(self, record):
+        def write(db):
+            row = db.execute(sql.SQL("""INSERT INTO {}(id,entity_type,entity_id,label,baseline,created_at)
+                VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(entity_type,entity_id) DO NOTHING
+                RETURNING *""").format(self._table("watchlist_entries")),
+                (record["id"], record["entity_type"], record["entity_id"], record["label"],
+                 Jsonb(record["baseline"]), record["created_at"])).fetchone()
+            if row is None:
+                row = db.execute(sql.SQL("SELECT * FROM {} WHERE entity_type=%s AND entity_id=%s")
+                    .format(self._table("watchlist_entries")),
+                    (record["entity_type"], record["entity_id"])).fetchone()
+            return _json_result(row)
+        return self._write(write)
+
+    def remove_watchlist(self, identifier):
+        return self._write(lambda db: db.execute(sql.SQL("DELETE FROM {} WHERE id=%s")
+            .format(self._table("watchlist_entries")), (identifier,)).rowcount > 0)
+
     def update_research(self, identifier, updates, updated_at):
         allowed = {"subject", "hypothesis", "product_category", "niche", "competitor_notes",
                    "market_evidence", "ip_notes", "risk_notes", "findings", "status", "product_idea_id", "collection_ids"}

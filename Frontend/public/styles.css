@@ -1217,6 +1217,22 @@ button:disabled { filter:saturate(.65); }
 .google-serp-results, .bing-serp-results { display: grid; gap: 8px; margin: 8px 0; padding-left: 24px; }
 .google-serp-results li, .bing-serp-results li { padding-left: 2px; overflow-wrap: anywhere; }
 .google-serp-results small, .bing-serp-results small { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; }
+.watchlist-follow-form { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) auto; gap:12px; align-items:end; }
+.watchlist-follow-form label { display:grid; gap:6px; min-width:0; color:var(--muted); font-size:12px; font-weight:700; }
+.watchlist-follow-form input, .watchlist-follow-form select { width:100%; min-width:0; }
+.watchlist-records { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:12px; }
+.watchlist-entry { display:grid; gap:10px; min-width:0; padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+.watchlist-entry-heading { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:baseline; justify-content:space-between; }
+.watchlist-entry-heading h3 { margin:0; overflow-wrap:anywhere; }
+.watchlist-entry-heading a { color:var(--accent-strong); font-weight:700; }
+.watchlist-entry > p { margin:0; overflow-wrap:anywhere; }
+.watchlist-change-state { color:var(--ink-strong); }
+.watchlist-change-details { display:grid; gap:6px; margin:0; }
+.watchlist-change-details > div { display:grid; grid-template-columns:minmax(100px,.7fr) minmax(0,1.3fr); gap:10px; padding-top:6px; border-top:1px solid var(--line); }
+.watchlist-change-details dt { color:var(--muted); font-size:12px; }
+.watchlist-change-details dd { margin:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.product-idea-watch-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+@media (max-width:760px) { .watchlist-follow-form { grid-template-columns:1fr; } }
 @media (max-width:600px) {
   .ai-product-search-form { display: grid; grid-template-columns: 1fr; align-items: stretch; }
   .ai-product-search-form > button { width: 100%; }

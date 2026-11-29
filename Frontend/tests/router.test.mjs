@@ -9,6 +9,7 @@ test('clean routes resolve to a page and active navigation destination', () => {
   assert.equal(resolveLocation({ pathname: '/trends' }).tab, 'analysis');
   assert.equal(resolveLocation({ pathname: '/keywords' }).focus, 'discover-results-heading');
   assert.equal(resolveLocation({ pathname: '/collections' }).mode, 'collections');
+  assert.equal(resolveLocation({ pathname: '/watchlist' }).page, 'watchlist');
   assert.equal(resolveLocation({ pathname: '/sources/google_web_serp' }).itemId, 'google_web_serp');
 });
 
@@ -29,7 +30,7 @@ test('unknown paths fall back to overview without dropping the query', () => {
 });
 
 test('route names have no dashboard prefix', () => {
-  for (const name of ['overview', 'keywords', 'collections', 'products', 'research', 'trends', 'sources', 'algorithms', 'runs', 'quality', 'settings']) {
+  for (const name of ['overview', 'keywords', 'collections', 'products', 'research', 'watchlist', 'trends', 'sources', 'algorithms', 'runs', 'quality', 'settings']) {
     assert.equal(pathForView(name).includes('dashboard'), false);
   }
 });

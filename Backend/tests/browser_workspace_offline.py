@@ -13,7 +13,10 @@ PUBLIC = ROOT / "Frontend" / "public"
 RUN_A = "a" * 32
 
 FAKE = r"""<script>
-window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureResearch=[];window.fixtureSchedules=[];window.fixtureProductIdeas=[
+window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureResearch=[];window.fixtureSchedules=[];window.fixtureWatchlist=[
+  {id:'watch-keyword',entity_type:'KEYWORD',entity_id:'c'.repeat(64),label:'Fixture topic',baseline:{label:'Fixture topic',source:'fixture',observed_at:'2026-11-20',data_mode:'SYNTHETIC',metric:10,provider_rank:2},current:{label:'Fixture topic',source:'fixture',observed_at:'2026-11-29',data_mode:'SYNTHETIC',metric:16,provider_rank:1},change_state:'CHANGED',created_at:'2026-11-20T00:00:00Z'},
+  {id:'watch-niche',entity_type:'NICHE',entity_id:'apartment renters',label:'Apartment renters',baseline:{observation_status:'NOT_AVAILABLE'},current:null,change_state:'UNAVAILABLE',created_at:'2026-11-21T00:00:00Z'}
+];window.fixtureProductIdeas=[
   {id:'product-idea-fixture',source_ref:'fixture:0',recommendation:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:['c'.repeat(64)],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters',seasonality:'Check seasonal variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production constraints.'],export_considerations:['Check current export rules.'],competition_risks:['Review competitors.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify requirements.'],uncertainty:'No demand is validated.',research_steps:['Interview users.'],related_context:[{keyword_id:'c'.repeat(64),keyword:'Fixture topic',categories:[{id:'gaming',name:'Gaming'}],collections:[{id:'collection-a',name:'Fixture Collection A'}]}]},lineage:{result_expires_at:'2027-01-01T00:00:00+00:00'},user_edits:{},status:'SAVED',is_favorite:false,created_at:'2026-11-20T00:00:00Z',updated_at:'2026-11-20T00:00:00Z',display:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:['c'.repeat(64)],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters'},evidence_status:'CURRENT'}
 ];window.fixtureAiRecommendation={product_name:'Synthetic travel organizer',product_category:'Travel accessories',related_keyword_ids:['c'.repeat(64)],related_context:[{keyword_id:'c'.repeat(64),keyword:'Synthetic travel keyword',categories:[{id:'gaming',name:'Gaming'}],collections:[{id:'collection-a',name:'Fixture Collection A'}]}],supporting_evidence_ids:['synthetic-evidence-1'],why_this_product:'A saved trend signal creates a testable research question.',consumer_segment:'Frequent travelers',seasonality:'Check travel-season variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production capacity.'],export_considerations:['Check current export requirements.'],competition_risks:['Compare current listings.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify applicable requirements.'],uncertainty:'Synthetic fixture; no market demand is established.',research_steps:['Interview target users.'],target_market:'US-targeted research framing',marketplace_research_links:[{marketplace:'Amazon US',url:'https://www.amazon.com/s?k=fixture'},{marketplace:'Etsy',url:'https://www.etsy.com/search?q=fixture'},{marketplace:'Walmart',url:'https://www.walmart.com/search?q=fixture'},{marketplace:'AliExpress',url:'https://www.aliexpress.com/wholesale?SearchText=fixture'},{marketplace:'Alibaba',url:'https://www.alibaba.com/trade/search?SearchText=fixture'},{marketplace:'Unsafe test destination',url:'https://example.invalid'}]};window.fixtureSchedules=[];window.fixtureSuggestions=[
   {id:'proposal-a',name:'Fixture proposal A',description:'Initial generated description',reason:'The saved fixture has related evidence.',support_ids:['a'.repeat(64),'b'.repeat(64),'c'.repeat(64),'d'.repeat(64),'e'.repeat(64),'f'.repeat(64)]},
@@ -23,6 +26,17 @@ window.fetch=(path,opts={})=>{
   const request={path:String(path),method:opts.method||'GET',headers:opts.headers||{},body:opts.body||null};
   testRequests.push(request);
   const p=request.path;
+  if(p.startsWith('/api/v1/watchlist?')&&request.method==='GET')return Promise.resolve(new Response(JSON.stringify({items:window.fixtureWatchlist,total:window.fixtureWatchlist.length,limit:200,offset:0}),{status:200}));
+  if(p==='/api/v1/watchlist'&&request.method==='POST'){
+    const body=JSON.parse(request.body),existing=window.fixtureWatchlist.find(item=>item.entity_type===body.entity_type&&item.entity_id===body.entity_id);
+    if(existing)return Promise.resolve(new Response(JSON.stringify(existing),{status:201}));
+    const isNiche=body.entity_type==='NICHE',baseline=isNiche?{label:body.label,observation_status:'NOT_AVAILABLE'}:{label:body.label};
+    const item={...body,id:'watch-created',created_at:'2026-11-29T00:00:00Z',baseline,current:isNiche?null:{...baseline},change_state:isNiche?'UNAVAILABLE':'UNCHANGED'};
+    window.fixtureWatchlist.unshift(item);return Promise.resolve(new Response(JSON.stringify(item),{status:201}));
+  }
+  if(p.startsWith('/api/v1/watchlist/')&&request.method==='DELETE'){
+    const id=p.split('/').at(-1);window.fixtureWatchlist=window.fixtureWatchlist.filter(item=>item.id!==id);return Promise.resolve(new Response('',{status:204}));
+  }
   if(p==='/api/v1/collections'&&request.method==='POST')return Promise.resolve(new Response(JSON.stringify({item:{id:'d'.repeat(36),name:JSON.parse(request.body).name,created_by:'USER'}}),{status:201}));
   if(p==='/api/v1/collections/keywords/'+'c'.repeat(64))return Promise.resolve(new Response(JSON.stringify({keyword_id:'c'.repeat(64),keyword:'Fixture topic',source:'wikimedia_pageviews_top_per_country',observation_date:'2026-01-08',classification_status:'CLASSIFIED',classification_rule_evidence:[],evidence:{evidence:[]},source_records:[]}),{status:200}));
   if(p==='/api/v1/collections/collection-a'&&request.method==='PATCH')return Promise.resolve(new Response(JSON.stringify({item:{id:'collection-a',name:JSON.parse(request.body).name||'Fixture Collection A'}}),{status:200}));
@@ -272,8 +286,8 @@ CHECK = r"""<script>
     }
     check(document.documentElement.dataset.theme==='light','light default');
     check(document.documentElement.lang==='vi','Vietnamese default');
-    check(document.querySelectorAll('[data-nav]').length===11,'all workspace and advanced destinations remain available');
-    check(document.querySelectorAll('#workspace-nav > .nav-link[data-nav]').length===8,'eight primary navigation items');
+    check(document.querySelectorAll('[data-nav]').length===12,'all workspace and advanced destinations remain available');
+    check(document.querySelectorAll('#workspace-nav > .nav-link[data-nav]').length===9,'nine primary navigation items');
     check(document.querySelector('.nav-advanced summary').textContent.includes('Nâng cao'),'technical navigation grouped under Advanced');
     check(document.querySelector('#open-fetch').disabled,'fetch disabled');
     check(!document.querySelector('#operator-token'),'no token input');
@@ -287,7 +301,7 @@ CHECK = r"""<script>
     check(wikimediaCard?.textContent.includes('\u0110\u00e3 x\u00e1c nh\u1eadn b\u1eb1ng Fetch LIVE local th\u00e0nh c\u00f4ng'),'historical verification status is localized');
     check(wikimediaCard?.textContent.includes('Ch\u01b0a s\u1eb5n s\u00e0ng production'),'production readiness stays separate');
     check([...document.querySelectorAll('#source-registry-list .source-card')].filter(card=>!card.querySelector('h2')?.textContent.includes('wikimedia_pageviews')).every(card=>card.textContent.includes('Đã xác minh adapter ngoại tuyến')),'offline adapter states are reported from runtime metadata');
-    const routePaths={overview:'/',keywords:'/keywords',collections:'/collections',products:'/products',trends:'/trends',sources:'/sources',research:'/research',settings:'/settings',runs:'/runs',algorithms:'/algorithms',quality:'/quality'};
+    const routePaths={overview:'/',keywords:'/keywords',collections:'/collections',products:'/products',trends:'/trends',sources:'/sources',research:'/research',watchlist:'/watchlist',settings:'/settings',runs:'/runs',algorithms:'/algorithms',quality:'/quality'};
     const go=async name=>{
       if(innerWidth<=900 && !document.querySelector('#app-shell').classList.contains('menu-open'))document.querySelector('#menu-toggle').click();
       const link=document.querySelector('[data-nav="'+name+'"]');
@@ -303,6 +317,15 @@ CHECK = r"""<script>
       check(link.getAttribute('aria-current')==='page','aria current '+link.dataset.nav);
       check(document.documentElement.scrollWidth<=innerWidth+1,'horizontal overflow '+link.dataset.nav);
     }
+    applyLocale('en');await wait(80);await go('watchlist');await until(()=>document.querySelector('#watchlist-records .watchlist-entry'));
+    check(document.querySelector('#watchlist-records').textContent.includes('Stored observations changed')&&document.querySelector('#watchlist-records').textContent.includes('This user-defined niche has no direct source observation'),'Watchlist presents source-backed changes and keeps a niche observation unavailable');
+    const watchForm=document.querySelector('#watchlist-follow-form');watchForm.elements.namedItem('entity_type').value='NICHE';watchForm.elements.namedItem('entity_id').value='Handmade organizers';watchForm.elements.namedItem('label').value='Handmade organizers';watchForm.requestSubmit();
+    await until(()=>window.fixtureWatchlist.some(item=>item.entity_id==='Handmade organizers'));
+    check(testRequests.some(request=>request.path==='/api/v1/watchlist'&&request.method==='POST'&&JSON.parse(request.body).entity_type==='NICHE'),'Watchlist form follows a user-defined niche');
+    check(window.fixtureWatchlist.find(item=>item.entity_id==='Handmade organizers').change_state==='UNAVAILABLE','user-defined niche keeps its source observation unavailable');
+    document.querySelector('#watchlist-records .watchlist-entry button').click();await until(()=>!window.fixtureWatchlist.some(item=>item.id==='watch-keyword'));
+    check(testRequests.some(request=>request.path==='/api/v1/watchlist/watch-keyword'&&request.method==='DELETE'),'Watchlist unfollow removes the selected entry');
+    applyLocale('vi');await wait(80);
     await go('algorithms');await wait(80);
     const algorithmView=document.querySelector('[data-view=algorithms]');
     check(algorithmView.textContent.includes('Xu hướng trung bình có trọng số gần đây'),'algorithm registry uses the translated method name');
@@ -555,6 +578,10 @@ CHECK = r"""<script>
     await until(()=>[...document.querySelectorAll('#product-library-records .product-idea-card h3')].some(node=>node.textContent==='Synthetic travel organizer'));
     const savedHypothesis=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
     check([...savedHypothesis.querySelectorAll('.ai-product-output-section a')].map(link=>link.textContent).join('|')==='Amazon US|Etsy|Walmart|AliExpress|Alibaba','saved hypotheses retain safe marketplace research links when reopened');
+    const productWatchButtons=savedHypothesis.querySelectorAll('.product-idea-watch-actions button');productWatchButtons[0].click();
+    await until(()=>testRequests.some(request=>request.path==='/api/v1/watchlist'&&request.method==='POST'&&JSON.parse(request.body).entity_type==='PRODUCT_OPPORTUNITY'));
+    productWatchButtons[1].click();await until(()=>testRequests.filter(request=>request.path==='/api/v1/watchlist'&&request.method==='POST'&&JSON.parse(request.body).entity_type==='NICHE').length>=2);
+    check(productWatchButtons.length===2,'saved Product Opportunity exposes contextual follow actions for its record and user-defined niche');
     check(testRequests.some(request=>request.path==='/api/v1/ai/product-ideas'&&request.method==='POST'&&JSON.parse(request.body).job_id==='synthetic-job-fixture'&&JSON.parse(request.body).recommendation_index===0),'Save sends only the completed recommendation job reference to the Product Library');
     savedHypothesis.querySelector('.product-reference-list summary').click();
     const referenceAdd=savedHypothesis.querySelector('.product-reference-add');
@@ -692,20 +719,21 @@ CHECK = r"""<script>
     check(document.querySelector('#global-notice').textContent.includes('30 lần kiểm tra'),'polling stop status');
     window.setTimeout=nativeTimeout;
     const writes=testRequests.filter(request=>request.method!=='GET');
-    check(writes.length===23&&writes.every(request=>[
+    check(writes.length===27&&writes.every(request=>[
       'POST /api/v1/collections','PATCH /api/v1/collections/collection-a',
       'DELETE /api/v1/collections/collection-a','POST /api/v1/collections/bulk',
       'POST /api/v1/collections/suggestions/proposal-a/accept',
       'POST /api/v1/collections/suggestions/proposal-b/reject',
       'PATCH /api/v1/ai/proposals/proposal-a','POST /api/v1/ai/classifications/reclassify',
       'POST /api/v1/research','PATCH /api/v1/research/research-fixture',
+      'POST /api/v1/watchlist','DELETE /api/v1/watchlist/watch-keyword',
       'POST /api/v1/ai/recommendations','POST /api/v1/ai/product-ideas','PATCH /api/v1/ai/product-ideas/'+'d'.repeat(32),
       'POST /api/v1/ai/product-ideas/'+'d'.repeat(32)+'/references',
       'PATCH /api/v1/ai/product-ideas/'+'d'.repeat(32)+'/references/'+'f'.repeat(32),
       'DELETE /api/v1/ai/product-ideas/'+'d'.repeat(32)+'/references/'+'f'.repeat(32),
       'DELETE /api/v1/ai/product-ideas/'+'d'.repeat(32),
       'POST /api/v1/scheduler','PATCH /api/v1/scheduler/'+'e'.repeat(32)
-    ].includes(request.method+' '+request.path)),'offline browser writes match explicitly exercised Collection, Research, Product Library, and Scheduler actions');
+    ].includes(request.method+' '+request.path)),'offline browser writes match explicitly exercised Collection, Research, Product Library, Watchlist, and Scheduler actions: '+testRequests.filter(request=>request.method!=='GET').map(request=>request.method+' '+request.path).join(', '));
     check(!testRequests.some(request=>request.path.startsWith('/api/v1/fetches')),'offline browser workflow did not submit a provider Fetch');
     check(!testRequests.some(request=>/token|secret|credential/i.test(JSON.stringify(request.headers))),'no credential header');
     check(!testRequests.some(request=>request.path==='/api/config'),'no auth-capability inference from config');

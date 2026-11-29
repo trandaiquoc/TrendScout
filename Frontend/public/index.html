@@ -43,6 +43,7 @@
         <a class="nav-link" href="/trends" data-route="trends" data-nav="trends"><span class="nav-icon" aria-hidden="true">T</span><span data-i18n="nav.trends"></span></a>
         <a class="nav-link" href="/sources" data-route="sources" data-nav="sources"><span class="nav-icon" aria-hidden="true">S</span><span data-i18n="nav.sources"></span></a>
         <a class="nav-link" href="/research" data-route="research" data-nav="research"><span class="nav-icon" aria-hidden="true">R</span><span data-i18n="nav.research"></span></a>
+        <a class="nav-link" href="/watchlist" data-route="watchlist" data-nav="watchlist"><span class="nav-icon" aria-hidden="true">☆</span><span data-i18n="nav.watchlist"></span></a>
         <a class="nav-link" href="/settings" data-route="settings" data-nav="settings"><span class="nav-icon" aria-hidden="true">⚙</span><span data-i18n="nav.settings"></span></a>
         <details class="nav-advanced">
           <summary class="nav-link"><span class="nav-icon" aria-hidden="true">···</span><span data-i18n="nav.advanced"></span></summary>
@@ -297,6 +298,12 @@
               </fieldset><label><span data-i18n="research.status"></span><select id="research-status"><option value="DRAFT" data-i18n="research.status.draft"></option><option value="RESEARCHING" data-i18n="research.status.researching"></option><option value="NEEDS_REVIEW" data-i18n="research.status.needs_review"></option><option value="VALIDATED" data-i18n="research.status.validated"></option><option value="ARCHIVED" data-i18n="research.status.archived"></option></select></label>
               <div class="research-form-actions"><button class="button button-primary" type="submit" data-i18n="research.save"></button><button id="research-cancel-edit" class="button button-secondary" type="button" data-i18n="research.cancel-edit" hidden></button></div><p id="research-form-status" role="status" aria-live="polite"></p>
             </form></article></div>
+        </section>
+        <section class="view-panel" data-view="watchlist" hidden aria-labelledby="watchlist-heading">
+          <div class="page-heading"><div><p class="section-kicker" data-i18n="watchlist.kicker"></p><h1 id="watchlist-heading" data-i18n="nav.watchlist"></h1><p data-i18n="watchlist.description"></p></div><span class="page-heading-mark" aria-hidden="true">☆</span></div>
+          <article class="panel watchlist-add-panel"><div class="panel-heading"><div><p class="section-kicker" data-i18n="watchlist.follow-kicker"></p><h2 data-i18n="watchlist.follow-title"></h2></div></div>
+            <form id="watchlist-follow-form" class="watchlist-follow-form"><label><span data-i18n="watchlist.type"></span><select name="entity_type"><option value="KEYWORD" data-i18n="watchlist.type.keyword"></option><option value="COLLECTION" data-i18n="watchlist.type.collection"></option><option value="NICHE" data-i18n="watchlist.type.niche"></option><option value="PRODUCT_OPPORTUNITY" data-i18n="watchlist.type.product"></option></select></label><label><span data-i18n="watchlist.item-id"></span><input name="entity_id" required maxlength="128"></label><label><span data-i18n="watchlist.item-label"></span><input name="label" required maxlength="180"></label><button class="button button-secondary" type="submit" data-i18n="watchlist.follow"></button></form><p id="watchlist-form-status" class="fine-print" role="status" aria-live="polite"></p></article>
+          <article class="panel watchlist-panel"><div class="panel-heading"><div><p class="section-kicker" data-i18n="watchlist.saved-kicker"></p><h2 data-i18n="watchlist.saved-title"></h2></div></div><p id="watchlist-status" class="fine-print" role="status" aria-live="polite"></p><div id="watchlist-records" class="watchlist-records" aria-live="polite"></div></article>
         </section>
 
 
