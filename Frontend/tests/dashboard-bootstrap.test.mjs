@@ -60,6 +60,11 @@ test('Dashboard shows persisted cross-source observations instead of a Wikimedia
   assert.match(html, /id="dashboard-recent-keywords"/);
   assert.doesNotMatch(html, /id="pageviews-chart"|id="overview-top-keywords"|id="main-source-status"/);
   assert.match(app, /renderDashboardRecentKeywords\(data\.keywords\)/);
+  const analyticsStart = app.indexOf('async function loadAnalytics(');
+  const analyticsEnd = app.indexOf('\nasync function loadDashboardBootstrap', analyticsStart);
+  assert.notEqual(analyticsStart, -1);
+  assert.notEqual(analyticsEnd, -1);
+  assert.match(app.slice(analyticsStart, analyticsEnd), /if \(data\.keywords\) renderDashboardRecentKeywords\(data\.keywords\)/);
   assert.doesNotMatch(app, /renderObservedVolumeChart|top_observed_context/);
 });
 

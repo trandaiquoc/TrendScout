@@ -421,7 +421,7 @@ async function loadAnalytics(preloadedData = null) {
     renderQualitySnapshot(latest);
     renderDashboardSourceCoverage(data.source_volume);
     renderDashboardIndustryDistribution(data.industry_distribution);
-    renderDashboardRecentKeywords(data.keywords);
+    if (data.keywords) renderDashboardRecentKeywords(data.keywords);
     const successful = data.last_successful_fetch;
     const lastFetchAt = successful?.created_at || successful?.fetched_at;
     if (lastFetchAt) {
@@ -519,7 +519,7 @@ async function loadDashboardBootstrap() {
     if (!data?.analytics || !data?.keywords) throw new Error(t('analysis.error'));
     state.persistedDataset = data.item || null;
     state.persistedDatasetAvailable = Boolean(data.item);
-    renderDashboardRecentKeywords(data.keywords);
+    if (data.keywords) renderDashboardRecentKeywords(data.keywords);
     renderDatasetFilterAvailability();
     if (data.item) renderPersistedDataset(data.item);
     else {
