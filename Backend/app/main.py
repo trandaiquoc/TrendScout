@@ -205,6 +205,31 @@ def _vercel_collection_read_composition_required(method, path):
             and _vercel_collection_snapshot_required(method, path))
 
 
+def _vercel_postgres_lightweight_read_request(method, path):
+    """Select the provider-free PostgreSQL composition for durable GETs."""
+    if method.upper() not in {"GET", "HEAD"}:
+        return False
+    return (
+        path in {
+            "/api/v1/analytics/overview",
+            "/api/v1/collections",
+            "/api/v1/dashboard/bootstrap",
+            "/api/v1/datasets/latest",
+            "/api/v1/datasets/latest/keywords",
+            "/api/v1/niches",
+            "/api/v1/research",
+            "/api/v1/seasonal-calendar",
+            "/api/v1/watchlist",
+        }
+        or path.startswith("/api/v1/collections/")
+        or path.startswith("/api/v1/datasets/latest/keywords/")
+        or path.startswith("/api/v1/niches/")
+        or path.startswith("/api/v1/research/")
+        or path.startswith("/api/v1/watchlist/")
+        or path == "/api/v1/ai/product-ideas"
+    )
+
+
 def _default_dashboard_bootstrap_request(scope):
     """Only the unfiltered first dashboard page may use the read model."""
     if scope.get("path") != "/api/v1/dashboard/bootstrap":
@@ -869,11 +894,26 @@ class VercelSharedLiveMiddleware:
         context_entered = False
         try:
             context_factory = self.postgres_context_factory
+            use_lightweight_postgres_read = False
             if context_factory is None:
-                from app.orchestration.vercel_postgres_live_composition import (
-                    vercel_postgres_live_composition,
-                )
-                context_factory = vercel_postgres_live_composition
+                if _vercel_postgres_lightweight_read_request(
+                    scope.get("method", ""), scope.get("path", "")
+                ):
+                    from app.orchestration.vercel_postgres_read_composition import (
+                        vercel_postgres_read_composition,
+                    )
+                    context_factory = vercel_postgres_read_composition
+                    use_lightweight_postgres_read = True
+                else:
+                    from app.orchestration.vercel_postgres_live_composition import (
+                        vercel_postgres_live_composition,
+                    )
+                    context_factory = vercel_postgres_live_composition
+            if (use_lightweight_postgres_read
+                    and scope.get("path") == "/api/v1/ai/product-ideas"):
+                context_options = {"ai_product_library": True}
+            else:
+                context_options = {}
             capability_metadata_request = (
                 scope.get("method", "").upper() == "GET"
                 and scope.get("path") == "/api/v1/capabilities"
@@ -884,6 +924,7 @@ class VercelSharedLiveMiddleware:
                 postgres_environment=self.postgres_environment,
                 postgres_schema=self.postgres_schema,
                 capability_metadata_request=capability_metadata_request,
+                **context_options,
             )
             distributed = await context_manager.__aenter__()
             context_entered = True

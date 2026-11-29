@@ -20,10 +20,15 @@ from app.collections.postgres_store import PostgresCollectionStore
 from app.collections.service import CollectionService
 from app.google_live_settings import GoogleLiveSettings
 from app.jobs.public_admission import AdmissionDenied, PublicAdmission
-from app.main import VercelSharedLiveMiddleware, create_app
+from app.main import (
+    VercelSharedLiveMiddleware,
+    _vercel_postgres_lightweight_read_request,
+    create_app,
+)
 from app.normal_wikimedia_live_policy import GOOGLE_STATE_KEY, normal_google_live_policy
 from app.orchestration.normal_google_live_composition import normal_google_live_composition
 from app.orchestration.postgres_live_composition import postgres_live_composition
+from app.orchestration.vercel_postgres_read_composition import vercel_postgres_read_composition
 from app.scheduling.postgres import PostgresScheduleStore
 from app.settings import Settings
 from app.sources.catalog import GOOGLE_SOURCE_ID, SOURCE_CAPABILITIES
@@ -89,6 +94,46 @@ def _seed_cutover_readiness(connection, environment, schema, *, now):
 
 
 class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_lightweight_read_composition_constructs_only_collection_store(self):
+        store = object()
+        with patch.dict(os.environ, {"VERCEL": "1"}), patch(
+            "app.collections.postgres_store.PostgresCollectionStore", return_value=store,
+        ) as create_store:
+            async with vercel_postgres_read_composition(
+                postgres_environment={"DATABASE_URL": "masked"},
+                ai_product_library=False,
+            ) as facade:
+                self.assertIsInstance(facade.collection_service, CollectionService)
+                self.assertIs(facade.collection_service.store, store)
+                self.assertFalse(facade.collection_service.fetch_model_inference_enabled)
+                self.assertIsNone(facade.collection_service.ai_engine)
+                self.assertIsNone(facade.ai_service)
+                self.assertEqual(facade.data_mode, "LIVE")
+            create_store.assert_called_once_with(
+                {"DATABASE_URL": "masked"}, schema="trendscout", data_mode_scope="LIVE",
+            )
+
+    def test_persisted_get_routes_select_provider_free_composition_only(self):
+        for path in (
+            "/api/v1/dashboard/bootstrap",
+            "/api/v1/analytics/overview",
+            "/api/v1/collections",
+            "/api/v1/collections/topic-123",
+            "/api/v1/datasets/latest/keywords",
+            "/api/v1/seasonal-calendar",
+            "/api/v1/ai/product-ideas",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(_vercel_postgres_lightweight_read_request("GET", path))
+        for method, path in (
+            ("POST", "/api/v1/collections"),
+            ("POST", "/api/v1/fetches"),
+            ("GET", "/api/v1/capabilities"),
+            ("GET", "/api/v1/ai/jobs/job-123"),
+        ):
+            with self.subTest(method=method, path=path):
+                self.assertFalse(_vercel_postgres_lightweight_read_request(method, path))
+
     async def test_postgres_unavailable_fails_closed_without_firestore_fallback(self):
         settings = Settings.from_environment({
             "VERCEL": "1",
