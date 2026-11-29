@@ -1323,6 +1323,7 @@ export const vi = {
   'detail.no-classification': 'Chưa có phân loại đã lưu.',
   'detail.no-collections': 'Chưa thuộc Collection nào.',
   'detail.collections': 'Collections đã liên kết',
+  'detail.explore-products': 'Khám phá cơ hội sản phẩm từ từ khóa này',
   'detail.user-decision': 'Quyết định thủ công',
   'detail.classification': 'Bằng chứng phân loại',
   'detail.no-classification': 'Chưa có bằng chứng phân loại.',

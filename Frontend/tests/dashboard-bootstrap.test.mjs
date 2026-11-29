@@ -149,4 +149,7 @@ test('persisted PostgreSQL keyword rows open the durable keyword detail endpoint
   assert.match(renderer, /detail\.evidence/);
   assert.match(renderer, /detail\.algorithm_results/);
   assert.match(renderer, /detail\.memberships/);
+  assert.match(renderer, /detail\.__persistedKeyword[\s\S]*?detail\.id/);
+  assert.match(renderer, /trendscout:recommend-keywords/);
+  assert.match(renderer, /keywordIds: \[detail\.id\]/);
 });

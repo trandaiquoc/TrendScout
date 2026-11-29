@@ -1323,6 +1323,7 @@ export const en = {
   'detail.no-classification': 'No saved classification.',
   'detail.no-collections': 'Not assigned to a Collection.',
   'detail.collections': 'Linked Collections',
+  'detail.explore-products': 'Explore product opportunities from this keyword',
   'detail.user-decision': 'Manual decision',
   'detail.classification': 'Classification evidence',
   'detail.no-classification': 'No classification evidence yet.',

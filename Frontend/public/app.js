@@ -3035,6 +3035,17 @@ function renderPersistedKeywordDetail(detail) {
   const memberships = Array.isArray(detail.memberships) ? detail.memberships : [];
   detailField(content, t('detail.collections'), memberships.map((item) => item.name)
     .filter(Boolean).join(' · ') || t('detail.no-collections'), true);
+  if (detail.__persistedKeyword && /^[a-f0-9]{64}$/i.test(detail.id || '')) {
+    const explore = element('button', t('detail.explore-products'), 'button button-secondary');
+    explore.type = 'button';
+    explore.addEventListener('click', () => {
+      $('#detail-dialog').close();
+      document.dispatchEvent(new CustomEvent('trendscout:recommend-keywords', {
+        detail: { keywordIds: [detail.id] },
+      }));
+    });
+    content.append(explore);
+  }
   const algorithms = Array.isArray(detail.algorithm_results) ? detail.algorithm_results : [];
   if (algorithms.length) {
     const rows = algorithms.map((item) => {
