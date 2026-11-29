@@ -1,7 +1,6 @@
 """Combined read for the first dashboard view."""
 
 import asyncio
-from copy import deepcopy
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
 from typing import Literal
@@ -128,10 +127,20 @@ def build_default_dashboard_bootstrap(
 
 
 def _refresh_projection_ages(payload):
-    value = deepcopy(payload)
+    # The cached read model also carries full Collections, Algorithm and
+    # Research projections. The Dashboard returns only these three keys, so
+    # copying unrelated nested rows here adds latency without protecting data
+    # that this projection never mutates.
+    value = {
+        key: payload[key]
+        for key in ("item", "analytics", "keywords")
+        if isinstance(payload, dict) and key in payload
+    }
     now = datetime.now(timezone.utc)
     item = value.get("item")
     if isinstance(item, dict):
+        item = dict(item)
+        value["item"] = item
         timestamp = item.get("created_at") or item.get("fetched_at")
         try:
             observed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))

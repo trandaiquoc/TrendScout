@@ -23,6 +23,30 @@ from app.main import (
 
 
 class DashboardBootstrapTests(unittest.TestCase):
+    def test_default_dashboard_refresh_does_not_deepcopy_unreturned_read_model_sections(self):
+        class Uncopiable:
+            def __deepcopy__(self, memo):
+                raise AssertionError("unreturned Collection projection was copied")
+
+        item = {"created_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()}
+        keywords = {"items": [], "total": 0}
+        payload = {
+            "item": item,
+            "analytics": {"last_successful_fetch": None},
+            "keywords": keywords,
+            "collections": Uncopiable(),
+            "algorithm_results": Uncopiable(),
+            "research": Uncopiable(),
+        }
+
+        result = dashboard._refresh_projection_ages(payload)
+
+        self.assertEqual(set(result), {"item", "analytics", "keywords"})
+        self.assertIsNot(result["item"], item)
+        self.assertIs(result["keywords"], keywords)
+        self.assertNotIn("age_seconds", item)
+        self.assertGreaterEqual(result["item"]["age_seconds"], 299)
+
     def test_analytics_store_projects_saved_classifications_by_category(self):
         with TemporaryDirectory() as directory:
             store = CollectionStore(Path(directory) / "dashboard.sqlite")
