@@ -417,7 +417,6 @@ export const en = {
   'source.sidebar-summary': '{enabled} of {total} sources enabled for this operation',
   'brand.caption': 'INSIGHT WORKSPACE',
   'brand.home': 'TrendScout — overview',
-  'brand.demo': 'DEMO',
   'brand.footer': 'Signals with context.',
   'policy.notice': 'POLICY PUBLISHED | YouTube Data API: owner-authorized, approved-runtime, user-triggered Fetch only',
   'policy.privacy': 'Privacy Policy',

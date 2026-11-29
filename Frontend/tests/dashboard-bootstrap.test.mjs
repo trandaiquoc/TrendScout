@@ -59,6 +59,7 @@ test('Dashboard shows persisted cross-source observations instead of a Wikimedia
   const [app, html] = await Promise.all([readFile(appUrl, 'utf8'), readFile(indexUrl, 'utf8')]);
   assert.match(html, /id="dashboard-recent-keywords"/);
   assert.doesNotMatch(html, /id="pageviews-chart"|id="overview-top-keywords"|id="main-source-status"/);
+  assert.doesNotMatch(html, /data-i18n="brand\.demo"/);
   assert.match(app, /renderDashboardRecentKeywords\(data\.keywords\)/);
   const analyticsStart = app.indexOf('async function loadAnalytics(');
   const analyticsEnd = app.indexOf('\nasync function loadDashboardBootstrap', analyticsStart);

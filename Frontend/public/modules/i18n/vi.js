@@ -417,7 +417,6 @@ export const vi = {
   'source.sidebar-summary': '{enabled}/{total} nguồn được bật cho thao tác này',
   'brand.caption': 'KHÔNG GIAN PHÂN TÍCH',
   'brand.home': 'TrendScout — trang tổng quan',
-  'brand.demo': 'BẢN DEMO',
   'brand.footer': 'Tín hiệu, có ngữ cảnh.',
   'policy.notice': 'CHÍNH SÁCH ĐÃ CÔNG KHAI | YouTube Data API: chỉ Fetch do chủ sở hữu khởi chạy trên runtime được phê duyệt',
   'policy.privacy': 'Chính sách riêng tư',
