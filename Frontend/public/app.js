@@ -6,9 +6,7 @@ import { normalizeFetchProgress } from './modules/fetch-progress.js';
 import { formatDate, formatNumber, formatTimestamp } from './modules/format.js';
 import { applyLocale, getLocale, initializeLocale, t } from './modules/i18n.js';
 import { initializeTheme } from './modules/theme.js';
-import { initializeKeywordWorkbench } from './modules/keyword-workbench.js';
 import { initializeAiUi } from './modules/ai-ui.js';
-import { initializeProductLibrary } from './modules/product-library.js';
 import { initializeSourceLibrary } from './modules/source-library.js';
 import { initializeResearchWorkspace } from './modules/research-workspace.js';
 import { initializeRunHistory } from './modules/run-history.js';
@@ -22,7 +20,9 @@ const BING_SOURCE_ID = 'bing_web_serp';
 const YOUTUBE_SOURCE_ID = 'youtube_video_search';
 const YOUTUBE_POLICY_STORAGE_KEY = 'trendscout.youtube-policy.version';
 const activeStatuses = new Set(['QUEUED', 'FETCHING', 'NORMALIZING', 'ANALYZING', 'PERSISTING']);
-const workbench = initializeKeywordWorkbench();
+let keywordWorkbenchPromise = null;
+let productLibrary = null;
+let productLibraryPromise = null;
 const state = {
   runId: null,
   dataRunId: null,
@@ -2864,6 +2864,7 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
     ? `dashboard.${dashboardTab}` : 'nav.' + route.nav);
   setDashboardTab(dashboardTab, false);
   document.dispatchEvent(new CustomEvent('trendscout:route', { detail: route }));
+  if (selected === 'products') void loadProductLibrary();
   if (selected === 'sources' && route.itemId) openSourceDetail(route);
   else if (selected === 'sources') {
     state.sourceDetailPath = null;
@@ -2939,10 +2940,36 @@ function updateNavigationLabels() {
 }
 
 async function loadCollections({ appendInbox = false } = {}) {
+  if (!keywordWorkbenchPromise) {
+    keywordWorkbenchPromise = import('./modules/keyword-workbench.js')
+      .then(({ initializeKeywordWorkbench }) => initializeKeywordWorkbench())
+      .catch((error) => {
+        keywordWorkbenchPromise = null;
+        throw error;
+      });
+  }
+  const workbench = await keywordWorkbenchPromise;
   await workbench.refresh();
   state.collections = workbench.items();
   state.collectionsLoaded = true;
   renderCollectionFilters();
+}
+
+function loadProductLibrary() {
+  if (productLibrary) return productLibrary.load();
+  if (!productLibraryPromise) {
+    productLibraryPromise = import('./modules/product-library.js')
+      .then(({ initializeProductLibrary }) => {
+        productLibrary = initializeProductLibrary();
+        return productLibrary.load();
+      })
+      .catch((error) => {
+        productLibraryPromise = null;
+        const message = $('#product-library-status-message');
+        if (message) message.textContent = error?.message || t('product-library.load-error');
+      });
+  }
+  return productLibraryPromise;
 }
 
 function isMobileNav() {
@@ -3492,7 +3519,6 @@ initializeLocale();
 initializeTheme();
 initializeScheduleForm();
 initializeAiUi();
-initializeProductLibrary();
 const sourceLibrary = initializeSourceLibrary();
 const researchWorkspace = initializeResearchWorkspace({ announce, localizedSourceName });
 const runHistory = initializeRunHistory({

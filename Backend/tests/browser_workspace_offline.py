@@ -230,6 +230,8 @@ CHECK = r"""<script>
     check(!document.documentElement.classList.contains('js-pending'),'dashboard renders while capabilities are pending');
     check(typeof window.releaseCapabilities==='function','capabilities response is still held for the independent-loading check');
     check(testRequests.some(request=>request.path==='/api/v1/capabilities'),'startup requests capabilities');
+    const startupModulePaths=performance.getEntriesByType('resource').map(entry=>new URL(entry.name).pathname);
+    check(!startupModulePaths.includes('/modules/keyword-workbench.js')&&!startupModulePaths.includes('/modules/product-library.js'),'Collections and Product Library modules load only after their routes are opened');
     check(testRequests.some(request=>request.path.startsWith('/api/v1/dashboard/bootstrap?')),'one dashboard bootstrap request starts before capabilities finish');
     check(!testRequests.some(request=>request.path==='/api/v1/datasets/latest'||request.path==='/api/v1/analytics/overview'),'bootstrap avoids duplicate dataset and analytics requests');
     check(!testRequests.some(request=>request.path==='/api/v1/fetches'&&request.method==='POST'),'reload does not auto-submit a Fetch');
