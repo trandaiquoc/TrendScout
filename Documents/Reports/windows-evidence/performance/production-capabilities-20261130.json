@@ -168,6 +168,33 @@
     "control_level": "Uncontrolled single-navigation observations; not a cold/warm benchmark.",
     "result": "Dashboard bootstrap remains over the 2-second target; server time is in the handler with near-zero reported composition time."
   },
+  "dashboard_read_model_copy_optimization_after_878f174": {
+    "deployment": "dpl_GrpMmGcoqvC3A9HmZQRevsa41N9Y",
+    "commit": "878f17438356a65fecaf57c4efb08dda81165650",
+    "deployment_state": "READY",
+    "primary_alias_active": true,
+    "focused_backend_tests": "23 passed",
+    "chrome_resource_timing_ms": {
+      "capabilities": 4767,
+      "dashboard_bootstrap": 3567,
+      "collections_highlights": 2737,
+      "saved_product_ideas": 2240,
+      "seasonal_calendar": 1357
+    },
+    "runtime_dashboard_bootstrap_ms": [
+      {"region": "sfo1", "composition": 2, "handler": 3228, "total": 3231, "status": 200},
+      {"region": "sfo1", "composition": 2, "handler": 3335, "total": 3339, "status": 200},
+      {"region": "hkg1", "composition": 0, "handler": 3251, "total": 3252, "status": 200}
+    ],
+    "before_runtime_ms": {
+      "deployment": "dpl_Eth5ESME7YJut3DFSWnrhPyK6Ebf",
+      "handler": [3191, 3271, 3070],
+      "total": [3195, 3275, 3072],
+      "regions": ["sfo1", "sfo1", "hkg1"]
+    },
+    "result": "No measurable latency improvement is established; composition remains near zero and handler time remains about 3.2–3.4 seconds.",
+    "control_level": "Uncontrolled sparse requests, not a cold/warm benchmark."
+  },
   "vercel_runtime_observations": {
     "regions_seen": ["sfo1", "hkg1"],
     "capabilities_success_composition_ms": [6527, 8053],
