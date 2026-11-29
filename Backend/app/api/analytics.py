@@ -79,6 +79,25 @@ def _source_role_profiles(source_rows=None, verification_rows=None):
     ]
 
 
+def _industry_distribution(rows):
+    """Name saved taxonomy categories; counts are overlapping classifications, not demand."""
+    from app.taxonomy.registry import resolve
+
+    result = []
+    for row in rows:
+        try:
+            category = resolve(str(row.get("category_id") or ""))
+        except ValueError:
+            continue
+        result.append({
+            "category_id": category.id,
+            "name": category.display_name,
+            "parent_id": category.parent_id,
+            "keywords": int(row.get("keywords") or 0),
+        })
+    return result[:12]
+
+
 def refresh_analytics_projection_ages(payload):
     """Recalculate display age for the timestamped success record in a projection."""
     value = deepcopy(payload)
@@ -234,6 +253,7 @@ def overview(request: Request):
                     for source_id in sorted(getattr(distributed, "available_sources", ()))
                 ],
                 "source_volume": [],
+                "industry_distribution": [],
                 "algorithm_distribution": [],
                 "algorithm_effectiveness": {
                     "status": "NOT_YET_EVALUATED",
@@ -274,6 +294,7 @@ def overview(request: Request):
     totals = overview_inputs["totals"]
     classifications = overview_inputs["classifications"]
     source_rows = overview_inputs["source_rows"]
+    industry_rows = overview_inputs.get("industry_distribution") or []
     verification_rows = overview_inputs.get("verification_rows") or {}
     algorithm_rows = overview_inputs["algorithm_rows"]
     observations = overview_inputs["observations"]
@@ -422,6 +443,7 @@ def overview(request: Request):
             else []
         ),
         "source_volume": [dict(row) for row in source_rows],
+        "industry_distribution": _industry_distribution(industry_rows),
         "algorithm_distribution": [dict(row) for row in algorithm_rows],
         "algorithm_effectiveness": {
             "status": "NOT_YET_EVALUATED",

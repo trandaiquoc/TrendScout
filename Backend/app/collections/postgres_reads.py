@@ -998,6 +998,17 @@ class PostgresCollectionReader:
                 GROUP BY cr.classification_status""").format(
                     self._table("classification_results"), self._table("keywords"),
                     self._table("keyword_decisions"), scope), parameters).fetchall()
+            industry_distribution = db.execute(sql.SQL("""SELECT categories.category_id,
+                count(DISTINCT k.id) AS keywords
+                FROM {} cr JOIN {} k ON k.id=cr.keyword_id
+                CROSS JOIN LATERAL jsonb_array_elements_text(cr.topic_category_ids)
+                    AS categories(category_id)
+                WHERE cr.classification_status='CLASSIFIED' AND k.eligible=1
+                AND NOT EXISTS(SELECT 1 FROM {} kd WHERE kd.keyword_id=k.id
+                    AND kd.decision='EXCLUDED') {}
+                GROUP BY categories.category_id ORDER BY keywords DESC,categories.category_id""")
+                .format(self._table("classification_results"), self._table("keywords"),
+                        self._table("keyword_decisions"), scope), parameters).fetchall()
             source_rows = db.execute(sql.SQL("""SELECT source,count(DISTINCT id) AS keywords,
                 min(left(observed_at,10)) AS first_seen,max(left(observed_at,10)) AS last_seen
                 FROM {} k WHERE TRUE {} GROUP BY source ORDER BY keywords DESC,source""")
@@ -1065,6 +1076,7 @@ class PostgresCollectionReader:
             return {
                 "totals": dict(totals),
                 "classifications": [dict(row) for row in classifications],
+                "industry_distribution": [dict(row) for row in industry_distribution],
                 "source_rows": [dict(row) for row in source_rows],
                 "verification_rows": _json_result(verification_rows) if verification_rows else {},
                 "algorithm_rows": [dict(row) for row in algorithm_rows],

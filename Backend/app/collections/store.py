@@ -550,6 +550,16 @@ class CollectionStore:
                 AND NOT EXISTS(SELECT 1 FROM keyword_decisions kd WHERE kd.keyword_id=k.id
                     AND kd.decision='EXCLUDED')""" + keyword_filter
                 + " GROUP BY cr.classification_status", parameters).fetchall()
+            industry_distribution = db.execute("""SELECT categories.value AS category_id,
+                count(DISTINCT k.id) AS keywords
+                FROM classification_results cr JOIN keywords k ON k.id=cr.keyword_id
+                JOIN json_each(CASE WHEN json_valid(cr.topic_category_ids)
+                    THEN cr.topic_category_ids ELSE '[]' END) categories
+                WHERE cr.classification_status='CLASSIFIED' AND k.eligible=1
+                AND NOT EXISTS(SELECT 1 FROM keyword_decisions kd
+                    WHERE kd.keyword_id=k.id AND kd.decision='EXCLUDED')"""
+                + keyword_filter
+                + " GROUP BY categories.value ORDER BY keywords DESC,categories.value").fetchall()
             source_rows = db.execute("""SELECT source,count(DISTINCT id) AS keywords,
                 min(substr(observed_at,1,10)) AS first_seen,max(substr(observed_at,1,10)) AS last_seen
                 FROM keywords k WHERE 1=1""" + keyword_filter
@@ -609,6 +619,7 @@ class CollectionStore:
         return {
             "totals": dict(totals),
             "classifications": [dict(row) for row in classifications],
+            "industry_distribution": [dict(row) for row in industry_distribution],
             "source_rows": [dict(row) for row in source_rows],
             "verification_rows": dict(verification_rows) if verification_rows else {},
             "algorithm_rows": [dict(row) for row in algorithm_rows],

@@ -2,6 +2,17 @@
 
 Only verified acceptance earns points. Work in progress earns none.
 
+Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not reweight):
+- G2 remaining 10: persisted dashboard summaries for keywords/trends/industry/opportunities/events (4); coverage, freshness and Collections (2); KPI/chart drill-downs (2); remove duplicate/transient/raw technical presentation (2).
+- G3 remaining 14: cold/warm measurements and bottleneck evidence (4); fast shell/nonblocking snapshot (2); backend/query/cache improvements with before/after (5); cached navigation/details targets (3).
+- G4 remaining 10: CACHE_ONLY provider/AI/data/date/recompute invariants (4); truthful per-source phase/outcome UI (2); bounded durable processing and recovery (2); persisted views refresh without raw duplicate lists (2).
+- G5 remaining 14: keyword search/filter/bulk/detail evidence (4); Industry and Collection drill-down/operations (5); durable links and contextual handoffs across workflows (5).
+- G6 remaining 6: persisted consumer observations with clear provenance (3); social workspace/evidence links without fabricated feeds (3).
+- G7 remaining 3: recommendation entry points from Keyword, Industry, Collection, Niche and seasonal event, reopening saved work without inference (3).
+- G8 remaining 6: Production marketplace-reference persistence/comparison (3); Production Research prefill/save/reopen/reverse links (3).
+- G9 remaining 1: history drill-down for remaining taxonomy/Collection/Niche/event views, preserving missing dates (1).
+- G10 remaining 3: Production end-to-end flow with reload/history and safe disposable records (2); final responsive/theme/locale/performance acceptance (1).
+
 - [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
 - [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal.
 - [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (1 point verified).

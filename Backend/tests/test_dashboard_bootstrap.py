@@ -2,10 +2,13 @@
 
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from app.api import analytics, collections, dashboard, research
+from app.collections.store import CollectionStore
 from app.main import (
     _algorithm_results_projection_request,
     _default_dashboard_bootstrap_request,
@@ -17,6 +20,42 @@ from app.main import (
 
 
 class DashboardBootstrapTests(unittest.TestCase):
+    def test_analytics_store_projects_saved_classifications_by_category(self):
+        with TemporaryDirectory() as directory:
+            store = CollectionStore(Path(directory) / "dashboard.sqlite")
+            with store.connect() as db:
+                for identifier, topic in (("kw-a", "fashion.clothing"),
+                                          ("kw-b", "fashion.clothing"),
+                                          ("kw-c", "technology.ai")):
+                    db.execute("""INSERT INTO keywords(id,keyword,normalized,source,project,
+                        observed_at,data_mode,evidence,context,eligible) VALUES(?,?,?,?,?,?,?,?,?,1)""",
+                        (identifier, identifier, identifier, "fixture", "", "2026-11-27",
+                         "LIVE", "{}", ""))
+                    db.execute("""INSERT INTO classification_results(keyword_id,entity_type,
+                        topic_category_ids,subcategory_ids,classification_status,confidence_level,
+                        classification_method,classification_version,taxonomy_version,review_status,
+                        classified_at) VALUES(?, 'concept', ?, ?, 'CLASSIFIED', 'MEDIUM',
+                        'FIXTURE', '1', 'topics-v1.5', 'UNREVIEWED', '2026-11-27')""",
+                        (identifier, f'["{topic}"]', f'["{topic}"]'))
+
+            result = store.analytics_overview_inputs()["industry_distribution"]
+
+        self.assertEqual(result, [
+            {"category_id": "fashion.clothing", "keywords": 2},
+            {"category_id": "technology.ai", "keywords": 1},
+        ])
+
+    def test_industry_distribution_resolves_labels_and_omits_unknown_ids(self):
+        self.assertEqual(analytics._industry_distribution([
+            {"category_id": "fashion.clothing", "keywords": 7},
+            {"category_id": "removed-category", "keywords": 4},
+        ]), [{
+            "category_id": "fashion.clothing",
+            "name": "Clothing",
+            "parent_id": "fashion",
+            "keywords": 7,
+        }])
+
     def test_bootstrap_combines_latest_dataset_analytics_and_first_keyword_page(self):
         request = SimpleNamespace(state=SimpleNamespace())
         dataset = {"item": {"dataset_id": "dataset-1"}}
@@ -34,6 +73,7 @@ class DashboardBootstrapTests(unittest.TestCase):
                 state="all",
                 classification="all",
                 evidence="all",
+                topic_category_id="",
                 collection_ids=[],
                 source="",
                 sort="recent",
@@ -57,6 +97,7 @@ class DashboardBootstrapTests(unittest.TestCase):
             state="all",
             classification="all",
             evidence="all",
+            topic_category_id="",
             collection_ids=[],
             source="",
             sort="recent",
@@ -167,6 +208,7 @@ class DashboardBootstrapTests(unittest.TestCase):
                 state="all",
                 classification="all",
                 evidence="all",
+                topic_category_id="",
                 collection_ids=[],
                 source="",
                 sort="recent",

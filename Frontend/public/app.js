@@ -251,6 +251,33 @@ function renderDashboardSourceCoverage(rows) {
   root.replaceChildren(list);
 }
 
+function renderDashboardIndustryDistribution(rows) {
+  const root = $('#dashboard-industry-distribution');
+  if (!root) return;
+  const categories = (Array.isArray(rows) ? rows : []).filter((row) =>
+    typeof row?.category_id === 'string' && /^[a-z0-9_.]+$/.test(row.category_id)
+      && Number.isFinite(row.keywords) && row.keywords > 0);
+  if (!categories.length) {
+    root.replaceChildren(element('p', t('analysis.no-data'), 'analysis-state--empty'));
+    return;
+  }
+  const list = element('ul', null, 'dashboard-source-list');
+  for (const category of categories) {
+    const item = element('li');
+    const link = element('a', null, 'dashboard-source-link');
+    link.href = `/keywords?topic_category_id=${encodeURIComponent(category.category_id)}`;
+    const parent = category.parent_id ? t(`topic.${category.parent_id}`) : '';
+    const name = t(`topic.${category.category_id}`);
+    link.append(element('strong', name === `topic.${category.category_id}`
+      ? category.name : name),
+    element('span', t('overview.industry-keywords', { count: number(category.keywords) })));
+    if (parent) link.append(element('span', parent));
+    item.append(link);
+    list.append(item);
+  }
+  root.replaceChildren(list);
+}
+
 async function loadAnalytics(preloadedData = null) {
   const sequence = ++analyticsSequence;
   try {
@@ -267,6 +294,7 @@ async function loadAnalytics(preloadedData = null) {
     const latest = data.latest_dataset;
     renderQualitySnapshot(latest);
     renderDashboardSourceCoverage(data.source_volume);
+    renderDashboardIndustryDistribution(data.industry_distribution);
     const successful = data.last_successful_fetch;
     const lastFetchAt = successful?.created_at || successful?.fetched_at;
     if (lastFetchAt) {
@@ -331,6 +359,7 @@ async function loadAnalytics(preloadedData = null) {
       if(note)note.textContent=getErrorMessage(error,'analysis.error');
     }
     renderDashboardSourceCoverage(null);
+    renderDashboardIndustryDistribution(null);
     renderAnalysisHistoryFilters(null);
     renderFilteredAnalysisHistory(null);
     const qualitySnapshot=$('#quality-snapshot');
