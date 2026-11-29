@@ -430,5 +430,18 @@
     },
     "data_safety": "Read-only GET and route navigation only; no selection, recommendation POST, inference, Fetch, or data mutation.",
     "result": "Production Collection handoff verified. Fixed G7 bundle remains incomplete because Keyword and seasonal-event entry points remain unverified."
+  },
+  "keyword_to_products_handoff_after_b1b7795": {
+    "observed_at_local": "2026-11-30 Asia/Bangkok",
+    "method": "Owner Chrome existing authenticated session via local Chrome DevTools Protocol on port 9223",
+    "deployment": "b1b77957de945d3afeb277807a9cb341f17553ca",
+    "deployment_state": "READY",
+    "keyword": "winter storm warning",
+    "keyword_id": "b1c4d4d6f6267f5bf7c5b9f29df3f9f99337a344a50a8c5360e9989544b81ab2",
+    "detail_action": "Khám phá cơ hội sản phẩm từ từ khóa này",
+    "products_url": "/products?keyword_id=b1c4d4d6f6267f5bf7c5b9f29df3f9f99337a344a50a8c5360e9989544b81ab2",
+    "selected_saved_signals": 1,
+    "inference_submitted": false,
+    "result": "Production handoff renders and restores the durable saved keyword selection; no AI inference or data mutation."
   }
 }
