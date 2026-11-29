@@ -94,6 +94,20 @@ test('dashboard recent observations use persisted keyword IDs and source-specifi
   assert.doesNotMatch(recent, /top_observed|trend_score|fake/i);
 });
 
+test('dashboard highlight links preserve Collection and product detail context', async () => {
+  const app = await readFile(appUrl, 'utf8');
+  const start = app.indexOf('function renderDashboardHighlight(');
+  const end = app.indexOf('\nasync function loadDashboardHighlights', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const renderer = app.slice(start, end);
+  assert.match(renderer, /const href = new URL\(getHref\(row\), window\.location\.href\)/);
+  assert.match(renderer, /href\.pathname !== pathForView\(getRoute\) \|\| href\.search \|\| href\.hash/);
+  assert.match(renderer, /link\.dataset\.deepRoute = 'true'/);
+  assert.match(app, /`\/collections\/\$\{encodeURIComponent\(item\.id\)\}`/);
+  assert.match(app, /`\/products\?idea_id=\$\{encodeURIComponent\(item\.id\)\}`/);
+});
+
 test('persisted Google Trends evidence keeps its provider and approximate bucket semantics', async () => {
   const app = await readFile(appUrl, 'utf8');
   const detailStart = app.indexOf('function renderPersistedKeywordDetail(');

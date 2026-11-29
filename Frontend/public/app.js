@@ -361,8 +361,12 @@ function renderDashboardHighlight(id, rows, { emptyKey, getTitle, getMeta, getHr
   for (const row of rows) {
     const item = element('li');
     const link = element('a');
-    link.href = getHref(row);
+    const href = new URL(getHref(row), window.location.href);
+    link.href = href.href;
     link.dataset.route = getRoute;
+    if (href.pathname !== pathForView(getRoute) || href.search || href.hash) {
+      link.dataset.deepRoute = 'true';
+    }
     link.append(element('strong', getTitle(row)));
     const meta = getMeta(row);
     if (meta) link.append(element('span', meta));
