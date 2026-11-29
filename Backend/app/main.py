@@ -1525,11 +1525,11 @@ def create_app(
             return await serve_policy_page("terms.html")
 
         for route in (
-            "/keywords", "/collections", "/products", "/trends", "/sources",
+            "/keywords", "/industries", "/collections", "/products", "/trends", "/sources",
             "/research", "/settings", "/runs", "/algorithms", "/quality",
         ):
             application.add_api_route(route, serve_frontend_index, methods=["GET"], include_in_schema=False)
-        for route in ("/collections/{item_id}", "/sources/{item_id}"):
+        for route in ("/collections/{item_id}", "/sources/{item_id}", "/industries/{item_id}"):
             application.add_api_route(route, serve_frontend_index, methods=["GET"], include_in_schema=False)
 
         application.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
