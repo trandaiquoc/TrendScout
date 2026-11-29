@@ -1,0 +1,53 @@
+{
+  "observed_at_local": "2026-11-30 Asia/Bangkok",
+  "deployment": "dpl_67oTz3TvUXGRXXE15hCNN6V3t45r",
+  "method": "Owner Chrome on port 9223, attached by read-only local CDP client; Vercel runtime logs",
+  "production_pages": [
+    {
+      "path": "/trends",
+      "rendered": true,
+      "unique_keywords": 2076,
+      "sources_with_saved_coverage": 2,
+      "api_resource_ms": {
+        "capabilities": 11390,
+        "analytics_overview": 4972,
+        "dashboard_bootstrap": 3356,
+        "collection_highlights": 2711,
+        "product_ideas": 1821,
+        "seasonal_calendar": 6041
+      }
+    },
+    {
+      "path": "/keywords?keyword_id=b1c4d4d6f6267f5bf7c5b9f29df3f9f99337a344a50a8c5360e9989544b81ab2",
+      "rendered": true,
+      "keyword": "winter storm warning",
+      "evidence": "Google Search · google_trends:US:en · 2026-11-29",
+      "banner": "Backend not connected / Demo"
+    }
+  ],
+  "capabilities_direct_read_only_probes_ms": [19453, 11425],
+  "capabilities_direct_probe_http_status": [200, 200],
+  "vercel_runtime_observations": {
+    "regions_seen": ["sfo1", "hkg1"],
+    "capabilities_success_composition_ms": [6527, 8053],
+    "capabilities_success_handler_ms": [3066, 3127],
+    "dashboard_bootstrap_handler_ms": [3275, 3327],
+    "dashboard_search_keywords_connection_ms": [1363, 1391],
+    "dashboard_search_keywords_query_ms": [913, 926],
+    "dashboard_analytics_connection_ms": [1332, 1353],
+    "dashboard_analytics_query_ms": [455, 471],
+    "intermittent_failure": {
+      "route": "/api/v1/capabilities",
+      "status": 503,
+      "exception_class": "PostgresConnectionError",
+      "region": "hkg1",
+      "pool_warning": true
+    }
+  },
+  "limits": [
+    "Single browser session observations, not a controlled benchmark.",
+    "Direct probes were sequential no-store GETs and are not a user-perceived cold/warm latency result.",
+    "Vercel logs identify connection and statement elapsed time, but do not isolate Neon compute wake, pool acquisition, network latency, or database-region placement.",
+    "No provider Fetch, AI inference, or Production mutation was performed."
+  ]
+}
