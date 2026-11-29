@@ -590,6 +590,34 @@ class KeywordWorkbenchTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 422)
 
+    def test_research_links_saved_product_opportunity_and_collections(self):
+        product_id = "a" * 32
+        self.app.state.ai_service = type("AIServiceStub", (), {
+            "product_idea_exists": staticmethod(lambda value: value == product_id),
+        })()
+        created = self._request("POST", "/api/v1/research", json={
+            "keyword_id": "k-classified", "product_idea_id": product_id,
+            "collection_ids": [self.root, self.child], "subject": "Research-linked product",
+            "hypothesis": "Test a product opportunity with measured keyword context.",
+        })
+        self.assertEqual(created.status_code, 201)
+        row = self._request("GET", "/api/v1/research").json()["items"][0]
+        self.assertEqual(row["product_idea_id"], product_id)
+        self.assertEqual(row["collection_ids"], [self.root, self.child])
+        updated = self._request("PATCH", f"/api/v1/research/{created.json()['id']}", json={
+            "collection_ids": [self.target],
+        })
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(self._request("GET", "/api/v1/research").json()["items"][0]["collection_ids"], [self.target])
+        missing = self._request("POST", "/api/v1/research", json={
+            "collection_ids": ["missing"], "subject": "Invalid relationship", "hypothesis": "Must stay rejected.",
+        })
+        self.assertEqual(missing.status_code, 422)
+        missing_product = self._request("POST", "/api/v1/research", json={
+            "product_idea_id": "b" * 32, "subject": "Invalid product relation", "hypothesis": "Must stay rejected.",
+        })
+        self.assertEqual(missing_product.status_code, 422)
+
     def test_search_filters_use_server_totals_and_zero_is_available_metric(self):
         ambiguous = self.store.search_keywords(classification="AMBIGUOUS", limit=1)
         self.assertEqual((ambiguous["total"], ambiguous["items"][0]["id"], ambiguous["next_offset"]),

@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS membership_reconciliation_items (
 );
 CREATE TABLE IF NOT EXISTS research_records (
  id TEXT PRIMARY KEY, keyword_id TEXT REFERENCES keywords(id) ON DELETE SET NULL,
+ product_idea_id TEXT, collection_ids TEXT NOT NULL DEFAULT '[]',
  subject TEXT NOT NULL, hypothesis TEXT NOT NULL, product_category TEXT NOT NULL DEFAULT '',
  niche TEXT NOT NULL DEFAULT '', competitor_notes TEXT NOT NULL DEFAULT '',
  market_evidence TEXT NOT NULL DEFAULT '', ip_notes TEXT NOT NULL DEFAULT '',
@@ -244,6 +245,11 @@ class CollectionStore:
             classification_columns = {row["name"] for row in db.execute("PRAGMA table_info(classification_results)")}
             if classification_columns and "commercial_relevance" not in classification_columns:
                 db.execute("ALTER TABLE classification_results ADD COLUMN commercial_relevance TEXT NOT NULL DEFAULT 'NOT_ASSESSED'")
+            research_columns = {row["name"] for row in db.execute("PRAGMA table_info(research_records)")}
+            if "product_idea_id" not in research_columns:
+                db.execute("ALTER TABLE research_records ADD COLUMN product_idea_id TEXT")
+            if "collection_ids" not in research_columns:
+                db.execute("ALTER TABLE research_records ADD COLUMN collection_ids TEXT NOT NULL DEFAULT '[]'")
         if self.path.is_symlink():
             raise ValueError("collection database must not be a symlink")
         try:
@@ -1970,7 +1976,14 @@ class CollectionStore:
                 FROM research_records r LEFT JOIN keywords k ON k.id=r.keyword_id""" + clause
                 + " ORDER BY r.updated_at DESC,r.id LIMIT ? OFFSET ?",
                 (*parameters, limit, offset)).fetchall()
-        return {"items": [dict(row) for row in rows], "total": total, "limit": limit,
+        items = [dict(row) for row in rows]
+        for item in items:
+            try:
+                collection_ids = json.loads(item.get("collection_ids") or "[]")
+                item["collection_ids"] = collection_ids if isinstance(collection_ids, list) else []
+            except (TypeError, json.JSONDecodeError):
+                item["collection_ids"] = []
+        return {"items": items, "total": total, "limit": limit,
                 "offset": offset, "next_offset": offset + limit if offset + limit < total else None}
 
     def create_research(self, record):
@@ -1982,19 +1995,23 @@ class CollectionStore:
                     else (record["keyword_id"],)).fetchone()
                 if keyword is None:
                     raise ValueError("RESEARCH_KEYWORD_NOT_FOUND")
-            db.execute("""INSERT INTO research_records(id,keyword_id,subject,hypothesis,product_category,niche,
+            db.execute("""INSERT INTO research_records(id,keyword_id,product_idea_id,collection_ids,subject,hypothesis,product_category,niche,
                 competitor_notes,market_evidence,ip_notes,risk_notes,findings,status,created_at,updated_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                tuple(record[key] for key in (
-                    "id", "keyword_id", "subject", "hypothesis", "product_category", "niche",
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                tuple(record.get(key) for key in ("id", "keyword_id", "product_idea_id"))
+                + (json.dumps(record.get("collection_ids", []), ensure_ascii=False),)
+                + tuple(record[key] for key in (
+                    "subject", "hypothesis", "product_category", "niche",
                     "competitor_notes", "market_evidence", "ip_notes", "risk_notes", "findings",
                     "status", "created_at", "updated_at")))
         return {key: record[key] for key in ("id", "status", "created_at", "updated_at")}
 
     def update_research(self, identifier, updates, updated_at):
         allowed = {"subject", "hypothesis", "product_category", "niche", "competitor_notes",
-                   "market_evidence", "ip_notes", "risk_notes", "findings", "status"}
+                   "market_evidence", "ip_notes", "risk_notes", "findings", "status", "product_idea_id", "collection_ids"}
         values = {key: value for key, value in updates.items() if key in allowed}
+        if "collection_ids" in values:
+            values["collection_ids"] = json.dumps(values["collection_ids"], ensure_ascii=False)
         if not values:
             return None
         with self.connect() as db:

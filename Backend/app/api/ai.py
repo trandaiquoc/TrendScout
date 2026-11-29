@@ -312,6 +312,7 @@ def recommendations(value: RecommendationInput, request: Request,
 @router.get("/ai/product-ideas")
 def list_product_ideas(
     request: Request,
+    idea_id: str | None = Query(default=None, min_length=32, max_length=32, pattern=r"^[a-f0-9]{32}$"),
     q: str = Query(default="", max_length=100),
     category: str = Query(default="", max_length=120),
     industry: str = Query(default="", max_length=120),
@@ -334,6 +335,7 @@ def list_product_ideas(
         raise HTTPException(422, {"code": "INVALID_PRODUCT_IDEA_DATE_RANGE"})
     try:
         return service.list_product_ideas(
+            idea_id=idea_id if isinstance(idea_id, str) else "",
             query=q, category=category, industry=industry.casefold().strip(),
             collection=collection.casefold().strip(),
             created_from=created_from.isoformat() if created_from else "",

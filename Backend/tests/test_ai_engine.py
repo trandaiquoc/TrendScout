@@ -2059,6 +2059,14 @@ class AIServiceTests(unittest.TestCase):
                 updated_from=None, updated_to=None,
                 status=None, favorite=None, limit=50, offset=0,
             )
+            linked_product = list_product_ideas(
+                request("GET", "/api/v1/ai/product-ideas"), idea_id=created["id"],
+                q="", category="", industry="", collection="", created_from=None,
+                created_to=None, updated_from=None, updated_to=None, status=None,
+                favorite=None, limit=50, offset=0,
+            )
+            self.assertEqual(linked_product["total"], 1)
+            self.assertEqual(linked_product["items"][0]["id"], created["id"])
             updated = update_product_idea(
                 created["id"], ProductIdeaPatch(is_favorite=True, status="SHORTLIST"),
                 request("PATCH", f"/api/v1/ai/product-ideas/{created['id']}"),

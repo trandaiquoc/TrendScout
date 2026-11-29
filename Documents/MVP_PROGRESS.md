@@ -1,4 +1,4 @@
-# MVP progress — 11/100
+# MVP progress — 12/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
@@ -9,7 +9,7 @@ Only verified acceptance earns points. Work in progress earns none.
 - [ ] G5 (15): Keyword, industry and Collection workflows and links.
 - [ ] G6 (10): Niches, consumer topics, social and seasonal calendar.
 - [ ] G7 (10): Product opportunities and saved library (7 points verified).
-- [ ] G8 (10): Marketplace references, research and comparison (3 points verified).
+- [ ] G8 (10): Marketplace references, research and comparison (4 points verified).
 - [ ] G9 (5): History, watchlist, sources, scheduler and settings.
 - [ ] G10 (5): Full browser regression, production deployment and verification.
 
@@ -24,7 +24,7 @@ Only verified acceptance earns points. Work in progress earns none.
 - G5: [ ] keyword search/filter/bulk/detail [ ] industry and Collection links and operations.
 - G6: [ ] niches [ ] consumer/social evidence [ ] dated seasonal calendar and configurable lead times.
 - G7: [x] discover candidates from persisted keyword/industry/Collection/niche evidence [ ] recommendation entry points from keyword/Collection/industry/niche/event (Collection-to-candidate route now verified offline; remaining entry points and Production check open) [x] save a completed recommendation by durable job reference without inference [x] reopen/search/category/status/favorite/paginate saved ideas [x] edit user fields separately from immutable AI snapshot [x] compare/delete saved ideas [x] expose evidence freshness [x] filter by industry/Collection/created/updated date [x] link saved ideas to related keyword and Collection details.
-- G8: [x] marketplace search links for Amazon/Etsy/Walmart/AliExpress/Alibaba (unverified listings) [x] manual reference CRUD and Product Library comparison (offline verified; no Production mutation) [ ] prefilled linked Research and workflow.
+- G8: [x] marketplace search links for Amazon/Etsy/Walmart/AliExpress/Alibaba (unverified listings) [x] manual reference CRUD and Product Library comparison (offline verified; no Production mutation) [x] prefilled Research linked to Product Opportunity, Keyword and Collection, including references, materials, manufacturing/export considerations and risks (offline verified; Production interaction open).
 - G9: [ ] history and watchlist [ ] source catalog [ ] scheduler/settings reflect actual state.
 - G10: [ ] full browser regression and timing comparison [ ] commit/push [ ] deployed revision and Production verification.
 
@@ -59,3 +59,5 @@ Only verified acceptance earns points. Work in progress earns none.
 2026-11-29: The selected Collection now has an “Explore product opportunities” action that opens `/products?collection_id=…`, selects that Collection, and searches its persisted keyword candidates without inference. Offline Chrome exercised the route and request at 320, 390, 768, 1024, 1440 and 1920 px; Backend AI tests (70), frontend tests (78), targeted Ruff, JavaScript syntax checks, Vercel static asset hashes and `git diff --check` pass. A broad pre-existing Ruff scan of all Backend app files reports 622 style violations outside this change; the changed offline browser test passes targeted Ruff. Deployment `cb036a7` is READY, and authenticated Vercel fetch returned HTTP 200 for `/collections` with the SPA shell. Chrome DevTools still redirects to Vercel login, so Production interaction and console checks remain open. This is partial progress on G7's multi-context recommendation entry-point requirement, so the verified total remains 10/100. No Fetch or inference was made.
 
 2026-11-29: Product Library now supports add/edit/remove for manually checked marketplace references, with HTTPS-only listing URLs, observation date, price/currency, evidence and competitor notes kept in user-authored fields separate from the immutable AI snapshot. References appear in saved-product comparison and transfer into Product Research evidence. Counts and field sizes are bounded for the JSON-backed state store. Backend AI tests (71), frontend tests (78), targeted Ruff, JS syntax, `git diff --check` and offline Chrome CRUD/compare/Research flows at 320, 390, 768, 1024, 1440 and 1920 px pass. Deployment `4e9a9a3` is READY. Authenticated Vercel fetch returned HTTP 200 for `/products`, the deployed `product-library.js` includes reference CRUD, and the read-only Product Library API returned HTTP 200 with total 0. No Production data was mutated; Chrome DevTools remains login-redirected, so dynamic Production interaction and console state are unverified. Search results are not treated as verified listings, and the wider linked Research workflow remains open. This adds one verified G8 point; overall acceptance is 11/100. No provider Fetch or AI inference was used.
+
+2026-11-29: Product Research now stores explicit links to its saved Product Opportunity, one Keyword and up to 20 Collections; it validates linked records, shows reverse links, and opens the exact saved product from `/products?idea_id=…`. The prefilled draft carries marketplace references, evidence/provenance, materials, manufacturing/export considerations, competitors, IP/regulatory risks and research steps. SQLite migration-on-open and PostgreSQL migration `0015` keep prior records compatible; the configured PostgreSQL target applied version 15 and a repeat was a no-op. Backend AI/Research tests (99), frontend tests (78), Ruff and offline Chrome flows at six widths pass; no Fetch or inference was used. Chrome DevTools still redirects to Vercel login, so Production interaction remains unverified. This adds one offline-verified G8 point; overall acceptance is 12/100.

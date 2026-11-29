@@ -316,21 +316,25 @@ class PostgresCollectionStore(PostgresCollectionReader):
                     self._table("keywords")) + scope, parameters).fetchone()
                 if keyword is None:
                     raise ValueError("RESEARCH_KEYWORD_NOT_FOUND")
-            columns = ("id", "keyword_id", "subject", "hypothesis", "product_category", "niche",
-                       "competitor_notes", "market_evidence", "ip_notes", "risk_notes", "findings",
-                       "status", "created_at", "updated_at")
+            columns = ("id", "keyword_id", "product_idea_id", "collection_ids", "subject", "hypothesis",
+                       "product_category", "niche", "competitor_notes", "market_evidence", "ip_notes",
+                       "risk_notes", "findings", "status", "created_at", "updated_at")
+            values = tuple(Jsonb(record.get(key, [])) if key == "collection_ids" else record.get(key)
+                           for key in columns)
             db.execute(sql.SQL("INSERT INTO {}({}) VALUES ({})").format(
                 self._table("research_records"),
                 sql.SQL(",").join(map(sql.Identifier, columns)),
                 sql.SQL(",").join(sql.Placeholder() for _ in columns)),
-                tuple(record[key] for key in columns))
+                values)
             return {key: record[key] for key in ("id", "status", "created_at", "updated_at")}
         return self._write(operation)
 
     def update_research(self, identifier, updates, updated_at):
         allowed = {"subject", "hypothesis", "product_category", "niche", "competitor_notes",
-                   "market_evidence", "ip_notes", "risk_notes", "findings", "status"}
+                   "market_evidence", "ip_notes", "risk_notes", "findings", "status", "product_idea_id", "collection_ids"}
         values = {key: value for key, value in updates.items() if key in allowed}
+        if "collection_ids" in values:
+            values["collection_ids"] = Jsonb(values["collection_ids"])
         if not values:
             return None
 

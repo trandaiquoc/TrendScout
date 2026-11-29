@@ -3251,7 +3251,14 @@ class AIService:
                 raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
             raise
 
-    def list_product_ideas(self, *, query="", category="", status="", favorite=None,
+    def product_idea_exists(self, idea_id):
+        """Return whether a saved Product Opportunity can be linked to Research."""
+        if not isinstance(idea_id, str) or not re.fullmatch(r"[a-f0-9]{32}", idea_id):
+            return False
+        idea = self._read_state().get("saved_product_ideas", {}).get(idea_id)
+        return isinstance(idea, dict) and isinstance(idea.get("recommendation"), dict)
+
+    def list_product_ideas(self, *, query="", category="", status="", favorite=None, idea_id="",
                            industry="", collection="", created_from="", created_to="",
                            updated_from="", updated_to="",
                            limit=50, offset=0):
@@ -3262,6 +3269,8 @@ class AIService:
         now = self._now()
         for idea in state["saved_product_ideas"].values():
             if not isinstance(idea, dict) or not isinstance(idea.get("recommendation"), dict):
+                continue
+            if idea_id and idea.get("id") != idea_id:
                 continue
             recommendation = idea["recommendation"]
             edits = idea.get("user_edits") if isinstance(idea.get("user_edits"), dict) else {}

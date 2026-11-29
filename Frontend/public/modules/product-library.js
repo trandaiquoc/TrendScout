@@ -25,6 +25,7 @@ export function initializeProductLibrary() {
 
   function requestParams(offset = 0) {
     const params = new URLSearchParams({ limit: '50', offset: String(offset) });
+    const ideaId = new URLSearchParams(window.location.search).get('idea_id');
     const query = $('#product-library-search')?.value.trim();
     const category = $('#product-library-category')?.value.trim();
     const industry = $('#product-library-industry')?.value.trim();
@@ -35,6 +36,7 @@ export function initializeProductLibrary() {
     const updatedTo = $('#product-library-updated-to')?.value;
     const status = $('#product-library-status')?.value;
     if (query) params.set('q', query);
+    if (/^[a-f0-9]{32}$/i.test(ideaId || '')) params.set('idea_id', ideaId);
     if (category) params.set('category', category);
     if (industry) params.set('industry', industry);
     if (collection) params.set('collection', collection);
@@ -107,6 +109,10 @@ export function initializeProductLibrary() {
     const relatedIds = Array.isArray(recommendation.related_keyword_ids)
       ? [...new Set(recommendation.related_keyword_ids.filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 128))]
       : [];
+    const collectionIds = [...new Set((Array.isArray(recommendation.related_context) ? recommendation.related_context : [])
+      .flatMap((context) => Array.isArray(context?.collections) ? context.collections : [])
+      .map((collection) => collection?.id)
+      .filter((id) => typeof id === 'string' && id.trim() && id.length <= 128))].slice(0, 20);
     const evidence = [
       `Saved product idea: ${item.id}`,
       relatedIds.length ? `Related keyword IDs: ${relatedIds.join(', ')}` : '',
@@ -125,6 +131,8 @@ export function initializeProductLibrary() {
     const joinText = (value) => Array.isArray(value) ? value.join('\n') : String(value || '');
     const payload = {
       keyword_id: relatedIds.length === 1 ? relatedIds[0] : null,
+      product_idea_id: item.id,
+      collection_ids: collectionIds,
       subject,
       hypothesis,
       product_category: String(recommendation.product_category || '').slice(0, 160),
@@ -136,7 +144,12 @@ export function initializeProductLibrary() {
         recommendation.uncertainty ? `Uncertainty: ${recommendation.uncertainty}` : '',
         recommendation.regulatory_risks ? `Regulatory risks: ${joinText(recommendation.regulatory_risks)}` : '',
       ].filter(Boolean).join('\n\n').slice(0, 3000),
-      findings: joinText(recommendation.research_steps).slice(0, 4000),
+      findings: [
+        recommendation.possible_materials ? `Materials: ${joinText(recommendation.possible_materials)}` : '',
+        recommendation.manufacturing_considerations ? `Manufacturing considerations: ${joinText(recommendation.manufacturing_considerations)}` : '',
+        recommendation.export_considerations ? `Export considerations: ${joinText(recommendation.export_considerations)}` : '',
+        recommendation.research_steps ? `Research steps: ${joinText(recommendation.research_steps)}` : '',
+      ].filter(Boolean).join('\n\n').slice(0, 4000),
       status: 'DRAFT',
     };
     button.disabled = true;

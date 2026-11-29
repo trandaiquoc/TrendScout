@@ -130,6 +130,18 @@ function renderResearchRecords(items) {
     heading.append(status); card.append(heading);
     const sourceMeta=item.keyword ? `${item.source || ''} · ${item.project || ''} · ${item.observed_at || ''} · ${item.data_mode || ''}` : t('research.no-linked-keyword');
     card.append(element('p',sourceMeta,'fine-print'));
+    const relations=element('div',null,'research-record-links');
+    if(item.product_idea_id && /^[a-f0-9]{32}$/i.test(item.product_idea_id)){
+      const product=element('a',t('research.link-product'));product.href='/products?idea_id='+encodeURIComponent(item.product_idea_id);product.dataset.route='products';relations.append(product);
+    }
+    if(item.keyword_id){
+      const keyword=element('a',item.keyword || t('research.open-keyword'));keyword.href='/keywords?keyword_id='+encodeURIComponent(item.keyword_id);keyword.dataset.route='keywords';relations.append(keyword);
+    }
+    for(const id of Array.isArray(item.collection_ids)?item.collection_ids:[]){
+      if(typeof id!=='string'||!id||id.length>128)continue;
+      const collection=element('a',t('research.link-collection'));collection.href='/collections/'+encodeURIComponent(id);collection.dataset.deepRoute='true';relations.append(collection);
+    }
+    if(relations.childElementCount)card.append(relations);
     card.append(element('p',item.hypothesis));
     const details=element('details'); details.append(element('summary',t('research.evidence-details')));
     const list=element('dl','', 'detail-list');

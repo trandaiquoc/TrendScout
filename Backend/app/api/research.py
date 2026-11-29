@@ -17,6 +17,8 @@ ResearchStatus = Literal["DRAFT", "RESEARCHING", "NEEDS_REVIEW", "VALIDATED", "A
 class ResearchInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     keyword_id: str | None = Field(default=None, max_length=128)
+    product_idea_id: str | None = Field(default=None, min_length=32, max_length=32, pattern=r"^[a-f0-9]{32}$")
+    collection_ids: list[str] = Field(default_factory=list, max_length=20)
     subject: str = Field(min_length=1, max_length=180)
     hypothesis: str = Field(min_length=1, max_length=2000)
     product_category: str = Field(default="", max_length=160)
@@ -41,6 +43,8 @@ class ResearchPatch(BaseModel):
     findings: str | None = Field(default=None, max_length=4000)
     risk_notes: str | None = Field(default=None, max_length=3000)
     market_evidence: str | None = Field(default=None, max_length=4000)
+    product_idea_id: str | None = Field(default=None, min_length=32, max_length=32, pattern=r"^[a-f0-9]{32}$")
+    collection_ids: list[str] | None = Field(default=None, max_length=20)
 
 
 def list_research_for_service(service, *, q="", status=None, limit=50, offset=0):
@@ -112,6 +116,16 @@ def create_research(value: ResearchInput, request: Request):
     data = value.model_dump()
     record = {key: content.strip() if isinstance(content, str) else content
               for key, content in data.items()}
+    collection_ids = record.get("collection_ids") or []
+    if len(set(collection_ids)) != len(collection_ids) or any(not item or len(item) > 128 for item in collection_ids):
+        raise HTTPException(422, {"code": "INVALID_RESEARCH_COLLECTION_IDS"})
+    record["collection_ids"] = collection_ids
+    if record.get("product_idea_id"):
+        ai_service = getattr(request.app.state, "ai_service", None)
+        if ai_service is None or not ai_service.product_idea_exists(record["product_idea_id"]):
+            raise HTTPException(422, {"code": "RESEARCH_PRODUCT_IDEA_NOT_FOUND"})
+    if any(not service.store.collection_exists(item, active=True) for item in collection_ids):
+        raise HTTPException(422, {"code": "RESEARCH_COLLECTION_NOT_FOUND"})
     record.update({"id": identifier, "created_at": now, "updated_at": now})
     try:
         return service.store.create_research(record)
@@ -136,6 +150,16 @@ def update_research(research_id: str, value: ResearchPatch, request: Request):
             if field in {"subject", "hypothesis"} and not content:
                 raise HTTPException(422, {"code": "RESEARCH_FIELD_REQUIRED", "field": field})
             updates[field] = content
+    if updates.get("product_idea_id"):
+        ai_service = getattr(request.app.state, "ai_service", None)
+        if ai_service is None or not ai_service.product_idea_exists(updates["product_idea_id"]):
+            raise HTTPException(422, {"code": "RESEARCH_PRODUCT_IDEA_NOT_FOUND"})
+    if "collection_ids" in updates:
+        collection_ids = updates["collection_ids"]
+        if len(set(collection_ids)) != len(collection_ids) or any(not item or len(item) > 128 for item in collection_ids):
+            raise HTTPException(422, {"code": "INVALID_RESEARCH_COLLECTION_IDS"})
+        if any(not service.store.collection_exists(item, active=True) for item in collection_ids):
+            raise HTTPException(422, {"code": "RESEARCH_COLLECTION_NOT_FOUND"})
     updated = service.store.update_research(
         research_id, updates, datetime.now(timezone.utc).isoformat(),
     )
