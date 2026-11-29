@@ -13,7 +13,7 @@ PUBLIC = ROOT / "Frontend" / "public"
 RUN_A = "a" * 32
 
 FAKE = r"""<script>
-window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureResearch=[];window.fixtureSchedules=[];window.fixtureNiches=[];window.fixtureWatchlist=[
+window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureResearch=[];window.fixtureSchedules=[];window.fixtureNiches=[];window.fixtureCalendarConfig={};window.fixtureWatchlist=[
   {id:'watch-keyword',entity_type:'KEYWORD',entity_id:'c'.repeat(64),label:'Fixture topic',baseline:{label:'Fixture topic',source:'fixture',observed_at:'2026-11-20',data_mode:'SYNTHETIC',metric:10,provider_rank:2},current:{label:'Fixture topic',source:'fixture',observed_at:'2026-11-29',data_mode:'SYNTHETIC',metric:16,provider_rank:1},change_state:'CHANGED',created_at:'2026-11-20T00:00:00Z'},
   {id:'watch-niche',entity_type:'NICHE',entity_id:'apartment renters',label:'Apartment renters',baseline:{observation_status:'NOT_AVAILABLE'},current:null,change_state:'UNAVAILABLE',created_at:'2026-11-21T00:00:00Z'}
 ];window.fixtureProductIdeas=[
@@ -26,6 +26,14 @@ window.fetch=(path,opts={})=>{
   const request={path:String(path),method:opts.method||'GET',headers:opts.headers||{},body:opts.body||null};
   testRequests.push(request);
   const p=request.path;
+  if(p.startsWith('/api/v1/seasonal-calendar?')&&request.method==='GET'){
+    const config=window.fixtureCalendarConfig;const preparation=new Date('2027-11-25T00:00:00Z');preparation.setUTCDate(preparation.getUTCDate()-(config.production_lead_days||0)-(config.shipping_lead_days||0));
+    const event={id:'thanksgiving',name_key:'calendar.event.thanksgiving',date:'2027-11-25',type:'DAY',status:'RULE_BASED',days_remaining:361,production_lead_days:0,shipping_lead_days:0,preparation_start:'2027-11-25',keyword_ids:[],collection_ids:[],product_idea_ids:[],industry_labels:[],...config,preparation_start:preparation.toISOString().slice(0,10)};
+    return Promise.resolve(new Response(JSON.stringify({year:2027,countdown_basis:'UTC_DATE',items:[event]}),{status:200}));
+  }
+  if(p==='/api/v1/seasonal-calendar/thanksgiving'&&request.method==='PATCH'){
+    window.fixtureCalendarConfig=JSON.parse(request.body);return Promise.resolve(new Response(JSON.stringify({id:'thanksgiving',...window.fixtureCalendarConfig}),{status:200}));
+  }
   if(p==='/api/v1/niches'&&request.method==='GET')return Promise.resolve(new Response(JSON.stringify({items:window.fixtureNiches}),{status:200}));
   if(p==='/api/v1/niches'&&request.method==='POST'){
     const item={...JSON.parse(request.body),id:'niche-fixture',created_at:'2026-11-29T00:00:00Z',updated_at:'2026-11-29T00:00:00Z'};window.fixtureNiches.push(item);return Promise.resolve(new Response(JSON.stringify(item),{status:201}));
@@ -296,8 +304,8 @@ CHECK = r"""<script>
     }
     check(document.documentElement.dataset.theme==='light','light default');
     check(document.documentElement.lang==='vi','Vietnamese default');
-    check(document.querySelectorAll('[data-nav]').length===13,'all workspace and advanced destinations remain available');
-    check(document.querySelectorAll('#workspace-nav > .nav-link[data-nav]').length===10,'ten primary navigation items');
+    check(document.querySelectorAll('[data-nav]').length===14,'all workspace and advanced destinations remain available');
+    check(document.querySelectorAll('#workspace-nav > .nav-link[data-nav]').length===11,'eleven primary navigation items');
     check(document.querySelector('.nav-advanced summary').textContent.includes('Nâng cao'),'technical navigation grouped under Advanced');
     check(document.querySelector('#open-fetch').disabled,'fetch disabled');
     check(!document.querySelector('#operator-token'),'no token input');
@@ -311,7 +319,7 @@ CHECK = r"""<script>
     check(wikimediaCard?.textContent.includes('\u0110\u00e3 x\u00e1c nh\u1eadn b\u1eb1ng Fetch LIVE local th\u00e0nh c\u00f4ng'),'historical verification status is localized');
     check(wikimediaCard?.textContent.includes('Ch\u01b0a s\u1eb5n s\u00e0ng production'),'production readiness stays separate');
     check([...document.querySelectorAll('#source-registry-list .source-card')].filter(card=>!card.querySelector('h2')?.textContent.includes('wikimedia_pageviews')).every(card=>card.textContent.includes('Đã xác minh adapter ngoại tuyến')),'offline adapter states are reported from runtime metadata');
-    const routePaths={overview:'/',keywords:'/keywords',collections:'/collections',niches:'/niches',products:'/products',trends:'/trends',sources:'/sources',research:'/research',watchlist:'/watchlist',settings:'/settings',runs:'/runs',algorithms:'/algorithms',quality:'/quality'};
+    const routePaths={overview:'/',keywords:'/keywords',collections:'/collections',niches:'/niches',calendar:'/seasonal-calendar',products:'/products',trends:'/trends',sources:'/sources',research:'/research',watchlist:'/watchlist',settings:'/settings',runs:'/runs',algorithms:'/algorithms',quality:'/quality'};
     const go=async name=>{
       if(innerWidth<=900 && !document.querySelector('#app-shell').classList.contains('menu-open'))document.querySelector('#menu-toggle').click();
       const link=document.querySelector('[data-nav="'+name+'"]');
@@ -349,6 +357,18 @@ CHECK = r"""<script>
     check(testRequests.some(request=>request.path==='/api/v1/niches/niche-fixture'&&request.method==='PATCH'),'niche edit saves changes');
     document.querySelector('#niche-list .niche-card .text-button').click();await until(()=>window.fixtureNiches.length===0);
     check(testRequests.some(request=>request.path==='/api/v1/niches/niche-fixture'&&request.method==='DELETE'),'niche delete removes the selected workspace');
+    await go('calendar');await until(()=>document.querySelector('#calendar-events .calendar-event h2'));
+    check(document.querySelector('#calendar-events').textContent.includes('November 25, 2027'),'calendar displays the exact fixture event date');
+    document.querySelector('#calendar-events .calendar-event button').click();
+    document.querySelector('#calendar-production-days').value='45';document.querySelector('#calendar-shipping-days').value='12';
+    document.querySelector('#calendar-industry-labels').value='Home storage';
+    document.querySelector('#calendar-keyword-options input[type=checkbox]')?.click();
+    document.querySelector('#calendar-collection-options input[type=checkbox]')?.click();
+    document.querySelector('#calendar-product-options input[type=checkbox]')?.click();
+    document.querySelector('#calendar-config-form').requestSubmit();
+    await until(()=>window.fixtureCalendarConfig.production_lead_days===45&&document.querySelector('#calendar-events').textContent.includes('September 29, 2027'));
+    check(testRequests.some(request=>request.path==='/api/v1/seasonal-calendar/thanksgiving'&&request.method==='PATCH'&&JSON.parse(request.body).shipping_lead_days===12&&JSON.parse(request.body).keyword_ids?.includes('c'.repeat(64))),'calendar persists configurable lead times and selected saved evidence links');
+    check(document.querySelector('#calendar-events').textContent.includes('Home storage')&&document.querySelector('#calendar-events').textContent.includes('September 29, 2027'),'calendar renders user industry labels and lead-time preparation date');
     [...document.querySelectorAll('#watchlist-records .watchlist-entry')].find(card=>card.querySelector('h3')?.textContent==='Fixture topic')?.querySelector('button').click();await until(()=>!window.fixtureWatchlist.some(item=>item.id==='watch-keyword'));
     check(testRequests.some(request=>request.path==='/api/v1/watchlist/watch-keyword'&&request.method==='DELETE'),'Watchlist unfollow removes the selected entry');
     applyLocale('vi');await wait(80);
@@ -745,7 +765,7 @@ CHECK = r"""<script>
     check(document.querySelector('#global-notice').textContent.includes('30 lần kiểm tra'),'polling stop status');
     window.setTimeout=nativeTimeout;
     const writes=testRequests.filter(request=>request.method!=='GET');
-    check(writes.length===30&&writes.every(request=>[
+    check(writes.length===31&&writes.every(request=>[
       'POST /api/v1/collections','PATCH /api/v1/collections/collection-a',
       'DELETE /api/v1/collections/collection-a','POST /api/v1/collections/bulk',
       'POST /api/v1/collections/suggestions/proposal-a/accept',
@@ -754,6 +774,7 @@ CHECK = r"""<script>
       'POST /api/v1/research','PATCH /api/v1/research/research-fixture',
       'POST /api/v1/watchlist','DELETE /api/v1/watchlist/watch-keyword',
       'POST /api/v1/niches','PATCH /api/v1/niches/niche-fixture','DELETE /api/v1/niches/niche-fixture',
+      'PATCH /api/v1/seasonal-calendar/thanksgiving',
       'POST /api/v1/ai/recommendations','POST /api/v1/ai/product-ideas','PATCH /api/v1/ai/product-ideas/'+'d'.repeat(32),
       'POST /api/v1/ai/product-ideas/'+'d'.repeat(32)+'/references',
       'PATCH /api/v1/ai/product-ideas/'+'d'.repeat(32)+'/references/'+'f'.repeat(32),
@@ -845,9 +866,9 @@ def main():
                                         errors="replace", timeout=90, env=env)
             if result.returncode or 'data-browser-result="PASS"' not in result.stdout:
                 marker = (
-                    result.stdout.split("data-browser-result=", 1)[-1][:800]
+                    result.stdout.split("data-browser-result=", 1)[-1][:2400]
                     if "data-browser-result=" in result.stdout
-                    else "missing browser result: " + result.stdout[-1200:]
+                    else "missing browser result: " + result.stdout[-4000:]
                 )
                 raise SystemExit(
                     "Chrome "
@@ -861,7 +882,7 @@ def main():
             print(
                 "Chrome "
                 + str(width)
-                + "px, locale/theme, all views, Source Center search, niche and Collection CRUD, Research fixtures, no Fetch, XSS: PASS"
+                + "px, locale/theme, all views, niche and seasonal planning, Collection CRUD, Research fixtures, no Fetch, XSS: PASS"
             )
 
 

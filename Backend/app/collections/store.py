@@ -157,6 +157,12 @@ CREATE TABLE IF NOT EXISTS product_niches (
  collection_ids TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS product_niches_name ON product_niches(name COLLATE NOCASE);
+CREATE TABLE IF NOT EXISTS seasonal_event_config (
+ id TEXT PRIMARY KEY, production_lead_days INTEGER NOT NULL DEFAULT 0,
+ shipping_lead_days INTEGER NOT NULL DEFAULT 0, keyword_ids TEXT NOT NULL DEFAULT '[]',
+ collection_ids TEXT NOT NULL DEFAULT '[]', product_idea_ids TEXT NOT NULL DEFAULT '[]',
+ industry_labels TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL
+);
 """
 
 
@@ -2101,6 +2107,41 @@ class CollectionStore:
         with self.connect() as db:
             cursor = db.execute("DELETE FROM product_niches WHERE id=?", (identifier,))
         return cursor.rowcount > 0
+
+    @staticmethod
+    def _seasonal_event_config(row):
+        if row is None:
+            return None
+        item = dict(row)
+        for key in ("keyword_ids", "collection_ids", "product_idea_ids", "industry_labels"):
+            try:
+                value = json.loads(item.get(key) or "[]")
+            except (TypeError, json.JSONDecodeError):
+                value = []
+            item[key] = value if isinstance(value, list) else []
+        return item
+
+    def get_seasonal_event_config(self, identifier):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM seasonal_event_config WHERE id=?", (identifier,)).fetchone()
+        return self._seasonal_event_config(row)
+
+    def save_seasonal_event_config(self, record):
+        fields = ("keyword_ids", "collection_ids", "product_idea_ids", "industry_labels")
+        values = {key: json.dumps(record[key], ensure_ascii=False) for key in fields}
+        with self.connect() as db:
+            db.execute("""INSERT INTO seasonal_event_config
+                (id,production_lead_days,shipping_lead_days,keyword_ids,collection_ids,
+                 product_idea_ids,industry_labels,updated_at) VALUES(?,?,?,?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET production_lead_days=excluded.production_lead_days,
+                 shipping_lead_days=excluded.shipping_lead_days,keyword_ids=excluded.keyword_ids,
+                 collection_ids=excluded.collection_ids,product_idea_ids=excluded.product_idea_ids,
+                 industry_labels=excluded.industry_labels,updated_at=excluded.updated_at""", (
+                record["id"], record["production_lead_days"], record["shipping_lead_days"],
+                values["keyword_ids"], values["collection_ids"], values["product_idea_ids"],
+                values["industry_labels"], record["updated_at"],
+            ))
+        return self.get_seasonal_event_config(record["id"])
 
     def update_research(self, identifier, updates, updated_at):
         allowed = {"subject", "hypothesis", "product_category", "niche", "competitor_notes",

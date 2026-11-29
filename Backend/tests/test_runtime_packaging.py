@@ -101,3 +101,7 @@ assert not any(name.startswith(('google.cloud.firestore', 'google.api_core',
             {"source": "/niches", "destination": "/index.html"},
             config["rewrites"],
         )
+        self.assertIn(
+            {"source": "/seasonal-calendar", "destination": "/index.html"},
+            config["rewrites"],
+        )

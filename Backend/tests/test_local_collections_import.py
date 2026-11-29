@@ -107,6 +107,24 @@ class LocalCollectionsImportTests(unittest.TestCase):
         with self.target.connect() as database:
             self.assertEqual(database.execute("SELECT count(*) FROM keywords").fetchone()[0], 0)
 
+    def test_import_carries_user_authored_seasonal_planning_configuration(self):
+        self.source.save_seasonal_event_config({
+            "id": "thanksgiving", "production_lead_days": 42, "shipping_lead_days": 18,
+            "keyword_ids": ["local-keyword"], "collection_ids": ["local-topic"],
+            "product_idea_ids": ["a" * 32], "industry_labels": ["Home storage"],
+            "updated_at": "2026-11-29T00:00:00+00:00",
+        })
+
+        result = merge_local_database(self.source_path, self.target_path)
+
+        self.assertEqual(result["seasonal_event_config"], 1)
+        self.assertEqual(self.target.get_seasonal_event_config("thanksgiving"), {
+            "id": "thanksgiving", "production_lead_days": 42, "shipping_lead_days": 18,
+            "keyword_ids": ["local-keyword"], "collection_ids": ["local-topic"],
+            "product_idea_ids": ["a" * 32], "industry_labels": ["Home storage"],
+            "updated_at": "2026-11-29T00:00:00+00:00",
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

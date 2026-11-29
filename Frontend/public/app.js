@@ -25,6 +25,7 @@ let keywordWorkbenchPromise = null;
 let productLibrary = null;
 let productLibraryPromise = null;
 let nicheWorkspace = null;
+let seasonalCalendarWorkspace = null;
 const state = {
   runId: null,
   dataRunId: null,
@@ -2884,6 +2885,11 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
     .then(({ initializeNicheWorkspace }) => {
       if (!nicheWorkspace) nicheWorkspace = initializeNicheWorkspace({ announce });
       return nicheWorkspace.load();
+    });
+  if (shouldLoadView && selected === 'calendar') void import('./modules/seasonal-calendar.js')
+    .then(({ initializeSeasonalCalendar }) => {
+      if (!seasonalCalendarWorkspace) seasonalCalendarWorkspace = initializeSeasonalCalendar({ announce });
+      return seasonalCalendarWorkspace.load();
     });
   if (shouldLoadView && selected === 'settings') loadRuntimeStatus();
   if (shouldLoadView && selected === 'research') researchWorkspace.load();

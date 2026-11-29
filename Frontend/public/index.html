@@ -40,6 +40,7 @@
         <a class="nav-link" href="/keywords" data-route="keywords" data-nav="keywords"><span class="nav-icon" aria-hidden="true">K</span><span data-i18n="nav.keywords"></span></a>
         <a class="nav-link" href="/collections" data-route="collections" data-nav="collections"><span class="nav-icon" aria-hidden="true">C</span><span data-i18n="nav.collections"></span></a>
         <a class="nav-link" href="/niches" data-route="niches" data-nav="niches"><span class="nav-icon" aria-hidden="true">N</span><span data-i18n="nav.niches"></span></a>
+        <a class="nav-link" href="/seasonal-calendar" data-route="calendar" data-nav="calendar"><span class="nav-icon" aria-hidden="true">▦</span><span data-i18n="nav.calendar"></span></a>
         <a class="nav-link" href="/products" data-route="products" data-nav="products"><span class="nav-icon" aria-hidden="true">P</span><span data-i18n="nav.products"></span></a>
         <a class="nav-link" href="/trends" data-route="trends" data-nav="trends"><span class="nav-icon" aria-hidden="true">T</span><span data-i18n="nav.trends"></span></a>
         <a class="nav-link" href="/sources" data-route="sources" data-nav="sources"><span class="nav-icon" aria-hidden="true">S</span><span data-i18n="nav.sources"></span></a>
@@ -161,6 +162,25 @@
               <article class="panel analysis-card analysis-card--wide"><div class="panel-heading"><div><p class="section-kicker" data-i18n="analysis.history-kicker"></p><h2 data-i18n="analysis.history-title"></h2></div></div><ul id="analysis-history-chart" class="pageviews-chart" aria-label=""></ul><div id="analysis-history" class="analysis-state" role="status"></div></article>
             </div>
           </div>
+        </section>
+        <section class="view-panel" data-view="calendar" hidden aria-labelledby="calendar-heading">
+          <div class="page-heading"><div><p class="section-kicker" data-i18n="calendar.kicker"></p><h1 id="calendar-heading" data-i18n="nav.calendar"></h1><p data-i18n="calendar.description"></p></div><label class="calendar-year-picker"><span data-i18n="calendar.year"></span><select id="calendar-year"></select></label></div>
+          <div class="notice notice--info"><span class="notice-icon" aria-hidden="true">i</span><p data-i18n="calendar.scope-note"></p></div>
+          <p id="calendar-status" class="fine-print" role="status" aria-live="polite"></p>
+          <div id="calendar-events" class="calendar-events" aria-live="polite"></div>
+          <dialog id="calendar-config-dialog" aria-labelledby="calendar-config-title">
+            <form id="calendar-config-form" class="calendar-config-form">
+              <div class="dialog-head"><div><p class="section-kicker" data-i18n="calendar.configure-kicker"></p><h2 id="calendar-config-title"></h2></div><button class="icon-button" id="calendar-config-close" type="button" data-i18n-aria="common.close" aria-label="Close">×</button></div>
+              <input id="calendar-config-event-id" type="hidden">
+              <label><span data-i18n="calendar.production-lead"></span><input id="calendar-production-days" type="number" min="0" max="730" value="0"></label>
+              <label><span data-i18n="calendar.shipping-lead"></span><input id="calendar-shipping-days" type="number" min="0" max="730" value="0"></label>
+              <label><span data-i18n="calendar.industries"></span><input id="calendar-industry-labels" type="text" maxlength="500"><span class="fine-print" data-i18n="calendar.industry-note"></span></label>
+              <fieldset><legend data-i18n="calendar.keywords"></legend><div id="calendar-keyword-options" class="calendar-options"></div></fieldset>
+              <fieldset><legend data-i18n="calendar.collections"></legend><div id="calendar-collection-options" class="calendar-options"></div></fieldset>
+              <fieldset><legend data-i18n="calendar.products"></legend><div id="calendar-product-options" class="calendar-options"></div></fieldset>
+              <div class="panel-actions"><button class="button button-primary" type="submit" data-i18n="calendar.save"></button><button class="button button-secondary" id="calendar-cancel" type="button" data-i18n="calendar.cancel"></button></div>
+            </form>
+          </dialog>
         </section>
 
         <section class="view-panel" data-view="collections" hidden aria-labelledby="collections-heading">

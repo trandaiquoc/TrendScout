@@ -398,6 +398,30 @@ class PostgresCollectionStore(PostgresCollectionReader):
         return self._write(lambda db: db.execute(sql.SQL("DELETE FROM {} WHERE id=%s")
             .format(self._table("product_niches")), (identifier,)).rowcount > 0)
 
+    def get_seasonal_event_config(self, identifier):
+        row = self._read(lambda db: db.execute(sql.SQL(
+            "SELECT * FROM {} WHERE id=%s").format(self._table("seasonal_event_config")),
+            (identifier,)).fetchone())
+        return _json_result(row) if row else None
+
+    def save_seasonal_event_config(self, record):
+        def write(db):
+            row = db.execute(sql.SQL("""INSERT INTO {}(id,production_lead_days,shipping_lead_days,
+                keyword_ids,collection_ids,product_idea_ids,industry_labels,updated_at)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET
+                production_lead_days=EXCLUDED.production_lead_days,
+                shipping_lead_days=EXCLUDED.shipping_lead_days,keyword_ids=EXCLUDED.keyword_ids,
+                collection_ids=EXCLUDED.collection_ids,product_idea_ids=EXCLUDED.product_idea_ids,
+                industry_labels=EXCLUDED.industry_labels,updated_at=EXCLUDED.updated_at RETURNING *""")
+                .format(self._table("seasonal_event_config")), (
+                    record["id"], record["production_lead_days"], record["shipping_lead_days"],
+                    Jsonb(record["keyword_ids"]), Jsonb(record["collection_ids"]),
+                    Jsonb(record["product_idea_ids"]), Jsonb(record["industry_labels"]),
+                    record["updated_at"],
+                )).fetchone()
+            return _json_result(row)
+        return self._write(write)
+
     def update_research(self, identifier, updates, updated_at):
         allowed = {"subject", "hypothesis", "product_category", "niche", "competitor_notes",
                    "market_evidence", "ip_notes", "risk_notes", "findings", "status", "product_idea_id", "collection_ids"}

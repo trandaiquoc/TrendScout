@@ -92,6 +92,7 @@ class VercelCollectionSnapshotPolicyTests(unittest.TestCase):
             ("GET", "/api/v1/research"),
             ("GET", "/api/v1/watchlist"),
             ("GET", "/api/v1/niches"),
+            ("GET", "/api/v1/seasonal-calendar"),
             ("GET", "/api/v1/collections"),
             ("GET", "/api/v1/collections/inbox"),
             ("GET", "/api/v1/datasets/latest"),
@@ -101,6 +102,7 @@ class VercelCollectionSnapshotPolicyTests(unittest.TestCase):
             ("POST", "/api/v1/niches"),
             ("PATCH", "/api/v1/niches/" + _JOB_ID),
             ("DELETE", "/api/v1/niches/" + _JOB_ID),
+            ("PATCH", "/api/v1/seasonal-calendar/thanksgiving"),
             ("DELETE", "/api/v1/watchlist/" + _JOB_ID),
             ("PATCH", "/api/v1/research/record-1"),
             ("POST", f"/api/v1/fetches/{_JOB_ID}/collections"),
@@ -116,6 +118,7 @@ class VercelCollectionSnapshotPolicyTests(unittest.TestCase):
             "/api/v1/research",
             "/api/v1/watchlist",
             "/api/v1/niches",
+            "/api/v1/seasonal-calendar",
             "/api/v1/collections",
             "/api/v1/collections/jobs/" + _JOB_ID,
             "/api/v1/datasets/latest",
@@ -129,6 +132,7 @@ class VercelCollectionSnapshotPolicyTests(unittest.TestCase):
             ("POST", "/api/v1/niches"),
             ("PATCH", "/api/v1/niches/" + _JOB_ID),
             ("DELETE", "/api/v1/niches/" + _JOB_ID),
+            ("PATCH", "/api/v1/seasonal-calendar/thanksgiving"),
             ("DELETE", "/api/v1/watchlist/" + _JOB_ID),
             ("POST", "/api/v1/fetches"),
             ("GET", "/api/v1/capabilities"),
@@ -1637,6 +1641,19 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(_persists_vercel_collections("POST", "/api/v1/niches"))
         self.assertTrue(_persists_vercel_collections("PATCH", "/api/v1/niches/" + _JOB_ID))
         self.assertTrue(_persists_vercel_collections("DELETE", "/api/v1/niches/" + _JOB_ID))
+
+    def test_seasonal_calendar_routes_use_snapshot_and_persist_mutations(self):
+        settings = self.settings(enabled=True)
+        self.assertTrue(_is_vercel_shared_live_request(
+            settings, "GET", "/api/v1/seasonal-calendar", enabled=True,
+        ))
+        self.assertTrue(_is_vercel_shared_live_request(
+            settings, "PATCH", "/api/v1/seasonal-calendar/thanksgiving", enabled=True,
+        ))
+        self.assertTrue(_vercel_collection_snapshot_required("GET", "/api/v1/seasonal-calendar"))
+        self.assertTrue(_vercel_collection_read_composition_required("GET", "/api/v1/seasonal-calendar"))
+        self.assertTrue(_vercel_collection_snapshot_required("PATCH", "/api/v1/seasonal-calendar/thanksgiving"))
+        self.assertTrue(_persists_vercel_collections("PATCH", "/api/v1/seasonal-calendar/thanksgiving"))
 
     async def test_runtime_route_uses_request_scoped_collection_service(self):
         app, events, _client, facade, _client_factory = self.app(enabled=True)

@@ -702,6 +702,36 @@ class KeywordWorkbenchTests(unittest.TestCase):
         self.assertEqual(deleted.status_code, 200)
         self.assertIsNone(self.store.get_product_niche(niche["id"]))
 
+    def test_seasonal_calendar_dates_and_user_planning_config(self):
+        calendar = self._request("GET", "/api/v1/seasonal-calendar?year=2027")
+        self.assertEqual(calendar.status_code, 200)
+        items = {item["id"]: item for item in calendar.json()["items"]}
+        self.assertEqual(items["super-bowl"]["date"], "2027-02-14")
+        self.assertEqual(items["easter"]["date"], "2027-03-28")
+        self.assertEqual(items["thanksgiving"]["date"], "2027-11-25")
+        self.assertEqual(items["black-friday"]["date"], "2027-11-26")
+        self.assertEqual(items["cyber-monday"]["date"], "2027-11-29")
+        self.assertEqual(items["super-bowl"]["status"], "OFFICIAL")
+        self.assertEqual(items["back-to-school"]["type"], "WINDOW")
+        saved = self._request("PATCH", "/api/v1/seasonal-calendar/thanksgiving", json={
+            "production_lead_days": 60, "shipping_lead_days": 25,
+            "keyword_ids": ["k-classified", "k-classified"], "collection_ids": [self.child],
+            "product_idea_ids": [], "industry_labels": ["Home storage"],
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["keyword_ids"], ["k-classified"])
+        updated = {item["id"]: item for item in self._request(
+            "GET", "/api/v1/seasonal-calendar?year=2027").json()["items"]}["thanksgiving"]
+        self.assertEqual(updated["preparation_start"], "2027-09-01")
+        self.assertEqual(updated["production_lead_days"], 60)
+        self.assertEqual(updated["industry_labels"], ["Home storage"])
+        invalid = self._request("PATCH", "/api/v1/seasonal-calendar/thanksgiving", json={
+            "production_lead_days": 0, "shipping_lead_days": 0,
+            "keyword_ids": ["missing"], "collection_ids": [], "product_idea_ids": [],
+            "industry_labels": [],
+        })
+        self.assertEqual(invalid.status_code, 422)
+
     def test_search_filters_use_server_totals_and_zero_is_available_metric(self):
         ambiguous = self.store.search_keywords(classification="AMBIGUOUS", limit=1)
         self.assertEqual((ambiguous["total"], ambiguous["items"][0]["id"], ambiguous["next_offset"]),
