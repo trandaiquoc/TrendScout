@@ -151,6 +151,23 @@
       "saved_product_opportunity_state": "empty, accurately labeled"
     }
   },
+  "dashboard_load_after_957bb3c": {
+    "method": "One Owner Chrome navigation to /; performance resource timing plus deployment-scoped Vercel runtime logs.",
+    "browser_api_ms": {
+      "capabilities": 4676,
+      "dashboard_bootstrap": 3381,
+      "collection_highlights": 2269,
+      "product_ideas_saved_list": 3072,
+      "seasonal_calendar": 1388
+    },
+    "dashboard_bootstrap_runtime_ms": [
+      {"region": "sfo1", "composition": 2, "handler": 3191, "total": 3195, "status": 200},
+      {"region": "sfo1", "composition": 2, "handler": 3271, "total": 3275, "status": 200},
+      {"region": "hkg1", "composition": 0, "handler": 3070, "total": 3072, "status": 200}
+    ],
+    "control_level": "Uncontrolled single-navigation observations; not a cold/warm benchmark.",
+    "result": "Dashboard bootstrap remains over the 2-second target; server time is in the handler with near-zero reported composition time."
+  },
   "vercel_runtime_observations": {
     "regions_seen": ["sfo1", "hkg1"],
     "capabilities_success_composition_ms": [6527, 8053],
