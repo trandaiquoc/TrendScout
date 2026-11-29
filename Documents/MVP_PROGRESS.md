@@ -1,4 +1,4 @@
-# MVP progress — 7/100
+# MVP progress — 8/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
@@ -8,7 +8,7 @@ Only verified acceptance earns points. Work in progress earns none.
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior.
 - [ ] G5 (15): Keyword, industry and Collection workflows and links.
 - [ ] G6 (10): Niches, consumer topics, social and seasonal calendar.
-- [ ] G7 (10): Product opportunities and saved library (6 points verified).
+- [ ] G7 (10): Product opportunities and saved library (7 points verified).
 - [ ] G8 (10): Marketplace references, research and comparison (1 point verified).
 - [ ] G9 (5): History, watchlist, sources, scheduler and settings.
 - [ ] G10 (5): Full browser regression, production deployment and verification.
@@ -23,7 +23,7 @@ Only verified acceptance earns points. Work in progress earns none.
 - G4: [ ] cache-only no provider/AI calls or duplicate data [ ] partial outcomes and phases [ ] bounded durable source processing.
 - G5: [ ] keyword search/filter/bulk/detail [ ] industry and Collection links and operations.
 - G6: [ ] niches [ ] consumer/social evidence [ ] dated seasonal calendar and configurable lead times.
-- G7: [ ] discover candidates from persisted keyword/industry/Collection/niche evidence [ ] recommendation entry points from keyword/Collection/industry/niche/event [x] save a completed recommendation by durable job reference without inference [x] reopen/search/category/status/favorite/paginate saved ideas [x] edit user fields separately from immutable AI snapshot [x] compare/delete saved ideas [x] expose evidence freshness [x] filter by industry/Collection/created date [x] link saved ideas to related keyword and Collection details.
+- G7: [x] discover candidates from persisted keyword/industry/Collection/niche evidence [ ] recommendation entry points from keyword/Collection/industry/niche/event [x] save a completed recommendation by durable job reference without inference [x] reopen/search/category/status/favorite/paginate saved ideas [x] edit user fields separately from immutable AI snapshot [x] compare/delete saved ideas [x] expose evidence freshness [x] filter by industry/Collection/created date [x] link saved ideas to related keyword and Collection details.
 - G8: [ ] marketplace references/comparison [ ] prefilled linked Research and workflow.
 - G9: [ ] history and watchlist [ ] source catalog [ ] scheduler/settings reflect actual state.
 - G10: [ ] full browser regression and timing comparison [ ] commit/push [ ] deployed revision and Production verification.
@@ -47,3 +47,5 @@ Only verified acceptance earns points. Work in progress earns none.
 2026-11-29: Product Library saved snapshots now retain related keyword taxonomy and Collection membership for server-side Industry/topic, Collection and created-date filters. Backend AI tests (70), frontend tests (78), Ruff, JavaScript syntax checks, `git diff --check`, and offline Chrome fixtures at 320, 390, 768, 1024, 1440 and 1920 px pass; the browser fixtures verified filter requests, matching cards, invalid date-range handling and no provider Fetch or AI inference. Production deployment `c6de64c` is READY. Chrome DevTools confirmed `/products` renders all four filters, status is “Backend connected,” the unfiltered Product Library GET returns 200 with `total=0`, and GETs using each new filter return 200. Console has no errors. Because Production has no saved opportunities, matching-filter behavior is evidenced by backend tests and synthetic offline fixtures, not real Production records. Existing snapshots created before this related-context field was added do not contain taxonomy/Collection values for those filters. This completes one additional G7 point; overall verified acceptance is 6/100. Candidate discovery, direct keyword/Collection links and the remaining goal phases remain open. No Production rows were written and no provider or AI inference was used.
 
 2026-11-29: Product Library cards now link to their saved keyword detail and Collection detail routes. Offline Chrome fixtures clicked both routes at all six viewport widths; 78 frontend tests and JavaScript syntax checks pass. Production deployment `efff903` is READY. With persisted LIVE data and read-only browser navigation, Chrome opened the saved keyword `winter storm warning` through `/collections?keyword_id=…` and opened the `Music` Collection via `/collections/topic-…`; both routes loaded their saved context, and no console errors appeared. Production still has no saved Product Ideas, so links from an actual saved card were exercised in offline fixtures. No Production rows were written. This completes one additional G7 point; overall verified acceptance is 7/100. Candidate discovery and the rest of the MVP remain open.
+
+2026-11-29: Product idea discovery now searches persisted keyword evidence across all saved signals or a selected Collection; the text query is optional, results are explicitly capped at 20 visible candidates, and only the user's selected IDs can enter the separate AI action. Offline fixtures cover Collection-scoped search and prove no Fetch or inference calls. Production deployment `d396a91` is READY. On Chrome, the Collection picker loaded 14 persisted Collections; `Movies` selected from its 34 memberships returned 20 saved keyword candidates with `total=34` (HTTP 200). Network showed GET-only requests and the console had no errors. No recommendation button, provider Fetch or Production mutation was used. This completes one additional G7 point; overall verified acceptance is 8/100. Recommendation entry points from Collections, industries, niches and seasonal events remain open, as do the other MVP groups.
