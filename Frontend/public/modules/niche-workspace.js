@@ -88,6 +88,7 @@ export function initializeNicheWorkspace({ announce = () => {} } = {}) {
     const products = make('a', label('niches.explore-products', 'Explore product opportunities'), 'button button-primary');
     products.href = `/products${item.keyword_ids.length ? `?keyword_ids=${encodeURIComponent(item.keyword_ids.join(','))}` : ''}`;
     products.dataset.route = 'products';
+    products.dataset.deepRoute = 'true';
     const remove = make('button', label('niches.delete', 'Delete'), 'text-button'); remove.type = 'button';
     remove.addEventListener('click', async () => {
       remove.disabled = true;

@@ -94,6 +94,19 @@
     "production_mutation": false,
     "result": "Industry context restored and persisted keyword evidence listed without creating a recommendation."
   },
+  "niche_to_product_workspace_before_fix": {
+    "niche": "QA disposable recommendation handoff",
+    "linked_keyword": "winter storm warning",
+    "source_evidence_rendered": "google_web_serp · 2026-11-29T05:00:00+00:00",
+    "clicked_destination": "/products",
+    "selected_keywords_after_navigation": 0,
+    "root_cause": "The SPA data-route handler called showView(products) and discarded the search parameters from the niche link.",
+    "disposable_record_created": true,
+    "disposable_record_deleted": true,
+    "deletion_check": "GET /api/v1/niches returned HTTP 200 with an empty items list.",
+    "fix": "Set data-deep-route=true on the Niche handoff; query-preserving handler now carries keyword_ids into the Product route.",
+    "fix_deployed_and_rechecked": false
+  },
   "vercel_runtime_observations": {
     "regions_seen": ["sfo1", "hkg1"],
     "capabilities_success_composition_ms": [6527, 8053],
