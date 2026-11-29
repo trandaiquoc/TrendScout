@@ -60,6 +60,10 @@ test('Dashboard shows persisted cross-source observations instead of a Wikimedia
   assert.match(html, /id="dashboard-recent-keywords"/);
   assert.doesNotMatch(html, /id="pageviews-chart"|id="overview-top-keywords"|id="main-source-status"/);
   assert.doesNotMatch(html, /data-i18n="brand\.demo"/);
+  assert.match(html, /href="\/keywords" data-route="keywords"/);
+  assert.match(html, /href="\/industries" data-route="industries"/);
+  assert.match(html, /href="\/keywords\?classification=UNKNOWN" data-deep-route="true"/);
+  assert.match(html, /href="\/sources" data-route="sources"/);
   assert.match(app, /renderDashboardRecentKeywords\(data\.keywords\)/);
   const analyticsStart = app.indexOf('async function loadAnalytics(');
   const analyticsEnd = app.indexOf('\nasync function loadDashboardBootstrap', analyticsStart);
@@ -83,7 +87,8 @@ test('dashboard recent observations use persisted keyword IDs and source-specifi
   assert.match(recent, /source\.name\.google/);
   assert.match(recent, /overview\.views-evidence/);
   assert.match(recent, /trendCluster\?\.search_volume/);
-  assert.match(recent, /PROVIDER_REPORTED_APPROXIMATE_BUCKET/);
+  assert.match(recent, /trendCluster\?\.search_volume_semantics/);
+  assert.match(recent, /observationDateLabel\(row\.observed_at\)/);
   assert.match(recent, /evidenceSourceKey\(row\.source, row\.evidence\)/);
   assert.doesNotMatch(recent, /top_observed|trend_score|fake/i);
 });
@@ -98,6 +103,8 @@ test('persisted Google Trends evidence keeps its provider and approximate bucket
   assert.match(detail, /evidence\.data_source === 'GOOGLE_TRENDS'/);
   assert.match(detail, /detail\.metric-approximate-search-bucket/);
   assert.match(detail, /trendCluster\?\.search_volume/);
+  assert.match(detail, /trendCluster\?\.search_volume_semantics/);
+  assert.match(detail, /observationDateLabel\(detail\.observed_at\)/);
 });
 
 test('persisted PostgreSQL keyword rows open the durable keyword detail endpoint', async () => {

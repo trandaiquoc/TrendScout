@@ -313,14 +313,15 @@ function renderDashboardRecentKeywords(result) {
       const trendCluster = Array.isArray(evidence.trend_clusters) ? evidence.trend_clusters[0] : null;
       const searchVolume = trendCluster?.search_volume ?? evidence.search_volume;
       const approximateBucket = evidence.data_source === 'GOOGLE_TRENDS'
-        && evidence.search_volume_semantics === 'PROVIDER_REPORTED_APPROXIMATE_BUCKET';
+        && (evidence.search_volume_semantics || trendCluster?.search_volume_semantics)
+          === 'PROVIDER_REPORTED_APPROXIMATE_BUCKET';
       if (Number.isFinite(searchVolume) && approximateBucket) {
         metric = t('overview.search-bucket-evidence', { value: number(searchVolume) });
       } else if (Number.isFinite(searchVolume)) {
         metric = t('overview.search-evidence', { value: number(searchVolume) });
       }
     }
-    const metadata = [source, row.observed_at ? date(row.observed_at) : t('common.unavailable'), metric]
+    const metadata = [source, observationDateLabel(row.observed_at), metric]
       .filter(Boolean).join(' · ');
     item.append(link, element('span', metadata));
     root.append(item);
@@ -336,6 +337,10 @@ function evidenceSourceKey(source, evidence) {
       google_trends: 'source.name.google-trends',
       bing_web_serp: 'source.name.bing',
   })[source];
+}
+
+function observationDateLabel(value) {
+  return typeof value === 'string' ? date(value.slice(0, 10)) : t('common.unavailable');
 }
 
 function renderDashboardHighlight(id, rows, { emptyKey, getTitle, getMeta, getHref, getRoute }) {
@@ -3035,7 +3040,7 @@ function renderPersistedKeywordDetail(detail) {
   const sourceLabel = evidence.data_source === 'GOOGLE_TRENDS'
     ? t('source.name.google-trends') : localizedSourceName(detail.source);
   $('#detail-subtitle').textContent = [sourceLabel, detail.project,
-    date(detail.observed_at)].filter(Boolean).join(' · ');
+    observationDateLabel(detail.observed_at)].filter(Boolean).join(' · ');
   const metrics = [];
   if (Number.isFinite(evidence.views_ceil)) metrics.push(t('detail.metric-pageviews', { value: number(evidence.views_ceil) }));
   if (Number.isFinite(evidence.approximate_views)) metrics.push(t('detail.metric-approximate-views', { value: number(evidence.approximate_views) }));
@@ -3047,7 +3052,8 @@ function renderPersistedKeywordDetail(detail) {
     const searchVolume = trendCluster?.search_volume ?? evidence.search_volume;
     if (Number.isFinite(searchVolume)) {
       const approximateBucket = evidence.data_source === 'GOOGLE_TRENDS'
-        && evidence.search_volume_semantics === 'PROVIDER_REPORTED_APPROXIMATE_BUCKET';
+        && (evidence.search_volume_semantics || trendCluster?.search_volume_semantics)
+          === 'PROVIDER_REPORTED_APPROXIMATE_BUCKET';
       metrics.push(t(approximateBucket ? 'detail.metric-approximate-search-bucket' : 'detail.metric-search-volume', {
         value: number(searchVolume),
       }));
