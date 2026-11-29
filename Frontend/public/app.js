@@ -300,13 +300,7 @@ function renderDashboardRecentKeywords(result) {
       link.href = `/keywords?keyword_id=${encodeURIComponent(row.id)}&q=${encodeURIComponent(row.keyword || '')}`;
       link.dataset.deepRoute = 'true';
     }
-    const sourceKey = ({
-      wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
-      youtube_video_search: 'source.name.youtube',
-      google_web_serp: 'source.name.google',
-      google_trends: 'source.name.google-trends',
-      bing_web_serp: 'source.name.bing',
-    })[row.source];
+    const sourceKey = evidenceSourceKey(row.source, row.evidence);
     const source = sourceKey ? t(sourceKey) : t('overview.other-source');
     const evidence = row.evidence && typeof row.evidence === 'object' ? row.evidence : {};
     let metric = '';
@@ -315,12 +309,33 @@ function renderDashboardRecentKeywords(result) {
     else if (Number.isInteger(evidence.provider_rank)) metric = t('overview.rank-evidence', { rank: number(evidence.provider_rank) });
     else if (typeof evidence.search_volume_display === 'string' && evidence.search_volume_display) {
       metric = t('overview.search-evidence', { value: evidence.search_volume_display });
+    } else {
+      const trendCluster = Array.isArray(evidence.trend_clusters) ? evidence.trend_clusters[0] : null;
+      const searchVolume = trendCluster?.search_volume ?? evidence.search_volume;
+      const approximateBucket = evidence.data_source === 'GOOGLE_TRENDS'
+        && evidence.search_volume_semantics === 'PROVIDER_REPORTED_APPROXIMATE_BUCKET';
+      if (Number.isFinite(searchVolume) && approximateBucket) {
+        metric = t('overview.search-bucket-evidence', { value: number(searchVolume) });
+      } else if (Number.isFinite(searchVolume)) {
+        metric = t('overview.search-evidence', { value: number(searchVolume) });
+      }
     }
     const metadata = [source, row.observed_at ? date(row.observed_at) : t('common.unavailable'), metric]
       .filter(Boolean).join(' · ');
     item.append(link, element('span', metadata));
     root.append(item);
   }
+}
+
+function evidenceSourceKey(source, evidence) {
+  if (evidence?.data_source === 'GOOGLE_TRENDS') return 'source.name.google-trends';
+  return ({
+      wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
+      youtube_video_search: 'source.name.youtube',
+      google_web_serp: 'source.name.google',
+      google_trends: 'source.name.google-trends',
+      bing_web_serp: 'source.name.bing',
+  })[source];
 }
 
 function renderDashboardHighlight(id, rows, { emptyKey, getTitle, getMeta, getHref, getRoute }) {
@@ -426,7 +441,9 @@ async function loadAnalytics(preloadedData = null) {
     const lastFetchAt = successful?.created_at || successful?.fetched_at;
     if (lastFetchAt) {
       $('#metric-last-fetch').textContent = compactTimestamp(lastFetchAt);
-      $('#metric-last-fetch-note').textContent = t('analysis.latest-fetch-status', { status: successful.status || 'UNKNOWN' })
+      $('#metric-last-fetch-note').textContent = t('analysis.latest-fetch-status', {
+        status: localizedStatus('status.', successful.status || 'UNKNOWN'),
+      })
         + ' · ' + t('analysis.fetch-age',{age:formatAge(successful.age_seconds)});
     }
     renderDataTable($('#analysis-source-volume'), [t('analysis.source'), t('analysis.keyword-count'), t('analysis.period')],
@@ -3014,16 +3031,28 @@ function renderPersistedKeywordDetail(detail) {
   content.replaceChildren();
   const keyword = detail.keyword || t('detail.title-fallback');
   $('#detail-title').textContent = keyword;
-  $('#detail-subtitle').textContent = [localizedSourceName(detail.source), detail.project,
-    date(detail.observed_at)].filter(Boolean).join(' · ');
   const evidence = detail.evidence && typeof detail.evidence === 'object' ? detail.evidence : {};
-  const metrics = [
-    ['views_ceil', evidence.views_ceil],
-    ['approximate_views', evidence.approximate_views],
-    ['provider_rank', evidence.provider_rank],
-    ['search_volume', evidence.search_volume],
-  ].filter(([, value]) => value != null)
-    .map(([label, value]) => `${label}: ${number(value)}`);
+  const sourceLabel = evidence.data_source === 'GOOGLE_TRENDS'
+    ? t('source.name.google-trends') : localizedSourceName(detail.source);
+  $('#detail-subtitle').textContent = [sourceLabel, detail.project,
+    date(detail.observed_at)].filter(Boolean).join(' · ');
+  const metrics = [];
+  if (Number.isFinite(evidence.views_ceil)) metrics.push(t('detail.metric-pageviews', { value: number(evidence.views_ceil) }));
+  if (Number.isFinite(evidence.approximate_views)) metrics.push(t('detail.metric-approximate-views', { value: number(evidence.approximate_views) }));
+  if (Number.isInteger(evidence.provider_rank)) metrics.push(t('detail.metric-provider-rank', { value: number(evidence.provider_rank) }));
+  if (typeof evidence.search_volume_display === 'string' && evidence.search_volume_display) {
+    metrics.push(t('detail.metric-search-volume', { value: evidence.search_volume_display }));
+  } else {
+    const trendCluster = Array.isArray(evidence.trend_clusters) ? evidence.trend_clusters[0] : null;
+    const searchVolume = trendCluster?.search_volume ?? evidence.search_volume;
+    if (Number.isFinite(searchVolume)) {
+      const approximateBucket = evidence.data_source === 'GOOGLE_TRENDS'
+        && evidence.search_volume_semantics === 'PROVIDER_REPORTED_APPROXIMATE_BUCKET';
+      metrics.push(t(approximateBucket ? 'detail.metric-approximate-search-bucket' : 'detail.metric-search-volume', {
+        value: number(searchVolume),
+      }));
+    }
+  }
   detailField(content, t('detail.source-evidence'), metrics.length
     ? metrics.join(' · ') : t('detail.no-observations'), true);
   const categories = Array.isArray(detail.classified_topic_categories)

@@ -65,6 +65,7 @@ test('Dashboard shows persisted cross-source observations instead of a Wikimedia
   assert.notEqual(analyticsStart, -1);
   assert.notEqual(analyticsEnd, -1);
   assert.match(app.slice(analyticsStart, analyticsEnd), /if \(data\.keywords\) renderDashboardRecentKeywords\(data\.keywords\)/);
+  assert.match(app.slice(analyticsStart, analyticsEnd), /localizedStatus\('status\.', successful\.status \|\| 'UNKNOWN'\)/);
   assert.doesNotMatch(app, /renderObservedVolumeChart|top_observed_context/);
 });
 
@@ -80,7 +81,22 @@ test('dashboard recent observations use persisted keyword IDs and source-specifi
   assert.match(recent, /source\.name\.wikimedia/);
   assert.match(recent, /source\.name\.google/);
   assert.match(recent, /overview\.views-evidence/);
+  assert.match(recent, /trendCluster\?\.search_volume/);
+  assert.match(recent, /PROVIDER_REPORTED_APPROXIMATE_BUCKET/);
+  assert.match(recent, /evidenceSourceKey\(row\.source, row\.evidence\)/);
   assert.doesNotMatch(recent, /top_observed|trend_score|fake/i);
+});
+
+test('persisted Google Trends evidence keeps its provider and approximate bucket semantics', async () => {
+  const app = await readFile(appUrl, 'utf8');
+  const detailStart = app.indexOf('function renderPersistedKeywordDetail(');
+  const detailEnd = app.indexOf('\nfunction renderPublicCandidateDetail', detailStart);
+  assert.notEqual(detailStart, -1);
+  assert.notEqual(detailEnd, -1);
+  const detail = app.slice(detailStart, detailEnd);
+  assert.match(detail, /evidence\.data_source === 'GOOGLE_TRENDS'/);
+  assert.match(detail, /detail\.metric-approximate-search-bucket/);
+  assert.match(detail, /trendCluster\?\.search_volume/);
 });
 
 test('persisted PostgreSQL keyword rows open the durable keyword detail endpoint', async () => {
