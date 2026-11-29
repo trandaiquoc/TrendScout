@@ -843,7 +843,14 @@ function renderObservedVolumeChart(rows, context) {
   chart.setAttribute('aria-label', t('analysis.top-observed-title'));
   for (const rowData of comparable) {
     const row = element('li', null, 'chart-row');
-    const label = element('span', rowData.keyword || '—', 'chart-label');
+    const keywordId = rowData.id || rowData.keyword_id;
+    const label = keywordId ? element('button', rowData.keyword || '—', 'chart-label chart-keyword-link')
+      : element('span', rowData.keyword || '—', 'chart-label');
+    if (keywordId) {
+      label.type = 'button';
+      label.setAttribute('aria-label', t('table.open-detail', { name: rowData.keyword || t('common.unavailable') }));
+      label.addEventListener('click', () => openDetail(keywordId));
+    }
     const track = element('span', null, 'chart-track');
     const bar = element('span', null, 'chart-bar');
     bar.setAttribute('aria-hidden', 'true');

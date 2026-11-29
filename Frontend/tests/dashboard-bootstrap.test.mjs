@@ -53,3 +53,16 @@ test('initial dashboard uses one bootstrap read and does not preflight a separat
   assert.doesNotMatch(startup, /void loadAnalytics\(\)/);
   assert.doesNotMatch(startup, /if \(item\) void loadKeywords\(\)/);
 });
+
+test('top observed dashboard chart opens the persisted keyword detail when an ID is available', async () => {
+  const app = await readFile(appUrl, 'utf8');
+  const start = app.indexOf('function renderObservedVolumeChart(');
+  const end = app.indexOf('\nfunction renderObservationHistoryChart', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const chart = app.slice(start, end);
+  assert.match(chart, /rowData\.id \|\| rowData\.keyword_id/);
+  assert.match(chart, /element\('button', rowData\.keyword/);
+  assert.match(chart, /label\.addEventListener\('click', \(\) => openDetail\(keywordId\)\)/);
+  assert.match(chart, /: element\('span', rowData\.keyword/);
+});

@@ -335,6 +335,8 @@ button:disabled { cursor: not-allowed; }
 .pageviews-chart { display: grid; gap: 12px; margin: 0; padding: 3px 0 0; list-style: none; }
 .chart-row { display: grid; grid-template-columns: minmax(90px, 1.1fr) minmax(50px, 1fr) minmax(55px, auto); align-items: center; gap: 10px; }
 .chart-label { overflow: hidden; color: var(--ink); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.chart-keyword-link { padding: 0; border: 0; background: transparent; cursor: pointer; text-align: left; }
+.chart-keyword-link:hover, .chart-keyword-link:focus-visible { color: var(--accent-strong); text-decoration: underline; }
 .chart-track { height: 8px; overflow: hidden; border-radius: 99px; background: var(--surface-accent); }
 .chart-track--stacked { display: flex; }
 .chart-bar { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
