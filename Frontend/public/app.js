@@ -8,6 +8,7 @@ import { applyLocale, getLocale, initializeLocale, t } from './modules/i18n.js';
 import { initializeTheme } from './modules/theme.js';
 import { initializeKeywordWorkbench } from './modules/keyword-workbench.js';
 import { initializeAiUi } from './modules/ai-ui.js';
+import { initializeProductLibrary } from './modules/product-library.js';
 import { initializeSourceLibrary } from './modules/source-library.js';
 import { initializeResearchWorkspace } from './modules/research-workspace.js';
 import { initializeRunHistory } from './modules/run-history.js';
@@ -3486,6 +3487,7 @@ initializeLocale();
 initializeTheme();
 initializeScheduleForm();
 initializeAiUi();
+initializeProductLibrary();
 const sourceLibrary = initializeSourceLibrary();
 const researchWorkspace = initializeResearchWorkspace({ announce, localizedSourceName });
 const runHistory = initializeRunHistory({

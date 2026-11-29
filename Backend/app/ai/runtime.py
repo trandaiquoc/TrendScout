@@ -312,6 +312,7 @@ def _valid_ids(values, *, maximum):
 def _empty_state():
     return {"attempts": [], "jobs": {}, "idempotency": {}, "cache": {},
             "recommendations": {}, "batch_profile": {}, "model_verifications": {},
+            "saved_product_ideas": {},
             "provider_retry_at": None,
             "quota_admission": {"status": "UNINITIALIZED"}}
 
@@ -354,7 +355,7 @@ def _ensure_state(state):
     had_attempts = "attempts" in state
     for field, expected in (("attempts", list), ("jobs", dict), ("idempotency", dict),
                             ("cache", dict), ("recommendations", dict), ("batch_profile", dict),
-                            ("model_verifications", dict)):
+                            ("model_verifications", dict), ("saved_product_ideas", dict)):
         value = state.get(field)
         if value is None:
             state[field] = expected()
@@ -3167,6 +3168,140 @@ class AIService:
             (item.get("value") if isinstance((item := state["recommendations"].get(key)), dict)
              and isinstance(item.get("expires_at"), str) and item["expires_at"] > now else None),
         ))
+
+    def save_product_idea(self, job_id, recommendation_index):
+        if (not isinstance(job_id, str) or not job_id or len(job_id) > 80
+                or type(recommendation_index) is not int or not 0 <= recommendation_index < 5):
+            raise AIExecutionError("AI_JOB_NOT_RESUMABLE")
+        now = self._now()
+        timestamp = _iso_now(now)
+
+        def save(state):
+            job = state["jobs"].get(job_id)
+            if not isinstance(job, dict) or job.get("task") != "recommendations":
+                raise AIExecutionError("AI_JOB_NOT_RESUMABLE")
+            result = job.get("result")
+            expires_at = _parse_time(job.get("result_expires_at") or job.get("expires_at"))
+            if (job.get("status") != "COMPLETED" or not isinstance(result, dict)
+                    or expires_at is not None and expires_at <= now):
+                raise AIExecutionError("AI_PRODUCT_RESULT_EXPIRED")
+            recommendations = result.get("recommendations")
+            if (not isinstance(recommendations, list)
+                    or recommendation_index >= len(recommendations)):
+                raise AIExecutionError("AI_JOB_NOT_RESUMABLE")
+            source_ref = f"{job_id}:{recommendation_index}"
+            for idea in state["saved_product_ideas"].values():
+                if isinstance(idea, dict) and idea.get("source_ref") == source_ref:
+                    return state, idea
+            if len(state["saved_product_ideas"]) >= 500:
+                raise AIExecutionError("AI_PRODUCT_LIBRARY_FULL")
+            recommendation = recommendations[recommendation_index]
+            if not isinstance(recommendation, dict):
+                raise AIExecutionError("AI_JOB_NOT_RESUMABLE")
+            idea = {
+                "id": uuid.uuid4().hex,
+                "source_ref": source_ref,
+                "recommendation": recommendation,
+                "lineage": job.get("lineage") if isinstance(job.get("lineage"), dict) else {},
+                "user_edits": {},
+                "status": "SAVED",
+                "is_favorite": False,
+                "created_at": timestamp,
+                "updated_at": timestamp,
+            }
+            state["saved_product_ideas"][idea["id"]] = idea
+            return state, idea
+
+        try:
+            return self._transact(save)
+        except AIExecutionError:
+            raise
+        except Exception as exc:
+            if getattr(exc, "storage_failure", False):
+                raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
+            raise
+
+    def list_product_ideas(self, *, query="", category="", status="", favorite=None,
+                           limit=50, offset=0):
+        state = self._read_state()
+        query = " ".join(query.casefold().split())
+        category = category.casefold().strip()
+        rows = []
+        now = self._now()
+        for idea in state["saved_product_ideas"].values():
+            if not isinstance(idea, dict) or not isinstance(idea.get("recommendation"), dict):
+                continue
+            recommendation = idea["recommendation"]
+            edits = idea.get("user_edits") if isinstance(idea.get("user_edits"), dict) else {}
+            display = {**recommendation, **edits}
+            if status and idea.get("status") != status:
+                continue
+            if favorite is not None and idea.get("is_favorite") is not favorite:
+                continue
+            if category and category not in str(display.get("product_category", "")).casefold():
+                continue
+            searchable = " ".join(str(value) for value in (
+                display.get("product_name", ""), display.get("product_category", ""),
+                display.get("consumer_segment", ""), display.get("why_this_product", ""),
+            )).casefold()
+            if query and query not in searchable:
+                continue
+            expires_at = _parse_time((idea.get("lineage") or {}).get("result_expires_at"))
+            evidence_status = ("UNKNOWN" if expires_at is None else
+                               "CURRENT" if expires_at > now else "EXPIRED")
+            rows.append({
+                **idea,
+                "display": display,
+                "evidence_status": evidence_status,
+            })
+        rows.sort(key=lambda item: (item.get("updated_at", ""), item.get("id", "")), reverse=True)
+        total = len(rows)
+        page = rows[offset:offset + limit]
+        next_offset = offset + len(page) if offset + len(page) < total else None
+        return {"items": page, "total": total, "next_offset": next_offset}
+
+    def update_product_idea(self, idea_id, updates):
+        if not isinstance(idea_id, str) or not re.fullmatch(r"[a-f0-9]{32}", idea_id):
+            return None
+        now = _iso_now(self._now())
+
+        def update(state):
+            idea = state["saved_product_ideas"].get(idea_id)
+            if not isinstance(idea, dict):
+                return state, None
+            edits = dict(idea.get("user_edits", {}))
+            for field in ("product_name", "product_category", "consumer_segment", "why_this_product"):
+                if field in updates:
+                    edits[field] = updates[field]
+            if "status" in updates:
+                idea["status"] = updates["status"]
+            if "is_favorite" in updates:
+                idea["is_favorite"] = updates["is_favorite"]
+            idea["user_edits"] = edits
+            idea["updated_at"] = now
+            return state, idea
+
+        try:
+            return self._transact(update)
+        except Exception as exc:
+            if getattr(exc, "storage_failure", False):
+                raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
+            raise
+
+    def delete_product_idea(self, idea_id):
+        if not isinstance(idea_id, str) or not re.fullmatch(r"[a-f0-9]{32}", idea_id):
+            return False
+
+        def delete(state):
+            existed = state["saved_product_ideas"].pop(idea_id, None) is not None
+            return state, existed
+
+        try:
+            return self._transact(delete)
+        except Exception as exc:
+            if getattr(exc, "storage_failure", False):
+                raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
+            raise
 
     def _write_recommendation(self, key, value, *, expires_at):
         if expires_at is None or expires_at <= self._now():

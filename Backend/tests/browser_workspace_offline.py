@@ -13,7 +13,9 @@ PUBLIC = ROOT / "Frontend" / "public"
 RUN_A = "a" * 32
 
 FAKE = r"""<script>
-window.testRequests=[];window.pwned=false;window.fixtureResearch=[];window.fixtureSchedules=[];window.fixtureSuggestions=[
+window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureResearch=[];window.fixtureSchedules=[];window.fixtureProductIdeas=[
+  {id:'product-idea-fixture',source_ref:'fixture:0',recommendation:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:[],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters',seasonality:'Check seasonal variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production constraints.'],export_considerations:['Check current export rules.'],competition_risks:['Review competitors.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify requirements.'],uncertainty:'No demand is validated.',research_steps:['Interview users.']},lineage:{result_expires_at:'2027-01-01T00:00:00+00:00'},user_edits:{},status:'SAVED',is_favorite:false,created_at:'2026-11-20T00:00:00Z',updated_at:'2026-11-20T00:00:00Z',display:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:[],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters'},evidence_status:'CURRENT'}
+];window.fixtureAiRecommendation={product_name:'Synthetic travel organizer',product_category:'Travel accessories',related_keyword_ids:['c'.repeat(64)],supporting_evidence_ids:['synthetic-evidence-1'],why_this_product:'A saved trend signal creates a testable research question.',consumer_segment:'Frequent travelers',seasonality:'Check travel-season variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production capacity.'],export_considerations:['Check current export requirements.'],competition_risks:['Compare current listings.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify applicable requirements.'],uncertainty:'Synthetic fixture; no market demand is established.',research_steps:['Interview target users.'],target_market:'US-targeted research framing',marketplace_research_links:[]};window.fixtureSchedules=[];window.fixtureSuggestions=[
   {id:'proposal-a',name:'Fixture proposal A',description:'Initial generated description',reason:'The saved fixture has related evidence.',support_ids:['a'.repeat(64),'b'.repeat(64),'c'.repeat(64),'d'.repeat(64),'e'.repeat(64),'f'.repeat(64)]},
   {id:'proposal-b',name:'Fixture proposal B',description:'Dismissal fixture',support_ids:[]}
 ];window.holdCapabilities=true;window.releaseCapabilities=null;
@@ -28,12 +30,18 @@ window.fetch=(path,opts={})=>{
   if(p==='/api/v1/collections/reclassify'&&request.method==='POST')return Promise.resolve(new Response(JSON.stringify({status:'COMPLETED',processed:2,eligible:2,assigned:1,unassigned:1}),{status:200}));
   if(p==='/api/v1/collections/suggestions/proposal-a/accept'&&request.method==='POST'){
     const body=JSON.parse(request.body);window.fixtureSuggestions=window.fixtureSuggestions.filter(item=>item.id!=='proposal-a');
-    return Promise.resolve(new Response(JSON.stringify({collection_id:'accepted-fixture'}),{status:200}));
+    return Promise.resolve(new Response(JSON.stringify({collection_id:'accepted-fixture',reclassification_keyword_ids:['a'.repeat(64),'b'.repeat(64)]}),{status:200}));
   }
   if(p==='/api/v1/collections/suggestions/proposal-b/reject'&&request.method==='POST'){
     window.fixtureSuggestions=window.fixtureSuggestions.filter(item=>item.id!=='proposal-b');
     return Promise.resolve(new Response(JSON.stringify({rejected:true}),{status:200}));
   }
+  if(p==='/api/v1/collections/suggestions/proposal-a'&&request.method==='GET')return Promise.resolve(new Response(JSON.stringify({
+    expired:false,support_ids:['a'.repeat(64),'b'.repeat(64),'c'.repeat(64),'d'.repeat(64),'e'.repeat(64)],
+    keywords:['a','b','c','d','e'].map((value,index)=>({id:value.repeat(64),keyword:'Fixture support keyword '+index,source_id:'wikimedia_pageviews_top_per_country',observed_at:'2026-11-20',available:true}))
+  }),{status:200}));
+  if(p==='/api/v1/ai/proposals/proposal-a'&&request.method==='PATCH')return Promise.resolve(new Response(JSON.stringify({updated:true}),{status:200}));
+  if(p==='/api/v1/ai/classifications/reclassify'&&request.method==='POST')return Promise.resolve(new Response(JSON.stringify({job_id:'preview-fixture',status:'COMPLETED',mode:'PREVIEW',processed:2,preview_result:{}}),{status:200}));
   if(p==='/api/v1/research'&&request.method==='POST'){
     const item={...JSON.parse(request.body),id:'research-fixture',created_at:'2026-01-08T00:00:00Z',updated_at:'2026-01-08T00:00:00Z'};
     window.fixtureResearch=[item];
@@ -42,6 +50,33 @@ window.fetch=(path,opts={})=>{
   if(p==='/api/v1/research/research-fixture'&&request.method==='PATCH'){
     window.fixtureResearch=window.fixtureResearch.map(item=>({...item,...JSON.parse(request.body)}));
     return Promise.resolve(new Response(JSON.stringify({item:window.fixtureResearch[0]}),{status:200}));
+  }
+  if(p==='/api/v1/ai/capabilities')return Promise.resolve(new Response(JSON.stringify({enabled:false,models:{},usage:{}}),{status:200}));
+  if(p.startsWith('/api/v1/ai/product-ideas?')){
+    const query=new URL(p,'https://local.invalid').searchParams;let items=[...window.fixtureProductIdeas];
+    if(query.get('q'))items=items.filter(item=>(item.display.product_name+' '+item.display.product_category+' '+item.display.consumer_segment+' '+item.display.why_this_product).toLowerCase().includes(query.get('q').toLowerCase()));
+    if(query.get('category'))items=items.filter(item=>item.display.product_category.toLowerCase().includes(query.get('category').toLowerCase()));
+    if(query.get('status'))items=items.filter(item=>item.status===query.get('status'));
+    if(query.get('favorite')==='true')items=items.filter(item=>item.is_favorite);
+    return Promise.resolve(new Response(JSON.stringify({items,total:items.length,next_offset:null}),{status:200}));
+  }
+  if(p==='/api/v1/ai/recommendations'&&request.method==='POST'){
+    window.syntheticAiFixtureResponses++;
+    return Promise.resolve(new Response(JSON.stringify({job_id:'synthetic-job-fixture',status:'COMPLETED',cached:true,processed:1,recommendations:[window.fixtureAiRecommendation],lineage:{model_provider:{provider:'synthetic-fixture',model:'offline'}} ,evidence_scope:[]}),{status:200}));
+  }
+  if(p==='/api/v1/ai/product-ideas'&&request.method==='POST'){
+    const body=JSON.parse(request.body);const recommendation=window.fixtureAiRecommendation;
+    const item={id:'product-idea-saved-fixture',source_ref:body.job_id+':'+body.recommendation_index,recommendation,lineage:{result_expires_at:'2027-01-01T00:00:00+00:00'},user_edits:{},status:'SAVED',is_favorite:false,created_at:'2026-11-29T00:00:00Z',updated_at:'2026-11-29T00:00:00Z',display:{...recommendation},evidence_status:'CURRENT'};
+    window.fixtureProductIdeas.unshift(item);return Promise.resolve(new Response(JSON.stringify(item),{status:201}));
+  }
+  if(p.startsWith('/api/v1/ai/product-ideas/')&&request.method==='PATCH'){
+    const id=p.split('/').at(-1);const body=JSON.parse(request.body);
+    window.fixtureProductIdeas=window.fixtureProductIdeas.map(item=>item.id===id?{...item,...body,user_edits:{...item.user_edits,...Object.fromEntries(Object.entries(body).filter(([key])=>['product_name','product_category','consumer_segment','why_this_product'].includes(key)))},display:{...item.recommendation,...item.user_edits,...body},updated_at:'2026-11-29T00:05:00Z'}:item);
+    return Promise.resolve(new Response(JSON.stringify(window.fixtureProductIdeas.find(item=>item.id===id)),{status:200}));
+  }
+  if(p.startsWith('/api/v1/ai/product-ideas/')&&request.method==='DELETE'){
+    const id=p.split('/').at(-1);window.fixtureProductIdeas=window.fixtureProductIdeas.filter(item=>item.id!==id);
+    return Promise.resolve(new Response('',{status:204}));
   }
   if(p==='/api/v1/scheduler'&&request.method==='GET')return Promise.resolve(new Response(JSON.stringify({items:window.fixtureSchedules,implemented:true,enabled:false,worker_running:false}),{status:200}));
   if(p==='/api/v1/scheduler'&&request.method==='POST'){
@@ -302,7 +337,7 @@ CHECK = r"""<script>
     check(Boolean(proposalCard),'editable proposal renders from the saved Collection suggestion response');
     const proposalEvidence=proposalCard?.querySelector('.workbench-proposal-evidence');
     proposalEvidence?.querySelector('summary')?.click();await until(()=>proposalEvidence?.querySelectorAll('li').length===5);
-    check(proposalEvidence?.querySelectorAll('li').length===5&&testRequests.filter(request=>request.path.startsWith('/api/v1/collections/keywords/')).length===5,'proposal evidence lazily previews a bounded five saved keywords');
+    check(proposalEvidence?.querySelectorAll('li').length===5&&testRequests.filter(request=>request.path==='/api/v1/collections/suggestions/proposal-a'&&request.method==='GET').length===1,'proposal evidence lazily loads a bounded five-keyword detail page');
     if(proposalCard){
       proposalCard.querySelector('.workbench-proposal-edit').open=true;
       proposalCard.querySelector('input').value='Reviewed fixture Collection';
@@ -311,11 +346,10 @@ CHECK = r"""<script>
     }
     const acceptRequest=testRequests.find(request=>request.path==='/api/v1/collections/suggestions/proposal-a/accept');
     check(acceptRequest?.method==='POST'&&JSON.parse(acceptRequest.body).name==='Reviewed fixture Collection'&&JSON.parse(acceptRequest.body).description==='Edited before acceptance.','accepted proposal sends the user-reviewed Collection fields');
+    document.querySelector('#workbench-status button')?.click();await wait(70);
+    check(testRequests.some(request=>request.path==='/api/v1/ai/classifications/reclassify'&&request.method==='POST'&&JSON.parse(request.body).keyword_ids.length===2),'proposal reclassification previews only the bounded related keyword IDs and does not start Fetch');
     document.querySelector('#workbench-proposal-list .workbench-proposal .workbench-proposal-actions button:last-child')?.click();await wait(60);
     check(testRequests.some(request=>request.path==='/api/v1/collections/suggestions/proposal-b/reject'&&request.method==='POST'),'proposal dismissal submits the explicit reject action');
-    document.querySelector('.workbench-organization summary')?.click();
-    document.querySelector('.workbench-organization button')?.click();await wait(70);
-    check(testRequests.some(request=>request.path==='/api/v1/collections/reclassify'&&request.method==='POST'),'saved-keyword reclassification uses its own action and does not start Fetch');
     const workbenchSearch=document.querySelector('#workbench-query');workbenchSearch.value='fixture';workbenchSearch.dispatchEvent(new Event('input',{bubbles:true}));await wait(420);
     check(testRequests.some(request=>request.path.startsWith('/api/v1/datasets/latest/keywords?')&&request.path.includes('q=fixture'))&&document.querySelector('#workbench-rows tr'),'Collection keyword search requests the entered query and renders its matching page');
     workbenchSearch.value='';workbenchSearch.dispatchEvent(new Event('input',{bubbles:true}));await wait(420);
@@ -464,6 +498,42 @@ CHECK = r"""<script>
     check(document.querySelector('#research-records .research-record h3')?.textContent==='Fixture product idea','saved hypothesis appears in the research list');
     const researchStatus=document.querySelector('#research-records select');researchStatus.value='RESEARCHING';researchStatus.dispatchEvent(new Event('change',{bubbles:true}));await wait(50);
     check(testRequests.some(request=>request.path==='/api/v1/research/research-fixture'&&request.method==='PATCH'&&JSON.parse(request.body).status==='RESEARCHING'),'Product Research status persists through its update action');
+    await go('products');
+    check(document.querySelector('#product-library-records .product-idea-card h3')?.textContent==='Saved fixture organizer','Product Library reopens saved hypotheses without requesting inference');
+    document.querySelector('#ai-product-query').value='fixture';document.querySelector('#ai-product-search-form').requestSubmit();
+    await until(()=>document.querySelector('#ai-product-search-results input[type=checkbox]'));
+    document.querySelector('#ai-product-search-results input[type=checkbox]').click();
+    document.querySelector('#ai-product-generate-form').requestSubmit();
+    await until(()=>[...document.querySelectorAll('#ai-product-results .ai-product-card h3')].some(node=>node.textContent==='Synthetic travel organizer'));
+    const hypothesisCard=[...document.querySelectorAll('#ai-product-results .ai-product-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
+    hypothesisCard.querySelector('.ai-product-card-actions button').click();
+    await until(()=>[...document.querySelectorAll('#product-library-records .product-idea-card h3')].some(node=>node.textContent==='Synthetic travel organizer'));
+    check(testRequests.some(request=>request.path==='/api/v1/ai/product-ideas'&&request.method==='POST'&&JSON.parse(request.body).job_id==='synthetic-job-fixture'&&JSON.parse(request.body).recommendation_index===0),'Save sends only the completed recommendation job reference to the Product Library');
+    check(window.syntheticAiFixtureResponses===1&&!testRequests.some(request=>/openrouter|serpapi|googleapis/i.test(request.path)),'hypothesis rendering uses one in-page synthetic fixture and makes no provider calls');
+    const ideaCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
+    ideaCard.querySelector('.product-idea-actions button').click();
+    await until(()=>testRequests.some(request=>request.path==='/api/v1/research'&&request.method==='POST'&&JSON.parse(request.body).subject==='Synthetic travel organizer'));
+    const researchFromLibrary=testRequests.find(request=>request.path==='/api/v1/research'&&request.method==='POST'&&JSON.parse(request.body).subject==='Synthetic travel organizer');
+    check(researchFromLibrary&&JSON.parse(researchFromLibrary.body).status==='DRAFT'&&JSON.parse(researchFromLibrary.body).keyword_id==='c'.repeat(64)&&JSON.parse(researchFromLibrary.body).market_evidence.includes('product-idea-saved-fixture')&&JSON.parse(researchFromLibrary.body).findings.includes('Interview target users.'),'Product Library creates a prefilled Research draft with its saved product, keyword, evidence, and AI provenance');
+    await until(()=>ideaCard.querySelector('.product-idea-meta a[href="/research"]'));
+    check(ideaCard.querySelector('.product-idea-actions button').disabled&&ideaCard.querySelector('.product-idea-meta a[href="/research"]'),'successful Research transfer disables duplicate submission and links to the Research workspace');
+    ideaCard.querySelector('.product-idea-actions input[type=checkbox]').click();
+    const seededIdeaCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Saved fixture organizer');
+    seededIdeaCard.querySelector('.product-idea-actions input[type=checkbox]').click();
+    check(document.querySelector('#product-library-compare table')?.textContent.includes('Synthetic travel organizer'),'saved opportunities can be compared side by side');
+    const editDetails=ideaCard.querySelectorAll('details')[1];editDetails.open=true;
+    const editedName=editDetails.querySelector('input');editedName.value='Edited synthetic travel kit';
+    editDetails.querySelector('button').click();
+    await until(()=>[...document.querySelectorAll('#product-library-records .product-idea-card h3')].some(node=>node.textContent==='Edited synthetic travel kit'));
+    check(window.fixtureProductIdeas.find(item=>item.id==='product-idea-saved-fixture').recommendation.product_name==='Synthetic travel organizer','user edits remain separate from the immutable synthetic AI snapshot');
+    let editedCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Edited synthetic travel kit');
+    editedCard.querySelector('.product-idea-actions button[aria-pressed]').click();await wait(40);
+    check(window.fixtureProductIdeas.find(item=>item.id==='product-idea-saved-fixture').is_favorite,'favorite action persists independently');
+    document.querySelector('#product-library-favorites').click();await wait(50);
+    check(document.querySelectorAll('#product-library-records .product-idea-card').length===1,'favorite filter narrows the saved library');
+    window.confirm=()=>true;
+    document.querySelector('#product-library-records .product-idea-actions button.text-button').click();await wait(50);
+    check(!window.fixtureProductIdeas.some(item=>item.id==='product-idea-saved-fixture'),'remove action deletes only the chosen saved idea');
     check(!document.querySelector('[data-nav=refresh]'),'scheduler navigation is absent');
     check(!document.querySelector('[data-nav=usage]'),'unmeasured AI usage navigation is absent');
     await go('overview');
@@ -539,14 +609,17 @@ CHECK = r"""<script>
     check(document.querySelector('#global-notice').textContent.includes('30 lần kiểm tra'),'polling stop status');
     window.setTimeout=nativeTimeout;
     const writes=testRequests.filter(request=>request.method!=='GET');
-    check(writes.length===11&&writes.every(request=>[
+    check(writes.length===18&&writes.every(request=>[
       'POST /api/v1/collections','PATCH /api/v1/collections/collection-a',
       'DELETE /api/v1/collections/collection-a','POST /api/v1/collections/bulk',
       'POST /api/v1/collections/suggestions/proposal-a/accept',
-      'POST /api/v1/collections/suggestions/proposal-b/reject','POST /api/v1/collections/reclassify',
+      'POST /api/v1/collections/suggestions/proposal-b/reject',
+      'PATCH /api/v1/ai/proposals/proposal-a','POST /api/v1/ai/classifications/reclassify',
       'POST /api/v1/research','PATCH /api/v1/research/research-fixture',
+      'POST /api/v1/ai/recommendations','POST /api/v1/ai/product-ideas','PATCH /api/v1/ai/product-ideas/product-idea-saved-fixture',
+      'DELETE /api/v1/ai/product-ideas/product-idea-saved-fixture',
       'POST /api/v1/scheduler','PATCH /api/v1/scheduler/'+'e'.repeat(32)
-    ].includes(request.method+' '+request.path)),'offline browser writes are limited to explicitly exercised Collection, Research, and Scheduler fixture actions');
+    ].includes(request.method+' '+request.path)),'offline browser writes match explicitly exercised Collection, Research, Product Library, and Scheduler actions');
     check(!testRequests.some(request=>request.path.startsWith('/api/v1/fetches')),'offline browser workflow did not submit a provider Fetch');
     check(!testRequests.some(request=>/token|secret|credential/i.test(JSON.stringify(request.headers))),'no credential header');
     check(!testRequests.some(request=>request.path==='/api/config'),'no auth-capability inference from config');

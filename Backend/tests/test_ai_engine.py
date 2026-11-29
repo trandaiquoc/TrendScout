@@ -45,11 +45,17 @@ from app.ai.schemas import (
 )
 from app.api.ai import (
     ClassificationInput,
+    ProductIdeaInput,
+    ProductIdeaPatch,
     RecommendationInput,
     _collection_service,
     _error,
     apply_classification_preview,
+    delete_product_idea,
+    list_product_ideas,
     reclassify,
+    save_product_idea,
+    update_product_idea,
 )
 from app.sources.ai_transfer_policy import project_public_data_payload
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID
@@ -1811,6 +1817,47 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(regenerated["lineage"]["model_provider"]["generation_id"], "gen-mock-2")
         self.assertEqual(len(provider.calls), 2)
 
+    def test_product_library_saves_verified_job_result_without_inference_and_keeps_edits_separate(self):
+        service, provider, store, _atomic = self.build(responses=[recommendation_response])
+        result = service.recommend(store, ["keyword-1"], idempotency_key="library-seed")
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(len(provider.calls), 1)
+
+        saved = service.save_product_idea(result["job_id"], 0)
+        repeated = service.save_product_idea(result["job_id"], 0)
+        self.assertEqual(saved["id"], repeated["id"])
+        self.assertEqual(saved["recommendation"], result["recommendations"][0])
+        self.assertEqual(saved["lineage"], result["lineage"])
+
+        page = service.list_product_ideas(query="handwoven", category="textile")
+        self.assertEqual(page["total"], 1)
+        self.assertEqual(page["items"][0]["display"]["product_name"],
+                         result["recommendations"][0]["product_name"])
+        self.assertEqual(page["items"][0]["evidence_status"], "CURRENT")
+
+        updated = service.update_product_idea(saved["id"], {
+            "product_name": "Editor revised product name",
+            "is_favorite": True,
+            "status": "SHORTLIST",
+        })
+        self.assertEqual(updated["recommendation"]["product_name"],
+                         result["recommendations"][0]["product_name"])
+        self.assertEqual(updated["user_edits"]["product_name"], "Editor revised product name")
+        self.assertTrue(updated["is_favorite"])
+        filtered = service.list_product_ideas(query="revised", status="SHORTLIST", favorite=True)
+        self.assertEqual(filtered["total"], 1)
+        self.assertEqual(filtered["items"][0]["display"]["product_name"],
+                         "Editor revised product name")
+        self.assertTrue(service.delete_product_idea(saved["id"]))
+        self.assertEqual(service.list_product_ideas()["total"], 0)
+        self.assertEqual(len(provider.calls), 1)
+
+    def test_product_library_rejects_unknown_jobs(self):
+        service, _provider, _store, _atomic = self.build()
+        with self.assertRaises(AIExecutionError) as not_a_job:
+            service.save_product_idea("missing-job", 0)
+        self.assertEqual(not_a_job.exception.code, "AI_JOB_NOT_RESUMABLE")
+
     def test_recommendation_cache_failure_preserves_durable_result(self):
         service, provider, store, _atomic = self.build(
             responses=[recommendation_response],
@@ -1951,6 +1998,53 @@ class AIServiceTests(unittest.TestCase):
         unavailable = _error(storage)
         self.assertEqual(unavailable.status_code, 503)
         self.assertEqual(unavailable.detail, {"code": "AI_STORAGE_UNAVAILABLE"})
+
+    def test_product_idea_routes_save_list_edit_favorite_and_delete_without_new_inference(self):
+        provider = FakeProvider([recommendation_response])
+        service = AIService(MemoryAtomicState(), config=config(), provider=provider,
+                            utcnow=lambda: NOW)
+        result = service.recommend(FakeCollectionStore(), ["keyword-1"],
+                                   idempotency_key="product-library-route-seed")
+        app = FastAPI()
+        app.state.ai_service = service
+        app.state.read_only = False
+
+        def request(method, path):
+            return Request({
+                "type": "http", "method": method, "scheme": "http",
+                "server": ("127.0.0.1", 80), "client": ("127.0.0.1", 12345),
+                "path": path, "query_string": b"", "headers": [(b"host", b"127.0.0.1")],
+                "app": app, "state": {},
+            })
+
+        with patch("app.api.ai._origin"):
+            created = save_product_idea(
+                ProductIdeaInput(job_id=result["job_id"], recommendation_index=0),
+                request("POST", "/api/v1/ai/product-ideas"),
+            )
+            listed = list_product_ideas(
+                request("GET", "/api/v1/ai/product-ideas"), q="", category="",
+                status=None, favorite=None, limit=50, offset=0,
+            )
+            updated = update_product_idea(
+                created["id"], ProductIdeaPatch(is_favorite=True, status="SHORTLIST"),
+                request("PATCH", f"/api/v1/ai/product-ideas/{created['id']}"),
+            )
+            self.assertEqual(listed["total"], 1)
+            self.assertTrue(updated["is_favorite"])
+            self.assertEqual(updated["status"], "SHORTLIST")
+            delete_product_idea(
+                created["id"], request("DELETE", f"/api/v1/ai/product-ideas/{created['id']}"),
+            )
+
+        self.assertEqual(service.list_product_ideas()["total"], 0)
+        self.assertEqual(len(provider.calls), 1)
+
+    def test_product_idea_patch_rejects_null_and_empty_updates(self):
+        with self.assertRaises(ValidationError):
+            ProductIdeaPatch.model_validate({})
+        with self.assertRaises(ValidationError):
+            ProductIdeaPatch.model_validate({"is_favorite": None})
 
     def test_reclassify_api_supports_collection_scope_and_preview_apply_routes(self):
         provider = FakeProvider([classification_response])

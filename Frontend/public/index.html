@@ -255,6 +255,20 @@
             </form>
             <div id="ai-product-results" class="ai-product-results" aria-live="polite"></div>
           </div>
+          <section class="panel product-library-panel" id="product-library" aria-labelledby="product-library-heading">
+            <div class="panel-heading"><div><p class="section-kicker" data-i18n="product-library.kicker"></p><h2 id="product-library-heading" data-i18n="product-library.title"></h2><p data-i18n="product-library.description"></p></div></div>
+            <div class="product-library-tools">
+              <label><span data-i18n="product-library.search"></span><input id="product-library-search" type="search" maxlength="100"></label>
+              <label><span data-i18n="product-library.category"></span><input id="product-library-category" type="search" maxlength="120"></label>
+              <label><span data-i18n="product-library.status"></span><select id="product-library-status"><option value="" data-i18n="product-library.all-statuses"></option><option value="SAVED" data-i18n="product-library.status.saved"></option><option value="SHORTLIST" data-i18n="product-library.status.shortlist"></option><option value="RESEARCHING" data-i18n="product-library.status.researching"></option><option value="NEEDS_REVIEW" data-i18n="product-library.status.needs-review"></option><option value="VALIDATED" data-i18n="product-library.status.validated"></option><option value="ARCHIVED" data-i18n="product-library.status.archived"></option></select></label>
+              <label class="product-library-favorite-filter"><input id="product-library-favorites" type="checkbox"><span data-i18n="product-library.favorites-only"></span></label>
+            </div>
+            <p id="product-library-count" class="fine-print" aria-live="polite"></p>
+            <div id="product-library-compare" class="product-library-compare" aria-live="polite"></div>
+            <div id="product-library-records" class="product-library-records" aria-live="polite"></div>
+            <p id="product-library-status-message" role="status" aria-live="polite"></p>
+            <button id="product-library-more" class="button button-secondary" type="button" hidden data-i18n="runs.load-more"></button>
+          </section>
           <p class="fine-print" data-i18n="products.boundary"></p>
         </section>
         <section class="view-panel" data-view="research" hidden aria-labelledby="research-heading">

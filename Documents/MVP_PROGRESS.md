@@ -1,4 +1,4 @@
-# MVP progress — 0/100
+# MVP progress — 5/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
@@ -8,8 +8,8 @@ Only verified acceptance earns points. Work in progress earns none.
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior.
 - [ ] G5 (15): Keyword, industry and Collection workflows and links.
 - [ ] G6 (10): Niches, consumer topics, social and seasonal calendar.
-- [ ] G7 (10): Product opportunities and saved library.
-- [ ] G8 (10): Marketplace references, research and comparison.
+- [ ] G7 (10): Product opportunities and saved library (4 points verified).
+- [ ] G8 (10): Marketplace references, research and comparison (1 point verified).
 - [ ] G9 (5): History, watchlist, sources, scheduler and settings.
 - [ ] G10 (5): Full browser regression, production deployment and verification.
 
@@ -23,10 +23,12 @@ Only verified acceptance earns points. Work in progress earns none.
 - G4: [ ] cache-only no provider/AI calls or duplicate data [ ] partial outcomes and phases [ ] bounded durable source processing.
 - G5: [ ] keyword search/filter/bulk/detail [ ] industry and Collection links and operations.
 - G6: [ ] niches [ ] consumer/social evidence [ ] dated seasonal calendar and configurable lead times.
-- G7: [ ] opportunity discovery and recommendation entry points [ ] saved editable library and provenance.
+- G7: [ ] discover candidates from persisted keyword/industry/Collection/niche evidence [ ] recommendation entry points from keyword/Collection/industry/niche/event [x] save a completed recommendation by durable job reference without inference [x] reopen/search/category/status/favorite/paginate saved ideas [x] edit user fields separately from immutable AI snapshot [x] compare/delete saved ideas [x] expose evidence freshness [ ] filter by industry/Collection/created date [ ] link saved ideas to related keyword and Collection details.
 - G8: [ ] marketplace references/comparison [ ] prefilled linked Research and workflow.
 - G9: [ ] history and watchlist [ ] source catalog [ ] scheduler/settings reflect actual state.
 - G10: [ ] full browser regression and timing comparison [ ] commit/push [ ] deployed revision and Production verification.
+
+2026-11-29: Product Library API saves an immutable recommendation snapshot by completed AI job reference, supports idempotent save, search/category/status/favorite filters, paging, separate user edits, compare, delete, and evidence-expiry labels. From a saved idea, the UI creates a prefilled DRAFT in Research with the single related durable keyword (when present), evidence IDs, AI lineage, risks and research steps. API tests (70), frontend tests (77), Ruff and offline Chrome interaction fixtures across 320–1920 px pass; fixtures used a synthetic in-page response, with no provider Fetch or AI inference. Production Chrome DevTools MCP baseline is still the previous deployment: Products has no library yet; the loaded tab reports 2.46 s navigation and 13.51 s capabilities resource (one browser observation, not a controlled cold-load measure). This earns 4/10 G7 and 1/10 G8; candidate discovery, industry/Collection/date filters and direct cross-links remain open. No product record was written to Production.
 
 2026-11-29: A cache-only continuation transferred about 221 KB and spent most time before the first response byte; the subsequent Collections recovery retried and returned 503. An opt-in compact status projection now omits transient discovery for the shared frontend; legacy clients retain the default response. Offline projection, API and frontend tests pass. Production size and latency after deployment are not yet measured; recovery failure cause remains open.
 

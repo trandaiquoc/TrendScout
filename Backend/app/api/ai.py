@@ -1,6 +1,8 @@
 """Public AI workflow endpoints; requests contain record IDs, never provider text."""
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from typing import Literal
+
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.ai.runtime import AIExecutionError
@@ -42,6 +44,30 @@ class RecommendationInput(BaseModel):
         if any(not value.strip() or len(value) > 64 for value in values):
             raise ValueError("keyword IDs must be non-empty and at most 64 characters")
         return list(dict.fromkeys(values))
+
+
+class ProductIdeaInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job_id: str = Field(min_length=1, max_length=80)
+    recommendation_index: int = Field(ge=0, le=4)
+
+
+class ProductIdeaPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    product_name: str | None = Field(default=None, min_length=2, max_length=120)
+    product_category: str | None = Field(default=None, min_length=2, max_length=120)
+    consumer_segment: str | None = Field(default=None, max_length=300)
+    why_this_product: str | None = Field(default=None, min_length=1, max_length=700)
+    status: Literal["SAVED", "SHORTLIST", "RESEARCHING", "NEEDS_REVIEW", "VALIDATED", "ARCHIVED"] | None = None
+    is_favorite: bool | None = None
+
+    @model_validator(mode="after")
+    def non_empty(self):
+        if not self.model_fields_set:
+            raise ValueError("at least one product idea field must be changed")
+        if any(getattr(self, field) is None for field in self.model_fields_set):
+            raise ValueError("product idea fields cannot be null")
+        return self
 
 
 class ProposalPatch(BaseModel):
@@ -98,6 +124,8 @@ def _error(exc):
         "AI_KEYWORD_NOT_FOUND": 404,
         "AI_COLLECTION_NOT_FOUND": 404,
         "AI_JOB_NOT_RESUMABLE": 409,
+        "AI_PRODUCT_RESULT_EXPIRED": 409,
+        "AI_PRODUCT_LIBRARY_FULL": 409,
         "AI_INPUT_CHANGED": 409,
         "AI_PREVIEW_NOT_APPLICABLE": 409,
         "AI_PREVIEW_EXPIRED": 409,
@@ -204,6 +232,71 @@ def recommendations(value: RecommendationInput, request: Request,
             research_constraints=value.research_constraints,
             idempotency_key=idempotency_key, regenerate=value.regenerate,
         )
+    except AIExecutionError as exc:
+        raise _error(exc) from None
+    except Exception as exc:
+        raise _error(exc) from None
+
+
+@router.get("/ai/product-ideas")
+def list_product_ideas(
+    request: Request,
+    q: str = Query(default="", max_length=100),
+    category: str = Query(default="", max_length=120),
+    status: Literal["SAVED", "SHORTLIST", "RESEARCHING", "NEEDS_REVIEW", "VALIDATED", "ARCHIVED"] | None = None,
+    favorite: bool | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+):
+    service = _service(request)
+    if service is None:
+        raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"})
+    try:
+        return service.list_product_ideas(
+            query=q, category=category, status=status or "", favorite=favorite,
+            limit=limit, offset=offset,
+        )
+    except AIExecutionError as exc:
+        raise _error(exc) from None
+    except Exception as exc:
+        raise _error(exc) from None
+
+
+@router.post("/ai/product-ideas", status_code=201)
+def save_product_idea(value: ProductIdeaInput, request: Request):
+    service = _service(request, write=True)
+    try:
+        return service.save_product_idea(value.job_id, value.recommendation_index)
+    except AIExecutionError as exc:
+        raise _error(exc) from None
+    except Exception as exc:
+        raise _error(exc) from None
+
+
+@router.patch("/ai/product-ideas/{idea_id}")
+def update_product_idea(idea_id: str, value: ProductIdeaPatch, request: Request):
+    service = _service(request, write=True)
+    try:
+        result = service.update_product_idea(idea_id, value.model_dump(exclude_unset=True))
+        if result is None:
+            raise HTTPException(404, {"code": "AI_PRODUCT_IDEA_NOT_FOUND"})
+        return result
+    except HTTPException:
+        raise
+    except AIExecutionError as exc:
+        raise _error(exc) from None
+    except Exception as exc:
+        raise _error(exc) from None
+
+
+@router.delete("/ai/product-ideas/{idea_id}", status_code=204)
+def delete_product_idea(idea_id: str, request: Request):
+    service = _service(request, write=True)
+    try:
+        if not service.delete_product_idea(idea_id):
+            raise HTTPException(404, {"code": "AI_PRODUCT_IDEA_NOT_FOUND"})
+    except HTTPException:
+        raise
     except AIExecutionError as exc:
         raise _error(exc) from None
     except Exception as exc:

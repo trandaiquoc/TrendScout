@@ -324,6 +324,37 @@ function addSaveToResearchAction(card, recommendation, evidenceLines) {
   card.append(actions, status);
 }
 
+function addSaveToLibraryAction(card, jobId, recommendationIndex, recommendation) {
+  const actions = make('div', '', 'ai-product-card-actions');
+  const button = make('button', label('product-library.save', 'Save to Product Library'), 'button button-secondary');
+  button.type = 'button';
+  button.setAttribute('aria-label', t('product-library.save-named', { name: recommendation.product_name || '' }));
+  const status = make('p', '', 'fine-print');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    status.textContent = label('product-library.saving', 'Saving…');
+    try {
+      await requestJson('/api/v1/ai/product-ideas', {
+        method: 'POST', body: { job_id: jobId, recommendation_index: recommendationIndex }, locale: getLocale(),
+      });
+      button.textContent = label('product-library.saved', 'Saved to Product Library');
+      status.replaceChildren();
+      const link = make('a', label('product-library.open', 'Open Product Library'));
+      link.href = '/products#product-library';
+      link.dataset.route = 'products';
+      status.append(link);
+      document.dispatchEvent(new CustomEvent('trendscout:product-idea-saved'));
+    } catch (error) {
+      button.disabled = false;
+      status.textContent = error?.message || label('product-library.save-error', 'Could not save this idea.');
+    }
+  });
+  actions.append(button);
+  card.append(actions, status);
+}
+
 function renderRecommendations(result) {
   const root = $('#ai-product-results');
   if (!root) return;
@@ -334,7 +365,7 @@ function renderRecommendations(result) {
   const lineageFields = [lineage.provider, lineage.model || lineage.model_id].filter((value) => typeof value === 'string');
   if (lineageFields.length) root.append(make('p', t('ai.products.model-lineage', { value: lineageFields.join(' · ') })));
   const scopeRows = Array.isArray(result.evidence_scope) ? result.evidence_scope : [];
-  for (const recommendation of Array.isArray(result.recommendations) ? result.recommendations : []) {
+  for (const [recommendationIndex, recommendation] of (Array.isArray(result.recommendations) ? result.recommendations : []).entries()) {
     const card = make('article', '', 'ai-product-card');
     card.append(make('span', recommendation.label || label('ai.products.hypothesis', 'AI-generated hypothesis'), 'pill pill--amber'));
     card.append(make('h3', recommendation.product_name || label('common.unavailable', 'Unavailable')));
@@ -364,6 +395,9 @@ function renderRecommendations(result) {
       item.limitations,
     ].filter(Boolean).join(' · '));
     appendSection(card, label('ai.products.evidence', 'Supporting evidence'), evidenceLines.length ? evidenceLines : [...evidenceIds]);
+    if (typeof result.job_id === 'string' && result.job_id) {
+      addSaveToLibraryAction(card, result.job_id, recommendationIndex, recommendation);
+    }
     addSaveToResearchAction(card, recommendation, evidenceLines);
     const links = Array.isArray(recommendation.marketplace_research_links) ? recommendation.marketplace_research_links : [];
     if (links.length) {
