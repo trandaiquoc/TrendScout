@@ -3,7 +3,6 @@
 import base64
 import binascii
 import json
-from copy import deepcopy
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 
@@ -21,7 +20,10 @@ router = APIRouter()
 
 def dashboard_analytics_projection(payload):
     """Keep only persisted summary fields needed by the default Overview tab."""
-    value = deepcopy(payload) if isinstance(payload, dict) else {}
+    # Only a few top-level fields are replaced. A deep copy here duplicated
+    # full history and algorithm arrays before discarding them, even though
+    # this read model is a summary-only response.
+    value = dict(payload) if isinstance(payload, dict) else {}
     value["view"] = "dashboard"
     value["algorithm_distribution"] = []
     value["source_operations"] = []
@@ -116,10 +118,12 @@ def _industry_distribution(rows):
 
 def refresh_analytics_projection_ages(payload):
     """Recalculate display age for the timestamped success record in a projection."""
-    value = deepcopy(payload)
+    value = dict(payload) if isinstance(payload, dict) else {}
     item = value.get("last_successful_fetch") if isinstance(value, dict) else None
     if not isinstance(item, dict):
         return value
+    item = dict(item)
+    value["last_successful_fetch"] = item
     timestamp = item.get("created_at") or item.get("fetched_at")
     try:
         observed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))

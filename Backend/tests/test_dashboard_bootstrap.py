@@ -90,12 +90,18 @@ class DashboardBootstrapTests(unittest.TestCase):
         }])
 
     def test_dashboard_analytics_projection_marks_full_analysis_for_lazy_loading(self):
+        class Uncopiable:
+            def __deepcopy__(self, memo):
+                raise AssertionError("discarded Analytics detail was copied")
+
+        full_history = Uncopiable()
         summary = analytics.dashboard_analytics_projection({
             "algorithm_distribution": [{"algorithm_id": "growth-ratio"}],
             "source_operations": [{"dataset_id": "dataset-1"}],
             "observations_over_time": [{"observation_date": "2026-11-27"}],
             "top_observed": [{"keyword": "example"}],
             "keyword_totals": {"unique": 3},
+            "full_history": full_history,
         })
 
         self.assertEqual(summary["view"], "dashboard")
@@ -104,6 +110,26 @@ class DashboardBootstrapTests(unittest.TestCase):
         self.assertEqual(summary["source_operations"], [])
         self.assertEqual(summary["observations_over_time"], [])
         self.assertEqual(summary["top_observed"], [])
+        self.assertIs(summary["full_history"], full_history)
+
+    def test_refresh_analytics_projection_copies_only_the_mutated_fetch_record(self):
+        class Uncopiable:
+            def __deepcopy__(self, memo):
+                raise AssertionError("unmodified Analytics detail was copied")
+
+        fetch = {"created_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()}
+        analytics_payload = {
+            "last_successful_fetch": fetch,
+            "observations_over_time": Uncopiable(),
+        }
+
+        refreshed = analytics.refresh_analytics_projection_ages(analytics_payload)
+
+        self.assertIsNot(refreshed, analytics_payload)
+        self.assertIsNot(refreshed["last_successful_fetch"], fetch)
+        self.assertIs(refreshed["observations_over_time"], analytics_payload["observations_over_time"])
+        self.assertNotIn("age_seconds", fetch)
+        self.assertGreaterEqual(refreshed["last_successful_fetch"]["age_seconds"], 299)
 
     def test_dashboard_summary_queries_only_the_persisted_overview_fields(self):
         with TemporaryDirectory() as directory:
