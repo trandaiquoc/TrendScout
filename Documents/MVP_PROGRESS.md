@@ -1,10 +1,10 @@
-# MVP progress — 8/100
+# MVP progress — 9/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
 - [ ] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes.
 - [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal.
-- [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation.
+- [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (1 point verified).
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior.
 - [ ] G5 (15): Keyword, industry and Collection workflows and links.
 - [ ] G6 (10): Niches, consumer topics, social and seasonal calendar.
@@ -19,7 +19,7 @@ Only verified acceptance earns points. Work in progress earns none.
 
 - G1: [ ] route/history and filter state [ ] responsive/keyboard [ ] VI/EN and light/dark.
 - G2: [ ] source coverage/freshness [ ] keywords, Collections and opportunities drill-down [ ] no transient overwrite or duplicate discovery.
-- G3: [ ] cold/warm timings and bottleneck [ ] shell and lazy routes [ ] cached navigation and details.
+- G3: [ ] cold/warm timings and bottleneck [x] shell and lazy routes [ ] cached navigation and details.
 - G4: [ ] cache-only no provider/AI calls or duplicate data [ ] partial outcomes and phases [ ] bounded durable source processing.
 - G5: [ ] keyword search/filter/bulk/detail [ ] industry and Collection links and operations.
 - G6: [ ] niches [ ] consumer/social evidence [ ] dated seasonal calendar and configurable lead times.
@@ -51,3 +51,5 @@ Only verified acceptance earns points. Work in progress earns none.
 2026-11-29: Product idea discovery now searches persisted keyword evidence across all saved signals or a selected Collection; the text query is optional, results are explicitly capped at 20 visible candidates, and only the user's selected IDs can enter the separate AI action. Offline fixtures cover Collection-scoped search and prove no Fetch or inference calls. Production deployment `d396a91` is READY. On Chrome, the Collection picker loaded 14 persisted Collections; `Movies` selected from its 34 memberships returned 20 saved keyword candidates with `total=34` (HTTP 200). Network showed GET-only requests and the console had no errors. No recommendation button, provider Fetch or Production mutation was used. This completes one additional G7 point; overall verified acceptance is 8/100. Recommendation entry points from Collections, industries, niches and seasonal events remain open, as do the other MVP groups.
 
 2026-11-29: Product Library filters now include both created and updated date ranges; reversed ranges are rejected before sending a request and the API validates them independently. Backend AI tests (70), frontend tests (78), Ruff, syntax and six-width offline Chrome fixtures pass. Production deployment `8bbfc6e` is READY. Chrome confirmed all four date inputs render, and a read-only GET carrying valid created/updated ranges returned HTTP 200 with the current empty-library total of 0; console has no errors. A nonempty Production record was not available to exercise updated-date matching, which remains covered by synthetic offline fixtures and backend tests. No Production rows were written. Overall verified acceptance remains 8/100.
+
+2026-11-29: Deployment `95a92bc` defers `keyword-workbench.js` and `product-library.js` until their workspace routes. Offline Chrome verified they are absent on Dashboard and both load when their routes open at six viewport widths. On Production, Chrome measured 21 initial resource entries at `/` with neither module, 23 at `/products` with Product Library but no Collections module, and 22 at `/collections` with Collections but no Product Library; console has no errors. These are resource-count observations and confirm route splitting; they do not isolate or prove lower Backend/DB latency. One G3 point is verified; overall acceptance is 9/100.
