@@ -332,6 +332,12 @@ CHECK = r"""<script>
     check(collectionProbe.items?.length>0&&collectionProbe.suggestions?.length===2,'offline Collection fixture exposes Collections and proposals: '+JSON.stringify({items:collectionProbe.items?.length,suggestions:collectionProbe.suggestions?.length}));
     document.querySelector('[data-collection-node][data-collection-id="collection-a"] .workbench-tree-item')?.click();await wait(40);
     check(location.pathname==='/collections/collection-a'&&document.querySelector('#workbench-context-title')?.textContent.includes('Fixture Collection A'),'Collection selection receives a reloadable clean route; path='+location.pathname+'; status='+document.querySelector('#workbench-status')?.textContent+'; tree='+document.querySelector('#workbench-tree')?.textContent.slice(0,120));
+    check(!document.querySelector('#workbench-product-ideas')?.hidden,'selected Collection exposes a product-opportunity entry point');
+    document.querySelector('#workbench-product-ideas')?.click();
+    await until(()=>location.pathname==='/products'&&document.querySelector('#ai-product-collection-scope')?.value==='collection-a');
+    await until(()=>testRequests.filter(request=>request.path.includes('collection_ids=collection-a')&&!request.path.includes('&q=')).length>1);
+    check(new URLSearchParams(location.search).get('collection_id')==='collection-a'&&document.querySelector('#ai-product-collection-scope')?.value==='collection-a','Collection product action opens Products with its scope selected: '+location.pathname+location.search+'; scope='+document.querySelector('#ai-product-collection-scope')?.value+'; status='+document.querySelector('#ai-product-status')?.textContent);
+    check(testRequests.some(request=>request.path.includes('collection_ids=collection-a')&&!request.path.includes('&q=')),'Collection product action searches persisted candidates without requiring a query or inference');
     await go('collections');await until(()=>Boolean(document.querySelector('#workbench-proposal-list .workbench-proposal')));
     if(innerWidth<=900){
       const filterToggle=document.querySelector('#workbench-filter-toggle');

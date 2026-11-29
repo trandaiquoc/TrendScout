@@ -1862,6 +1862,7 @@ export const vi = {
   "ai.products.search-label": "Tìm từ khóa đã lưu",
   "ai.products.search-placeholder": "Từ khóa (không bắt buộc)",
   "ai.products.collection-scope": "Lọc theo Bộ sưu tập",
+  "workbench.product-ideas": "Khám phá cơ hội sản phẩm",
   "ai.products.all-saved-signals": "Tất cả tín hiệu từ khóa đã lưu",
   "ai.products.candidate-count": "Đang hiển thị {shown} / {count} ứng viên đã lưu. Chọn tín hiệu để tạo giả thuyết sản phẩm.",
   "ai.products.collections-unavailable": "Không tải được Bộ sưu tập. Bạn vẫn có thể tìm từ khóa đã lưu.",

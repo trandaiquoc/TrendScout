@@ -1862,6 +1862,7 @@ export const en = {
   "ai.products.search-label": "Search saved keywords",
   "ai.products.search-placeholder": "Optional keyword",
   "ai.products.collection-scope": "Filter by Collection",
+  "workbench.product-ideas": "Explore product opportunities",
   "ai.products.all-saved-signals": "All saved keyword signals",
   "ai.products.candidate-count": "Showing {shown} of {count} saved candidates. Select signals to request product hypotheses.",
   "ai.products.collections-unavailable": "Collections could not be loaded. You can still search saved keywords.",

@@ -114,6 +114,14 @@ function navigateToProducts(ids) {
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
+function navigateToCollectionProducts(collectionId) {
+  if (typeof collectionId !== 'string' || !collectionId || collectionId.length > 128) return;
+  const url = new URL('/products', window.location.origin);
+  url.searchParams.set('collection_id', collectionId);
+  window.history.pushState(null, '', `${url.pathname}${url.search}`);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
+
 function renderSelectedKeywords() {
   const list = $('#ai-product-selected-list');
   const count = $('#ai-product-selection-count');
@@ -220,6 +228,21 @@ async function loadProductCollections() {
     }
   })();
   return productCollectionsLoading;
+}
+
+async function loadCollectionFromRoute() {
+  const collectionId = new URLSearchParams(window.location.search).get('collection_id');
+  if (!collectionId || collectionId.length > 128) return;
+  selectedKeywords.clear(); requestKey = null; activeRecommendationJob = null;
+  renderSelectedKeywords(); renderSearchResults([]);
+  await loadProductCollections();
+  const select = $('#ai-product-collection-scope');
+  if (![...select?.options || []].some((option) => option.value === collectionId)) {
+    setStatus(label('ai.products.collection-unavailable', 'That Collection is not available.'), true);
+    return;
+  }
+  select.value = collectionId;
+  void searchKeywords();
 }
 
 async function loadSelectedIdsFromRoute() {
@@ -524,9 +547,13 @@ function initializeAiUi() {
   $('#ai-product-generate-form')?.addEventListener('submit', (event) => { event.preventDefault(); void submitRecommendation(); });
   $('#ai-product-regenerate')?.addEventListener('change', () => { requestKey = null; activeRecommendationJob = null; });
   document.addEventListener('trendscout:recommend-keywords', (event) => navigateToProducts(event.detail?.keywordIds || []));
+  document.addEventListener('trendscout:product-ideas-collection', (event) => navigateToCollectionProducts(event.detail?.collectionId));
   document.addEventListener('trendscout:route', (event) => {
     const page = event.detail?.page;
-    if (page === 'products') void loadSelectedIdsFromRoute();
+    if (page === 'products') {
+      void loadSelectedIdsFromRoute();
+      void loadCollectionFromRoute();
+    }
     if (page === 'products' || page === 'settings') void loadCapabilities();
   });
   document.addEventListener('trendscout:locale', () => { renderCapabilityPanel(); renderSelectedKeywords(); });

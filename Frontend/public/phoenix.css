@@ -96,6 +96,7 @@ body { font-size:14px; letter-spacing:-.01em; }
 @media (max-width:600px) { .topbar { padding-inline:14px; } .content { padding:22px 13px 40px; } .workbench-heading { gap:12px; } .workbench-heading h1 { font-size:28px; } .workbench-toolbar { flex-wrap:wrap; } .workbench-main { padding:14px; } .workbench-summary { grid-template-columns:repeat(2,minmax(0,1fr)); } .workbench-stat { padding:12px; } .workbench-stat:nth-child(2) { border-right:0; } .workbench-stat:nth-child(-n+2) { border-bottom:1px solid var(--line); } .workbench-stat strong { font-size:21px; } .workbench-filters { grid-template-columns:1fr; } .workbench-table td { padding:4px 0; } .workbench-table tr { padding:14px 12px; } .workbench-bulk.has-selection { position:static; } .workbench-detail { width:100vw; min-height:100vh; border-radius:0; } }
 @media (prefers-reduced-motion:reduce) { .workbench-sidebar { transition:none; } }
 .workbench-context { display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding:0 0 13px; }
+.workbench-context-actions { display:flex; align-items:center; justify-content:flex-end; gap:12px; flex-wrap:wrap; }
 .workbench-context h2 { margin:0; color:var(--ink-strong); font-size:17px; letter-spacing:-.025em; }
 .workbench-context-count { color:var(--muted); font-size:11px; white-space:nowrap; }
 .workbench-mobile-select { display:none; }

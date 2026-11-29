@@ -546,7 +546,16 @@ function build() {
   const context = make('div', '', 'workbench-context');
   const contextTitle = make('h2', '', 'workbench-context-title'); contextTitle.id = 'workbench-context-title';
   const contextCount = make('span', '', 'workbench-context-count'); contextCount.id = 'workbench-context-count'; contextCount.setAttribute('aria-live', 'polite');
-  context.append(contextTitle, contextCount); main.append(context);
+  const contextActions = make('div', '', 'workbench-context-actions');
+  const productIdeas = button(labels('workbench.product-ideas', 'Explore product opportunities'), 'button button-secondary');
+  productIdeas.id = 'workbench-product-ideas'; productIdeas.hidden = true;
+  productIdeas.addEventListener('click', () => {
+    if (state.collectionId) document.dispatchEvent(new CustomEvent('trendscout:product-ideas-collection', {
+      detail: { collectionId: state.collectionId },
+    }));
+  });
+  contextActions.append(contextCount, productIdeas);
+  context.append(contextTitle, contextActions); main.append(context);
   const filters = make('form', '', 'workbench-filters'); filters.addEventListener('submit', (event) => event.preventDefault());
   const query = make('input'); query.type = 'search'; query.maxLength = 100; query.placeholder = labels('keywords.search-placeholder', 'Search keywords'); query.setAttribute('aria-label', labels('keywords.search-label', 'Search keywords')); query.id = 'workbench-query';
   query.addEventListener('input', debounce(() => { state.query = query.value.trim(); state.offset = 0; changedFilters(); }, 250));
@@ -678,6 +687,7 @@ function renderTree() {
   const tree=$('#workbench-tree'); if(!tree) return;
   const contextTitle=$('#workbench-context-title');
   if(contextTitle) contextTitle.textContent=state.collectionId ? nameOf(state.items.find(item=>item.id===state.collectionId)||{name:labels('workbench.collections','Collections')}) : state.filterState==='unassigned' ? labels('workbench.unclassified','Not in a Collection') : labels('workbench.all-keywords','All keywords');
+  const productIdeas=$('#workbench-product-ideas'); if(productIdeas) productIdeas.hidden=!state.collectionId;
   const sidebar=tree.closest('.workbench-sidebar');const scrollTop=sidebar?.scrollTop??0;const pageX=window.scrollX,pageY=window.scrollY;const renderSequence=++state.treeRenderSequence;
   const focused=document.activeElement;const focusedRow=focused?.closest?.('[data-collection-node]');const focusId=focusedRow?.dataset.collectionId;const focusClass=focused?.classList.contains('workbench-disclosure')?'workbench-disclosure':focused?.classList.contains('workbench-tree-item')?'workbench-tree-item':focused?.classList.contains('workbench-context-button')?'workbench-context-button':'';
   const search=$('input[type="search"]',tree.parentElement)?.value.trim().toLocaleLowerCase()||'';
