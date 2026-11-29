@@ -17,16 +17,18 @@ from app.storage.postgres_migrations import _SCHEMA_NAME
 _logger = logging.getLogger(__name__)
 _TIMED_READS = frozenset({
     "analytics_overview_inputs", "latest_dataset", "search_keywords",
-    "keyword_detail_metadata", "multi_source_trend_profile",
+    "keyword_detail_metadata", "multi_source_trend_profile", "list_collections",
 })
 _SLOW_ANALYTICS_QUERY_MS = 100
+_STATEMENT_TIMED_READS = frozenset({"analytics_overview_inputs", "list_collections"})
 
 
 class _TimedAnalyticsConnection:
-    """Measure slow overview statements without logging SQL or bound values."""
+    """Measure slow persisted-read statements without logging SQL or bound values."""
 
-    def __init__(self, connection):
+    def __init__(self, connection, operation_name="read"):
         self._connection = connection
+        self._operation_name = operation_name
         self._statement_number = 0
 
     def execute(self, query, params=(), **kwargs):
@@ -36,7 +38,8 @@ class _TimedAnalyticsConnection:
         elapsed_ms = round((perf_counter() - started) * 1000)
         if elapsed_ms >= _SLOW_ANALYTICS_QUERY_MS:
             _logger.info(
-                "PostgreSQL analytics statement timing statement=%d elapsed_ms=%d",
+                "PostgreSQL persisted statement timing operation=%s statement=%d elapsed_ms=%d",
+                self._operation_name,
                 self._statement_number,
                 elapsed_ms,
             )
@@ -188,8 +191,8 @@ class PostgresCollectionReader:
             )
         )"""
 
-    def _read(self, operation):
-        operation_name = operation.__qualname__.split(".<locals>", 1)[0].rsplit(".", 1)[-1]
+    def _read(self, operation, *, operation_name=None):
+        operation_name = operation_name or operation.__qualname__.split(".<locals>", 1)[0].rsplit(".", 1)[-1]
         total_started = perf_counter()
         try:
             with postgres_connection(self._environment) as db:
@@ -200,8 +203,8 @@ class PostgresCollectionReader:
                     db.execute("SELECT set_config('statement_timeout', '30s', true)")
                     query_started = perf_counter()
                     read_connection = (
-                        _TimedAnalyticsConnection(db)
-                        if operation_name == "analytics_overview_inputs"
+                        _TimedAnalyticsConnection(db, operation_name)
+                        if operation_name in _STATEMENT_TIMED_READS
                         else db
                     )
                     result = operation(read_connection)
@@ -851,7 +854,7 @@ class PostgresCollectionReader:
                 item["membership_count"] = item["subtree_unique_keyword_count"]
                 items.append(item)
             return items
-        return self._read(read)
+        return self._read(read, operation_name="list_collections")
 
     def get_setting(self, key, default=None):
         row = self._read(lambda db: db.execute(sql.SQL("SELECT value FROM {} WHERE key=%s")
