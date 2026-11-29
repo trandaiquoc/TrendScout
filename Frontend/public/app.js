@@ -552,7 +552,7 @@ async function loadDashboardBootstrap() {
       $('#overview-context').textContent = t('overview.no-fetch-context');
       renderAnalysisSourceVolume(null);
     }
-    await loadAnalytics(data.analytics);
+    if (state.activeRoute?.tab !== 'analysis') await loadAnalytics(data.analytics);
     try { saveDashboardSummary(sessionStorage, data.analytics); } catch { /* Storage may be unavailable. */ }
     state.cachedDashboardSummary = null;
     $('#dashboard-cache-state').hidden = true;
@@ -3346,6 +3346,7 @@ function setDashboardTab(tab, updateRoute = true, focus = false) {
   $$('[data-dashboard-panel]').forEach((panel) => {
     panel.hidden = panel.dataset.dashboardPanel !== selected;
   });
+  if (selected === 'analysis' && state.analytics?.view !== 'full') void loadAnalytics();
   if (updateRoute) {
     const pathname = pathForView(selected === 'analysis' ? 'trends' : 'overview');
     if (window.location.pathname !== pathname || window.location.hash) {

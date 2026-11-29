@@ -14,7 +14,14 @@ test('initial dashboard uses one bootstrap read and does not preflight a separat
   const bootstrap = app.slice(bootstrapStart, bootstrapEnd);
   assert.match(bootstrap, /getJson\('\/api\/v1\/dashboard\/bootstrap\?' \+ query/);
   assert.match(bootstrap, /loadAnalytics\(data\.analytics\)/);
+  assert.match(bootstrap, /state\.activeRoute\?\.tab !== 'analysis'/);
   assert.match(bootstrap, /loadKeywords\(data\.keywords\)/);
+
+  const tabStart = app.indexOf('function setDashboardTab(');
+  const tabEnd = app.indexOf('\nfunction updateNavigationLabels', tabStart);
+  assert.notEqual(tabStart, -1);
+  assert.notEqual(tabEnd, -1);
+  assert.match(app.slice(tabStart, tabEnd), /selected === 'analysis' && state\.analytics\?\.view !== 'full'\) void loadAnalytics\(\)/);
 
   const viewLoaderStart = app.indexOf('function loadDashboardView()');
   const viewLoaderEnd = app.indexOf('\nfunction renderQualitySnapshot', viewLoaderStart);
