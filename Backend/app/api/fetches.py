@@ -460,6 +460,7 @@ async def create_fetch(
     fetch_continuation: bool = Header(
         default=False, alias="X-TrendScout-Fetch-Continuation"
     ),
+    compact_status: bool = Header(default=False, alias="X-TrendScout-Compact-Status"),
 ):
     response.headers["Cache-Control"] = "no-store"
     _require_enabled(request)
@@ -622,9 +623,11 @@ async def create_fetch(
                     build_terminal_status = getattr(
                         distributed, "terminal_status_from_worker_result", None
                     )
-                    status = (build_terminal_status(
-                        slice_result, created_at=accepted.get("created_at")
-                    ) if callable(build_terminal_status) else None)
+                    projection_options = {"created_at": accepted.get("created_at")}
+                    if compact_status:
+                        projection_options["include_discovery"] = False
+                    status = (build_terminal_status(slice_result, **projection_options)
+                              if callable(build_terminal_status) else None)
                     if (isinstance(status, dict) and status.get("fetch_id") == fetch_id
                             and status.get("terminal") is True
                             and status.get("status") in {"COMPLETED", "PARTIAL"}):
@@ -944,7 +947,10 @@ async def create_history_fetch(
 
 
 @router.get("/fetches/{fetch_id}")
-async def get_fetch(fetch_id: str, request: Request, response: Response):
+async def get_fetch(
+    fetch_id: str, request: Request, response: Response,
+    compact_status: bool = Header(default=False, alias="X-TrendScout-Compact-Status"),
+):
     response.headers["Cache-Control"] = "no-store"
     _require_enabled(request)
     if not FETCH_ID_RE.fullmatch(fetch_id):
@@ -953,7 +959,8 @@ async def get_fetch(fetch_id: str, request: Request, response: Response):
     if distributed is not None:
         validate_public_request_origin(request, request.app.state.settings.environment_profile)
         try:
-            result = await asyncio.to_thread(distributed.status, fetch_id)
+            status_options = {"include_discovery": False} if compact_status else {}
+            result = await asyncio.to_thread(distributed.status, fetch_id, **status_options)
         except AdmissionDenied as exc:
             _raise_distributed_admission_error(exc.code, distributed)
         if result is None:

@@ -201,6 +201,7 @@ export class PublicFetchController {
         this.continuationAcknowledged = false;
       }
       const headers = { 'Idempotency-Key': this.key };
+      if (this.isVercelSharedLiveRuntime()) headers['X-TrendScout-Compact-Status'] = '1';
       if (isContinuation) headers['X-TrendScout-Fetch-Continuation'] = '1';
       if (this.activeYoutubePolicyVersion) {
         headers[YOUTUBE_POLICY_VERSION_HEADER] = this.activeYoutubePolicyVersion;
@@ -352,8 +353,11 @@ export class PublicFetchController {
         this.statusPolls += 1;
         try {
           status = await getJson('/api/v1/fetches/' + encodeURIComponent(this.fetchId), {
-            headers: this.activeYoutubePolicyVersion
-              ? { [YOUTUBE_POLICY_VERSION_HEADER]: this.activeYoutubePolicyVersion } : {},
+            headers: {
+              ...(this.isVercelSharedLiveRuntime() ? { 'X-TrendScout-Compact-Status': '1' } : {}),
+              ...(this.activeYoutubePolicyVersion
+                ? { [YOUTUBE_POLICY_VERSION_HEADER]: this.activeYoutubePolicyVersion } : {}),
+            },
             locale: this.locale(),
           });
           this.statusErrorRetries = 0;

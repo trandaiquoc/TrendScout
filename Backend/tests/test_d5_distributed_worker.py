@@ -569,6 +569,30 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertEqual(actual[key], expected[key], key)
 
+    async def test_compact_terminal_projection_skips_transient_discovery(self):
+        job_id = self.admit()
+
+        def handler(context):
+            return self.source_result(1)
+
+        handler.__trendscout_data_mode__ = "SYNTHETIC"
+        worker = self.worker({source: handler for source in SOURCES})
+        worker_result = await worker.run_once("compact-projection-worker")
+        service = DistributedPublicFetch(
+            self.admission, worker, resolve_grant=self.grant, utcnow=self.clock,
+        )
+        with patch(
+            "app.orchestration.distributed_public_fetch.discover_fetch_results",
+            side_effect=AssertionError("compact projection built discovery"),
+        ):
+            result = service.terminal_status_from_worker_result(
+                worker_result, include_discovery=False,
+            )
+        self.assertEqual(result["fetch_id"], job_id)
+        self.assertTrue(result["terminal"])
+        self.assertIsNone(result["discovery"])
+        self.assertEqual(len(result["sources"]), len(SOURCES))
+
     async def test_terminal_worker_projection_exposes_reused_dataset_id(self):
         from app.collections.source_digest import compact_source_input_manifest
 
@@ -671,8 +695,12 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
             side_effect=AssertionError("status poll loaded a source payload"),
         ):
             result = service.status(job_id)
+            compact = service.status(job_id, include_discovery=False)
 
         self.assertEqual(result, receipt)
+        self.assertIsNone(compact["discovery"])
+        self.assertEqual(compact["sources"], receipt["sources"])
+        self.assertIsNotNone(receipt["discovery"])
 
     def test_terminal_discovery_receipt_bounds_evidence_without_losing_counts(self):
         from app.orchestration.distributed_public_fetch import _compact_terminal_discovery

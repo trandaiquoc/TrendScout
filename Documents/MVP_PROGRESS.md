@@ -27,3 +27,5 @@ Only verified acceptance earns points. Work in progress earns none.
 - G8: [ ] marketplace references/comparison [ ] prefilled linked Research and workflow.
 - G9: [ ] history and watchlist [ ] source catalog [ ] scheduler/settings reflect actual state.
 - G10: [ ] full browser regression and timing comparison [ ] commit/push [ ] deployed revision and Production verification.
+
+2026-11-29: A cache-only continuation transferred about 221 KB and spent most time before the first response byte; the subsequent Collections recovery retried and returned 503. An opt-in compact status projection now omits transient discovery for the shared frontend; legacy clients retain the default response. Offline projection, API and frontend tests pass. Production size and latency after deployment are not yet measured; recovery failure cause remains open.

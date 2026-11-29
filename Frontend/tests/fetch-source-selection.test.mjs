@@ -243,6 +243,7 @@ test('chains acknowledged Vercel LIVE source slices without stalled-queue delays
 
     const submissions = requests.filter((request) => request.url === '/api/v1/fetches');
     assert.equal(submissions.length, sourceIds.length + 1);
+    assert.ok(requests.every((request) => request.headers['X-TrendScout-Compact-Status'] === '1'));
     assert.equal(submissions[0].headers['X-TrendScout-Fetch-Continuation'], undefined);
     assert.ok(submissions.slice(1).every((request) => (
       request.headers['X-TrendScout-Fetch-Continuation'] === '1'

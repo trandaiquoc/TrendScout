@@ -1284,8 +1284,11 @@ class _FetchFacade:
             }]
         return result
 
-    def terminal_status_from_worker_result(self, worker_result, *, created_at=None):
+    def terminal_status_from_worker_result(
+        self, worker_result, *, created_at=None, include_discovery=True,
+    ):
         self.terminal_projection_calls += 1
+        self.terminal_include_discovery = include_discovery
         return {
             "fetch_id": worker_result["job_id"],
             "status": worker_result["state"],
@@ -1455,12 +1458,14 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
                            "x-vercel-oidc-token": "synthetic-test-token",
                            "Idempotency-Key": "vercel-cached-terminal-0001",
                            "X-TrendScout-Fetch-Continuation": "1"}
+                headers["X-TrendScout-Compact-Status"] = "1"
                 async with app.router.lifespan_context(app):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                                  base_url="https://trend-scout.example") as browser:
                         response = await browser.post("/api/v1/fetches", headers=headers, json={})
                 self.assertEqual(response.status_code, 202)
                 self.assertEqual(response.json()["terminal_fetch"]["fetch_id"], _JOB_ID)
+                self.assertFalse(facade.terminal_include_discovery)
                 self.assertEqual(facade.terminal_projection_calls, 1)
                 self.assertEqual(facade.status_calls, 0)
 

@@ -462,7 +462,7 @@ class DistributedPublicFetch:
                     and receipt.get("fetch_id") == job_id
                     and receipt.get("terminal") is True
                     and isinstance(receipt.get("sources"), list)):
-                return receipt
+                return receipt if include_discovery else {**receipt, "discovery": None}
         if terminal:
             summary = self._latest_reuse_summary()
         if terminal and not include_records:
@@ -678,13 +678,17 @@ class DistributedPublicFetch:
             **({"retry_at": retry_at} if retry_at is not None else {}),
         }
 
-    def terminal_status_from_worker_result(self, worker_result: dict, *, created_at=None) -> dict | None:
+    def terminal_status_from_worker_result(
+        self, worker_result: dict, *, created_at=None, include_discovery: bool = True,
+    ) -> dict | None:
         """Build the terminal public response from results already in this worker.
 
         A terminal continuation has just validated and checkpointed every
         source. Re-reading the shared job and loading its immutable blobs here
         would repeat the same work before the browser can display the result.
         """
+        if type(include_discovery) is not bool:
+            raise ValueError("status projection flags must be boolean")
         if (not isinstance(worker_result, dict)
                 or worker_result.get("state") not in {"COMPLETED", "PARTIAL"}
                 or not isinstance(worker_result.get("sources"), dict)):
@@ -761,7 +765,7 @@ class DistributedPublicFetch:
                 )
             )
         discovery = None
-        if not collection_input_unchanged:
+        if include_discovery and not collection_input_unchanged:
             now = self.utcnow()
             try:
                 grants = (self.resolve_processing_grants(now)
