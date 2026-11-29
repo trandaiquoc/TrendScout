@@ -146,7 +146,7 @@ def serve_offline_frontend(public_directory, html):
     public_root = Path(public_directory).resolve()
     route_paths = {
         "/", "/keywords", "/collections", "/products", "/trends", "/sources",
-        "/research", "/settings", "/runs", "/algorithms", "/quality",
+        "/research", "/watchlist", "/settings", "/runs", "/algorithms", "/quality",
     }
 
     class Handler(http.server.SimpleHTTPRequestHandler):

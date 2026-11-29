@@ -93,3 +93,7 @@ assert not any(name.startswith(('google.cloud.firestore', 'google.api_core',
         self.assertIn('tests/**', patterns)
         self.assertIn('emulator_tests/**', patterns)
         self.assertIn('scripts/**', patterns)
+        self.assertIn(
+            {"source": "/watchlist", "destination": "/index.html"},
+            config["rewrites"],
+        )

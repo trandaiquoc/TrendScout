@@ -27,6 +27,7 @@
     { "source": "/sources", "destination": "/index.html" },
     { "source": "/sources/:itemId", "destination": "/index.html" },
     { "source": "/research", "destination": "/index.html" },
+    { "source": "/watchlist", "destination": "/index.html" },
     { "source": "/settings", "destination": "/index.html" },
     { "source": "/runs", "destination": "/index.html" },
     { "source": "/algorithms", "destination": "/index.html" },
