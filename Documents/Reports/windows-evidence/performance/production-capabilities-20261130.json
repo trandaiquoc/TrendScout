@@ -27,6 +27,26 @@
   ],
   "capabilities_direct_read_only_probes_ms": [19453, 11425],
   "capabilities_direct_probe_http_status": [200, 200],
+  "post_deploy_keyword_reload": {
+    "path": "/keywords?keyword_id=b1c4d4d6f6267f5bf7c5b9f29df3f9f99337a344a50a8c5360e9989544b81ab2&q=winter%20storm%20warning",
+    "backend_indicator": "connected",
+    "demo_banner_visible": false,
+    "saved_keyword_detail": {
+      "keyword": "winter storm warning",
+      "source": "Google Trends and Search",
+      "observation_date": "2026-11-29",
+      "approximate_provider_bucket": 5000
+    },
+    "api_resource_ms": {
+      "capabilities": 11660,
+      "dashboard_bootstrap": 1664,
+      "keyword_evidence_detail": 3290,
+      "collection_highlights": 1436,
+      "product_ideas": 1987,
+      "seasonal_calendar": 1348
+    },
+    "note": "One post-deploy reload measurement; the different route/region/session is not a controlled cold/warm comparison."
+  },
   "vercel_runtime_observations": {
     "regions_seen": ["sfo1", "hkg1"],
     "capabilities_success_composition_ms": [6527, 8053],
