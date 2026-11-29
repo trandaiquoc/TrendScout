@@ -1042,6 +1042,9 @@ function renderManageActions(){const root=$('#workbench-tree');if(!root)return;}
 function syncLocationFilters(event) {
   const params = new URLSearchParams(window.location.search);
   const route = event?.detail;
+  const pathCollection = window.location.pathname.match(/^\/collections\/([^/]+)$/)?.[1] || '';
+  let pathCollectionId = '';
+  try { pathCollectionId = pathCollection ? decodeURIComponent(pathCollection) : ''; } catch { pathCollectionId = ''; }
   state.query = params.get('q') || '';
   state.filterState = params.get('state') || 'all';
   state.classification = params.get('classification') || 'all';
@@ -1051,6 +1054,7 @@ function syncLocationFilters(event) {
   state.dateFrom = params.get('date_from') || params.get('from') || '';
   state.dateTo = params.get('date_to') || params.get('to') || '';
   state.collectionId = (route?.page === 'collections' && route.itemId)
+    || pathCollectionId
     || params.get('category_id') || params.get('collection_id') || params.get('collection_ids') || '';
   state.pendingKeywordId = params.get('keyword_id') || '';
   state.offset = Number(params.get('offset') || 0) || 0;

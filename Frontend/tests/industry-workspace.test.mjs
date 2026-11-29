@@ -30,6 +30,15 @@ test('saved keyword deep links open durable detail without requiring a transient
   assert.match(detail, /\/api\/v1\/collections\/keywords\//);
 });
 
+test('initial Collection deep links retain their ID when the lazy workbench initializes', async () => {
+  const workbench = await readFile(new URL('../public/modules/keyword-workbench.js', import.meta.url), 'utf8');
+  const start = workbench.indexOf('function syncLocationFilters(event)');
+  const end = workbench.indexOf('\nexport function initializeKeywordWorkbench', start);
+  assert.notEqual(start, -1);
+  assert.match(workbench.slice(start, end), /window\.location\.pathname\.match\(\/\^\\\/collections/);
+  assert.match(workbench.slice(start, end), /\|\| pathCollectionId/);
+});
+
 test('industry taxonomy labels lead to dedicated drill-down and Product Library filters', async () => {
   const [html, app] = await Promise.all([readFile(htmlUrl, 'utf8'), readFile(appUrl, 'utf8')]);
   assert.match(html, /href="\/industries"[^>]*data-nav="industries"/);
