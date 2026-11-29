@@ -1039,6 +1039,8 @@ export const vi = {
   'status.COMPLETED': 'Hoàn thành',
   'status.MODEL_UNAVAILABLE': 'Chưa khả dụng · từ khóa vẫn được lưu',
   'status.PARTIAL': 'Dữ liệu một phần',
+  'status.SUCCESS': 'Thành công',
+  'status.UNKNOWN': 'Chưa xác định',
   'status.FAILED': 'Thất bại',
   'status.LEGACY_CACHED': 'Dữ liệu cũ đã lưu',
   'status.ABORTED': 'Đã gián đoạn',

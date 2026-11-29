@@ -1039,6 +1039,8 @@ export const en = {
   'status.COMPLETED': 'Completed',
   'status.MODEL_UNAVAILABLE': 'Unavailable · keywords were saved',
   'status.PARTIAL': 'Partial data',
+  'status.SUCCESS': 'Success',
+  'status.UNKNOWN': 'Unknown',
   'status.FAILED': 'Failed',
   'status.LEGACY_CACHED': 'Legacy cached',
   'status.ABORTED': 'Interrupted',
