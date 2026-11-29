@@ -41,9 +41,9 @@ class D2DashboardContractTests(unittest.TestCase):
         self.assertIn('data-theme="light"', html)
         self.assertIn("data-theme-toggle", html)
         self.assertIn("data-locale-toggle", html)
-        self.assertEqual(html.count("data-nav="), 8)
+        self.assertEqual(html.count("data-nav="), 14)
         self.assertIn('<nav id="workspace-nav"', html)
-        self.assertEqual(len(re.findall(r'<a class="nav-link[^>]*data-nav=', html.split('<details class="nav-advanced">')[0])), 5)
+        self.assertEqual(len(re.findall(r'<a class="nav-link[^>]*data-nav=', html.split('<details class="nav-advanced">')[0])), 11)
         self.assertIn('<details class="nav-advanced">', html)
         self.assertIn('data-view="overview"', html)
         self.assertIn('role="tablist"', html)
@@ -52,7 +52,11 @@ class D2DashboardContractTests(unittest.TestCase):
         for view in (
             "overview",
             "collections",
+            "niches",
+            "calendar",
+            "products",
             "sources",
+            "watchlist",
             "runs",
             "algorithms",
             "quality",
@@ -69,9 +73,9 @@ class D2DashboardContractTests(unittest.TestCase):
         dynamic_keys = {
             key
             for key in re.findall(
-                r"['\"]((?:a11y|algorithms|common|connection|detail|error|fetch|filter|keywords|"
-                r"locale|nav|overview|quality|run|runs|settings|source|sources|status|table|"
-                r"theme|time|sort|refresh|research|usage|dashboard|analysis|dataset|metric)\.[^'\"]+)['\"]",
+                r"['\"]((?:a11y|ai|algorithms|calendar|common|connection|detail|error|fetch|filter|keywords|"
+                r"locale|nav|overview|product-library|quality|run|runs|settings|source|sources|status|table|"
+                r"theme|time|sort|refresh|research|usage|watchlist|dashboard|analysis|dataset|metric)\.[^'\"]+)['\"]",
                 app,
             )
             if not key.endswith(".")
@@ -83,7 +87,8 @@ class D2DashboardContractTests(unittest.TestCase):
             catalog_path = PUBLIC / "modules" / "i18n" / (locale + ".js")
             self.assertTrue(catalog_path.is_file())
             catalog = catalog_path.read_text(encoding="utf-8")
-            catalog_keys = set(re.findall(r"^\s*'([^']+)':", catalog, re.MULTILINE))
+            catalog_keys = set(re.findall(r"^\s*(['\"])([^'\"]+)\1\s*:", catalog, re.MULTILINE))
+            catalog_keys = {key for _, key in catalog_keys}
             catalog_keysets.append(catalog_keys)
             self.assertEqual(required_keys - catalog_keys, set(), locale)
         self.assertEqual(catalog_keysets[0], catalog_keysets[1])
@@ -110,14 +115,16 @@ class D2DashboardContractTests(unittest.TestCase):
 
     def test_discover_summary_keeps_provider_and_analysis_counts_distinct(self):
         app = (PUBLIC / "app.js").read_text(encoding="utf-8")
-        summary = app[app.index("function updatePublicDiscoverySummary") : app.index("function renderDiscoveryBundle")]
         persisted = app[app.index("function renderPersistedDataset") : app.index("function renderAnalysisSourceVolume")]
-        legacy_run = app[app.index("function updateRun") : app.index("function renderSyntheticDiscovery")]
-        self.assertIn("source.record_count", summary)
-        self.assertIn("records_omitted_storage_limit", summary)
-        self.assertIn("discovery?.candidate_count", summary)
-        self.assertIn("discovery?.shown_count", summary)
-        self.assertIn("state.publicFetchFinishedAt || fetchedAt", summary)
+        self.assertIn("source_manifest", persisted)
+        self.assertIn("item.sources", persisted)
+        self.assertIn("function renderDashboardSourceCoverage(rows)", app)
+        self.assertIn("/keywords?source=", app)
+        self.assertNotIn("function updatePublicDiscoverySummary", app)
+        self.assertNotIn("function renderDiscoveryBundle", app)
+        self.assertNotIn("function renderPublicFetchDiscovery", app)
+        self.assertIn("state.publicFetchDiscovery = null", app)
+        legacy_run = app[app.index("function updateRun(run)") : app.index("async function loadRun(id,")]
         self.assertIn("$('#metric-records-returned').textContent = '—'", legacy_run)
         self.assertIn("$('#metric-topics-found').textContent = number(run.keyword_count)", legacy_run)
         self.assertNotIn("$('#metric-topics-found').textContent", persisted)
@@ -144,6 +151,12 @@ class D2DashboardContractTests(unittest.TestCase):
         self.assertEqual(len(catalog["items"]), 81)
         self.assertTrue(all(item["runtime_adapter"] is False for item in catalog["items"]))
         self.assertIn("sources/library", (ROOT / "Backend" / "app" / "api" / "capabilities.py").read_text(encoding="utf-8"))
+
+    def test_dashboard_does_not_show_an_unbound_source_checking_badge(self):
+        html = (PUBLIC / "index.html").read_text(encoding="utf-8")
+        app = (PUBLIC / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn('id="main-source-status"', html)
+        self.assertNotIn("main-source-status", app)
 
     def test_theme_status_and_secondary_text_tokens_meet_aa_contrast(self):
         for theme in ("light", "dark"):
