@@ -1,8 +1,8 @@
-# MVP progress — 20/100
+# MVP progress — 30/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
-- [ ] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes.
+- [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
 - [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal.
 - [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (1 point verified).
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior.
@@ -17,7 +17,7 @@ Only verified acceptance earns points. Work in progress earns none.
 
 ## Verification checklist
 
-- G1: [ ] route/history and filter state [ ] responsive/keyboard [ ] VI/EN and light/dark.
+- G1: [x] route/history and filter state [x] responsive/keyboard [x] VI/EN and light/dark.
 - G2: [ ] source coverage/freshness [ ] keywords, Collections and opportunities drill-down [ ] no transient overwrite or duplicate discovery.
 - G3: [ ] cold/warm timings and bottleneck [x] shell and lazy routes [ ] cached navigation and details.
 - G4: [ ] cache-only no provider/AI calls or duplicate data [ ] partial outcomes and phases [ ] bounded durable source processing.
@@ -72,3 +72,5 @@ The direct generated-recommendation “Save to Research” action now saves the 
 Production verification for seasonal calendar: deployment `20a8abf` is READY for the exact pushed SHA. Authenticated read-only Vercel fetch returned HTTP 200 for `/seasonal-calendar` and `/api/v1/seasonal-calendar?year=2027`; the response includes official Super Bowl LXI date 2027-02-14 and the declared school planning window. The browser MCP session currently redirects to Vercel login, so interactive Production rendering/console verification is still open. No Production data was changed.
 2026-11-29: Seasonal event cards now offer an explicit Product Opportunities handoff when the user has linked saved keywords or a Collection. Keyword links are preselected on the Product Opportunities form; a Collection-only event opens that Collection scope. Offline Chrome exercised the keyword handoff at 320, 390, 768, 1024, 1440 and 1920 px; frontend tests (78), targeted Ruff, JS syntax and `git diff --check` pass. The user must still explicitly submit any AI recommendation; no AI inference or provider Fetch was used in verification. This is partial progress on G7 recommendation entry points, so no point added yet.
 2026-11-29: Seasonal event-to-Product Opportunities handoff is included in Production deployment `33c7091` (READY); authenticated read-only fetch returned HTTP 200 for the calendar route and seasonal module asset, which contains the new handoff control. Chrome DevTools still shows the Vercel login redirect, so dynamic Production interaction remains open. Dashboard contract tests were updated to match the current route/layout and retired discovery rendering; they pass (9). Removed an unbound source-checking badge and corrected the Watchlist Product Opportunity localization key. Frontend tests (78), offline Chrome flows at six widths, targeted Ruff and diff checks pass. These cleanup fixes do not add acceptance points.
+
+2026-11-29: G1 now has all 10 points verified in offline Chrome: direct routes and browser history, navigation and filter interaction, responsive layouts at 320/390/768/1024/1440/1920 px, keyboard/focus behavior, Vietnamese/English and light/dark persisted preferences. Frontend tests (78) and dashboard contract tests (9) pass. Production interactive behavior remains separately open under G10.
