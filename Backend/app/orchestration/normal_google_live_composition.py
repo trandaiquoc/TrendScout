@@ -385,6 +385,14 @@ def _youtube_query_scopes_for_reserved_schedule(schedule, *, plan, max_queries):
     )
 
 
+def _should_run_youtube_retention_cleanup(
+    *, preserve_expired_data: bool, uses_firestore: bool,
+    capability_metadata_request: bool,
+) -> bool:
+    """Keep maintenance out of capability reads so they remain read-only and bounded."""
+    return not preserve_expired_data and not uses_firestore and not capability_metadata_request
+
+
 @asynccontextmanager
 async def normal_google_live_composition(*, user_agent,
                                          utcnow=lambda: datetime.now(timezone.utc),
@@ -728,7 +736,11 @@ async def normal_google_live_composition(*, user_agent,
             }
         return {"cache_entries": int(cache_deleted), **checkpoint_counts}
 
-    if not preserve_expired_data and not uses_firestore:
+    if _should_run_youtube_retention_cleanup(
+        preserve_expired_data=preserve_expired_data,
+        uses_firestore=uses_firestore,
+        capability_metadata_request=capability_metadata_request,
+    ):
         cleanup_youtube_data()
     resources = []
     quota_state = {"status": "NOT_CONFIGURED", "snapshot": None}

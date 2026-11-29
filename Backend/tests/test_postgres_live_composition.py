@@ -26,7 +26,10 @@ from app.main import (
     create_app,
 )
 from app.normal_wikimedia_live_policy import GOOGLE_STATE_KEY, normal_google_live_policy
-from app.orchestration.normal_google_live_composition import normal_google_live_composition
+from app.orchestration.normal_google_live_composition import (
+    _should_run_youtube_retention_cleanup,
+    normal_google_live_composition,
+)
 from app.orchestration.postgres_live_composition import postgres_live_composition
 from app.orchestration.vercel_postgres_read_composition import vercel_postgres_read_composition
 from app.scheduling.postgres import PostgresScheduleStore
@@ -94,6 +97,24 @@ def _seed_cutover_readiness(connection, environment, schema, *, now):
 
 
 class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
+    def test_capability_reads_skip_startup_youtube_retention_cleanup(self):
+        self.assertFalse(_should_run_youtube_retention_cleanup(
+            preserve_expired_data=False, uses_firestore=False,
+            capability_metadata_request=True,
+        ))
+        self.assertTrue(_should_run_youtube_retention_cleanup(
+            preserve_expired_data=False, uses_firestore=False,
+            capability_metadata_request=False,
+        ))
+        self.assertFalse(_should_run_youtube_retention_cleanup(
+            preserve_expired_data=True, uses_firestore=False,
+            capability_metadata_request=False,
+        ))
+        self.assertFalse(_should_run_youtube_retention_cleanup(
+            preserve_expired_data=False, uses_firestore=True,
+            capability_metadata_request=False,
+        ))
+
     async def test_lightweight_read_composition_constructs_only_collection_store(self):
         store = object()
         with patch.dict(os.environ, {"VERCEL": "1"}), patch(
