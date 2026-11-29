@@ -9,6 +9,8 @@ import { vi } from '../public/modules/i18n/vi.js';
 test('Run History localizes the persisted Collection PROCESSING state', () => {
   assert.equal(vi['status.PROCESSING'], 'Đang xử lý');
   assert.equal(en['status.PROCESSING'], 'Processing');
+  assert.equal(vi['runs.collection-phase.ANALYZING_SEMANTIC_MEANING'], 'Phân tích ngữ nghĩa của từ khóa đã lưu');
+  assert.equal(en['runs.collection-phase.ANALYZING_SEMANTIC_MEANING'], 'Analyzing saved keyword meaning');
 });
 
 test('Run History keeps provider outcome separate from deferred Collection processing', () => {
@@ -18,15 +20,23 @@ test('Run History keeps provider outcome separate from deferred Collection proce
     collection_processing_status: 'MODEL_UNAVAILABLE',
     collection_error_code: 'MODEL_INFERENCE_DEFERRED',
   }), {
-    status: 'MODEL_UNAVAILABLE', errorCode: 'MODEL_INFERENCE_DEFERRED',
+    status: 'MODEL_UNAVAILABLE', stage: null, errorCode: 'MODEL_INFERENCE_DEFERRED',
   });
   assert.deepEqual(collectionProcessingEvidence({
     run_type: 'COLLECTION_PROCESSING', status: 'MODEL_UNAVAILABLE',
     error_code: 'LOCAL_MODEL_UNAVAILABLE',
   }), {
-    status: 'MODEL_UNAVAILABLE', errorCode: 'LOCAL_MODEL_UNAVAILABLE',
+    status: 'MODEL_UNAVAILABLE', stage: null, errorCode: 'LOCAL_MODEL_UNAVAILABLE',
   });
   assert.equal(collectionProcessingEvidence({ run_type: 'FETCH', status: 'PARTIAL' }), null);
+  assert.deepEqual(collectionProcessingEvidence({
+    run_type: 'FETCH', status: 'PARTIAL', processing_status: 'PROCESSING',
+    stage: 'ANALYZING_SEMANTIC_MEANING',
+  }), { status: 'PROCESSING', stage: 'ANALYZING_SEMANTIC_MEANING', errorCode: null });
+  assert.equal(collectionProcessingEvidence({
+    run_type: 'FETCH', status: 'PARTIAL', processing_status: 'PROCESSING',
+    stage: 'UNTRUSTED_UNKNOWN_INTERNAL_STAGE',
+  }).stage, null);
 });
 
 test('uses provider coverage and preserves explicit zero counts', () => {

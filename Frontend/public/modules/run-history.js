@@ -25,9 +25,20 @@ export function collectionProcessingEvidence(item) {
     || (status === 'MODEL_UNAVAILABLE' ? item.error_code : null);
   return {
     status,
+    stage: status === 'PROCESSING' && [
+      'CLEANING', 'EXTRACTING_KEYWORDS', 'CLASSIFYING',
+      'ANALYZING_SEMANTIC_MEANING', 'ANALYZING_SEMANTIC_MEANING_CONTINUATION',
+      'MATCHING_EXISTING_COLLECTIONS', 'SAVING_RESULTS',
+    ].includes(item.stage) ? item.stage : null,
     errorCode: typeof candidate === 'string' && /^[A-Z0-9_]{1,64}$/.test(candidate)
       ? candidate : null,
   };
+}
+
+function collectionStageLabel(stage) {
+  const key = `runs.collection-phase.${stage}`;
+  const value = t(key);
+  return value === key ? null : value;
 }
 
 export function initializeRunHistory({ localizedRunType, localizedRunMode, localizedRunOutcome, localizedSourceName, localizedStatus, onResumeRecovery }) {
@@ -72,8 +83,12 @@ async function loadRunHistory({ append = false } = {}) {
         ? `${number(run.duration_seconds)} ${t('runs.duration-seconds')}` : t('runs.duration-unavailable');
       const outcomeStatus=run.outcome_status || run.status;
       const processing=collectionProcessingEvidence(run);
+      const processingStage = processing?.stage ? collectionStageLabel(processing.stage) : null;
       const processingSummary=processing
-        ? t('runs.collection-processing-summary', {status: localizedStatus('status.', processing.status)}) : null;
+        ? t('runs.collection-processing-summary', {
+          status: localizedStatus('status.', processing.status),
+          ...(processingStage ? {phase: ` · ${processingStage}`} : {}),
+        }) : null;
       const outcome=[localizedRunOutcome(run),processingSummary].filter(Boolean).join(' · ');
       const values=[run.run_at ? timestamp(run.run_at) : '—',localizedRunType(run.run_type), (run.sources || []).map(localizedSourceName).join(', ') || '—',localizedStatus('status.',outcomeStatus),recordSummary,duration,localizedRunMode(run.mode),outcome];
       tr.className='run-history-entry';
@@ -181,6 +196,8 @@ function renderRunHistoryDetail(item, errorMessage = null) {
     [t('runs.mode'),localizedRunMode(item.data_mode)],[t('runs.sources'),sourceSummary],
     ...(processing ? [
       [t('runs.collection-processing'),localizedStatus('status.',processing.status),'wide'],
+      ...(processing.stage && collectionStageLabel(processing.stage)
+        ? [[t('runs.collection-phase'), collectionStageLabel(processing.stage), 'wide']] : []),
       ...(processing.errorCode ? [[t('runs.processing-error-code'),processing.errorCode,'wide']] : []),
     ] : []),
     ...(item.recovery_available === true
