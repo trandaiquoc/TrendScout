@@ -25,8 +25,14 @@
       "banner": "Backend not connected / Demo"
     }
   ],
-  "capabilities_direct_read_only_probes_ms": [19453, 11425],
-  "capabilities_direct_probe_http_status": [200, 200],
+  "capabilities_direct_read_only_probes_ms": [
+    19453,
+    11425
+  ],
+  "capabilities_direct_probe_http_status": [
+    200,
+    200
+  ],
   "post_deploy_keyword_reload": {
     "path": "/keywords?keyword_id=b1c4d4d6f6267f5bf7c5b9f29df3f9f99337a344a50a8c5360e9989544b81ab2&q=winter%20storm%20warning",
     "backend_indicator": "connected",
@@ -53,14 +59,32 @@
     "region_comparison": "sfo1 to sfo1",
     "http_status": 200,
     "before_ms": {
-      "composition": [6527, 7711],
-      "handler": [3104, 3127],
-      "total": [9633, 10840]
+      "composition": [
+        6527,
+        7711
+      ],
+      "handler": [
+        3104,
+        3127
+      ],
+      "total": [
+        9633,
+        10840
+      ]
     },
     "after_ms": {
-      "composition": [3479, 3596],
-      "handler": [1141, 1179],
-      "total": [4623, 4777]
+      "composition": [
+        3479,
+        3596
+      ],
+      "handler": [
+        1141,
+        1179
+      ],
+      "total": [
+        4623,
+        4777
+      ]
     },
     "other_region_after": {
       "region": "hkg1",
@@ -133,10 +157,19 @@
     "read_method": "Chrome 9223 same-origin GET /api/v1/datasets/latest/keywords?limit=5&sort=recent&include_algorithm_results=true",
     "http_status": 200,
     "saved_keyword_count": 5,
-    "provider_reported_increase_percentages": [600, 500, 50, 100, 100],
+    "provider_reported_increase_percentages": [
+      600,
+      500,
+      50,
+      100,
+      100
+    ],
     "saved_source": "Google Trends trending_now clusters",
     "evidence_window_hours": 24,
-    "quality_flags_include": ["PROVIDER_APPROXIMATE_BUCKET", "NO_COMPATIBLE_BASELINE"],
+    "quality_flags_include": [
+      "PROVIDER_APPROXIMATE_BUCKET",
+      "NO_COMPATIBLE_BASELINE"
+    ],
     "meaning": "Provider-reported increases are retained evidence; they are not an application-calculated growth rate or market-wide demand measure.",
     "previous_dashboard_projection": "Dropped increase_percentage from trend_clusters.",
     "fix": "Read-only dashboard projection now preserves only active and increase_percentage; UI uses explicit provider attribution.",
@@ -147,7 +180,16 @@
     "owner_chrome_dashboard_reload": {
       "path": "/",
       "observed_keyword_rows": 8,
-      "provider_attributed_increases_rendered": [600, 500, 50, 100, 100, 200, 75, 50],
+      "provider_attributed_increases_rendered": [
+        600,
+        500,
+        50,
+        100,
+        100,
+        200,
+        75,
+        50
+      ],
       "saved_product_opportunity_state": "empty, accurately labeled"
     }
   },
@@ -161,9 +203,27 @@
       "seasonal_calendar": 1388
     },
     "dashboard_bootstrap_runtime_ms": [
-      {"region": "sfo1", "composition": 2, "handler": 3191, "total": 3195, "status": 200},
-      {"region": "sfo1", "composition": 2, "handler": 3271, "total": 3275, "status": 200},
-      {"region": "hkg1", "composition": 0, "handler": 3070, "total": 3072, "status": 200}
+      {
+        "region": "sfo1",
+        "composition": 2,
+        "handler": 3191,
+        "total": 3195,
+        "status": 200
+      },
+      {
+        "region": "sfo1",
+        "composition": 2,
+        "handler": 3271,
+        "total": 3275,
+        "status": 200
+      },
+      {
+        "region": "hkg1",
+        "composition": 0,
+        "handler": 3070,
+        "total": 3072,
+        "status": 200
+      }
     ],
     "control_level": "Uncontrolled single-navigation observations; not a cold/warm benchmark.",
     "result": "Dashboard bootstrap remains over the 2-second target; server time is in the handler with near-zero reported composition time."
@@ -182,28 +242,82 @@
       "seasonal_calendar": 1357
     },
     "runtime_dashboard_bootstrap_ms": [
-      {"region": "sfo1", "composition": 2, "handler": 3228, "total": 3231, "status": 200},
-      {"region": "sfo1", "composition": 2, "handler": 3335, "total": 3339, "status": 200},
-      {"region": "hkg1", "composition": 0, "handler": 3251, "total": 3252, "status": 200}
+      {
+        "region": "sfo1",
+        "composition": 2,
+        "handler": 3228,
+        "total": 3231,
+        "status": 200
+      },
+      {
+        "region": "sfo1",
+        "composition": 2,
+        "handler": 3335,
+        "total": 3339,
+        "status": 200
+      },
+      {
+        "region": "hkg1",
+        "composition": 0,
+        "handler": 3251,
+        "total": 3252,
+        "status": 200
+      }
     ],
     "before_runtime_ms": {
       "deployment": "dpl_Eth5ESME7YJut3DFSWnrhPyK6Ebf",
-      "handler": [3191, 3271, 3070],
-      "total": [3195, 3275, 3072],
-      "regions": ["sfo1", "sfo1", "hkg1"]
+      "handler": [
+        3191,
+        3271,
+        3070
+      ],
+      "total": [
+        3195,
+        3275,
+        3072
+      ],
+      "regions": [
+        "sfo1",
+        "sfo1",
+        "hkg1"
+      ]
     },
     "result": "No measurable latency improvement is established; composition remains near zero and handler time remains about 3.2–3.4 seconds.",
     "control_level": "Uncontrolled sparse requests, not a cold/warm benchmark."
   },
   "vercel_runtime_observations": {
-    "regions_seen": ["sfo1", "hkg1"],
-    "capabilities_success_composition_ms": [6527, 8053],
-    "capabilities_success_handler_ms": [3066, 3127],
-    "dashboard_bootstrap_handler_ms": [3275, 3327],
-    "dashboard_search_keywords_connection_ms": [1363, 1391],
-    "dashboard_search_keywords_query_ms": [913, 926],
-    "dashboard_analytics_connection_ms": [1332, 1353],
-    "dashboard_analytics_query_ms": [455, 471],
+    "regions_seen": [
+      "sfo1",
+      "hkg1"
+    ],
+    "capabilities_success_composition_ms": [
+      6527,
+      8053
+    ],
+    "capabilities_success_handler_ms": [
+      3066,
+      3127
+    ],
+    "dashboard_bootstrap_handler_ms": [
+      3275,
+      3327
+    ],
+    "dashboard_search_keywords_connection_ms": [
+      1363,
+      1391
+    ],
+    "dashboard_search_keywords_query_ms": [
+      913,
+      926
+    ],
+    "dashboard_analytics_connection_ms": [
+      1332,
+      1353
+    ],
+    "dashboard_analytics_query_ms": [
+      455,
+      471
+    ],
     "intermittent_failure": {
       "route": "/api/v1/capabilities",
       "status": 503,
@@ -217,5 +331,80 @@
     "Direct probes were sequential no-store GETs and are not a user-perceived cold/warm latency result.",
     "Vercel logs identify connection and statement elapsed time, but do not isolate Neon compute wake, pool acquisition, network latency, or database-region placement.",
     "No provider Fetch, AI inference, or Production mutation was performed."
-  ]
+  ],
+  "dashboard_query_optimization_after_290debf": {
+    "commits": [
+      "a65d7c9",
+      "c3678be",
+      "83805b6",
+      "290debf"
+    ],
+    "deployment": "dpl_4eodG5bMoXEKCf5uk7GKnqcXknoP",
+    "deployment_state": "READY",
+    "primary_alias": "trend-scout-mu.vercel.app",
+    "backend_focused_tests": "29 passed, 1 skipped (isolated PostgreSQL URL unavailable)",
+    "ruff": "passed",
+    "production_chrome": {
+      "route": "/",
+      "persisted_unique_keywords_rendered": 2076,
+      "recent_google_trends_rows": 8,
+      "provider_growth_evidence_rendered": true,
+      "snapshot_context_rendered": true,
+      "api_resource_ms": {
+        "capabilities": 4998,
+        "dashboard_bootstrap": 3907,
+        "collections": 1440,
+        "product_ideas": 1880,
+        "seasonal_calendar": 1452
+      }
+    },
+    "runtime_observations_ms": {
+      "dashboard_handler": [
+        2850,
+        2939,
+        3620
+      ],
+      "dashboard_search_connection": [
+        719,
+        1285,
+        1325
+      ],
+      "dashboard_search_page_statement": [
+        460,
+        635,
+        655
+      ],
+      "analytics_read_total": [
+        1073,
+        1084,
+        1101
+      ],
+      "regions": [
+        "sfo1",
+        "sfo1",
+        "hkg1"
+      ],
+      "dashboard_search_total_count_query": "skipped for unfiltered Dashboard; count reused from analytics totals"
+    },
+    "comparison": {
+      "before_browser_dashboard_bootstrap_ms": 3567,
+      "after_browser_dashboard_bootstrap_ms": 3907,
+      "before_runtime_handler_ms": [
+        3228,
+        3335,
+        3251
+      ],
+      "after_runtime_handler_ms": [
+        2850,
+        2939,
+        3620
+      ],
+      "result": "No measurable improvement established; warm Dashboard target remains unmet.",
+      "control_level": "Sparse, uncontrolled observations; not a cold/warm benchmark."
+    },
+    "limits": [
+      "Neon compute wake, pool acquisition, network latency and actual database region remain unisolated.",
+      "No provider Fetch, AI inference, Production mutation, or owner-data changes were performed during this measurement."
+    ]
+  }
 }
