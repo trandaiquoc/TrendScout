@@ -1288,8 +1288,12 @@ class SmartCollectionsTests(unittest.TestCase):
             rows.append({"article_display": name, "article_original": name.replace(" ", "_"),
                 "project": "en.wikipedia", "observation_date": "2026-11-10",
                 "fetched_at": "2026-11-12T00:00:00Z", "views_ceil": 1000})
-        with patch.object(embeddings, "embed", side_effect=fake_embed):
+        with patch.object(embeddings, "embed", side_effect=fake_embed), patch.object(
+            self.store, "ensure_category_collection", wraps=self.store.ensure_category_collection,
+        ) as ensure_category:
             self.service._process_fetch("entity-hierarchy", live_source(rows))
+        ensured = [call.args[0].id for call in ensure_category.call_args_list]
+        self.assertEqual(len(ensured), len(set(ensured)))
         collections = {item["category_id"]: item for item in self.store.list_collections() if item["category_id"]}
         parent = collections["celebrity_public_figures"]
         athlete = collections["celebrity_public_figures.athletes"]

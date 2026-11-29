@@ -1418,6 +1418,18 @@ function renderYouTubeFetchEvidence(container, fetchStatus) {
   container.append(section);
 }
 
+function renderCollectionRecoveryState(stateKey) {
+  const root = $('#fetch-ai-status');
+  if (!root) return;
+  root.hidden = false;
+  root.replaceChildren(element('p', t(`fetch.collections-${stateKey}`)));
+  if (stateKey === 'unavailable') {
+    const link = element('a', t('overview.open-runs'), 'text-link');
+    link.href = '/runs';
+    root.append(link);
+  }
+}
+
 function refreshCollectionJob(fetchId, terminalFetch = null) {
   if ((!isLocalLiveDemo(state.capabilities) && !isVercelSharedLive(state.capabilities))
       || !fetchId) return;
@@ -1430,7 +1442,10 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
         const recovered = await recoverLatestVercelCollectionSnapshot(terminalFetch);
         if (recovered === 'REUSED') return;
         if (recovered && attempt < 120) window.setTimeout(() => poll(attempt + 1, true), 250);
-        else if (!recovered) $('#workbench-status').textContent = t('runs.outcome.collection-failed');
+        else if (!recovered) {
+          $('#workbench-status').textContent = t('runs.outcome.collection-failed');
+          renderCollectionRecoveryState('unavailable');
+        }
         return;
       }
       if (job.status === 'PROCESSING' && attempt < 120) {
@@ -1461,7 +1476,9 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
         if (state.activeView !== 'collections') await loadDashboardBootstrap();
       }
       if (state.activeView === 'collections' && job.status !== 'COMPLETED') loadCollections();
-    } catch {}
+    } catch {
+      renderCollectionRecoveryState('unavailable');
+    }
   };
   if (isVercelSharedLive(state.capabilities)
       && state.capabilities.deployment_environment === 'production'
@@ -1471,11 +1488,18 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
     // The Vercel worker persists source checkpoints first; Collections is
     // recovered by this idempotent endpoint. Avoid restoring the same SQLite
     // snapshot merely to discover that the new job has not been processed.
+    renderCollectionRecoveryState('updating');
     void recoverLatestVercelCollectionSnapshot(terminalFetch, { replayTerminal: true })
       .then((recovered) => {
-        if (recovered === 'REUSED') return;
+        if (recovered === 'REUSED') {
+          renderCollectionRecoveryState('unchanged');
+          return;
+        }
         if (recovered) void poll(0, true);
-        else $('#workbench-status').textContent = t('runs.outcome.collection-failed');
+        else {
+          $('#workbench-status').textContent = t('runs.outcome.collection-failed');
+          renderCollectionRecoveryState('unavailable');
+        }
       });
   } else {
     void poll();

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
+import time
 import uuid
 from collections import defaultdict
 from dataclasses import asdict
@@ -38,6 +40,7 @@ from app.sources.catalog import (
 from app.taxonomy.registry import resolve as resolve_category
 
 INITIAL_TOPIC_ROOTS = ("fashion", "home_living", "technology", "entertainment", "sports", "gaming")
+_logger = logging.getLogger(__name__)
 _ALGORITHM_ANALYSIS_CACHE_KEY = "algorithm_analysis_state_cache_v1"
 
 _COHORT_MARKER = {"__trendscout_cohort_payload__": True}
@@ -135,7 +138,8 @@ class CollectionService:
                 self._process_fetch, fetch_id, sources, cached_context_only,
                 resume_model_unavailable, processing_grants,
             )
-        except Exception:
+        except Exception as error:
+            _logger.warning("collection_processing failed error_type=%s", type(error).__name__)
             try:
                 self.store.mark_fetch_failed(fetch_id, "COLLECTION_PROCESSING_FAILED")
             except Exception:
@@ -144,6 +148,17 @@ class CollectionService:
 
     def _process_fetch(self, fetch_id, sources, cached_context_only=False,
                        resume_model_unavailable=False, processing_grants=()):
+        phase_started = time.monotonic()
+
+        def mark_phase(phase):
+            nonlocal phase_started
+            if cached_context_only:
+                elapsed_ms = round((time.monotonic() - phase_started) * 1000)
+                _logger.warning("collection_cache_processing phase=%s elapsed_ms=%d", phase, elapsed_ms)
+            phase_started = time.monotonic()
+
+        if cached_context_only:
+            _logger.warning("collection_cache_processing phase=start")
         if self.store.data_mode_scope:
             sources = [source for source in sources
                        if source.get("data_mode") == self.store.data_mode_scope]
@@ -279,6 +294,7 @@ class CollectionService:
                 pass
         self._update_job(fetch_id, stage="ANALYZING_SEMANTIC_MEANING",
                          skipped=skipped + policy_excluded)
+        mark_phase("ingestion")
         if sources and not fetch_id.startswith("organize-"):
             self._persist_dataset_snapshot(
                 fetch_id, sources, records, available, skipped, policy_excluded,
@@ -286,6 +302,7 @@ class CollectionService:
                 keyword_id_map=keyword_id_map,
                 persisted_source_evidence_ids=persisted_source_evidence_ids,
             )
+        mark_phase("snapshot")
         if sources and not records and not fetch_id.startswith("organize-"):
             # A failed or empty source response is still an auditable snapshot,
             # but it must not replay analysis and rewrite timestamps or results
@@ -314,6 +331,7 @@ class CollectionService:
         if trends_analysis.get("analysis_status") not in {
                 "NO_COMPATIBLE_SOURCE_INPUT", "CACHE_ONLY"}:
             analysis.setdefault("source_profiles", {})["google_trends_us_en_24h"] = trends_analysis
+        mark_phase("analysis")
         # The source response can be capped or paginated. Classification operates on every
         # eligible persisted keyword still awaiting a decision, not only this response or UI page.
         loaded_keywords = self.store.load_keywords_for_fetch(
@@ -403,26 +421,42 @@ class CollectionService:
             self.store.persist_classifications(classifications_to_persist)
             if classifications_to_persist else loaded_keywords["eligible"]
         )
-        category_collection_ids = {}
+        mark_phase("classification")
         initial_roots = [resolve_category(category_id) for category_id in INITIAL_TOPIC_ROOTS]
         ensure_roots = getattr(self.store, "ensure_category_collections", None)
         if callable(ensure_roots):
-            ensure_roots(initial_roots)
+            roots = ensure_roots(initial_roots)
+            if isinstance(roots, dict):
+                category_collection_ids = {category.id: roots.get(category.id) for category in initial_roots}
+            else:
+                category_collection_ids = {
+                    category.id: self.store.ensure_category_collection(category)
+                    for category in initial_roots
+                }
         else:
-            for category in initial_roots:
-                self.store.ensure_category_collection(category)
+            category_collection_ids = {
+                category.id: self.store.ensure_category_collection(category)
+                for category in initial_roots
+            }
+
+        def ensure_taxonomy_path(item):
+            if item.id in category_collection_ids:
+                return category_collection_ids[item.id]
+            if item.parent_id:
+                parent = resolve_category(item.parent_id)
+                parent_collection_id = ensure_taxonomy_path(parent)
+                if parent_collection_id is None:
+                    category_collection_ids[item.id] = None
+                    return None
+                result = self.store.ensure_category_collection(item, parent_id=parent_collection_id)
+            else:
+                result = self.store.ensure_category_collection(item)
+            category_collection_ids[item.id] = result
+            return result
+
         for category_id in sorted({category for record in records
                                    for category in record.get("entity_category_ids", ())}):
-            category = resolve_category(category_id)
-            def ensure_taxonomy_path(item):
-                if item.parent_id:
-                    parent = resolve_category(item.parent_id)
-                    parent_collection_id = ensure_taxonomy_path(parent)
-                    if parent_collection_id is None:
-                        return None
-                    return self.store.ensure_category_collection(item, parent_id=parent_collection_id)
-                return self.store.ensure_category_collection(item)
-            category_collection_ids[category_id] = ensure_taxonomy_path(category)
+            ensure_taxonomy_path(resolve_category(category_id))
         for record in records:
             record["category_collection_ids"] = tuple(
                 category_collection_ids[category_id]
@@ -442,6 +476,7 @@ class CollectionService:
         if taxonomy_assignments:
             self.store.add_taxonomy_memberships_if_allowed(taxonomy_assignments)
 
+        mark_phase("taxonomy")
         candidate_ids = [record["id"] for record in records
                          if record.get("classification_result", {}).get("classification_status") != "INELIGIBLE"]
         if self.ai_engine is None:
