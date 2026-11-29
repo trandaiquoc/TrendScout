@@ -140,7 +140,16 @@
     "meaning": "Provider-reported increases are retained evidence; they are not an application-calculated growth rate or market-wide demand measure.",
     "previous_dashboard_projection": "Dropped increase_percentage from trend_clusters.",
     "fix": "Read-only dashboard projection now preserves only active and increase_percentage; UI uses explicit provider attribution.",
-    "deployment_and_browser_recheck_complete": false
+    "deployment_and_browser_recheck_complete": true,
+    "deployment": "dpl_Eth5ESME7YJut3DFSWnrhPyK6Ebf",
+    "commit": "957bb3c6f6f21f626fe18ae30f7706c0cb3f9b74",
+    "primary_alias_active": true,
+    "owner_chrome_dashboard_reload": {
+      "path": "/",
+      "observed_keyword_rows": 8,
+      "provider_attributed_increases_rendered": [600, 500, 50, 100, 100, 200, 75, 50],
+      "saved_product_opportunity_state": "empty, accurately labeled"
+    }
   },
   "vercel_runtime_observations": {
     "regions_seen": ["sfo1", "hkg1"],
