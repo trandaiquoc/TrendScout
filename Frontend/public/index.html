@@ -39,6 +39,7 @@
         <a class="nav-link active" href="/" data-route="overview" data-nav="overview" aria-current="page"><span class="nav-icon" aria-hidden="true">O</span><span data-i18n="nav.overview"></span></a>
         <a class="nav-link" href="/keywords" data-route="keywords" data-nav="keywords"><span class="nav-icon" aria-hidden="true">K</span><span data-i18n="nav.keywords"></span></a>
         <a class="nav-link" href="/collections" data-route="collections" data-nav="collections"><span class="nav-icon" aria-hidden="true">C</span><span data-i18n="nav.collections"></span></a>
+        <a class="nav-link" href="/niches" data-route="niches" data-nav="niches"><span class="nav-icon" aria-hidden="true">N</span><span data-i18n="nav.niches"></span></a>
         <a class="nav-link" href="/products" data-route="products" data-nav="products"><span class="nav-icon" aria-hidden="true">P</span><span data-i18n="nav.products"></span></a>
         <a class="nav-link" href="/trends" data-route="trends" data-nav="trends"><span class="nav-icon" aria-hidden="true">T</span><span data-i18n="nav.trends"></span></a>
         <a class="nav-link" href="/sources" data-route="sources" data-nav="sources"><span class="nav-icon" aria-hidden="true">S</span><span data-i18n="nav.sources"></span></a>
@@ -165,6 +166,21 @@
         <section class="view-panel" data-view="collections" hidden aria-labelledby="collections-heading">
           <div class="page-heading workbench-heading"><div><p class="section-kicker" data-i18n="collections.kicker"></p><h1 id="collections-heading" data-i18n="nav.collections"></h1><p data-i18n="collections.description"></p></div><button class="button button-primary" id="collection-create" type="button" data-i18n="collections.create"></button></div>
           <div id="workbench-root" class="workbench" aria-live="off"></div>
+        </section>
+        <section class="view-panel" data-view="niches" hidden aria-labelledby="niches-heading">
+          <div class="page-heading workbench-heading"><div><p class="section-kicker" data-i18n="niches.kicker"></p><h1 id="niches-heading" data-i18n="nav.niches"></h1><p data-i18n="niches.description"></p></div><button class="button button-primary" id="niche-create" type="button" data-i18n="niches.create"></button></div>
+          <div id="niche-status" class="fine-print" role="status" aria-live="polite"></div>
+          <div class="niche-workspace"><div id="niche-list" class="niche-list" aria-live="polite"></div>
+            <form id="niche-form" class="panel niche-form" hidden>
+              <input id="niche-id" type="hidden">
+              <label><span data-i18n="niches.name"></span><input id="niche-name" required maxlength="100"></label>
+              <label><span data-i18n="niches.description-label"></span><textarea id="niche-description" maxlength="1200" rows="3"></textarea></label>
+              <label><span data-i18n="niches.consumer-segment"></span><textarea id="niche-consumer-segment" maxlength="500" rows="2"></textarea><span class="fine-print" data-i18n="niches.hypothesis-note"></span></label>
+              <fieldset><legend data-i18n="niches.keywords"></legend><div id="niche-keyword-options" class="niche-options"></div></fieldset>
+              <fieldset><legend data-i18n="niches.collections"></legend><div id="niche-collection-options" class="niche-options"></div></fieldset>
+              <div class="panel-actions"><button class="button button-primary" type="submit" data-i18n="niches.save"></button><button class="button button-secondary" id="niche-cancel" type="button" data-i18n="niches.cancel"></button></div>
+            </form>
+          </div>
         </section>
         <section class="view-panel" data-view="sources" hidden aria-labelledby="sources-heading">
           <div class="page-heading"><div><p class="section-kicker" data-i18n="sources.kicker"></p><h1 id="sources-heading" data-i18n="sources.title"></h1><p data-i18n="sources.description"></p></div><span class="page-heading-mark" aria-hidden="true">◎</span></div>

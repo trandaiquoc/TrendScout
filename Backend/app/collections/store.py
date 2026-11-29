@@ -151,6 +151,12 @@ CREATE TABLE IF NOT EXISTS watchlist_entries (
  entity_id TEXT NOT NULL, label TEXT NOT NULL, baseline TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL,
  UNIQUE(entity_type,entity_id)
 );
+CREATE TABLE IF NOT EXISTS product_niches (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+ consumer_segment TEXT NOT NULL DEFAULT '', keyword_ids TEXT NOT NULL DEFAULT '[]',
+ collection_ids TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS product_niches_name ON product_niches(name COLLATE NOCASE);
 """
 
 
@@ -2041,6 +2047,59 @@ class CollectionStore:
     def remove_watchlist(self, identifier):
         with self.connect() as db:
             cursor = db.execute("DELETE FROM watchlist_entries WHERE id=?", (identifier,))
+        return cursor.rowcount > 0
+
+    @staticmethod
+    def _product_niche(row):
+        if row is None:
+            return None
+        item = dict(row)
+        for key in ("keyword_ids", "collection_ids"):
+            try:
+                decoded = json.loads(item.get(key) or "[]")
+            except (TypeError, json.JSONDecodeError):
+                decoded = []
+            item[key] = decoded if isinstance(decoded, list) else []
+        return item
+
+    def list_product_niches(self):
+        with self.connect() as db:
+            rows = db.execute("SELECT * FROM product_niches ORDER BY updated_at DESC,id").fetchall()
+        return [self._product_niche(row) for row in rows]
+
+    def get_product_niche(self, identifier):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM product_niches WHERE id=?", (identifier,)).fetchone()
+        return self._product_niche(row)
+
+    def create_product_niche(self, record):
+        with self.connect() as db:
+            db.execute("""INSERT INTO product_niches
+                (id,name,description,consumer_segment,keyword_ids,collection_ids,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?)""", (
+                record["id"], record["name"], record["description"], record["consumer_segment"],
+                json.dumps(record["keyword_ids"], ensure_ascii=False),
+                json.dumps(record["collection_ids"], ensure_ascii=False),
+                record["created_at"], record["updated_at"],
+            ))
+        return self.get_product_niche(record["id"])
+
+    def update_product_niche(self, identifier, updates, updated_at):
+        allowed = {"name", "description", "consumer_segment", "keyword_ids", "collection_ids"}
+        values = {key: value for key, value in updates.items() if key in allowed}
+        encoded = {key: json.dumps(value, ensure_ascii=False) if key in {"keyword_ids", "collection_ids"} else value
+                   for key, value in values.items()}
+        if not encoded:
+            return self.get_product_niche(identifier)
+        assignments = ",".join(f"{key}=?" for key in encoded)
+        with self.connect() as db:
+            db.execute(f"UPDATE product_niches SET {assignments},updated_at=? WHERE id=?",
+                       (*encoded.values(), updated_at, identifier))
+        return self.get_product_niche(identifier)
+
+    def delete_product_niche(self, identifier):
+        with self.connect() as db:
+            cursor = db.execute("DELETE FROM product_niches WHERE id=?", (identifier,))
         return cursor.rowcount > 0
 
     def update_research(self, identifier, updates, updated_at):

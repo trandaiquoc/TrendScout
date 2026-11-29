@@ -357,6 +357,47 @@ class PostgresCollectionStore(PostgresCollectionReader):
         return self._write(lambda db: db.execute(sql.SQL("DELETE FROM {} WHERE id=%s")
             .format(self._table("watchlist_entries")), (identifier,)).rowcount > 0)
 
+    def list_product_niches(self):
+        rows = self._read(lambda db: db.execute(sql.SQL(
+            "SELECT * FROM {} ORDER BY updated_at DESC,id").format(
+                self._table("product_niches"))).fetchall())
+        return [_json_result(row) for row in rows]
+
+    def get_product_niche(self, identifier):
+        row = self._read(lambda db: db.execute(sql.SQL("SELECT * FROM {} WHERE id=%s")
+            .format(self._table("product_niches")), (identifier,)).fetchone())
+        return _json_result(row) if row else None
+
+    def create_product_niche(self, record):
+        def write(db):
+            row = db.execute(sql.SQL("""INSERT INTO {}(id,name,description,consumer_segment,
+                keyword_ids,collection_ids,created_at,updated_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+                RETURNING *""").format(self._table("product_niches")), (
+                record["id"], record["name"], record["description"], record["consumer_segment"],
+                Jsonb(record["keyword_ids"]), Jsonb(record["collection_ids"]),
+                record["created_at"], record["updated_at"],
+            )).fetchone()
+            return _json_result(row)
+        return self._write(write)
+
+    def update_product_niche(self, identifier, updates, updated_at):
+        allowed = {"name", "description", "consumer_segment", "keyword_ids", "collection_ids"}
+        values = {key: value for key, value in updates.items() if key in allowed}
+        if not values:
+            return self.get_product_niche(identifier)
+        assignments = [sql.SQL("{}=%s").format(sql.Identifier(key)) for key in values]
+        params = [Jsonb(value) if key in {"keyword_ids", "collection_ids"} else value
+                  for key, value in values.items()]
+        params.extend((updated_at, identifier))
+        row = self._write(lambda db: db.execute(sql.SQL("UPDATE {} SET ").format(
+            self._table("product_niches")) + sql.SQL(",").join(assignments)
+            + sql.SQL(",updated_at=%s WHERE id=%s RETURNING *"), params).fetchone())
+        return _json_result(row) if row else None
+
+    def delete_product_niche(self, identifier):
+        return self._write(lambda db: db.execute(sql.SQL("DELETE FROM {} WHERE id=%s")
+            .format(self._table("product_niches")), (identifier,)).rowcount > 0)
+
     def update_research(self, identifier, updates, updated_at):
         allowed = {"subject", "hypothesis", "product_category", "niche", "competitor_notes",
                    "market_evidence", "ip_notes", "risk_notes", "findings", "status", "product_idea_id", "collection_ids"}

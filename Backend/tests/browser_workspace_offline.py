@@ -13,7 +13,7 @@ PUBLIC = ROOT / "Frontend" / "public"
 RUN_A = "a" * 32
 
 FAKE = r"""<script>
-window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureResearch=[];window.fixtureSchedules=[];window.fixtureWatchlist=[
+window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureResearch=[];window.fixtureSchedules=[];window.fixtureNiches=[];window.fixtureWatchlist=[
   {id:'watch-keyword',entity_type:'KEYWORD',entity_id:'c'.repeat(64),label:'Fixture topic',baseline:{label:'Fixture topic',source:'fixture',observed_at:'2026-11-20',data_mode:'SYNTHETIC',metric:10,provider_rank:2},current:{label:'Fixture topic',source:'fixture',observed_at:'2026-11-29',data_mode:'SYNTHETIC',metric:16,provider_rank:1},change_state:'CHANGED',created_at:'2026-11-20T00:00:00Z'},
   {id:'watch-niche',entity_type:'NICHE',entity_id:'apartment renters',label:'Apartment renters',baseline:{observation_status:'NOT_AVAILABLE'},current:null,change_state:'UNAVAILABLE',created_at:'2026-11-21T00:00:00Z'}
 ];window.fixtureProductIdeas=[
@@ -26,6 +26,16 @@ window.fetch=(path,opts={})=>{
   const request={path:String(path),method:opts.method||'GET',headers:opts.headers||{},body:opts.body||null};
   testRequests.push(request);
   const p=request.path;
+  if(p==='/api/v1/niches'&&request.method==='GET')return Promise.resolve(new Response(JSON.stringify({items:window.fixtureNiches}),{status:200}));
+  if(p==='/api/v1/niches'&&request.method==='POST'){
+    const item={...JSON.parse(request.body),id:'niche-fixture',created_at:'2026-11-29T00:00:00Z',updated_at:'2026-11-29T00:00:00Z'};window.fixtureNiches.push(item);return Promise.resolve(new Response(JSON.stringify(item),{status:201}));
+  }
+  if(p.startsWith('/api/v1/niches/')&&request.method==='PATCH'){
+    window.fixtureNiches=window.fixtureNiches.map(item=>item.id===p.split('/').at(-1)?{...item,...JSON.parse(request.body)}:item);return Promise.resolve(new Response(JSON.stringify(window.fixtureNiches[0]),{status:200}));
+  }
+  if(p.startsWith('/api/v1/niches/')&&request.method==='DELETE'){
+    window.fixtureNiches=window.fixtureNiches.filter(item=>item.id!==p.split('/').at(-1));return Promise.resolve(new Response(JSON.stringify({deleted:true}),{status:200}));
+  }
   if(p.startsWith('/api/v1/watchlist?')&&request.method==='GET')return Promise.resolve(new Response(JSON.stringify({items:window.fixtureWatchlist,total:window.fixtureWatchlist.length,limit:200,offset:0}),{status:200}));
   if(p==='/api/v1/watchlist'&&request.method==='POST'){
     const body=JSON.parse(request.body),existing=window.fixtureWatchlist.find(item=>item.entity_type===body.entity_type&&item.entity_id===body.entity_id);
@@ -286,8 +296,8 @@ CHECK = r"""<script>
     }
     check(document.documentElement.dataset.theme==='light','light default');
     check(document.documentElement.lang==='vi','Vietnamese default');
-    check(document.querySelectorAll('[data-nav]').length===12,'all workspace and advanced destinations remain available');
-    check(document.querySelectorAll('#workspace-nav > .nav-link[data-nav]').length===9,'nine primary navigation items');
+    check(document.querySelectorAll('[data-nav]').length===13,'all workspace and advanced destinations remain available');
+    check(document.querySelectorAll('#workspace-nav > .nav-link[data-nav]').length===10,'ten primary navigation items');
     check(document.querySelector('.nav-advanced summary').textContent.includes('Nâng cao'),'technical navigation grouped under Advanced');
     check(document.querySelector('#open-fetch').disabled,'fetch disabled');
     check(!document.querySelector('#operator-token'),'no token input');
@@ -301,7 +311,7 @@ CHECK = r"""<script>
     check(wikimediaCard?.textContent.includes('\u0110\u00e3 x\u00e1c nh\u1eadn b\u1eb1ng Fetch LIVE local th\u00e0nh c\u00f4ng'),'historical verification status is localized');
     check(wikimediaCard?.textContent.includes('Ch\u01b0a s\u1eb5n s\u00e0ng production'),'production readiness stays separate');
     check([...document.querySelectorAll('#source-registry-list .source-card')].filter(card=>!card.querySelector('h2')?.textContent.includes('wikimedia_pageviews')).every(card=>card.textContent.includes('Đã xác minh adapter ngoại tuyến')),'offline adapter states are reported from runtime metadata');
-    const routePaths={overview:'/',keywords:'/keywords',collections:'/collections',products:'/products',trends:'/trends',sources:'/sources',research:'/research',watchlist:'/watchlist',settings:'/settings',runs:'/runs',algorithms:'/algorithms',quality:'/quality'};
+    const routePaths={overview:'/',keywords:'/keywords',collections:'/collections',niches:'/niches',products:'/products',trends:'/trends',sources:'/sources',research:'/research',watchlist:'/watchlist',settings:'/settings',runs:'/runs',algorithms:'/algorithms',quality:'/quality'};
     const go=async name=>{
       if(innerWidth<=900 && !document.querySelector('#app-shell').classList.contains('menu-open'))document.querySelector('#menu-toggle').click();
       const link=document.querySelector('[data-nav="'+name+'"]');
@@ -323,7 +333,23 @@ CHECK = r"""<script>
     await until(()=>window.fixtureWatchlist.some(item=>item.entity_id==='Handmade organizers'));
     check(testRequests.some(request=>request.path==='/api/v1/watchlist'&&request.method==='POST'&&JSON.parse(request.body).entity_type==='NICHE'),'Watchlist form follows a user-defined niche');
     check(window.fixtureWatchlist.find(item=>item.entity_id==='Handmade organizers').change_state==='UNAVAILABLE','user-defined niche keeps its source observation unavailable');
-    document.querySelector('#watchlist-records .watchlist-entry button').click();await until(()=>!window.fixtureWatchlist.some(item=>item.id==='watch-keyword'));
+    await go('niches');await until(()=>document.querySelector('#niche-create'));
+    document.querySelector('#niche-create').click();
+    document.querySelector('#niche-name').value='Repairable denim';
+    document.querySelector('#niche-consumer-segment').value='Outdoor users; hypothesis only';
+    document.querySelector('#niche-keyword-options input[type=checkbox]')?.click();
+    document.querySelector('#niche-collection-options input[type=checkbox]')?.click();
+    document.querySelector('#niche-form').requestSubmit();
+    await until(()=>document.querySelector('#niche-list .niche-card h2')?.textContent==='Repairable denim');
+    check(testRequests.some(request=>request.path==='/api/v1/niches'&&request.method==='POST'&&JSON.parse(request.body).name==='Repairable denim'),'niche form creates a user-authored workspace with selected evidence links');
+    check(document.querySelector('#niche-list').textContent.includes('hypothesis only')&&document.querySelector('#niche-list').textContent.includes('Fixture keyword'),'niche displays its segment hypothesis and linked keyword evidence');
+    document.querySelector('#niche-list .niche-card .button-secondary').click();
+    document.querySelector('#niche-name').value='Repairable denim goods';document.querySelector('#niche-form').requestSubmit();
+    await until(()=>document.querySelector('#niche-list .niche-card h2')?.textContent==='Repairable denim goods');
+    check(testRequests.some(request=>request.path==='/api/v1/niches/niche-fixture'&&request.method==='PATCH'),'niche edit saves changes');
+    document.querySelector('#niche-list .niche-card .text-button').click();await until(()=>window.fixtureNiches.length===0);
+    check(testRequests.some(request=>request.path==='/api/v1/niches/niche-fixture'&&request.method==='DELETE'),'niche delete removes the selected workspace');
+    [...document.querySelectorAll('#watchlist-records .watchlist-entry')].find(card=>card.querySelector('h3')?.textContent==='Fixture topic')?.querySelector('button').click();await until(()=>!window.fixtureWatchlist.some(item=>item.id==='watch-keyword'));
     check(testRequests.some(request=>request.path==='/api/v1/watchlist/watch-keyword'&&request.method==='DELETE'),'Watchlist unfollow removes the selected entry');
     applyLocale('vi');await wait(80);
     await go('algorithms');await wait(80);
@@ -719,7 +745,7 @@ CHECK = r"""<script>
     check(document.querySelector('#global-notice').textContent.includes('30 lần kiểm tra'),'polling stop status');
     window.setTimeout=nativeTimeout;
     const writes=testRequests.filter(request=>request.method!=='GET');
-    check(writes.length===27&&writes.every(request=>[
+    check(writes.length===30&&writes.every(request=>[
       'POST /api/v1/collections','PATCH /api/v1/collections/collection-a',
       'DELETE /api/v1/collections/collection-a','POST /api/v1/collections/bulk',
       'POST /api/v1/collections/suggestions/proposal-a/accept',
@@ -727,6 +753,7 @@ CHECK = r"""<script>
       'PATCH /api/v1/ai/proposals/proposal-a','POST /api/v1/ai/classifications/reclassify',
       'POST /api/v1/research','PATCH /api/v1/research/research-fixture',
       'POST /api/v1/watchlist','DELETE /api/v1/watchlist/watch-keyword',
+      'POST /api/v1/niches','PATCH /api/v1/niches/niche-fixture','DELETE /api/v1/niches/niche-fixture',
       'POST /api/v1/ai/recommendations','POST /api/v1/ai/product-ideas','PATCH /api/v1/ai/product-ideas/'+'d'.repeat(32),
       'POST /api/v1/ai/product-ideas/'+'d'.repeat(32)+'/references',
       'PATCH /api/v1/ai/product-ideas/'+'d'.repeat(32)+'/references/'+'f'.repeat(32),
@@ -834,7 +861,7 @@ def main():
             print(
                 "Chrome "
                 + str(width)
-                + "px, locale/theme, all views, Source Center search, Collection CRUD/bulk and Research fixtures, no Fetch, XSS: PASS"
+                + "px, locale/theme, all views, Source Center search, niche and Collection CRUD, Research fixtures, no Fetch, XSS: PASS"
             )
 
 

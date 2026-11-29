@@ -24,6 +24,7 @@ export function initializeWatchlist({ announce = () => {} } = {}) {
   function entityHref(item) {
     if (item.entity_type === 'KEYWORD') return `/collections?keyword_id=${encodeURIComponent(item.entity_id)}`;
     if (item.entity_type === 'COLLECTION') return `/collections/${encodeURIComponent(item.entity_id)}`;
+    if (item.entity_type === 'NICHE') return `/niches?niche_id=${encodeURIComponent(item.entity_id)}`;
     if (item.entity_type === 'PRODUCT_OPPORTUNITY') return `/products?idea_id=${encodeURIComponent(item.entity_id)}`;
     return `/products?q=${encodeURIComponent(item.label)}`;
   }
@@ -36,7 +37,8 @@ export function initializeWatchlist({ announce = () => {} } = {}) {
     link.href = entityHref(item);
     link.dataset.route = item.entity_type === 'KEYWORD' ? 'collections'
       : item.entity_type === 'COLLECTION' ? 'collections'
-        : item.entity_type === 'PRODUCT_OPPORTUNITY' || item.entity_type === 'NICHE' ? 'products' : '';
+        : item.entity_type === 'NICHE' ? 'niches'
+          : item.entity_type === 'PRODUCT_OPPORTUNITY' ? 'products' : '';
     if (item.entity_type === 'COLLECTION') link.dataset.deepRoute = 'true';
     heading.append(title, link);
     card.append(heading, text('p', `${label(`watchlist.type.${item.entity_type.toLowerCase()}`, item.entity_type)} · ${label('watchlist.followed-at', 'Following since')} ${item.created_at || '—'}`, 'fine-print'));

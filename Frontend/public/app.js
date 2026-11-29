@@ -24,6 +24,7 @@ const activeStatuses = new Set(['QUEUED', 'FETCHING', 'NORMALIZING', 'ANALYZING'
 let keywordWorkbenchPromise = null;
 let productLibrary = null;
 let productLibraryPromise = null;
+let nicheWorkspace = null;
 const state = {
   runId: null,
   dataRunId: null,
@@ -2879,6 +2880,11 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
   if (shouldLoadView && selected === 'runs') runHistory.load();
   if (shouldLoadView && selected === 'sources') sourceLibrary.load();
   if (shouldLoadView && selected === 'watchlist') watchlistWorkspace.load();
+  if (shouldLoadView && selected === 'niches') void import('./modules/niche-workspace.js')
+    .then(({ initializeNicheWorkspace }) => {
+      if (!nicheWorkspace) nicheWorkspace = initializeNicheWorkspace({ announce });
+      return nicheWorkspace.load();
+    });
   if (shouldLoadView && selected === 'settings') loadRuntimeStatus();
   if (shouldLoadView && selected === 'research') researchWorkspace.load();
   if (route.focus) document.getElementById(route.focus)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
