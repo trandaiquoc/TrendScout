@@ -1,4 +1,4 @@
-# MVP progress — 50/100
+# MVP progress — 52/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
@@ -14,7 +14,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 - G10 remaining 3: Production end-to-end flow with reload/history and safe disposable records (2); final responsive/theme/locale/performance acceptance (1).
 
 - [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
-- [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (4 points verified).
+- [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (6 points verified).
 - [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (6 points verified).
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior (4 points verified).
 - [ ] G5 (15): Keyword, industry and Collection workflows and links (5 points verified).
@@ -29,7 +29,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 ## Verification checklist
 
 - G1: [x] route/history and filter state [x] responsive/keyboard [x] VI/EN and light/dark.
-- G2: [x] source coverage/freshness and top persisted Collections [x] KPI, source and industry chart drill-downs [ ] full summaries and remaining transient/duplicate cleanup.
+- G2: [x] source coverage/freshness and top persisted Collections [x] KPI, source and industry chart drill-downs [x] active Production Dashboard has persisted rows only, no raw status/source IDs or duplicate links [ ] full keyword-new/growth/trend/opportunity summaries.
 - G3: [ ] cold/warm timings [x] shell and lazy routes [x] persisted analytics query batching with Production before/after [ ] cached navigation and details.
 - G4: [x] cache-only provider/AI guard, unchanged results and original observation dates [ ] truthful per-source outcomes/phases [ ] bounded durable recovery.
 - G5: [x] Keywords saved taxonomy Industry/topic filter [x] keyword search/filter/bulk/detail (focused tests and Production reads) [ ] industry and Collection links and operations.
@@ -143,3 +143,5 @@ Production verification for seasonal calendar: deployment `20a8abf` is READY for
 2026-11-30: Production deployment `20a7cd7` is READY and aliases the primary domain. Vercel runtime logs show two read-only `/api/v1/dashboard/bootstrap` requests completed with HTTP 200 in `sfo1`, handler time 3.275–3.327 s. These are uncontrolled observations and remain above the 2-second warm Dashboard target; they do not verify the Owner's browser interaction. No score change.
 
 2026-11-30: Reattached to the Owner's existing Chrome 9223 session through a local CDP WebSocket client; the configured DevTools MCP still selects a separate Vercel-login browser. Production `/trends` renders 2,076 persisted unique keywords, two saved source coverages, Collections and seasonal highlights. Current single-session API observations range from 1.8–15.4 s; two sequential no-store capabilities GETs took 19.5 s and 11.4 s. Vercel logs show capabilities composition 6.5–8.1 s and handler 3.1 s; Dashboard keyword-read pool connection 1.36–1.39 s and SQL 0.91–0.93 s; analytics connection 1.33–1.35 s and SQL 0.46–0.47 s. A read-only capabilities call returned 503 in `hkg1` with `PostgresConnectionError` and a pool warning; nearby requests succeeded. These are diagnostic observations, not controlled cold/warm benchmarks; Neon compute wake and actual database region remain unverified. Details are in `Documents/Reports/windows-evidence/performance/production-capabilities-20261130.json`. The older keyword tab showed a stale/disconnected Demo banner despite rendering saved records; investigate separately. No acceptance score change.
+
+2026-11-30: Production deployment `b99a9ee` is READY and aliases the primary host. After reloading `/trends` in Owner Chrome, the backend indicator read “Backend đã kết nối”; its persisted Run History showed seven localized “Thành công” labels and zero raw `SUCCESS`/other status enums or source IDs. The eight visible keyword links had eight distinct durable IDs; there was no transient discovery candidate list in the active Dashboard. G2's fixed 2-point cleanup item is verified; G2 is 6/10 and total progress 52/100. New/growing/trend/opportunity KPI summaries remain open. Browser API observations still exceeded the 2-second warm target, so no G3 points were added.
