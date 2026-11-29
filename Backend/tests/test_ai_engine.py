@@ -1819,9 +1819,14 @@ class AIServiceTests(unittest.TestCase):
 
     def test_product_library_saves_verified_job_result_without_inference_and_keeps_edits_separate(self):
         service, provider, store, _atomic = self.build(responses=[recommendation_response])
+        store.keywords["keyword-1"]["categories"] = ["gaming"]
         result = service.recommend(store, ["keyword-1"], idempotency_key="library-seed")
         self.assertEqual(result["status"], "COMPLETED")
         self.assertEqual(len(provider.calls), 1)
+        context = result["recommendations"][0]["related_context"][0]
+        self.assertEqual(context["keyword_id"], "keyword-1")
+        self.assertEqual(context["categories"], [{"id": "gaming", "name": "Gaming"}])
+        self.assertEqual(context["collections"], [{"id": COLLECTION_ID, "name": "Outdoor equipment"}])
 
         saved = service.save_product_idea(result["job_id"], 0)
         repeated = service.save_product_idea(result["job_id"], 0)
@@ -1834,6 +1839,12 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(page["items"][0]["display"]["product_name"],
                          result["recommendations"][0]["product_name"])
         self.assertEqual(page["items"][0]["evidence_status"], "CURRENT")
+        filtered_context = service.list_product_ideas(
+            industry="gaming", collection="outdoor equipment",
+            created_from=saved["created_at"][:10], created_to=saved["created_at"][:10],
+        )
+        self.assertEqual(filtered_context["total"], 1)
+        self.assertEqual(service.list_product_ideas(industry="sports")["total"], 0)
 
         updated = service.update_product_idea(saved["id"], {
             "product_name": "Editor revised product name",
@@ -2024,6 +2035,7 @@ class AIServiceTests(unittest.TestCase):
             )
             listed = list_product_ideas(
                 request("GET", "/api/v1/ai/product-ideas"), q="", category="",
+                industry="", collection="", created_from=None, created_to=None,
                 status=None, favorite=None, limit=50, offset=0,
             )
             updated = update_product_idea(

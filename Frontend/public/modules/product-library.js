@@ -26,9 +26,17 @@ export function initializeProductLibrary() {
     const params = new URLSearchParams({ limit: '50', offset: String(offset) });
     const query = $('#product-library-search')?.value.trim();
     const category = $('#product-library-category')?.value.trim();
+    const industry = $('#product-library-industry')?.value.trim();
+    const collection = $('#product-library-collection')?.value.trim();
+    const createdFrom = $('#product-library-created-from')?.value;
+    const createdTo = $('#product-library-created-to')?.value;
     const status = $('#product-library-status')?.value;
     if (query) params.set('q', query);
     if (category) params.set('category', category);
+    if (industry) params.set('industry', industry);
+    if (collection) params.set('collection', collection);
+    if (createdFrom) params.set('created_from', createdFrom);
+    if (createdTo) params.set('created_to', createdTo);
     if (status) params.set('status', status);
     if ($('#product-library-favorites')?.checked) params.set('favorite', 'true');
     return params;
@@ -253,6 +261,12 @@ export function initializeProductLibrary() {
   async function load({ append = false } = {}) {
     const sequence = ++state.sequence;
     const offset = append ? state.nextOffset ?? 0 : 0;
+    const createdFrom = $('#product-library-created-from')?.value;
+    const createdTo = $('#product-library-created-to')?.value;
+    if (createdFrom && createdTo && createdFrom > createdTo) {
+      $('#product-library-status-message').textContent = label('product-library.invalid-date-range', 'The start date must be on or before the end date.');
+      return;
+    }
     if (!append) $('#product-library-status-message').textContent = label('product-library.loading', 'Loading saved ideas…');
     try {
       const result = await getJson(`/api/v1/ai/product-ideas?${requestParams(offset)}`, { locale: getLocale() });
@@ -283,6 +297,10 @@ export function initializeProductLibrary() {
 
   $('#product-library-search')?.addEventListener('input', scheduleLoad);
   $('#product-library-category')?.addEventListener('input', scheduleLoad);
+  $('#product-library-industry')?.addEventListener('input', scheduleLoad);
+  $('#product-library-collection')?.addEventListener('input', scheduleLoad);
+  $('#product-library-created-from')?.addEventListener('change', () => void load());
+  $('#product-library-created-to')?.addEventListener('change', () => void load());
   $('#product-library-status')?.addEventListener('change', () => void load());
   $('#product-library-favorites')?.addEventListener('change', () => void load());
   $('#product-library-more')?.addEventListener('click', () => void load({ append: true }));

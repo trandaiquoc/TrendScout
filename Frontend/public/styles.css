@@ -613,7 +613,7 @@ html.keyword-discovery-route #dashboard-overview-panel .table-panel { display: b
 .ai-product-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
 .product-library-panel { display: grid; gap: 14px; margin-top: 16px; scroll-margin-top: 88px; }
 .product-library-panel > .panel-heading p:last-child { margin: 4px 0 0; }
-.product-library-tools { display: grid; grid-template-columns: minmax(180px,1.4fr) minmax(140px,1fr) minmax(160px,.9fr) auto; align-items: end; gap: 10px; }
+.product-library-tools { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); align-items: end; gap: 10px; }
 .product-library-tools > label:not(.product-library-favorite-filter) { display: grid; gap: 5px; }
 .product-library-favorite-filter { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .product-library-favorite-filter input { width: auto; }

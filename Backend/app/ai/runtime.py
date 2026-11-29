@@ -3100,16 +3100,43 @@ class AIService:
             )
             parsed = parse_json(content)
             groups_by_id = {group["id"]: group for group in keyword_groups}
+            context_by_group_id = {item["keyword_id"]: item for item in safe_context}
             evidence_by_keyword = {item["keyword_id"]: set(item.get("evidence_ids", []))
                                   for item in safe_context}
+            from app.taxonomy.registry import resolve
             output = validate_recommendations(parsed, keyword_ids=set(groups_by_id), evidence_ids=evidence_ids,
                                               evidence_by_keyword=evidence_by_keyword)
             recommendations = []
             for item in output["recommendations"]:
-                durable_keyword_ids = sorted({durable_id for group_id in item["related_keyword_ids"]
-                                              for durable_id in groups_by_id[group_id]["durable_keyword_ids"]})
+                related_groups = [groups_by_id[group_id] for group_id in item["related_keyword_ids"]]
+                durable_keyword_ids = sorted({durable_id for group in related_groups
+                                              for durable_id in group["durable_keyword_ids"]})
+                related_context = []
+                for group in related_groups:
+                    group_context = context_by_group_id.get(group["id"], {})
+                    categories = []
+                    for category_id in group.get("categories", []):
+                        try:
+                            category = resolve(category_id)
+                        except (TypeError, ValueError):
+                            continue
+                        categories.append({"id": category.id, "name": category.display_name})
+                    categories.sort(key=lambda row: (row["name"].casefold(), row["id"]))
+                    collections = [
+                        {"id": collection["id"], "name": collection["name"]}
+                        for collection in group_context.get("collection_context", [])
+                        if isinstance(collection, dict) and collection.get("id") and collection.get("name")
+                    ]
+                    for durable_id in group["durable_keyword_ids"]:
+                        related_context.append({
+                            "keyword_id": durable_id,
+                            "keyword": group.get("display_keyword", ""),
+                            "categories": categories,
+                            "collections": collections,
+                        })
                 recommendations.append({
                     **item, "related_keyword_ids": durable_keyword_ids,
+                    "related_context": related_context,
                     "label": "AI hypothesis",
                     "target_market": "United States export target; evidence geography varies by source",
                     "marketplace_research_links": self._recommendation_links(
@@ -3222,6 +3249,7 @@ class AIService:
             raise
 
     def list_product_ideas(self, *, query="", category="", status="", favorite=None,
+                           industry="", collection="", created_from="", created_to="",
                            limit=50, offset=0):
         state = self._read_state()
         query = " ".join(query.casefold().split())
@@ -3239,6 +3267,30 @@ class AIService:
             if favorite is not None and idea.get("is_favorite") is not favorite:
                 continue
             if category and category not in str(display.get("product_category", "")).casefold():
+                continue
+            related_context = idea.get("recommendation", {}).get("related_context", [])
+            if not isinstance(related_context, list):
+                related_context = []
+            if industry:
+                industry_values = " ".join(
+                    f"{entry.get('id', '')} {entry.get('name', '')}"
+                    for context in related_context if isinstance(context, dict)
+                    for entry in context.get("categories", []) if isinstance(entry, dict)
+                ).casefold()
+                if industry not in industry_values:
+                    continue
+            if collection:
+                collection_values = " ".join(
+                    f"{entry.get('id', '')} {entry.get('name', '')}"
+                    for context in related_context if isinstance(context, dict)
+                    for entry in context.get("collections", []) if isinstance(entry, dict)
+                ).casefold()
+                if collection not in collection_values:
+                    continue
+            created_date = str(idea.get("created_at", ""))[:10]
+            if created_from and (not created_date or created_date < created_from):
+                continue
+            if created_to and (not created_date or created_date > created_to):
                 continue
             searchable = " ".join(str(value) for value in (
                 display.get("product_name", ""), display.get("product_category", ""),

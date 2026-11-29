@@ -14,8 +14,8 @@ RUN_A = "a" * 32
 
 FAKE = r"""<script>
 window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureResearch=[];window.fixtureSchedules=[];window.fixtureProductIdeas=[
-  {id:'product-idea-fixture',source_ref:'fixture:0',recommendation:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:[],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters',seasonality:'Check seasonal variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production constraints.'],export_considerations:['Check current export rules.'],competition_risks:['Review competitors.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify requirements.'],uncertainty:'No demand is validated.',research_steps:['Interview users.']},lineage:{result_expires_at:'2027-01-01T00:00:00+00:00'},user_edits:{},status:'SAVED',is_favorite:false,created_at:'2026-11-20T00:00:00Z',updated_at:'2026-11-20T00:00:00Z',display:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:[],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters'},evidence_status:'CURRENT'}
-];window.fixtureAiRecommendation={product_name:'Synthetic travel organizer',product_category:'Travel accessories',related_keyword_ids:['c'.repeat(64)],supporting_evidence_ids:['synthetic-evidence-1'],why_this_product:'A saved trend signal creates a testable research question.',consumer_segment:'Frequent travelers',seasonality:'Check travel-season variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production capacity.'],export_considerations:['Check current export requirements.'],competition_risks:['Compare current listings.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify applicable requirements.'],uncertainty:'Synthetic fixture; no market demand is established.',research_steps:['Interview target users.'],target_market:'US-targeted research framing',marketplace_research_links:[]};window.fixtureSchedules=[];window.fixtureSuggestions=[
+  {id:'product-idea-fixture',source_ref:'fixture:0',recommendation:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:[],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters',seasonality:'Check seasonal variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production constraints.'],export_considerations:['Check current export rules.'],competition_risks:['Review competitors.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify requirements.'],uncertainty:'No demand is validated.',research_steps:['Interview users.'],related_context:[{keyword_id:'fixture-keyword',keyword:'Fixture topic',categories:[{id:'gaming',name:'Gaming'}],collections:[{id:'collection-a',name:'Fixture Collection A'}]}]},lineage:{result_expires_at:'2027-01-01T00:00:00+00:00'},user_edits:{},status:'SAVED',is_favorite:false,created_at:'2026-11-20T00:00:00Z',updated_at:'2026-11-20T00:00:00Z',display:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:[],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters'},evidence_status:'CURRENT'}
+];window.fixtureAiRecommendation={product_name:'Synthetic travel organizer',product_category:'Travel accessories',related_keyword_ids:['c'.repeat(64)],related_context:[{keyword_id:'c'.repeat(64),keyword:'Synthetic travel keyword',categories:[{id:'gaming',name:'Gaming'}],collections:[{id:'collection-a',name:'Fixture Collection A'}]}],supporting_evidence_ids:['synthetic-evidence-1'],why_this_product:'A saved trend signal creates a testable research question.',consumer_segment:'Frequent travelers',seasonality:'Check travel-season variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production capacity.'],export_considerations:['Check current export requirements.'],competition_risks:['Compare current listings.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify applicable requirements.'],uncertainty:'Synthetic fixture; no market demand is established.',research_steps:['Interview target users.'],target_market:'US-targeted research framing',marketplace_research_links:[]};window.fixtureSchedules=[];window.fixtureSuggestions=[
   {id:'proposal-a',name:'Fixture proposal A',description:'Initial generated description',reason:'The saved fixture has related evidence.',support_ids:['a'.repeat(64),'b'.repeat(64),'c'.repeat(64),'d'.repeat(64),'e'.repeat(64),'f'.repeat(64)]},
   {id:'proposal-b',name:'Fixture proposal B',description:'Dismissal fixture',support_ids:[]}
 ];window.holdCapabilities=true;window.releaseCapabilities=null;
@@ -58,6 +58,10 @@ window.fetch=(path,opts={})=>{
     if(query.get('category'))items=items.filter(item=>item.display.product_category.toLowerCase().includes(query.get('category').toLowerCase()));
     if(query.get('status'))items=items.filter(item=>item.status===query.get('status'));
     if(query.get('favorite')==='true')items=items.filter(item=>item.is_favorite);
+    if(query.get('industry'))items=items.filter(item=>item.recommendation.related_context?.some(context=>context.categories?.some(category=>(category.name+' '+category.id).toLowerCase().includes(query.get('industry').toLowerCase()))));
+    if(query.get('collection'))items=items.filter(item=>item.recommendation.related_context?.some(context=>context.collections?.some(collection=>(collection.name+' '+collection.id).toLowerCase().includes(query.get('collection').toLowerCase()))));
+    if(query.get('created_from'))items=items.filter(item=>item.created_at.slice(0,10)>=query.get('created_from'));
+    if(query.get('created_to'))items=items.filter(item=>item.created_at.slice(0,10)<=query.get('created_to'));
     return Promise.resolve(new Response(JSON.stringify({items,total:items.length,next_offset:null}),{status:200}));
   }
   if(p==='/api/v1/ai/recommendations'&&request.method==='POST'){
@@ -216,7 +220,9 @@ CHECK = r"""<script>
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const until=async predicate=>{for(let index=0;index<150;index++){if(predicate())return true;await wait(20);}return Boolean(predicate());};
   try{
-    await wait(300);
+    await until(()=>typeof window.releaseCapabilities==='function'
+      &&testRequests.some(request=>request.path==='/api/v1/capabilities')
+      &&testRequests.some(request=>request.path.startsWith('/api/v1/dashboard/bootstrap?')));
     check(!document.documentElement.classList.contains('js-pending'),'dashboard renders while capabilities are pending');
     check(typeof window.releaseCapabilities==='function','capabilities response is still held for the independent-loading check');
     check(testRequests.some(request=>request.path==='/api/v1/capabilities'),'startup requests capabilities');
@@ -224,7 +230,7 @@ CHECK = r"""<script>
     check(!testRequests.some(request=>request.path==='/api/v1/datasets/latest'||request.path==='/api/v1/analytics/overview'),'bootstrap avoids duplicate dataset and analytics requests');
     check(!testRequests.some(request=>request.path==='/api/v1/fetches'&&request.method==='POST'),'reload does not auto-submit a Fetch');
     window.releaseCapabilities?.();
-    await wait(300);
+    await until(()=>document.querySelectorAll('#source-registry-list .source-card').length===5);
     if(RELOAD_TEST&&window.name!=='d2-reload'){
       document.querySelector('[data-theme-toggle]').click();
       document.querySelector('[data-locale-toggle]').click();
@@ -510,7 +516,7 @@ CHECK = r"""<script>
     await until(()=>[...document.querySelectorAll('#product-library-records .product-idea-card h3')].some(node=>node.textContent==='Synthetic travel organizer'));
     check(testRequests.some(request=>request.path==='/api/v1/ai/product-ideas'&&request.method==='POST'&&JSON.parse(request.body).job_id==='synthetic-job-fixture'&&JSON.parse(request.body).recommendation_index===0),'Save sends only the completed recommendation job reference to the Product Library');
     check(window.syntheticAiFixtureResponses===1&&!testRequests.some(request=>/openrouter|serpapi|googleapis/i.test(request.path)),'hypothesis rendering uses one in-page synthetic fixture and makes no provider calls');
-    const ideaCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
+    let ideaCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
     ideaCard.querySelector('.product-idea-actions button').click();
     await until(()=>testRequests.some(request=>request.path==='/api/v1/research'&&request.method==='POST'&&JSON.parse(request.body).subject==='Synthetic travel organizer'));
     const researchFromLibrary=testRequests.find(request=>request.path==='/api/v1/research'&&request.method==='POST'&&JSON.parse(request.body).subject==='Synthetic travel organizer');
@@ -521,6 +527,16 @@ CHECK = r"""<script>
     const seededIdeaCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Saved fixture organizer');
     seededIdeaCard.querySelector('.product-idea-actions input[type=checkbox]').click();
     check(document.querySelector('#product-library-compare table')?.textContent.includes('Synthetic travel organizer'),'saved opportunities can be compared side by side');
+    const industryFilter=document.querySelector('#product-library-industry');industryFilter.value='gaming';industryFilter.dispatchEvent(new Event('input',{bubbles:true}));await wait(300);
+    check(testRequests.some(request=>request.path.includes('industry=gaming'))&&document.querySelectorAll('#product-library-records .product-idea-card').length===2,'Industry/topic filter uses saved taxonomy context');
+    const collectionFilter=document.querySelector('#product-library-collection');collectionFilter.value='fixture collection';collectionFilter.dispatchEvent(new Event('input',{bubbles:true}));await wait(300);
+    check(testRequests.some(request=>request.path.includes('collection=fixture+collection'))&&document.querySelectorAll('#product-library-records .product-idea-card').length===2,'Collection filter uses saved membership context');
+    const createdFrom=document.querySelector('#product-library-created-from');createdFrom.value='2026-11-29';createdFrom.dispatchEvent(new Event('change',{bubbles:true}));await wait(50);
+    check(testRequests.some(request=>request.path.includes('created_from=2026-11-29'))&&document.querySelectorAll('#product-library-records .product-idea-card').length===1,'created-date range filters saved opportunities');
+    const createdTo=document.querySelector('#product-library-created-to');createdTo.value='2026-11-20';const requestCountBeforeInvalidRange=testRequests.length;createdTo.dispatchEvent(new Event('change',{bubbles:true}));await wait(20);
+    check(testRequests.length===requestCountBeforeInvalidRange&&document.querySelector('#product-library-status-message').textContent.includes('ngày kết thúc'),'invalid created-date range is caught without sending another request');
+    industryFilter.value='';collectionFilter.value='';createdFrom.value='';createdTo.value='';createdTo.dispatchEvent(new Event('change',{bubbles:true}));await wait(50);
+    ideaCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
     const editDetails=ideaCard.querySelectorAll('details')[1];editDetails.open=true;
     const editedName=editDetails.querySelector('input');editedName.value='Edited synthetic travel kit';
     editDetails.querySelector('button').click();
