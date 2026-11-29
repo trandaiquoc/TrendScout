@@ -1020,7 +1020,9 @@ class PostgresCollectionReader:
             return result
         return self._read(read)
 
-    def analytics_overview_inputs(self):
+    def analytics_overview_inputs(self, *, include_analysis_details=True):
+        if type(include_analysis_details) is not bool:
+            raise ValueError("include_analysis_details must be a boolean")
         scope = sql.SQL("AND k.data_mode=%s") if self.data_mode_scope else sql.SQL("")
         keyword_where = sql.SQL("WHERE k.data_mode=%s") if self.data_mode_scope else sql.SQL("")
         dataset_where = sql.SQL("WHERE data_mode=%s") if self.data_mode_scope else sql.SQL("")
@@ -1076,7 +1078,14 @@ class PostgresCollectionReader:
                 count(*) FILTER (WHERE jsonb_typeof(evidence->'bing_verification')='object') AS bing_search_candidates
                     FROM {} k WHERE k.source='google_web_serp' {}""").format(
                         self._table("keywords"), scope), parameters)
-                algorithm_rows_cursor = db.execute(sql.SQL("""SELECT r.algorithm_id,r.version,r.status,count(*) AS count
+                algorithm_rows_cursor = None
+                observations_cursor = None
+                top_cursor = None
+                history_cursor = None
+                membership_count_cursor = None
+                unassigned_topic_count_cursor = None
+                if include_analysis_details:
+                    algorithm_rows_cursor = db.execute(sql.SQL("""SELECT r.algorithm_id,r.version,r.status,count(*) AS count
                     FROM {} r JOIN {} k ON k.id=r.keyword_id LEFT JOIN {} cr ON cr.keyword_id=k.id
                     WHERE COALESCE(cr.classification_status,'')<>'INELIGIBLE'
                       AND {} {}
@@ -1084,15 +1093,15 @@ class PostgresCollectionReader:
                         self._table("algorithm_results"), self._table("keywords"),
                         self._table("classification_results"),
                         sql.SQL(self._algorithm_result_freshness_sql("r")), scope), parameters)
-                observations_cursor = db.execute(sql.SQL("""SELECT o.source,o.observation_date,
+                    observations_cursor = db.execute(sql.SQL("""SELECT o.source,o.observation_date,
                     count(DISTINCT o.keyword_id) AS keywords,
                     count(*) FILTER (WHERE o.status='OBSERVED') AS observed,
                     count(*) FILTER (WHERE o.status<>'OBSERVED') AS unavailable
                     FROM {} o JOIN {} k ON k.id=o.keyword_id WHERE TRUE {}
                     GROUP BY o.source,o.observation_date ORDER BY o.observation_date,o.source""").format(
                         self._table("algorithm_observations"), self._table("keywords"), scope),
-                    parameters)
-                top_cursor = db.execute(sql.SQL("""SELECT k.id,k.keyword,k.source,k.project,k.observed_at,
+                        parameters)
+                    top_cursor = db.execute(sql.SQL("""SELECT k.id,k.keyword,k.source,k.project,k.observed_at,
                     r.value,r.metric,r.unit,r.updated_at,r.result_json FROM {} r JOIN {} k ON k.id=r.keyword_id
                     WHERE r.algorithm_id='observed-volume-rank' AND r.status='COMPLETED' AND r.value IS NOT NULL
                     AND k.eligible=1 AND COALESCE((SELECT classification_status FROM {} cr
@@ -1110,7 +1119,8 @@ class PostgresCollectionReader:
                     eligible_keyword_count,assigned_keyword_count,unassigned_keyword_count FROM {} {}
                     ORDER BY created_at DESC LIMIT 1""").format(self._table("dataset_snapshots"), dataset_where),
                     parameters)
-                history_cursor = db.execute(sql.SQL("""SELECT dataset_id,status,data_mode,source_manifest,
+                if include_analysis_details:
+                    history_cursor = db.execute(sql.SQL("""SELECT dataset_id,status,data_mode,source_manifest,
                     provider_record_count,received_record_count,retained_keyword_count,rejected_record_count,
                     observation_start,observation_end,fetched_at,quality_flags,processing_status FROM {} {}
                     ORDER BY created_at DESC LIMIT 30""").format(
@@ -1119,12 +1129,13 @@ class PostgresCollectionReader:
                     created_at,observation_start,observation_end,quality_flags FROM {}
                     WHERE status IN ('SUCCESS','PARTIAL') {} ORDER BY created_at DESC LIMIT 1""").format(
                         self._table("dataset_snapshots"), successful_scope), parameters)
-                membership_count_cursor = db.execute(sql.SQL("""SELECT count(DISTINCT m.keyword_id) FROM {} m
+                if include_analysis_details:
+                    membership_count_cursor = db.execute(sql.SQL("""SELECT count(DISTINCT m.keyword_id) FROM {} m
                     JOIN {} k ON k.id=m.keyword_id LEFT JOIN {} cr ON cr.keyword_id=k.id
                     WHERE COALESCE(cr.classification_status,'')<>'INELIGIBLE' {}""").format(
                         self._table("memberships"), self._table("keywords"),
                         self._table("classification_results"), scope), parameters)
-                unassigned_topic_count_cursor = db.execute(sql.SQL("""SELECT count(*) FROM {} k
+                    unassigned_topic_count_cursor = db.execute(sql.SQL("""SELECT count(*) FROM {} k
                     WHERE k.eligible=1 AND COALESCE((SELECT classification_status FROM {} cr
                         WHERE cr.keyword_id=k.id),'')<>'INELIGIBLE' AND NOT EXISTS(
                         SELECT 1 FROM {} m WHERE m.keyword_id=k.id) {}""").format(
@@ -1136,14 +1147,15 @@ class PostgresCollectionReader:
                 industry_distribution = industry_distribution_cursor.fetchall()
                 source_rows = source_rows_cursor.fetchall()
                 verification_rows = verification_rows_cursor.fetchone()
-                algorithm_rows = algorithm_rows_cursor.fetchall()
-                observations = observations_cursor.fetchall()
-                top = top_cursor.fetchall()
+                algorithm_rows = algorithm_rows_cursor.fetchall() if algorithm_rows_cursor else []
+                observations = observations_cursor.fetchall() if observations_cursor else []
+                top = top_cursor.fetchall() if top_cursor else []
                 latest = latest_cursor.fetchone()
-                history = history_cursor.fetchall()
+                history = history_cursor.fetchall() if history_cursor else []
                 successful = successful_cursor.fetchone()
-                membership_count = membership_count_cursor.fetchone()["count"]
-                unassigned_topic_count = unassigned_topic_count_cursor.fetchone()["count"]
+                membership_count = membership_count_cursor.fetchone()["count"] if membership_count_cursor else None
+                unassigned_topic_count = (unassigned_topic_count_cursor.fetchone()["count"]
+                                          if unassigned_topic_count_cursor else None)
                 return {
                     "totals": dict(totals),
                     "classifications": [dict(row) for row in classifications],

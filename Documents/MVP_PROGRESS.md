@@ -1,9 +1,9 @@
-# MVP progress — 48/100
+# MVP progress — 50/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
 Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not reweight):
-- G2 remaining 8: persisted dashboard summaries for keywords/trends/industry/opportunities/events (4); KPI/chart drill-downs (2); remove duplicate/transient/raw technical presentation (2). The fixed coverage, freshness and Collections item (2) is verified below.
+- G2 remaining 6: persisted dashboard summaries for keywords/trends/industry/opportunities/events (4); remove duplicate/transient/raw technical presentation (2). Coverage/freshness/Collections (2) and KPI/chart drill-downs (2) are verified below.
 - G3 remaining 14: cold/warm measurements and bottleneck evidence (4); fast shell/nonblocking snapshot (2); backend/query/cache improvements with before/after (5); cached navigation/details targets (3).
 - G4 remaining 10: CACHE_ONLY provider/AI/data/date/recompute invariants (4); truthful per-source phase/outcome UI (2); bounded durable processing and recovery (2); persisted views refresh without raw duplicate lists (2).
 - G5 remaining 14: keyword search/filter/bulk/detail evidence (4); Industry and Collection drill-down/operations (5); durable links and contextual handoffs across workflows (5).
@@ -14,7 +14,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 - G10 remaining 3: Production end-to-end flow with reload/history and safe disposable records (2); final responsive/theme/locale/performance acceptance (1).
 
 - [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
-- [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (2 points verified).
+- [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (4 points verified).
 - [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (6 points verified).
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior (4 points verified).
 - [ ] G5 (15): Keyword, industry and Collection workflows and links (5 points verified).
@@ -29,7 +29,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 ## Verification checklist
 
 - G1: [x] route/history and filter state [x] responsive/keyboard [x] VI/EN and light/dark.
-- G2: [x] source coverage/freshness and top persisted Collections [ ] keywords, opportunities and remaining drill-downs [ ] no transient overwrite or duplicate discovery.
+- G2: [x] source coverage/freshness and top persisted Collections [x] KPI, source and industry chart drill-downs [ ] full summaries and remaining transient/duplicate cleanup.
 - G3: [ ] cold/warm timings [x] shell and lazy routes [x] persisted analytics query batching with Production before/after [ ] cached navigation and details.
 - G4: [x] cache-only provider/AI guard, unchanged results and original observation dates [ ] truthful per-source outcomes/phases [ ] bounded durable recovery.
 - G5: [x] Keywords saved taxonomy Industry/topic filter [x] keyword search/filter/bulk/detail (focused tests and Production reads) [ ] industry and Collection links and operations.
@@ -123,3 +123,7 @@ Production verification for seasonal calendar: deployment `20a8abf` is READY for
 2026-11-29: Production timing instrumentation isolated Collections GET: `search_keywords` read was about 1.57 s, the recursive collection-list query 219 ms (collection reader total 866 ms), while the route totaled 7.62 s. Dashboard did not need the keyword page, pending suggestions or full workbench summary, so it now requests a compact `view=highlights` response that only loads/sorts the top saved Collections. Focused backend tests (2) and frontend dashboard contract tests (5) pass; Ruff and JavaScript syntax checks pass. Production verification pending; score stays 46/100.
 
 2026-11-29: Production deployment `2bf64ed` now returns the five top saved Collections and names (Entertainment 43, Movies 34, Television 9, Elections 7, News & Politics 7), with handler timing 1.16 s versus 7.62 s for the full Collections workbench endpoint. The authenticated Chrome Dashboard shows persisted source coverage/freshness for Wikimedia (1,218, last seen Nov 27) and Google Search (858, Nov 29), and the top Collections. Industry chart links opened `/industries/entertainment.film` with the selected taxonomy; source coverage links opened the matching source filter. Together with prior Dashboard production reads, this passes the fixed 2-point coverage/freshness/Collections item: G2 is 2/10 and the total is 48/100. Testing a top Collection link exposed that its ID was dropped; the deep-link fix is pending deployment, so no drill-down points are added.
+
+2026-11-29: Production commit `8b18d57` is READY. Dashboard top Collection links now preserve their durable ID and open the correct selected Collection (Entertainment, 43 saved keywords) in Chrome. Production source-coverage links opened the matching source filter; an industry chart opened its taxonomy detail and evidence; the `UNKNOWN` KPI opened the `UNKNOWN` keyword list with the filter selected. Recent keyword links had already opened persisted keyword detail. This verifies the fixed 2-point KPI/chart drill-down item. G2 is 4/10 and total progress is 50/100; full persisted summary coverage and legacy Fetch presentation cleanup remain open.
+
+2026-11-29: On the active Production revision, Chrome on the owner's existing port 9223 session loaded the persisted Dashboard successfully. Vercel timing logs recorded dashboard bootstrap handler time at 6.9–7.3 s, compact Collection highlights at 1.1 s and Seasonal Calendar at 1.1 s; the capability request took 14.2 s (11.0 s composition, 3.2 s handler). This is a single warm-session observation, not a controlled cold/warm benchmark. Dashboard analytics now has a summary-only path: it keeps persisted KPI/source/industry/fetch data while omitting analysis algorithm, observation, top-rank and 30-run history reads; the Analysis view keeps the full endpoint and loads when opened. Focused backend tests: 20 passed, 1 PostgreSQL integration skipped because `TRENDSCOUT_TEST_POSTGRES_URL` is unavailable; Ruff clean. Production verification of the reduced 13-to-7 statement projection is pending; no points added.

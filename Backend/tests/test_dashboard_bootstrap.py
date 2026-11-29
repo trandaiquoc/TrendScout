@@ -39,11 +39,17 @@ class DashboardBootstrapTests(unittest.TestCase):
                         (identifier, f'["{topic}"]', f'["{topic}"]'))
 
             result = store.analytics_overview_inputs()["industry_distribution"]
+            dashboard_inputs = store.analytics_overview_inputs(include_analysis_details=False)
 
         self.assertEqual(result, [
             {"category_id": "fashion.clothing", "keywords": 2},
             {"category_id": "technology.ai", "keywords": 1},
         ])
+        self.assertEqual(dashboard_inputs["industry_distribution"], result)
+        self.assertEqual(dashboard_inputs["algorithm_rows"], [])
+        self.assertEqual(dashboard_inputs["observations"], [])
+        self.assertEqual(dashboard_inputs["top"], [])
+        self.assertIsNone(dashboard_inputs["membership_count"])
 
     def test_industry_distribution_resolves_labels_and_omits_unknown_ids(self):
         self.assertEqual(analytics._industry_distribution([
@@ -55,6 +61,45 @@ class DashboardBootstrapTests(unittest.TestCase):
             "parent_id": "fashion",
             "keywords": 7,
         }])
+
+    def test_dashboard_analytics_projection_marks_full_analysis_for_lazy_loading(self):
+        summary = analytics.dashboard_analytics_projection({
+            "algorithm_distribution": [{"algorithm_id": "growth-ratio"}],
+            "source_operations": [{"dataset_id": "dataset-1"}],
+            "observations_over_time": [{"observation_date": "2026-11-27"}],
+            "top_observed": [{"keyword": "example"}],
+            "keyword_totals": {"unique": 3},
+        })
+
+        self.assertEqual(summary["view"], "dashboard")
+        self.assertEqual(summary["keyword_totals"], {"unique": 3})
+        self.assertEqual(summary["algorithm_distribution"], [])
+        self.assertEqual(summary["source_operations"], [])
+        self.assertEqual(summary["observations_over_time"], [])
+        self.assertEqual(summary["top_observed"], [])
+
+    def test_dashboard_summary_queries_only_the_persisted_overview_fields(self):
+        with TemporaryDirectory() as directory:
+            store = CollectionStore(Path(directory) / "dashboard-summary.sqlite")
+            request = SimpleNamespace(
+                state=SimpleNamespace(collection_service=SimpleNamespace(store=store)),
+                app=SimpleNamespace(state=SimpleNamespace(
+                    public_fetch_enabled=False,
+                    public_fetch_source_ids=(),
+                )),
+            )
+
+            summary = analytics.overview(request, summary_only=True)
+            full = analytics.overview(request)
+
+        self.assertEqual(summary["view"], "dashboard")
+        self.assertEqual(summary["keyword_totals"], full["keyword_totals"])
+        self.assertEqual(summary["source_volume"], full["source_volume"])
+        self.assertEqual(summary["industry_distribution"], full["industry_distribution"])
+        self.assertEqual(summary["algorithm_distribution"], [])
+        self.assertEqual(summary["observations_over_time"], [])
+        self.assertEqual(summary["source_operations"], [])
+        self.assertEqual(summary["top_observed"], [])
 
     def test_bootstrap_combines_latest_dataset_analytics_and_first_keyword_page(self):
         request = SimpleNamespace(state=SimpleNamespace())
@@ -90,7 +135,7 @@ class DashboardBootstrapTests(unittest.TestCase):
             "keywords": keywords,
         })
         read_dataset.assert_called_once_with(request)
-        read_analytics.assert_called_once_with(request)
+        read_analytics.assert_called_once_with(request, summary_only=True)
         read_keywords.assert_called_once_with(
             request,
             q="",
@@ -220,6 +265,7 @@ class DashboardBootstrapTests(unittest.TestCase):
             )
         self.assertEqual(result, {
             **projection,
+            "analytics": analytics.dashboard_analytics_projection(projection["analytics"]),
             "item": {**projection["item"], "age_seconds": None},
         })
 

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query, Request
 
 from app.api.analytics import (
     build_local_run_history_projection,
+    dashboard_analytics_projection,
     refresh_analytics_projection_ages,
 )
 from app.api.analytics import (
@@ -130,10 +131,12 @@ def dashboard_bootstrap(
             and isinstance(getattr(request.state, "dashboard_bootstrap", None), dict)):
         validate_public_request_origin(request, request.app.state.settings.environment_profile)
         projection = _refresh_projection_ages(request.state.dashboard_bootstrap)
-        return {key: projection[key] for key in ("item", "analytics", "keywords")}
+        result = {key: projection[key] for key in ("item", "analytics", "keywords")}
+        result["analytics"] = dashboard_analytics_projection(result["analytics"])
+        return result
 
     dataset = latest_dataset(request)
-    analytics = analytics_overview(request)
+    analytics = analytics_overview(request, summary_only=True)
     keywords = latest_keywords(
         request,
         q=q,

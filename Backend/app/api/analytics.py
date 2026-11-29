@@ -19,6 +19,22 @@ from app.taxonomy.registry import TAXONOMY_VERSION
 router = APIRouter()
 
 
+def dashboard_analytics_projection(payload):
+    """Keep only persisted summary fields needed by the default Overview tab."""
+    value = deepcopy(payload) if isinstance(payload, dict) else {}
+    value["view"] = "dashboard"
+    value["algorithm_distribution"] = []
+    value["source_operations"] = []
+    value["observations_over_time"] = []
+    value["top_observed"] = []
+    value["top_observed_context"] = None
+    value["multi_source_coverage"] = {
+        **(value.get("multi_source_coverage") or {}),
+        "shared_keyword_overlap": None,
+    }
+    return value
+
+
 def _source_role_profiles(source_rows=None, verification_rows=None):
     """Describe each provider by its actual role and keep unlike measures separate."""
     ledger_available = source_rows is not None
@@ -209,11 +225,12 @@ def _scheduler_status(request: Request):
 
 
 @router.get("/analytics/overview")
-def overview(request: Request):
+def overview(request: Request, *, summary_only=False):
     request_state = getattr(request, "state", None)
     if (getattr(request_state, "analytics_overview_available", False)
             and isinstance(getattr(request_state, "analytics_overview", None), dict)):
-        return refresh_analytics_projection_ages(request_state.analytics_overview)
+        projection = refresh_analytics_projection_ages(request_state.analytics_overview)
+        return dashboard_analytics_projection(projection) if summary_only else projection
     service = (getattr(request_state, "collection_service", None)
                or getattr(request.app.state, "collection_service", None))
     if service is None:
@@ -243,6 +260,7 @@ def overview(request: Request):
                     "processing_status": "NOT_CONFIGURED",
                 }
             return {
+                "view": "dashboard" if summary_only else "full",
                 "keyword_totals": {
                     "unique": None, "eligible": None, "excluded": None,
                     "classified": None, "ambiguous": None, "unknown": None,
@@ -290,7 +308,9 @@ def overview(request: Request):
                 },
             }
         raise HTTPException(503, {"code": "ANALYTICS_UNAVAILABLE"})
-    overview_inputs = service.store.analytics_overview_inputs()
+    overview_inputs = service.store.analytics_overview_inputs(
+        include_analysis_details=not summary_only,
+    )
     totals = overview_inputs["totals"]
     classifications = overview_inputs["classifications"]
     source_rows = overview_inputs["source_rows"]
@@ -421,6 +441,7 @@ def overview(request: Request):
         except (ValueError, TypeError):
             successful_item["age_seconds"] = None
     return {
+        "view": "dashboard" if summary_only else "full",
         "keyword_totals": {
             "unique": totals["keywords"] or 0,
             "eligible": totals["eligible"] or 0,

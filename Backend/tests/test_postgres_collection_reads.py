@@ -55,6 +55,7 @@ def test_analytics_overview_batches_independent_reads_in_one_pipeline(monkeypatc
             self.pipeline_syncs = 0
             self.analytics_statements = 0
             self.in_pipeline = False
+            self.summary_only = False
 
         def transaction(self):
             return nullcontext()
@@ -74,6 +75,14 @@ def test_analytics_overview_batches_independent_reads_in_one_pipeline(monkeypatc
                 [], [], [], None, [], None,
                 {"count": 0}, {"count": 0},
             ]
+            if self.summary_only:
+                rows = [
+                    {"keywords": 0, "eligible": 0, "excluded": 0},
+                    [], [], [],
+                    {"google_trends_candidates": 0, "google_search_candidates": 0,
+                     "bing_search_candidates": 0},
+                    None, None,
+                ]
             result = rows[self.analytics_statements - 1]
             return Cursor(self, row=result if isinstance(result, dict) or result is None else None,
                           rows=result if isinstance(result, list) else ())
@@ -94,6 +103,16 @@ def test_analytics_overview_batches_independent_reads_in_one_pipeline(monkeypatc
     assert result["membership_count"] == result["unassigned_topic_count"] == 0
     assert connection.pipeline_syncs == 1
     assert connection.analytics_statements == 13
+
+    connection.pipeline_syncs = 0
+    connection.analytics_statements = 0
+    connection.summary_only = True
+    summary = reader.analytics_overview_inputs(include_analysis_details=False)
+    assert summary["algorithm_rows"] == summary["observations"] == summary["top"] == []
+    assert summary["history"] == []
+    assert summary["membership_count"] is summary["unassigned_topic_count"] is None
+    assert connection.pipeline_syncs == 1
+    assert connection.analytics_statements == 7
 
 
 def test_summary_and_tree_match_legacy_on_isolated_postgres(tmp_path):
@@ -198,6 +217,9 @@ def test_summary_and_tree_match_legacy_on_isolated_postgres(tmp_path):
                             {"source": "synthetic", "algorithm_id": "score", "status": "COMPLETED"}):
                 assert reader.algorithm_results_overview(**options) == legacy.algorithm_results_overview(**options)
             assert reader.analytics_overview_inputs() == legacy.analytics_overview_inputs()
+            assert reader.analytics_overview_inputs(include_analysis_details=False) == (
+                legacy.analytics_overview_inputs(include_analysis_details=False)
+            )
             pg_metrics = reader.runtime_storage_metrics("unused-model")
             assert pg_metrics["engine"] == "POSTGRESQL"
             assert pg_metrics["integrity"] is None

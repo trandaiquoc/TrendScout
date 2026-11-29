@@ -530,7 +530,9 @@ class CollectionStore:
                 "total": total, "limit": limit, "offset": offset,
                 "next_offset": offset + limit if offset + limit < total else None}
 
-    def analytics_overview_inputs(self):
+    def analytics_overview_inputs(self, *, include_analysis_details=True):
+        if type(include_analysis_details) is not bool:
+            raise ValueError("include_analysis_details must be a boolean")
         mode = self.data_mode_scope
         parameters = (mode,) if mode else ()
         keyword_filter = " AND k.data_mode=?" if mode else ""
@@ -577,46 +579,55 @@ class CollectionStore:
                     AS bing_search_candidates
                 FROM keywords k WHERE k.source='google_web_serp'"""
                 + keyword_filter, parameters).fetchone()
-            algorithm_rows = db.execute("""SELECT r.algorithm_id,r.version,r.status,count(*) AS count
-                FROM algorithm_results r JOIN keywords k ON k.id=r.keyword_id
-                LEFT JOIN classification_results cr ON cr.keyword_id=k.id
-                WHERE COALESCE(cr.classification_status,'')<>'INELIGIBLE'""" + keyword_filter
-                + " GROUP BY r.algorithm_id,r.version,r.status ORDER BY r.algorithm_id,r.status",
-                parameters).fetchall()
-            observations = db.execute("""SELECT o.source,o.observation_date,
-                count(DISTINCT o.keyword_id) AS keywords,sum(o.status='OBSERVED') AS observed,
-                sum(o.status<>'OBSERVED') AS unavailable FROM algorithm_observations o
-                JOIN keywords k ON k.id=o.keyword_id WHERE 1=1""" + keyword_filter
-                + " GROUP BY o.source,o.observation_date ORDER BY o.observation_date,o.source",
-                parameters).fetchall()
-            top = db.execute("""SELECT k.id,k.keyword,k.source,k.project,k.observed_at,r.value,r.metric,
-                r.unit,r.updated_at,r.result_json FROM algorithm_results r JOIN keywords k ON k.id=r.keyword_id
-                WHERE r.algorithm_id='observed-volume-rank' AND r.status='COMPLETED' AND r.value IS NOT NULL
-                AND k.eligible=1 AND COALESCE((SELECT classification_status FROM classification_results cr
-                    WHERE cr.keyword_id=k.id),'')<>'INELIGIBLE'""" + keyword_filter
-                + " ORDER BY r.updated_at DESC,k.keyword COLLATE NOCASE LIMIT 1000", parameters).fetchall()
+            algorithm_rows = []
+            observations = []
+            top = []
+            history = []
+            membership_count = None
+            unassigned_topic_count = None
+            if include_analysis_details:
+                algorithm_rows = db.execute("""SELECT r.algorithm_id,r.version,r.status,count(*) AS count
+                    FROM algorithm_results r JOIN keywords k ON k.id=r.keyword_id
+                    LEFT JOIN classification_results cr ON cr.keyword_id=k.id
+                    WHERE COALESCE(cr.classification_status,'')<>'INELIGIBLE'""" + keyword_filter
+                    + " GROUP BY r.algorithm_id,r.version,r.status ORDER BY r.algorithm_id,r.status",
+                    parameters).fetchall()
+                observations = db.execute("""SELECT o.source,o.observation_date,
+                    count(DISTINCT o.keyword_id) AS keywords,sum(o.status='OBSERVED') AS observed,
+                    sum(o.status<>'OBSERVED') AS unavailable FROM algorithm_observations o
+                    JOIN keywords k ON k.id=o.keyword_id WHERE 1=1""" + keyword_filter
+                    + " GROUP BY o.source,o.observation_date ORDER BY o.observation_date,o.source",
+                    parameters).fetchall()
+                top = db.execute("""SELECT k.id,k.keyword,k.source,k.project,k.observed_at,r.value,r.metric,
+                    r.unit,r.updated_at,r.result_json FROM algorithm_results r JOIN keywords k ON k.id=r.keyword_id
+                    WHERE r.algorithm_id='observed-volume-rank' AND r.status='COMPLETED' AND r.value IS NOT NULL
+                    AND k.eligible=1 AND COALESCE((SELECT classification_status FROM classification_results cr
+                        WHERE cr.keyword_id=k.id),'')<>'INELIGIBLE'""" + keyword_filter
+                    + " ORDER BY r.updated_at DESC,k.keyword COLLATE NOCASE LIMIT 1000", parameters).fetchall()
             latest = db.execute("""SELECT dataset_id,status,data_mode,source_manifest,provider_record_count,
                 received_record_count,retained_keyword_count,rejected_record_count,observation_start,
                 observation_end,fetched_at,created_at,quality_flags,processing_status,eligible_keyword_count,
                 assigned_keyword_count,unassigned_keyword_count FROM dataset_snapshots"""
                 + dataset_filter + " ORDER BY created_at DESC LIMIT 1", parameters).fetchone()
-            history = db.execute("""SELECT dataset_id,status,data_mode,source_manifest,provider_record_count,
-                received_record_count,retained_keyword_count,rejected_record_count,observation_start,
-                observation_end,fetched_at,quality_flags,processing_status FROM dataset_snapshots"""
-                + dataset_filter + " ORDER BY created_at DESC LIMIT 30", parameters).fetchall()
+            if include_analysis_details:
+                history = db.execute("""SELECT dataset_id,status,data_mode,source_manifest,provider_record_count,
+                    received_record_count,retained_keyword_count,rejected_record_count,observation_start,
+                    observation_end,fetched_at,quality_flags,processing_status FROM dataset_snapshots"""
+                    + dataset_filter + " ORDER BY created_at DESC LIMIT 30", parameters).fetchall()
             successful = db.execute("""SELECT dataset_id,status,data_mode,source_manifest,fetched_at,created_at,
                 observation_start,observation_end,quality_flags FROM dataset_snapshots
                 WHERE status IN ('SUCCESS','PARTIAL') """ + ("AND data_mode=? " if mode else "")
                 + "ORDER BY created_at DESC LIMIT 1", parameters).fetchone()
-            membership_count = db.execute("""SELECT count(DISTINCT m.keyword_id) FROM memberships m
-                JOIN keywords k ON k.id=m.keyword_id LEFT JOIN classification_results cr ON cr.keyword_id=k.id
-                WHERE COALESCE(cr.classification_status,'')<>'INELIGIBLE'""" + keyword_filter,
-                parameters).fetchone()[0]
-            unassigned_topic_count = db.execute("""SELECT count(*) FROM keywords k
-                WHERE k.eligible=1 AND COALESCE((SELECT classification_status FROM classification_results cr
-                    WHERE cr.keyword_id=k.id),'')<>'INELIGIBLE' AND NOT EXISTS(
-                    SELECT 1 FROM memberships m WHERE m.keyword_id=k.id)""" + keyword_filter,
-                parameters).fetchone()[0]
+            if include_analysis_details:
+                membership_count = db.execute("""SELECT count(DISTINCT m.keyword_id) FROM memberships m
+                    JOIN keywords k ON k.id=m.keyword_id LEFT JOIN classification_results cr ON cr.keyword_id=k.id
+                    WHERE COALESCE(cr.classification_status,'')<>'INELIGIBLE'""" + keyword_filter,
+                    parameters).fetchone()[0]
+                unassigned_topic_count = db.execute("""SELECT count(*) FROM keywords k
+                    WHERE k.eligible=1 AND COALESCE((SELECT classification_status FROM classification_results cr
+                        WHERE cr.keyword_id=k.id),'')<>'INELIGIBLE' AND NOT EXISTS(
+                        SELECT 1 FROM memberships m WHERE m.keyword_id=k.id)""" + keyword_filter,
+                    parameters).fetchone()[0]
         return {
             "totals": dict(totals),
             "classifications": [dict(row) for row in classifications],
