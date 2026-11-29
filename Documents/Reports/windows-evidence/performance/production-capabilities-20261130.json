@@ -443,5 +443,24 @@
     "selected_saved_signals": 1,
     "inference_submitted": false,
     "result": "Production handoff renders and restores the durable saved keyword selection; no AI inference or data mutation."
+  },
+  "run_history_phase_after_9397fa6": {
+    "observed_at_local": "2026-11-30 Asia/Bangkok",
+    "method": "Owner Chrome existing authenticated session via Chrome DevTools Protocol on port 9223",
+    "deployment": "9397fa635f554c4e146857b4f37ba7e04c823ef2",
+    "deployment_state": "READY",
+    "primary_alias": "trend-scout-mu.vercel.app",
+    "run_id": "f66696e61ab828bb205b8a425551870f",
+    "detail_http_status": 200,
+    "fetch_outcome": "PARTIAL",
+    "source_outcome": "SUCCESS",
+    "source_delivery": "CACHED",
+    "provider_request_count": 0,
+    "collection_status": "PROCESSING",
+    "backend_stage": "ANALYZING_SEMANTIC_MEANING",
+    "localized_collection_phase": "Phân tích ngữ nghĩa của từ khóa đã lưu",
+    "raw_enum_visible": false,
+    "ai_or_recovery_action": false,
+    "result": "Production Run History clearly separates source result, cached delivery and actual Collections processing phase; no recovery, Fetch or mutation was triggered."
   }
 }

@@ -1,11 +1,11 @@
-# MVP progress — 57/100
+# MVP progress — 59/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
 Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not reweight):
 - G2 remaining 6: persisted dashboard summaries for keywords/trends/industry/opportunities/events (4); remove duplicate/transient/raw technical presentation (2). Coverage/freshness/Collections (2) and KPI/chart drill-downs (2) are verified below.
 - G3 remaining 14: cold/warm measurements and bottleneck evidence (4); fast shell/nonblocking snapshot (2); backend/query/cache improvements with before/after (5); cached navigation/details targets (3).
-- G4 remaining 10: CACHE_ONLY provider/AI/data/date/recompute invariants (4); truthful per-source phase/outcome UI (2); bounded durable processing and recovery (2); persisted views refresh without raw duplicate lists (2).
+- G4 remaining 8: CACHE_ONLY provider/AI/data/date/recompute invariants (4); bounded durable processing and recovery (2); persisted views refresh without raw duplicate lists (2). Truthful per-source outcome and backend-confirmed Collection phase UI (2) verified in Production.
 - G5 remaining 14: keyword search/filter/bulk/detail evidence (4); Industry and Collection drill-down/operations (5); durable links and contextual handoffs across workflows (5).
 - G6 remaining 6: persisted consumer observations with clear provenance (3); social workspace/evidence links without fabricated feeds (3).
 - G7 remaining 3: recommendation entry points from Keyword, Industry, Collection, Niche and seasonal event, reopening saved work without inference (3).
@@ -16,7 +16,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 - [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
 - [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (6 points verified).
 - [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (11 points verified).
-- [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior (4 points verified).
+- [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior (6 points verified).
 - [ ] G5 (15): Keyword, industry and Collection workflows and links (5 points verified).
 - [ ] G6 (10): Niches, consumer topics, social and seasonal calendar (4 points verified).
 - [ ] G7 (10): Product opportunities and saved library (7 points verified).
@@ -31,7 +31,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 - G1: [x] route/history and filter state [x] responsive/keyboard [x] VI/EN and light/dark.
 - G2: [x] source coverage/freshness and top persisted Collections [x] KPI, source and industry chart drill-downs [x] active Production Dashboard has persisted rows only, no raw status/source IDs or duplicate links [ ] full keyword-new/growth/trend/opportunity summaries.
 - G3: [ ] controlled cold/warm timings [x] shell and lazy routes [x] persisted analytics query batching with Production before/after [x] remove capability-read write/duplicate state reads with Production before/after [ ] cached navigation and details.
-- G4: [x] cache-only provider/AI guard, unchanged results and original observation dates [ ] truthful per-source outcomes/phases [ ] bounded durable recovery.
+- G4: [x] cache-only provider/AI guard, unchanged results and original observation dates [x] Production Run History shows provider outcome/delivery separately from the backend-confirmed Collection processing phase [ ] bounded durable recovery [ ] persisted Dashboard/Keywords/Collections refresh after CACHE_ONLY without raw duplicate lists.
 - G5: [x] Keywords saved taxonomy Industry/topic filter [x] keyword search/filter/bulk/detail (focused tests and Production reads) [ ] industry and Collection links and operations.
 - G6: [x] product niche workspace and evidence links [x] dated seasonal calendar, configurable lead times and saved links [ ] consumer/social evidence.
 - G7: [x] discover candidates from persisted keyword/industry/Collection/niche evidence [ ] recommendation entry points from keyword/Collection/industry/niche/event (Production Industry, Niche, Collection and Keyword handoffs verified; seasonal-event entry remains unverified) [x] save a completed recommendation by durable job reference without inference [x] reopen/search/category/status/favorite/paginate saved ideas [x] edit user fields separately from immutable AI snapshot [x] compare/delete saved ideas [x] expose evidence freshness [x] filter by industry/Collection/created/updated date [x] link saved ideas to related keyword and Collection details.
@@ -164,3 +164,4 @@ Production verification for seasonal calendar: deployment `20a8abf` is READY for
 
 2026-11-30: Owner Chrome opened the persisted Movies Collection (	opic-2ff5c8989ee188b626e77fc6d40ba319) and activated its Product Opportunities action. It preserved collection_id, selected Movies in Products, and displayed 20 of its 34 saved keyword candidates; recommendation generation stayed disabled with no selected signals. The existing winter storm warning keyword detail deep link also rendered its saved Google evidence, but its detail dialog had no product action. Only read/navigation UI and GET requests were used. G7's fixed multi-entry acceptance remains open for the keyword and seasonal-event paths; no score change. Owner's Chrome tab was returned to /trends.
 2026-11-30: Production deployment `b1b7795` is READY. In Owner Chrome on port 9223, saved keyword `winter storm warning` opened a localized “Khám phá cơ hội sản phẩm từ từ khóa này” action. Clicking it opened `/products?keyword_id=b1c4d4d6f6267f5bf7c5b9f29df3f9f99337a344a50a8c5360e9989544b81ab2`, and Products restored that exact saved keyword as the single selected signal. No recommendation was submitted or inferred. The seasonal-event path remains unverified because existing Production events have no linked saved signals; G7's fixed 3-point bundle remains open and the score stays 57/100. Owner Chrome is being restored to `/trends`.
+2026-11-30: Production deployment `9397fa6` is READY on `trend-scout-mu.vercel.app`. Owner Chrome Run History displays each saved source outcome separately from cached delivery, and separately displays Collections status and its backend-confirmed phase (“Phân tích ngữ nghĩa của từ khóa đã lưu”) for the stuck historical run. The run detail GET returned HTTP 200; UI showed zero provider requests and CACHED delivery for Wikimedia; status and phase contain no raw enum. No recovery action, Fetch, inference or mutation was performed. G4's fixed 2-point status/phase item is now verified (6/10); CACHE_ONLY model-call guard evidence, bounded recovery and post-run persisted refresh remain open. Total 59/100.
