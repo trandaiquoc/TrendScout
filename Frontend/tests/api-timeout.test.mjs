@@ -37,6 +37,7 @@ async function requestedTimeout(path, options = {}) {
 test('slow Firestore-backed dashboard reads allow Vercel cold starts', async () => {
   for (const path of [
     '/api/v1/collections',
+    '/api/v1/ai/product-ideas?limit=50&offset=0',
     '/api/v1/collections/collection-1',
     '/api/v1/dashboard/bootstrap',
     '/api/v1/datasets/latest',
@@ -190,6 +191,26 @@ test('dashboard bootstrap response is cached briefly and invalidated by writes',
     await requestJson('/api/v1/collections', { method: 'POST', body: { name: 'test' } });
     assert.deepEqual(await getJson(path), { revision: 3 });
     assert.equal(reads, 3);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('Product Library reads share requests briefly and writes invalidate the saved list', async () => {
+  const previousFetch = globalThis.fetch;
+  let reads = 0;
+  globalThis.fetch = async () => new Response(JSON.stringify({ revision: ++reads, items: [] }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  try {
+    const path = '/api/v1/ai/product-ideas?limit=50&offset=0';
+    assert.deepEqual(await getJson(path), { revision: 1, items: [] });
+    assert.deepEqual(await getJson(path), { revision: 1, items: [] });
+    await requestJson('/api/v1/ai/product-ideas', {
+      method: 'POST', body: { job_id: 'completed-fixture', recommendation_index: 0 },
+    });
+    assert.deepEqual(await getJson(path), { revision: 3, items: [] });
   } finally {
     globalThis.fetch = previousFetch;
   }

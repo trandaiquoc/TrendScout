@@ -253,6 +253,7 @@ export function initializeProductLibrary() {
   async function load({ append = false } = {}) {
     const sequence = ++state.sequence;
     const offset = append ? state.nextOffset ?? 0 : 0;
+    if (!append) $('#product-library-status-message').textContent = label('product-library.loading', 'Loading saved ideas…');
     try {
       const result = await getJson(`/api/v1/ai/product-ideas?${requestParams(offset)}`, { locale: getLocale() });
       if (sequence !== state.sequence) return;
@@ -265,6 +266,13 @@ export function initializeProductLibrary() {
       root?.replaceChildren(create('p', error?.message || label('product-library.load-error', 'The product library could not be loaded.')));
       $('#product-library-count').textContent = '';
       $('#product-library-more').hidden = true;
+      const message = $('#product-library-status-message');
+      if (message) {
+        message.replaceChildren();
+        const retry = create('button', label('product-library.retry', 'Try again'), 'button button-secondary');
+        retry.type = 'button'; retry.addEventListener('click', () => void load());
+        message.append(retry);
+      }
     }
   }
 

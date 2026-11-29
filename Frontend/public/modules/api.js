@@ -22,6 +22,7 @@ function pageReadCacheable(path) {
   if (pathname.startsWith('/api/v1/collections/jobs/')) return false;
   return pathname === '/api/v1/collections'
     || pathname.startsWith('/api/v1/collections/')
+    || pathname === '/api/v1/ai/product-ideas'
     || pathname === '/api/v1/datasets/latest'
     || pathname.startsWith('/api/v1/datasets/latest/keywords')
     || pathname === '/api/v1/dashboard/bootstrap'
@@ -65,6 +66,7 @@ function requestTimeoutMs(path, requestedTimeoutMs) {
   if (path === '/api/v1/collections' || path.startsWith('/api/v1/collections/')
       || path === '/api/v1/datasets/latest'
       || path.startsWith('/api/v1/datasets/latest/')
+      || pathname === '/api/v1/ai/product-ideas'
       || pathname === '/api/v1/dashboard/bootstrap'
       || path === '/api/v1/analytics/overview'
       || pathname === '/api/v1/algorithms/results'

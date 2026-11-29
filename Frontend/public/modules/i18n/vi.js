@@ -1916,6 +1916,8 @@ export const vi = {
   "product-library.title": "Thư viện sản phẩm",
   "product-library.description": "Mở lại giả thuyết AI đã lưu, so sánh ý tưởng và giữ phần chỉnh sửa tách biệt với nội dung gốc từ model.",
   "product-library.search": "Tìm ý tưởng",
+  "product-library.loading": "Đang tải ý tưởng đã lưu…",
+  "product-library.retry": "Thử lại",
   "product-library.category": "Danh mục",
   "product-library.status": "Trạng thái quy trình",
   "product-library.all-statuses": "Mọi trạng thái",

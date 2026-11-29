@@ -1916,6 +1916,8 @@ export const en = {
   "product-library.title": "Product library",
   "product-library.description": "Reopen saved AI hypotheses, compare ideas, and keep your edits separate from the original model output.",
   "product-library.search": "Search ideas",
+  "product-library.loading": "Loading saved ideas…",
+  "product-library.retry": "Try again",
   "product-library.category": "Category",
   "product-library.status": "Workflow status",
   "product-library.all-statuses": "All statuses",
