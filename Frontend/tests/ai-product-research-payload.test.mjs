@@ -20,7 +20,9 @@ test('maps one linked keyword and recommendation evidence into an editable resea
     uncertainty: 'No purchase-intent evidence',
     research_steps: ['Interview target users'],
     target_market: 'US travel accessories',
-  }, ['Wikimedia · pageviews · US · 2026-11-27'], keywords);
+  }, ['Wikimedia · pageviews · US · 2026-11-27'], keywords, {
+    productIdeaId: 'a'.repeat(32), collectionIds: ['collection-a', 'collection-a', '../unsafe'],
+  });
 
   assert.equal(payload.keyword_id, 'a1');
   assert.equal(payload.subject, 'Compact espresso travel kit');
@@ -34,7 +36,12 @@ test('maps one linked keyword and recommendation evidence into an editable resea
   assert.equal(payload.ip_notes, 'Review existing patents');
   assert.match(payload.risk_notes, /No purchase-intent evidence/);
   assert.match(payload.risk_notes, /food-contact rules/);
-  assert.equal(payload.findings, 'Interview target users');
+  assert.equal(payload.product_idea_id, 'a'.repeat(32));
+  assert.deepEqual(payload.collection_ids, ['collection-a']);
+  assert.match(payload.findings, /Materials: Steel\nFood-safe silicone/);
+  assert.match(payload.findings, /Manufacturing considerations: Verify pressure safety\./);
+  assert.match(payload.findings, /Export considerations: Check applicable import requirements\./);
+  assert.match(payload.findings, /Interview target users/);
   assert.equal(payload.status, 'DRAFT');
 });
 

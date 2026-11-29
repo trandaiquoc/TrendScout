@@ -72,8 +72,8 @@ window.fetch=(path,opts={})=>{
     return Promise.resolve(new Response(JSON.stringify({job_id:'synthetic-job-fixture',status:'COMPLETED',cached:true,processed:1,recommendations:[window.fixtureAiRecommendation],lineage:{model_provider:{provider:'synthetic-fixture',model:'offline'}} ,evidence_scope:[]}),{status:200}));
   }
   if(p==='/api/v1/ai/product-ideas'&&request.method==='POST'){
-    const body=JSON.parse(request.body);const recommendation=window.fixtureAiRecommendation;
-    const item={id:'product-idea-saved-fixture',source_ref:body.job_id+':'+body.recommendation_index,recommendation,lineage:{result_expires_at:'2027-01-01T00:00:00+00:00'},user_edits:{},status:'SAVED',is_favorite:false,created_at:'2026-11-29T00:00:00Z',updated_at:'2026-11-29T00:00:00Z',display:{...recommendation},evidence_status:'CURRENT'};
+    const body=JSON.parse(request.body);const existing=window.fixtureProductIdeas.find(item=>item.source_ref===body.job_id+':'+body.recommendation_index);if(existing)return Promise.resolve(new Response(JSON.stringify(existing),{status:200}));const recommendation=window.fixtureAiRecommendation;
+    const item={id:'d'.repeat(32),source_ref:body.job_id+':'+body.recommendation_index,recommendation,lineage:{result_expires_at:'2027-01-01T00:00:00+00:00'},user_edits:{},status:'SAVED',is_favorite:false,created_at:'2026-11-29T00:00:00Z',updated_at:'2026-11-29T00:00:00Z',display:{...recommendation},evidence_status:'CURRENT'};
     window.fixtureProductIdeas.unshift(item);return Promise.resolve(new Response(JSON.stringify(item),{status:201}));
   }
   if(p.startsWith('/api/v1/ai/product-ideas/')&&p.endsWith('/references')&&request.method==='POST'){
@@ -546,6 +546,11 @@ CHECK = r"""<script>
     const marketplaceLinks=[...hypothesisCard.querySelectorAll('.ai-product-output-section a')];
     check(marketplaceLinks.map(link=>link.textContent).join('|')==='Amazon US|Etsy|Walmart|AliExpress|Alibaba','product hypotheses include all five marketplace research links');
     check(marketplaceLinks.every(link=>link.target==='_blank'&&link.rel.includes('noopener')&&link.rel.includes('noreferrer'))&&!hypothesisCard.textContent.includes('Unsafe test destination'),'marketplace links open safely and reject unlisted hosts');
+    hypothesisCard.querySelectorAll('.ai-product-card-actions button')[1].click();
+    await until(()=>testRequests.some(request=>request.path==='/api/v1/research'&&request.method==='POST'&&JSON.parse(request.body).subject==='Synthetic travel organizer'));
+    const directResearch=JSON.parse(testRequests.find(request=>request.path==='/api/v1/research'&&request.method==='POST'&&JSON.parse(request.body).subject==='Synthetic travel organizer').body);
+    check(directResearch.product_idea_id==='d'.repeat(32)&&directResearch.collection_ids.includes('collection-a')&&directResearch.findings.includes('Materials: Recycled fabric')&&directResearch.findings.includes('Manufacturing considerations: Review production capacity.')&&directResearch.findings.includes('Export considerations: Check current export requirements.'),'one-step Research action first saves a linked Product Opportunity and carries Collections plus manufacturing/export context');
+    await until(()=>hypothesisCard.querySelector('.ai-product-card-actions button:nth-of-type(1)')?.disabled);
     hypothesisCard.querySelector('.ai-product-card-actions button').click();
     await until(()=>[...document.querySelectorAll('#product-library-records .product-idea-card h3')].some(node=>node.textContent==='Synthetic travel organizer'));
     const savedHypothesis=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
@@ -561,7 +566,7 @@ CHECK = r"""<script>
     check(renderedReference&&Boolean(referenceForm)&&!referenceForm?.classList.contains('product-reference-add'),'manual marketplace reference is rendered after saving');
     check(referenceForm?.querySelector('a')?.href.startsWith('https://')&&referenceForm?.querySelector('a')?.rel.includes('noopener')&&referenceForm?.querySelector('a')?.target==='_blank','manual listing link opens safely in a new tab');
     if(referenceForm){referenceForm.elements.namedItem('price').value='34.5';referenceForm.requestSubmit();await until(()=>testRequests.some(request=>request.method==='PATCH'&&request.path.includes('/references/')));}
-    check(window.fixtureProductIdeas.find(item=>item.id==='product-idea-saved-fixture').user_edits.marketplace_references[0].price===34.5,'manual reference edits persist separately from the AI recommendation snapshot');
+    check(window.fixtureProductIdeas.find(item=>item.id==='d'.repeat(32)).user_edits.marketplace_references[0].price===34.5,'manual reference edits persist separately from the AI recommendation snapshot');
     const referenceResearch=referenceCard.querySelector('.product-idea-actions button');referenceResearch.click();
     await until(()=>testRequests.some(request=>request.method==='POST'&&request.path==='/api/v1/research'&&JSON.parse(request.body).market_evidence.includes('Woven storage basket')));
     check(testRequests.some(request=>request.path==='/api/v1/research'&&JSON.parse(request.body).market_evidence.includes('https://example.com/listing/1')),'Product Research draft carries the checked listing and observation context');
@@ -571,8 +576,8 @@ CHECK = r"""<script>
     check(ideaCard.querySelector('.product-idea-related a[href="/collections/collection-a"][data-deep-route]')?.textContent==='Fixture Collection A','saved idea links to its related Collection detail');
     ideaCard.querySelector('.product-idea-actions button').click();
     await until(()=>testRequests.some(request=>request.path==='/api/v1/research'&&request.method==='POST'&&JSON.parse(request.body).subject==='Synthetic travel organizer'));
-    const researchFromLibrary=testRequests.find(request=>request.path==='/api/v1/research'&&request.method==='POST'&&JSON.parse(request.body).subject==='Synthetic travel organizer');
-    check(researchFromLibrary&&JSON.parse(researchFromLibrary.body).status==='DRAFT'&&JSON.parse(researchFromLibrary.body).keyword_id==='c'.repeat(64)&&JSON.parse(researchFromLibrary.body).product_idea_id==='product-idea-saved-fixture'&&JSON.parse(researchFromLibrary.body).collection_ids.includes('collection-a')&&JSON.parse(researchFromLibrary.body).market_evidence.includes('product-idea-saved-fixture')&&JSON.parse(researchFromLibrary.body).findings.includes('Materials: Recycled fabric')&&JSON.parse(researchFromLibrary.body).findings.includes('Manufacturing considerations: Review production capacity.')&&JSON.parse(researchFromLibrary.body).findings.includes('Export considerations: Check current export requirements.')&&JSON.parse(researchFromLibrary.body).findings.includes('Interview target users.'),'Product Library creates a prefilled Research draft with structured Product, Keyword and Collection links, evidence, materials, production/export considerations and AI provenance');
+    const researchFromLibrary=testRequests.filter(request=>request.path==='/api/v1/research'&&request.method==='POST'&&JSON.parse(request.body).subject==='Synthetic travel organizer').at(-1);
+    check(researchFromLibrary&&JSON.parse(researchFromLibrary.body).status==='DRAFT'&&JSON.parse(researchFromLibrary.body).keyword_id==='c'.repeat(64)&&JSON.parse(researchFromLibrary.body).product_idea_id==='d'.repeat(32)&&JSON.parse(researchFromLibrary.body).collection_ids.includes('collection-a')&&JSON.parse(researchFromLibrary.body).market_evidence.includes('d'.repeat(32))&&JSON.parse(researchFromLibrary.body).findings.includes('Materials: Recycled fabric')&&JSON.parse(researchFromLibrary.body).findings.includes('Manufacturing considerations: Review production capacity.')&&JSON.parse(researchFromLibrary.body).findings.includes('Export considerations: Check current export requirements.')&&JSON.parse(researchFromLibrary.body).findings.includes('Interview target users.'),'Product Library creates a prefilled Research draft with structured Product, Keyword and Collection links, evidence, materials, production/export considerations and AI provenance');
     await until(()=>ideaCard.querySelector('.product-idea-meta a[href="/research"]'));
     check(ideaCard.querySelector('.product-idea-actions button').disabled&&ideaCard.querySelector('.product-idea-meta a[href="/research"]'),'successful Research transfer disables duplicate submission and links to the Research workspace');
     const ideaCompare=ideaCard.querySelector('.product-idea-actions input[type=checkbox]');ideaCompare.checked=true;ideaCompare.dispatchEvent(new Event('change',{bubbles:true}));
@@ -583,7 +588,7 @@ CHECK = r"""<script>
     referenceCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
     window.confirm=()=>true;
     referenceCard.querySelector('.product-reference-form button.text-button').click();await wait(50);
-    check(!window.fixtureProductIdeas.find(item=>item.id==='product-idea-saved-fixture').user_edits.marketplace_references.length,'manual marketplace reference can be removed');
+    check(!window.fixtureProductIdeas.find(item=>item.id==='d'.repeat(32)).user_edits.marketplace_references.length,'manual marketplace reference can be removed');
     const industryFilter=document.querySelector('#product-library-industry');industryFilter.value='gaming';industryFilter.dispatchEvent(new Event('input',{bubbles:true}));await wait(300);
     check(testRequests.some(request=>request.path.includes('industry=gaming'))&&document.querySelectorAll('#product-library-records .product-idea-card').length===2,'Industry/topic filter uses saved taxonomy context');
     const collectionFilter=document.querySelector('#product-library-collection');collectionFilter.value='fixture collection';collectionFilter.dispatchEvent(new Event('input',{bubbles:true}));await wait(300);
@@ -603,15 +608,15 @@ CHECK = r"""<script>
     const editedName=editDetails.querySelector('input');editedName.value='Edited synthetic travel kit';
     editDetails.querySelector('button').click();
     await until(()=>[...document.querySelectorAll('#product-library-records .product-idea-card h3')].some(node=>node.textContent==='Edited synthetic travel kit'));
-    check(window.fixtureProductIdeas.find(item=>item.id==='product-idea-saved-fixture').recommendation.product_name==='Synthetic travel organizer','user edits remain separate from the immutable synthetic AI snapshot');
+    check(window.fixtureProductIdeas.find(item=>item.id==='d'.repeat(32)).recommendation.product_name==='Synthetic travel organizer','user edits remain separate from the immutable synthetic AI snapshot');
     let editedCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Edited synthetic travel kit');
     editedCard.querySelector('.product-idea-actions button[aria-pressed]').click();await wait(40);
-    check(window.fixtureProductIdeas.find(item=>item.id==='product-idea-saved-fixture').is_favorite,'favorite action persists independently');
+    check(window.fixtureProductIdeas.find(item=>item.id==='d'.repeat(32)).is_favorite,'favorite action persists independently');
     document.querySelector('#product-library-favorites').click();await wait(50);
     check(document.querySelectorAll('#product-library-records .product-idea-card').length===1,'favorite filter narrows the saved library');
     window.confirm=()=>true;
     document.querySelector('#product-library-records .product-idea-actions button.text-button').click();await wait(50);
-    check(!window.fixtureProductIdeas.some(item=>item.id==='product-idea-saved-fixture'),'remove action deletes only the chosen saved idea');
+    check(!window.fixtureProductIdeas.some(item=>item.id==='d'.repeat(32)),'remove action deletes only the chosen saved idea');
     check(!document.querySelector('[data-nav=refresh]'),'scheduler navigation is absent');
     check(!document.querySelector('[data-nav=usage]'),'unmeasured AI usage navigation is absent');
     await go('overview');
@@ -687,18 +692,18 @@ CHECK = r"""<script>
     check(document.querySelector('#global-notice').textContent.includes('30 lần kiểm tra'),'polling stop status');
     window.setTimeout=nativeTimeout;
     const writes=testRequests.filter(request=>request.method!=='GET');
-    check(writes.length===21&&writes.every(request=>[
+    check(writes.length===23&&writes.every(request=>[
       'POST /api/v1/collections','PATCH /api/v1/collections/collection-a',
       'DELETE /api/v1/collections/collection-a','POST /api/v1/collections/bulk',
       'POST /api/v1/collections/suggestions/proposal-a/accept',
       'POST /api/v1/collections/suggestions/proposal-b/reject',
       'PATCH /api/v1/ai/proposals/proposal-a','POST /api/v1/ai/classifications/reclassify',
       'POST /api/v1/research','PATCH /api/v1/research/research-fixture',
-      'POST /api/v1/ai/recommendations','POST /api/v1/ai/product-ideas','PATCH /api/v1/ai/product-ideas/product-idea-saved-fixture',
-      'POST /api/v1/ai/product-ideas/product-idea-saved-fixture/references',
-      'PATCH /api/v1/ai/product-ideas/product-idea-saved-fixture/references/'+'f'.repeat(32),
-      'DELETE /api/v1/ai/product-ideas/product-idea-saved-fixture/references/'+'f'.repeat(32),
-      'DELETE /api/v1/ai/product-ideas/product-idea-saved-fixture',
+      'POST /api/v1/ai/recommendations','POST /api/v1/ai/product-ideas','PATCH /api/v1/ai/product-ideas/'+'d'.repeat(32),
+      'POST /api/v1/ai/product-ideas/'+'d'.repeat(32)+'/references',
+      'PATCH /api/v1/ai/product-ideas/'+'d'.repeat(32)+'/references/'+'f'.repeat(32),
+      'DELETE /api/v1/ai/product-ideas/'+'d'.repeat(32)+'/references/'+'f'.repeat(32),
+      'DELETE /api/v1/ai/product-ideas/'+'d'.repeat(32),
       'POST /api/v1/scheduler','PATCH /api/v1/scheduler/'+'e'.repeat(32)
     ].includes(request.method+' '+request.path)),'offline browser writes match explicitly exercised Collection, Research, Product Library, and Scheduler actions');
     check(!testRequests.some(request=>request.path.startsWith('/api/v1/fetches')),'offline browser workflow did not submit a provider Fetch');

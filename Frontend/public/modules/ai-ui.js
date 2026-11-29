@@ -303,7 +303,8 @@ function boundedResearchText(value, limit) {
   return researchText(value).slice(0, limit);
 }
 
-export function buildResearchPayload(recommendation, evidenceLines = [], keywords = selectedKeywords) {
+export function buildResearchPayload(recommendation, evidenceLines = [], keywords = selectedKeywords,
+  { productIdeaId = '', collectionIds = [] } = {}) {
   if (!recommendation || typeof recommendation !== 'object') return null;
   const subject = boundedResearchText(recommendation.product_name, 180);
   const hypothesisParts = [
@@ -332,7 +333,13 @@ export function buildResearchPayload(recommendation, evidenceLines = [], keyword
   const regulatoryRisks = researchText(recommendation.regulatory_risks);
   const uncertainties = researchText(recommendation.uncertainty);
   const researchSteps = researchText(recommendation.research_steps);
-  return {
+  const findings = [
+    recommendation.possible_materials ? `Materials: ${researchText(recommendation.possible_materials)}` : '',
+    recommendation.manufacturing_considerations ? `Manufacturing considerations: ${researchText(recommendation.manufacturing_considerations)}` : '',
+    recommendation.export_considerations ? `Export considerations: ${researchText(recommendation.export_considerations)}` : '',
+    researchSteps ? `Research steps: ${researchSteps}` : '',
+  ].filter(Boolean).join('\n\n');
+  const payload = {
     keyword_id: linkedKeywordId,
     subject,
     hypothesis,
@@ -345,12 +352,16 @@ export function buildResearchPayload(recommendation, evidenceLines = [], keyword
       uncertainties ? `Uncertainty: ${uncertainties}` : '',
       regulatoryRisks ? `Regulatory risks: ${regulatoryRisks}` : '',
     ].filter(Boolean).join('\n\n'), 3000),
-    findings: boundedResearchText(researchSteps, 4000),
+    findings: boundedResearchText(findings, 4000),
+    collection_ids: [...new Set((Array.isArray(collectionIds) ? collectionIds : [])
+      .filter((id) => typeof id === 'string' && /^[a-z0-9_-]{1,128}$/i.test(id)))].slice(0, 20),
     status: 'DRAFT',
   };
+  if (/^[a-f0-9]{32}$/i.test(productIdeaId)) payload.product_idea_id = productIdeaId;
+  return payload;
 }
 
-function addSaveToResearchAction(card, recommendation, evidenceLines) {
+function addSaveToResearchAction(card, jobId, recommendationIndex, recommendation, evidenceLines) {
   const actions = make('div', '', 'ai-product-card-actions');
   const button = make('button', label('ai.products.save-research', 'Save to Product Research'), 'button button-secondary');
   button.type = 'button';
@@ -358,16 +369,33 @@ function addSaveToResearchAction(card, recommendation, evidenceLines) {
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
   button.addEventListener('click', async () => {
-    const payload = buildResearchPayload(recommendation, evidenceLines);
-    if (!payload) {
+    const relatedCollections = (Array.isArray(recommendation.related_context) ? recommendation.related_context : [])
+      .flatMap((context) => Array.isArray(context?.collections) ? context.collections : [])
+      .map((collection) => collection?.id);
+    if (typeof jobId !== 'string' || !jobId || !Number.isInteger(recommendationIndex)) {
+      status.textContent = label('ai.products.save-research-error', 'Could not save this hypothesis to Product Research.');
+      return;
+    }
+    const draft = buildResearchPayload(recommendation, evidenceLines);
+    if (!draft) {
       status.textContent = label('ai.products.save-research-invalid', 'This hypothesis needs a title and rationale before it can be saved.');
       return;
     }
     button.disabled = true;
-    status.textContent = label('ai.products.saving-research', 'Saving a draft to Product Research…');
+    status.textContent = label('ai.products.saving-research', 'Saving the Product Opportunity and a Research draft…');
     try {
+      const idea = await requestJson('/api/v1/ai/product-ideas', {
+        method: 'POST', body: { job_id: jobId, recommendation_index: recommendationIndex }, locale: getLocale(),
+      });
+      const payload = buildResearchPayload(recommendation, evidenceLines, selectedKeywords, {
+        productIdeaId: idea?.id, collectionIds: relatedCollections,
+      });
+      if (!/^[a-f0-9]{32}$/i.test(idea?.id || '') || !payload) {
+        throw new Error(label('ai.products.save-research-error', 'Could not save this hypothesis to Product Research.'));
+      }
       await requestJson('/api/v1/research', { method: 'POST', body: payload, locale: getLocale() });
-      button.textContent = label('ai.products.saved-research', 'Saved as a draft in Product Research');
+      document.dispatchEvent(new CustomEvent('trendscout:product-idea-saved'));
+      button.textContent = label('ai.products.saved-research', 'Saved the Product Opportunity as a Product Research draft');
       status.textContent = '';
       const link = make('a', label('ai.products.open-research', 'Open Product Research'));
       link.href = '/research';
@@ -456,7 +484,7 @@ function renderRecommendations(result) {
     if (typeof result.job_id === 'string' && result.job_id) {
       addSaveToLibraryAction(card, result.job_id, recommendationIndex, recommendation);
     }
-    addSaveToResearchAction(card, recommendation, evidenceLines);
+    addSaveToResearchAction(card, result.job_id, recommendationIndex, recommendation, evidenceLines);
     const links = Array.isArray(recommendation.marketplace_research_links) ? recommendation.marketplace_research_links : [];
     if (links.length) {
       const section = make('section', '', 'ai-product-output-section');
