@@ -131,13 +131,28 @@ def _mutating(request):
 
 
 @router.get("/collections")
-def list_collections(request: Request):
+def list_collections(request: Request, view: Literal["full", "highlights"] = Query(default="full")):
     if (getattr(request.state, "collection_workbench_available", False)
             and isinstance(getattr(request.state, "collection_workbench", None), dict)):
         validate_public_request_origin(request, request.app.state.settings.environment_profile)
-        return request.state.collection_workbench
+        workbench = request.state.collection_workbench
+        if view == "highlights":
+            return {"items": _top_collection_highlights(workbench.get("items", []))}
+        return workbench
     service = _service(request)
+    if view == "highlights":
+        return {"items": _top_collection_highlights(service.store.list_collections())}
     return collection_workbench_for_service(service)
+
+
+def _top_collection_highlights(items):
+    if not isinstance(items, list):
+        return []
+    return sorted(
+        (item for item in items if isinstance(item, dict) and isinstance(item.get("id"), str)),
+        key=lambda item: (-(item.get("membership_count") or 0),
+                          (item.get("name") if isinstance(item.get("name"), str) else "").casefold()),
+    )[:5]
 
 
 def collection_workbench_for_service(service, *, keyword_page=None):

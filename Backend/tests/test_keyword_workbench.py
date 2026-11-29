@@ -739,6 +739,17 @@ class KeywordWorkbenchTests(unittest.TestCase):
         })
         self.assertEqual(invalid.status_code, 422)
 
+    def test_collection_dashboard_highlights_skip_full_workbench_reads(self):
+        self.store.suggestions = lambda: self.fail("dashboard highlights must not load suggestions")
+        self.store.workbench_summary = lambda: self.fail("dashboard highlights must not load workbench summary")
+        response = self._request("GET", "/api/v1/collections?view=highlights")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(set(response.json()), {"items"})
+        items = response.json()["items"]
+        self.assertLessEqual(len(items), 5)
+        top_memberships = {item["id"]: item["membership_count"] for item in items[:2]}
+        self.assertEqual(top_memberships, {self.root: 2, self.child: 2})
+
     def test_search_filters_use_server_totals_and_zero_is_available_metric(self):
         ambiguous = self.store.search_keywords(classification="AMBIGUOUS", limit=1)
         self.assertEqual((ambiguous["total"], ambiguous["items"][0]["id"], ambiguous["next_offset"]),

@@ -380,7 +380,7 @@ async function loadDashboardHighlights() {
     root?.replaceChildren(element('li', t('common.loading')));
   }
   const results = await Promise.allSettled([
-    getJson('/api/v1/collections', { locale: getLocale() }),
+    getJson('/api/v1/collections?view=highlights', { locale: getLocale() }),
     getJson('/api/v1/ai/product-ideas?limit=5&offset=0', { locale: getLocale() }),
     getJson(`/api/v1/seasonal-calendar?year=${year}`, { locale: getLocale() }),
   ]);
