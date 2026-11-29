@@ -703,8 +703,15 @@ class KeywordWorkbenchTests(unittest.TestCase):
         self.assertIsNone(self.store.get_product_niche(niche["id"]))
 
     def test_seasonal_calendar_dates_and_user_planning_config(self):
+        config_reads = []
+        get_configs = self.store.get_seasonal_event_configs
+        self.store.get_seasonal_event_configs = lambda identifiers: (
+            config_reads.append(list(identifiers)), get_configs(identifiers)
+        )[1]
         calendar = self._request("GET", "/api/v1/seasonal-calendar?year=2027")
         self.assertEqual(calendar.status_code, 200)
+        self.assertEqual(len(config_reads), 1)
+        self.assertEqual(len(config_reads[0]), len(calendar.json()["items"]))
         items = {item["id"]: item for item in calendar.json()["items"]}
         self.assertEqual(items["super-bowl"]["date"], "2027-02-14")
         self.assertEqual(items["easter"]["date"], "2027-03-28")

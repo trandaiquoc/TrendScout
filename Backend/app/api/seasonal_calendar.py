@@ -52,8 +52,10 @@ def get_calendar(request: Request, year: Annotated[int, Query(ge=2020, le=2100)]
     today = datetime.now(timezone.utc).date()
     year = year or today.year
     items = []
-    for event in events_for_year(year):
-        config = store.get_seasonal_event_config(event["id"]) or {}
+    events = events_for_year(year)
+    configs = store.get_seasonal_event_configs([event["id"] for event in events])
+    for event in events:
+        config = configs.get(event["id"]) or {}
         start_date = event.get("date")
         item = {**event, **config}
         item["date"] = start_date.isoformat() if start_date else None

@@ -2143,6 +2143,17 @@ class CollectionStore:
             row = db.execute("SELECT * FROM seasonal_event_config WHERE id=?", (identifier,)).fetchone()
         return self._seasonal_event_config(row)
 
+    def get_seasonal_event_configs(self, identifiers):
+        identifiers = list(dict.fromkeys(value for value in identifiers if isinstance(value, str) and value))
+        if not identifiers:
+            return {}
+        with self.connect() as db:
+            rows = db.execute(
+                f"SELECT * FROM seasonal_event_config WHERE id IN ({','.join('?' for _ in identifiers)})",
+                identifiers,
+            ).fetchall()
+        return {row["id"]: self._seasonal_event_config(row) for row in rows}
+
     def save_seasonal_event_config(self, record):
         fields = ("keyword_ids", "collection_ids", "product_idea_ids", "industry_labels")
         values = {key: json.dumps(record[key], ensure_ascii=False) for key in fields}

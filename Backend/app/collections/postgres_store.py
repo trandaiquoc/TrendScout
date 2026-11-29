@@ -404,6 +404,15 @@ class PostgresCollectionStore(PostgresCollectionReader):
             (identifier,)).fetchone())
         return _json_result(row) if row else None
 
+    def get_seasonal_event_configs(self, identifiers):
+        identifiers = list(dict.fromkeys(value for value in identifiers if isinstance(value, str) and value))
+        if not identifiers:
+            return {}
+        rows = self._read(lambda db: db.execute(sql.SQL(
+            "SELECT * FROM {} WHERE id=ANY(%s)").format(self._table("seasonal_event_config")),
+            (identifiers,)).fetchall())
+        return {row["id"]: _json_result(row) for row in rows}
+
     def save_seasonal_event_config(self, record):
         def write(db):
             row = db.execute(sql.SQL("""INSERT INTO {}(id,production_lead_days,shipping_lead_days,
