@@ -21,6 +21,8 @@ let selectionHydrationSequence = 0;
 let selectedKeywords = new Map();
 let requestKey = null;
 let activeRecommendationJob = null;
+let productCollectionsLoaded = false;
+let productCollectionsLoading = null;
 
 function setStatus(text, error = false) {
   const node = $('#ai-product-status');
@@ -173,22 +175,51 @@ function renderSearchResults(items) {
 
 async function searchKeywords() {
   const query = ($('#ai-product-query')?.value || '').trim();
-  if (!query) { setStatus(label('ai.products.search-required', 'Enter a keyword to search saved signals.'), true); return; }
+  const collectionId = $('#ai-product-collection-scope')?.value || '';
   const sequence = ++searchSequence;
   const root = $('#ai-product-search-results');
   root?.replaceChildren(make('p', label('common.loading', 'Loading')));
   try {
-    const params = new URLSearchParams({ q: query, limit: '20', offset: '0', include_algorithm_results: 'false' });
+    const params = new URLSearchParams({ limit: '20', offset: '0', include_algorithm_results: 'false' });
+    if (query) params.set('q', query);
+    if (collectionId) params.append('collection_ids', collectionId);
     const result = await getJson(`/api/v1/datasets/latest/keywords?${params}`, { locale: getLocale() });
     if (sequence !== searchSequence) return;
-    renderSearchResults(Array.isArray(result.items) ? result.items : []);
-    setStatus(label('ai.products.instructions', 'Select saved keyword signals, then request product hypotheses.'), false);
+    const items = Array.isArray(result.items) ? result.items : [];
+    renderSearchResults(items);
+    setStatus(t('ai.products.candidate-count', { shown: number(items.length), count: number(result.total ?? items.length) }), false);
   } catch {
     if (sequence === searchSequence) {
       renderSearchResults([]);
       setStatus(label('ai.products.search-failed', 'Saved keywords could not be loaded.'), true);
     }
   }
+}
+
+async function loadProductCollections() {
+  const select = $('#ai-product-collection-scope');
+  if (!select || productCollectionsLoaded) return;
+  if (productCollectionsLoading) return productCollectionsLoading;
+  select.setAttribute('aria-busy', 'true');
+  productCollectionsLoading = (async () => {
+    try {
+      const result = await getJson('/api/v1/collections', { locale: getLocale() });
+      const current = select.value;
+      select.replaceChildren(new Option(label('ai.products.all-saved-signals', 'All saved keyword signals'), ''));
+      for (const item of Array.isArray(result.items) ? result.items : []) {
+        if (!item?.id || typeof item.name !== 'string') continue;
+        select.add(new Option(item.name, item.id));
+      }
+      if ([...select.options].some((option) => option.value === current)) select.value = current;
+      productCollectionsLoaded = true;
+    } catch {
+      setStatus(label('ai.products.collections-unavailable', 'Collections could not be loaded. You can still search saved keywords.'), true);
+    } finally {
+      select.removeAttribute('aria-busy');
+      productCollectionsLoading = null;
+    }
+  })();
+  return productCollectionsLoading;
 }
 
 async function loadSelectedIdsFromRoute() {
@@ -484,6 +515,8 @@ async function submitRecommendation({ resume = false } = {}) {
 
 function initializeAiUi() {
   $('#ai-product-search-form')?.addEventListener('submit', (event) => { event.preventDefault(); void searchKeywords(); });
+  $('#ai-product-collection-scope')?.addEventListener('focus', () => void loadProductCollections());
+  $('#ai-product-collection-scope')?.addEventListener('pointerdown', () => void loadProductCollections());
   $('#ai-product-generate-form')?.addEventListener('submit', (event) => { event.preventDefault(); void submitRecommendation(); });
   $('#ai-product-regenerate')?.addEventListener('change', () => { requestKey = null; activeRecommendationJob = null; });
   document.addEventListener('trendscout:recommend-keywords', (event) => navigateToProducts(event.detail?.keywordIds || []));

@@ -193,7 +193,8 @@ window.fetch=(path,opts={})=>{
   }}),{status:200}));
   if(p.includes('/keywords?')){
     const q=new URL(p,'https://local.invalid').searchParams;
-    const empty=q.get('q')==='empty';
+    const collectionIds=q.getAll('collection_ids');
+    const empty=q.get('q')==='empty'||collectionIds.some(id=>id!=='collection-a');
     const title=q.get('q')==='slow'?'OLD RESULT':q.get('q')==='fast'?'NEW RESULT':'<img src=x onerror=window.pwned=true>';
     return new Promise(resolve=>setTimeout(()=>resolve(new Response(JSON.stringify({
       items:empty?[]:[{keyword_id:'c'.repeat(64),display_keyword:title,project:'en.wikipedia',
@@ -507,8 +508,13 @@ CHECK = r"""<script>
     check(testRequests.some(request=>request.path==='/api/v1/research/research-fixture'&&request.method==='PATCH'&&JSON.parse(request.body).status==='RESEARCHING'),'Product Research status persists through its update action');
     await go('products');
     check(document.querySelector('#product-library-records .product-idea-card h3')?.textContent==='Saved fixture organizer','Product Library reopens saved hypotheses without requesting inference');
-    document.querySelector('#ai-product-query').value='fixture';document.querySelector('#ai-product-search-form').requestSubmit();
-    await until(()=>document.querySelector('#ai-product-search-results input[type=checkbox]'));
+    const productScope=document.querySelector('#ai-product-collection-scope');productScope.focus();
+    await until(()=>[...productScope.options].some(option=>option.value==='collection-a'));
+    productScope.value='collection-a';
+    document.querySelector('#ai-product-query').value='';document.querySelector('#ai-product-search-form').requestSubmit();
+    await until(()=>testRequests.some(request=>request.path.includes('collection_ids=collection-a')&&!request.path.includes('&q='))&&document.querySelector('#ai-product-status').textContent.includes('25'));
+    check(testRequests.some(request=>request.path.includes('collection_ids=collection-a')&&!request.path.includes('&q=')),'product candidate search discovers saved keywords from the chosen Collection without requiring a text query');
+    check(document.querySelector('#ai-product-status').textContent.includes('51'),'candidate search reports the full saved match count alongside the visible page');
     document.querySelector('#ai-product-search-results input[type=checkbox]').click();
     document.querySelector('#ai-product-generate-form').requestSubmit();
     await until(()=>[...document.querySelectorAll('#ai-product-results .ai-product-card h3')].some(node=>node.textContent==='Synthetic travel organizer'));
