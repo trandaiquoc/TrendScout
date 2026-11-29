@@ -710,6 +710,7 @@ export const vi = {
   'overview.rank-evidence': 'thứ hạng nguồn {rank}',
   'overview.search-evidence': 'nhóm tìm kiếm do nguồn báo cáo {value}',
   'overview.search-bucket-evidence': 'nhóm lượng tìm kiếm ước tính do nhà cung cấp báo cáo: {value}',
+  'overview.provider-increase-evidence': 'mức tăng do Google Trends báo cáo: {value}%',
   'overview.other-source': 'Nguồn khác',
   'overview.coverage-kicker': 'ĐỘ PHỦ NGUỒN',
   'overview.coverage-title': 'Tín hiệu theo nguồn',

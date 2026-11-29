@@ -30,6 +30,7 @@ _DASHBOARD_METRIC_FIELDS = frozenset({
     "data_source", "views_ceil", "approximate_views", "provider_rank",
     "search_volume_display", "search_volume", "search_volume_semantics",
 })
+_DASHBOARD_TREND_FIELDS = frozenset({"active", "increase_percentage"})
 
 
 def _dashboard_evidence_projection(value):
@@ -39,7 +40,10 @@ def _dashboard_evidence_projection(value):
     clusters = value.get("trend_clusters")
     if isinstance(clusters, list):
         projected["trend_clusters"] = [
-            {key: item[key] for key in _DASHBOARD_METRIC_FIELDS if key in item}
+            {key: item[key] for key in (_DASHBOARD_METRIC_FIELDS | _DASHBOARD_TREND_FIELDS)
+             if key in item and (key != "increase_percentage"
+                                 or (type(item[key]) in {int, float}
+                                     and abs(item[key]) < float("inf")))}
             for item in clusters[:4] if isinstance(item, dict)
         ]
     evidence = value.get("evidence")

@@ -301,6 +301,8 @@ class DashboardBootstrapTests(unittest.TestCase):
         source_evidence = {
             "source_id": "google_trends",
             "data_source": "GOOGLE_TRENDS",
+            "active": True,
+            "increase_percentage": 600,
             "search_volume": 75,
             "search_volume_semantics": "PROVIDER_REPORTED_APPROXIMATE_BUCKET",
             "private_query": "discarded from dashboard list",
@@ -335,6 +337,13 @@ class DashboardBootstrapTests(unittest.TestCase):
 
         self.assertEqual(projected["items"][0]["id"], "a" * 64)
         self.assertEqual(projected["items"][0]["evidence"]["search_volume"], 75)
+        self.assertEqual(projected["items"][0]["evidence"]["trend_clusters"][0], {
+            "active": True,
+            "increase_percentage": 600,
+            "data_source": "GOOGLE_TRENDS",
+            "search_volume": 75,
+            "search_volume_semantics": "PROVIDER_REPORTED_APPROXIMATE_BUCKET",
+        })
         self.assertEqual(projected["items"][0]["evidence"]["evidence"][0], {
             "source_id": "google_trends",
             "data_source": "GOOGLE_TRENDS",

@@ -710,6 +710,7 @@ export const en = {
   'overview.rank-evidence': 'provider rank {rank}',
   'overview.search-evidence': 'provider search bucket {value}',
   'overview.search-bucket-evidence': 'provider-reported approximate search volume bucket: {value}',
+  'overview.provider-increase-evidence': 'increase reported by Google Trends: {value}%',
   'overview.other-source': 'Other source',
   'overview.coverage-kicker': 'SOURCE COVERAGE',
   'overview.coverage-title': 'Signals by source',

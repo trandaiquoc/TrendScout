@@ -302,6 +302,7 @@ function renderDashboardRecentKeywords(result) {
     const sourceKey = evidenceSourceKey(row.source, row.evidence);
     const source = sourceKey ? t(sourceKey) : t('overview.other-source');
     const evidence = row.evidence && typeof row.evidence === 'object' ? row.evidence : {};
+    const trendCluster = Array.isArray(evidence.trend_clusters) ? evidence.trend_clusters[0] : null;
     let metric = '';
     if (Number.isFinite(evidence.views_ceil)) metric = t('overview.views-evidence', { value: number(evidence.views_ceil) });
     else if (Number.isFinite(evidence.approximate_views)) metric = t('overview.approximate-views-evidence', { value: number(evidence.approximate_views) });
@@ -309,7 +310,6 @@ function renderDashboardRecentKeywords(result) {
     else if (typeof evidence.search_volume_display === 'string' && evidence.search_volume_display) {
       metric = t('overview.search-evidence', { value: evidence.search_volume_display });
     } else {
-      const trendCluster = Array.isArray(evidence.trend_clusters) ? evidence.trend_clusters[0] : null;
       const searchVolume = trendCluster?.search_volume ?? evidence.search_volume;
       const approximateBucket = evidence.data_source === 'GOOGLE_TRENDS'
         && (evidence.search_volume_semantics || trendCluster?.search_volume_semantics)
@@ -320,7 +320,14 @@ function renderDashboardRecentKeywords(result) {
         metric = t('overview.search-evidence', { value: number(searchVolume) });
       }
     }
-    const metadata = [source, observationDateLabel(row.observed_at), metric]
+    const providerIncrease = evidence.data_source === 'GOOGLE_TRENDS'
+      && trendCluster?.active === true
+      && Number.isFinite(trendCluster.increase_percentage)
+      ? t('overview.provider-increase-evidence', {
+        value: `${trendCluster.increase_percentage > 0 ? '+' : ''}${number(trendCluster.increase_percentage)}`,
+      })
+      : '';
+    const metadata = [source, observationDateLabel(row.observed_at), metric, providerIncrease]
       .filter(Boolean).join(' · ');
     item.append(link, element('span', metadata));
     root.append(item);
