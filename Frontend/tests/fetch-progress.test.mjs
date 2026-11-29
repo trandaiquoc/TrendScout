@@ -58,3 +58,20 @@ test('deduplicates source IDs and ignores invalid source records', () => {
   assert.equal(progress.outcomes.length, 1);
   assert.equal(progress.completedSources, 1);
 });
+
+test('preserves only recognized source phases separately from outcomes', () => {
+  const progress = normalizeFetchProgress({
+    selected_sources: ['one', 'two', 'three'],
+    sources: [
+      { source_id: 'one', status: 'RUNNING', phase: 'FETCHING' },
+      { source_id: 'two', status: 'QUEUED', phase: 'RESUMABLE' },
+      { source_id: 'three', status: 'FAILED', phase: '<script>' },
+    ],
+  });
+  assert.deepEqual(progress.outcomes.map((item) => item.phase), [
+    'FETCHING', 'RESUMABLE', null,
+  ]);
+  assert.deepEqual(progress.outcomes.map((item) => item.status), [
+    'RUNNING', 'QUEUED', 'FAILED',
+  ]);
+});

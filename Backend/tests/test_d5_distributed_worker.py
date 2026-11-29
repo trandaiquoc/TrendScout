@@ -1417,6 +1417,9 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         interrupted = service.status(accepted["job_id"])
         self.assertEqual(interrupted["status"], "QUEUED")
         self.assertTrue(interrupted["recovery_available"])
+        interrupted_source = next(item for item in interrupted["sources"]
+                                  if item["source_id"] == WIKIMEDIA_SOURCE_ID)
+        self.assertEqual(interrupted_source["phase"], "RESUMABLE")
         retry_gate[0] = 30
         replay = service.submit(key, source_ids=list(SOURCES))
         self.assertEqual(replay["result"], "REPLAY")
@@ -2363,6 +2366,8 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
                                         resolve_grant=self.grant, utcnow=self.clock)
         accepted = public.submit("public-facade-idempotency-key")
         self.assertEqual(accepted["status"], "QUEUED")
+        queued = public.status(accepted["job_id"])
+        self.assertTrue(all(row["phase"] == "QUEUED" for row in queued["sources"]))
         completed = await public.run_once("public-worker")
         self.assertEqual(completed["state"], "COMPLETED")
         status = public.status(accepted["job_id"])
@@ -2370,6 +2375,7 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["data_mode"], "SYNTHETIC")
         self.assertEqual({row["source_id"] for row in status["sources"]}, set(SOURCES))
         self.assertTrue(all(row["delivery_state"] == "FRESH" for row in status["sources"]))
+        self.assertTrue(all(row["phase"] == "COMPLETE" for row in status["sources"]))
         self.assertTrue(all(row["records"] for row in status["sources"]))
 
     async def test_public_status_keeps_unavailable_source_mode_and_diagnostics(self):

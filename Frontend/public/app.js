@@ -1231,6 +1231,11 @@ function renderFetchSourceOutcomes(fetchStatus) {
     const fields = [];
     if (source) {
       fields.push(t(statusKey) !== statusKey ? t(statusKey) : t('source.status-unknown'));
+      if (source.phase) {
+        const phaseKey = `fetch.source-phase.${source.phase}`;
+        const phase = t(phaseKey) !== phaseKey ? t(phaseKey) : null;
+        if (phase) fields.push(t('fetch.source-phase-label', { phase }));
+      }
       if (source.delivery_state) {
         const deliveryKey = `fetch.delivery.${source.delivery_state}`;
         fields.push(t(deliveryKey) !== deliveryKey ? t(deliveryKey) : source.delivery_state);

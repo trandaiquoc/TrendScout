@@ -1,5 +1,6 @@
 const SOURCE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const SOURCE_TERMINAL = new Set(['SUCCESS', 'PARTIAL', 'FAILED', 'UNAVAILABLE']);
+const SOURCE_PHASES = new Set(['QUEUED', 'FETCHING', 'RESUMABLE', 'COMPLETE', 'STOPPED']);
 
 function count(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -35,7 +36,9 @@ export function normalizeFetchProgress(value) {
     const status = typeof source.status === 'string'
       && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(source.status)
       ? source.status.toUpperCase() : 'UNKNOWN';
-    outcomes.push({ sourceId: source.source_id, status, value: source });
+    const phase = typeof source.phase === 'string' && SOURCE_PHASES.has(source.phase)
+      ? source.phase : null;
+    outcomes.push({ sourceId: source.source_id, status, phase, value: source });
   }
 
   const listedIds = rawSources.every((source) => typeof source === 'string')

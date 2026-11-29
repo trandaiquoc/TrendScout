@@ -398,6 +398,7 @@ class DistributedPublicFetch:
             source_results.append({
                 "source_id": item["source_id"],
                 "status": item.get("status"),
+                "phase": "COMPLETE",
                 **({"data_mode": data_mode} if data_mode in {"LIVE", "SYNTHETIC"} else {}),
                 "delivery_state": item.get("delivery_state"),
                 "record_count": item.get("record_count"),
@@ -518,10 +519,11 @@ class DistributedPublicFetch:
                     missing = _terminal_missing_source_result(
                         job["state"], source_id, job.get("terminal_reason"),
                     )
-                    source_results.append(missing)
+                    source_results.append({**missing, "phase": "STOPPED"})
                     continue
                 if source_id not in grants:
                     source_results.append({"source_id": source_id, "status": "UNAVAILABLE",
+                                          "phase": "COMPLETE",
                                           "error_code": "RETENTION_POLICY_UNAVAILABLE"})
                     continue
                 result = resolved[source_id]
@@ -548,6 +550,7 @@ class DistributedPublicFetch:
                 source_results.append({
                     "source_id": source_id,
                     "status": result["status"],
+                    "phase": "COMPLETE",
                     **({"data_mode": result["data_mode"]}
                        if result.get("data_mode") in {"LIVE", "SYNTHETIC"} else {}),
                     "delivery_state": delivery_state,
@@ -582,13 +585,20 @@ class DistributedPublicFetch:
                     progress_sources.append({
                         "source_id": source_id,
                         "status": result.get("status", "UNKNOWN"),
+                        "phase": "COMPLETE",
                         "record_count": result.get("record_count"),
                         "delivery_state": result.get("delivery_state"),
                         "error_code": result.get("error_code"),
                         "coverage": result.get("coverage", {}),
                     })
                 else:
-                    progress_sources.append({"source_id": source_id, "status": job["state"]})
+                    has_running_checkpoint = (isinstance(snapshot, dict)
+                                              and snapshot.get("phase") == "RUNNING")
+                    phase = ("RESUMABLE" if has_running_checkpoint and job["state"] == "QUEUED"
+                             else "FETCHING" if has_running_checkpoint
+                             else "STOPPED" if terminal else "QUEUED")
+                    progress_sources.append({"source_id": source_id,
+                                             "status": job["state"], "phase": phase})
         collection_input_unchanged = bool(
             terminal and (self.firestore_shared_live or self.postgres_live)
             and isinstance(summary, dict)
@@ -716,6 +726,7 @@ class DistributedPublicFetch:
             source_results.append({
                 "source_id": source_id,
                 "status": result.get("status"),
+                "phase": "COMPLETE",
                 **({"data_mode": result_mode} if result_mode in {"LIVE", "SYNTHETIC"} else {}),
                 "delivery_state": result.get("delivery_state"),
                 "record_count": result.get("record_count"),
@@ -1045,6 +1056,7 @@ class DistributedPublicFetch:
                 manifest.append({
                     "source_id": source_id,
                     "status": status,
+                    "phase": "COMPLETE" if complete else "STOPPED",
                     "data_mode": result.get("data_mode") if complete else self.data_mode,
                     "delivery_state": result.get("delivery_state") if complete else None,
                     "record_count": record_count if type(record_count) is int and record_count >= 0 else None,
