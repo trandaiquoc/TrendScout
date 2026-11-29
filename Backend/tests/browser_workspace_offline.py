@@ -177,7 +177,7 @@ window.fetch=(path,opts={})=>{
     current_views_ceil:0,baseline:null,ratio:null,observed_baseline_days:2,
     missing_baseline_dates:[{date:'2026-01-07',reason:'DAY_UNAVAILABLE'}],
     evidence_url:'javascript:alert(1)',source_url:'javascript:alert(1)',
-    score_components:null,baseline_observations:[{date:'2026-01-06',views_ceil:0}],
+    score_components:null,baseline_observations:[{date:'2026-01-06',views_ceil:0},{date:'2026-01-08',views_ceil:100}],
     classification_evidence:[{category:'fashion',matched_text:'<script>',rule_id:'fixture'}],
     quality_flags:['<svg onload=window.pwned=true>']
   }),{status:200}));
@@ -569,6 +569,9 @@ CHECK = r"""<script>
     detailButton.focus();detailButton.click();await wait(20);
     check(document.querySelector('#detail-dialog').open,'detail dialog opens');
     check(document.querySelector('#detail-content').textContent.includes('DAY_UNAVAILABLE'),'missing date evidence');
+    check(document.querySelector('#detail-content .detail-history-chart circle')?.parentElement.querySelectorAll('circle').length===2,'keyword history plots each persisted observation');
+    check(document.querySelectorAll('#detail-content .detail-history-values li').length===2&&!document.querySelector('#detail-content .detail-history-values').textContent.includes('2026-01-07'),'keyword history keeps the unavailable day absent');
+    check(document.querySelector('#detail-content .detail-history-values').textContent.includes('0'),'a stored zero remains visible in keyword history');
     check(!document.querySelector('#detail-content a'),'unsafe evidence link rejected');
     check(document.activeElement.closest('dialog')!==null,'dialog focus');
     check(document.querySelector('#detail-content').textContent.includes('Điểm / trạng thái'),'Vietnamese detail labels');

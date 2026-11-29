@@ -970,6 +970,8 @@ dialog::backdrop { background: rgb(12 20 34 / 58%); backdrop-filter: blur(3px); 
 .detail-item small { display: block; margin-bottom: 5px; color: var(--muted); font-size: 9px; font-weight: 720; }
 .detail-item > div, .detail-item > a { color: var(--ink); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .detail-item a { color: var(--accent); }
+.detail-history-chart { display:block; width:100%; max-height:150px; color:var(--accent); }
+.detail-history-values { display:flex; flex-wrap:wrap; gap:4px 16px; margin:8px 0 0; padding-left:18px; color:var(--muted); font-size:10px; }
 .noscript { position: fixed; inset: 0; display: grid; place-items: center; padding: 30px; background: var(--canvas); color: var(--ink); }
 .scrim { display: none; }
 

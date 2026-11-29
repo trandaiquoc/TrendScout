@@ -2747,6 +2747,62 @@ function detailField(container, label, value, full = false) {
   container.append(field);
 }
 
+function appendKeywordHistory(container, label, observations, emptyText) {
+  const entries = Array.isArray(observations) ? observations.filter((item) => (
+    typeof item?.date === 'string' && Number.isFinite(Date.parse(item.date))
+    && Number.isFinite(item.views_ceil) && item.views_ceil >= 0
+  )) : [];
+  const field = element('div', null, 'detail-item detail-item--wide detail-history');
+  field.append(element('small', label));
+  if (!entries.length) {
+    field.append(element('div', emptyText));
+    container.append(field);
+    return;
+  }
+  if (entries.length >= 2) {
+    const sorted = [...entries].sort((left, right) => left.date.localeCompare(right.date));
+    const min = Math.min(...sorted.map((item) => item.views_ceil));
+    const max = Math.max(...sorted.map((item) => item.views_ceil));
+    const firstTime = Date.parse(sorted[0].date);
+    const lastTime = Date.parse(sorted[sorted.length - 1].date);
+    const timeRange = lastTime - firstTime;
+    const points = sorted.map((item, index) => {
+      const x = timeRange > 0 ? ((Date.parse(item.date) - firstTime) / timeRange) * 380 + 10
+        : (index / (sorted.length - 1)) * 380 + 10;
+      const y = max > min ? 100 - ((item.views_ceil - min) / (max - min)) * 88 : 56;
+      return { item, x, y };
+    });
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 400 112');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', `${label}: ${sorted[0].date} – ${sorted[sorted.length - 1].date}`);
+    svg.classList.add('detail-history-chart');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    path.setAttribute('points', points.map(({ x, y }) => `${x},${y}`).join(' '));
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '3');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.append(path);
+    points.forEach(({ item, x, y }) => {
+      const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      circle.setAttribute('cx', String(x));
+      circle.setAttribute('cy', String(y));
+      circle.setAttribute('r', '4');
+      circle.setAttribute('fill', 'currentColor');
+      svg.append(circle);
+    });
+    field.append(svg);
+  }
+  const list = element('ol', null, 'detail-history-values');
+  entries.forEach((item) => {
+    list.append(element('li', `${item.date}: ${number(item.views_ceil)}`));
+  });
+  field.append(list);
+  container.append(field);
+}
+
 function renderDetail(detail) {
   if (detail?.__publicFetchCandidate === true) {
     renderPublicCandidateDetail(detail);
@@ -2783,10 +2839,8 @@ function renderDetail(detail) {
     ? detail.missing_baseline_dates.map((item) => item.date + ': ' + item.reason).join(' · ')
     : '';
   detailField(content, t('detail.missing-dates'), missing || t('detail.no-missing'), true);
-  const observations = Array.isArray(detail.baseline_observations)
-    ? detail.baseline_observations.map((item) => item.date + ': ' + number(item.views_ceil)).join(' · ')
-    : '';
-  detailField(content, t('detail.observations'), observations || t('detail.no-observations'), true);
+  appendKeywordHistory(content, t('detail.observations'), detail.baseline_observations,
+    t('detail.no-observations'));
   const classification = Array.isArray(detail.classification_evidence)
     ? detail.classification_evidence.map((item) => item.category + ': ' + item.matched_text + ' (' + item.rule_id + ')').join(' · ')
     : '';
