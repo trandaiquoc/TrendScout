@@ -665,7 +665,8 @@ class CollectionStore:
     def search_keywords(self, *, query="", state="all", collection_ids=(), source="",
                         sort="recent", limit=50, offset=0, ids_only=False,
                         classification="all", evidence="all", date_from="", date_to="",
-                        keyword_id=None, evidence_source="", include_algorithm_results=True):
+                        keyword_id=None, evidence_source="", topic_category_id="",
+                        include_algorithm_results=True):
         normalized = " ".join(query.casefold().split())
         clauses, parameters = [], []
         if self.data_mode_scope:
@@ -718,6 +719,10 @@ class CollectionStore:
                 raise ValueError("INVALID_CLASSIFICATION_FILTER")
             clauses.append("cr.classification_status=?")
             parameters.append(classification)
+        if topic_category_id:
+            clauses.append("EXISTS(SELECT 1 FROM json_each(cr.topic_category_ids) category "
+                           "WHERE category.value=?)")
+            parameters.append(topic_category_id)
         if evidence == "metric":
             clauses.append("(json_extract(k.evidence,'$.views_ceil') IS NOT NULL OR json_extract(k.evidence,'$.approximate_views') IS NOT NULL)")
         elif evidence == "algorithm":

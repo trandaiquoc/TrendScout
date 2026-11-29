@@ -218,6 +218,7 @@ window.fetch=(path,opts={})=>{
       ...Array.from({length:24},(_,index)=>({id:`merge-target-${index+1}`,name:`Merge destination ${String(index+1).padStart(2,'0')}`,description:'Long-list picker fixture',examples:[],exclusions:[],membership_count:0,direct_membership_count:0,subtree_unique_keyword_count:0,created_by:'USER',auto_match:false}))
     ],summary:{eligible_keywords:3,assigned_keywords:3,unclassified_keywords:0,excluded_keywords:0,classified_keywords:3,ambiguous_keywords:0,unknown_keywords:0,ineligible_topic_keywords:0,ai_assigned_keywords:0,manually_managed_keywords:3,ai_created_collections:0,sources:[]}
   }),{status:200}));
+  if(p==='/api/v1/taxonomy/categories')return Promise.resolve(new Response(JSON.stringify({items:[{id:'home_living',name:'Home & Living',parent_id:null},{id:'home_living.kitchen',name:'Kitchen',parent_id:'home_living'}]}),{status:200}));
   if(p.startsWith('/api/v1/datasets/latest/keywords?')){
     const q=new URL(p,'https://local.invalid').searchParams;
     const empty=q.get('q')==='empty';
@@ -321,11 +322,15 @@ CHECK = r"""<script>
     check([...document.querySelectorAll('#source-registry-list .source-card')].filter(card=>!card.querySelector('h2')?.textContent.includes('wikimedia_pageviews')).every(card=>card.textContent.includes('Đã xác minh adapter ngoại tuyến')),'offline adapter states are reported from runtime metadata');
     const routePaths={overview:'/',keywords:'/keywords',collections:'/collections',niches:'/niches',calendar:'/seasonal-calendar',products:'/products',trends:'/trends',sources:'/sources',research:'/research',watchlist:'/watchlist',settings:'/settings',runs:'/runs',algorithms:'/algorithms',quality:'/quality'};
     const go=async name=>{
-      if(innerWidth<=900 && !document.querySelector('#app-shell').classList.contains('menu-open'))document.querySelector('#menu-toggle').click();
+      if(innerWidth<=900 && !document.querySelector('#app-shell').classList.contains('menu-open')){
+        document.querySelector('#menu-toggle')?.click();
+        await until(()=>!document.querySelector('#workspace-nav-panel')?.inert);
+      }
       const link=document.querySelector('[data-nav="'+name+'"]');
+      if(!link)throw new Error('navigation link unavailable: '+name);
       const group=link.closest('details');if(group)group.open=true;
       link.click();
-      await wait(40);
+      await until(()=>location.pathname===routePaths[name]);await wait(20);
       check(location.pathname===routePaths[name]&&location.hash==='','navigation uses a clean path for '+name+': '+location.pathname+location.hash);
     };
     const {applyLocale}=await import(I18N_MODULE_URI);
@@ -511,9 +516,11 @@ CHECK = r"""<script>
     check(document.querySelector('#workbench-collection-dialog').getAttribute('aria-labelledby')===document.querySelector('#workbench-collection-dialog [id$=title]')?.id,'delete confirmation exposes its title to assistive technology');
     document.querySelector('#workbench-collection-dialog .button-primary')?.click();await wait(60);
     check(testRequests.some(request=>request.path==='/api/v1/collections/collection-a'&&request.method==='DELETE'),'Collection deletion requires and submits a separate confirmation');
-    window.__checkpoint='bulk assignment';const keywordCheck=document.querySelector('#workbench-rows tr input[type=checkbox]');
-    if(keywordCheck){keywordCheck.click();document.querySelector('#workbench-action').value='ADD';document.querySelector('#workbench-action').dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#workbench-target').value='collection-b';document.querySelector('#workbench-bulk button:last-child').click();await wait(80);}
-    check(testRequests.some(request=>request.path==='/api/v1/collections/bulk'&&request.method==='POST'&&JSON.parse(request.body).action==='ADD'&&JSON.parse(request.body).keyword_ids?.includes('c'.repeat(64))&&JSON.parse(request.body).collection_id==='collection-b'),'bulk assignment sends only the selected keyword to the chosen Collection');
+    window.__checkpoint='bulk assignment';await until(()=>document.querySelector('#workbench-action')&&document.querySelector('#workbench-target'));
+    const keywordCheck=document.querySelector('#workbench-rows tr input[type=checkbox]'),bulkAction=document.querySelector('#workbench-action'),bulkTarget=document.querySelector('#workbench-target'),bulkApply=document.querySelector('#workbench-bulk button:last-child');
+    if(keywordCheck&&bulkAction&&bulkTarget&&bulkApply){keywordCheck.click();bulkAction.value='ADD';bulkAction.dispatchEvent(new Event('change',{bubbles:true}));bulkTarget.value='collection-b';bulkApply.click();await wait(80);}
+    check(testRequests.some(request=>request.path==='/api/v1/collections/bulk'&&request.method==='POST'&&JSON.parse(request.body).action==='ADD'&&JSON.parse(request.body).keyword_ids?.includes('c'.repeat(64))&&JSON.parse(request.body).collection_id==='collection-b'),'bulk assignment sends only the selected keyword to the chosen Collection; route='+location.pathname+'; controls='+JSON.stringify({keyword:Boolean(keywordCheck),action:Boolean(bulkAction),target:Boolean(bulkTarget),apply:Boolean(bulkApply)}));
+    window.__checkpoint='navigate to run history';
     await go('runs');await wait(40);
     const historyButton=document.querySelector('#run-history button');
     check(Boolean(historyButton),'saved run history renders a details action');
@@ -614,6 +621,11 @@ CHECK = r"""<script>
     await until(()=>testRequests.some(request=>request.path.includes('collection_ids=collection-a')&&!request.path.includes('&q='))&&document.querySelector('#ai-product-status').textContent.includes('25'));
     check(testRequests.some(request=>request.path.includes('collection_ids=collection-a')&&!request.path.includes('&q=')),'product candidate search discovers saved keywords from the chosen Collection without requiring a text query');
     check(document.querySelector('#ai-product-status').textContent.includes('51'),'candidate search reports the full saved match count alongside the visible page');
+    const topicScope=document.querySelector('#ai-product-topic-scope');
+    await until(()=>[...topicScope.options].some(option=>option.value==='home_living'));
+    topicScope.value='home_living';document.querySelector('#ai-product-search-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+    await until(()=>testRequests.some(request=>request.path.includes('topic_category_id=home_living'))&&document.querySelector('#ai-product-search-results input[type="checkbox"]'));
+    check(testRequests.some(request=>request.path.includes('collection_ids=collection-a')&&request.path.includes('topic_category_id=home_living')),'Product Opportunities combines saved Collection and topic filters against persisted keywords');
     document.querySelector('#ai-product-search-results input[type=checkbox]').click();
     document.querySelector('#ai-product-generate-form').requestSubmit();
     await until(()=>[...document.querySelectorAll('#ai-product-results .ai-product-card h3')].some(node=>node.textContent==='Synthetic travel organizer'));

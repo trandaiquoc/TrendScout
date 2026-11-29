@@ -161,6 +161,7 @@ def test_summary_and_tree_match_legacy_on_isolated_postgres(tmp_path):
                             {"evidence_source": "google_web_serp"},
                             {"evidence_source": "bing_web_serp"},
                             {"evidence_source": "youtube_video_search"},
+                            {"topic_category_id": "home_living"},
                             {"collection_ids": [root]}, {"query": "K1"}, {"keyword_id": "k1"},
                             {"ids_only": True, "state": "manual"}, {"include_algorithm_results": False}):
                 actual = reader.search_keywords(**options)

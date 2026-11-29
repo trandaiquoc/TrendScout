@@ -23,6 +23,8 @@ let requestKey = null;
 let activeRecommendationJob = null;
 let productCollectionsLoaded = false;
 let productCollectionsLoading = null;
+let productTopicsLoaded = false;
+let productTopicsLoading = null;
 
 function setStatus(text, error = false) {
   const node = $('#ai-product-status');
@@ -191,6 +193,8 @@ async function searchKeywords() {
     const params = new URLSearchParams({ limit: '20', offset: '0', include_algorithm_results: 'false' });
     if (query) params.set('q', query);
     if (collectionId) params.append('collection_ids', collectionId);
+    const topicCategoryId = $('#ai-product-topic-scope')?.value || '';
+    if (topicCategoryId) params.set('topic_category_id', topicCategoryId);
     const result = await getJson(`/api/v1/datasets/latest/keywords?${params}`, { locale: getLocale() });
     if (sequence !== searchSequence) return;
     const items = Array.isArray(result.items) ? result.items : [];
@@ -230,6 +234,34 @@ async function loadProductCollections() {
   return productCollectionsLoading;
 }
 
+async function loadProductTopics() {
+  const select = $('#ai-product-topic-scope');
+  if (!select || productTopicsLoaded) return;
+  if (productTopicsLoading) return productTopicsLoading;
+  select.setAttribute('aria-busy', 'true');
+  productTopicsLoading = (async () => {
+    try {
+      const result = await getJson('/api/v1/taxonomy/categories', { locale: getLocale() });
+      const current = select.value;
+      select.replaceChildren(new Option(label('ai.products.all-topics', 'All saved topics'), ''));
+      for (const item of Array.isArray(result.items) ? result.items : []) {
+        if (typeof item?.id !== 'string' || !item.id || typeof item.name !== 'string') continue;
+        const topicKey = `topic.${item.id}`;
+        const name = label(topicKey, item.name);
+        select.add(new Option(item.parent_id ? `↳ ${name}` : name, item.id));
+      }
+      if ([...select.options].some((option) => option.value === current)) select.value = current;
+      productTopicsLoaded = true;
+    } catch {
+      setStatus(label('ai.products.topics-unavailable', 'Topic filters could not be loaded. You can still search saved keywords.'), true);
+    } finally {
+      select.removeAttribute('aria-busy');
+      productTopicsLoading = null;
+    }
+  })();
+  return productTopicsLoading;
+}
+
 async function loadCollectionFromRoute() {
   const collectionId = new URLSearchParams(window.location.search).get('collection_id');
   if (!collectionId || collectionId.length > 128) return;
@@ -242,6 +274,26 @@ async function loadCollectionFromRoute() {
     return;
   }
   select.value = collectionId;
+  if (!new URLSearchParams(window.location.search).get('topic_category_id')) void searchKeywords();
+}
+
+async function loadTopicFromRoute() {
+  const topicCategoryId = new URLSearchParams(window.location.search).get('topic_category_id');
+  if (!topicCategoryId || topicCategoryId.length > 100) return;
+  await Promise.all([loadProductTopics(), loadProductCollections()]);
+  const select = $('#ai-product-topic-scope');
+  if (![...select?.options || []].some((option) => option.value === topicCategoryId)) {
+    setStatus(label('ai.products.topic-unavailable', 'That saved topic is not available.'), true);
+    return;
+  }
+  select.value = topicCategoryId;
+  const collectionId = new URLSearchParams(window.location.search).get('collection_id');
+  if (collectionId) {
+    const collectionSelect = $('#ai-product-collection-scope');
+    if ([...collectionSelect?.options || []].some((option) => option.value === collectionId)) {
+      collectionSelect.value = collectionId;
+    }
+  }
   void searchKeywords();
 }
 
@@ -572,6 +624,8 @@ function initializeAiUi() {
   $('#ai-product-search-form')?.addEventListener('submit', (event) => { event.preventDefault(); void searchKeywords(); });
   $('#ai-product-collection-scope')?.addEventListener('focus', () => void loadProductCollections());
   $('#ai-product-collection-scope')?.addEventListener('pointerdown', () => void loadProductCollections());
+  $('#ai-product-topic-scope')?.addEventListener('focus', () => void loadProductTopics());
+  $('#ai-product-topic-scope')?.addEventListener('pointerdown', () => void loadProductTopics());
   $('#ai-product-generate-form')?.addEventListener('submit', (event) => { event.preventDefault(); void submitRecommendation(); });
   $('#ai-product-regenerate')?.addEventListener('change', () => { requestKey = null; activeRecommendationJob = null; });
   document.addEventListener('trendscout:recommend-keywords', (event) => navigateToProducts(event.detail?.keywordIds || []));
@@ -581,10 +635,17 @@ function initializeAiUi() {
     if (page === 'products') {
       void loadSelectedIdsFromRoute();
       void loadCollectionFromRoute();
+      void loadTopicFromRoute();
     }
     if (page === 'products' || page === 'settings') void loadCapabilities();
   });
-  document.addEventListener('trendscout:locale', () => { renderCapabilityPanel(); renderSelectedKeywords(); });
+  document.addEventListener('trendscout:locale', () => {
+    renderCapabilityPanel(); renderSelectedKeywords();
+    if (document.querySelector('[data-view="products"]:not([hidden])')) {
+      productTopicsLoaded = false;
+      void loadProductTopics();
+    }
+  });
 }
 
 export { initializeAiUi };

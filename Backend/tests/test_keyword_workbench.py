@@ -742,8 +742,27 @@ class KeywordWorkbenchTests(unittest.TestCase):
         self.assertEqual(zero_metric["total"], 1)
         dates = self.store.search_keywords(date_from="2026-11-11", date_to="2026-11-12")
         self.assertEqual({item["id"] for item in dates["items"]}, {"k-ambiguous", "k-unknown"})
+        with self.store.connect() as db:
+            db.execute("UPDATE classification_results SET topic_category_ids='[\"home_living\"]' WHERE keyword_id='k-classified'")
+            db.execute("UPDATE classification_results SET topic_category_ids='[\"fashion\"]' WHERE keyword_id='k-ambiguous'")
+        home_topics = self.store.search_keywords(topic_category_id="home_living", limit=None)
+        self.assertEqual({item["id"] for item in home_topics["items"]}, {"k-classified"})
         with self.assertRaisesRegex(ValueError, "INVALID_CLASSIFICATION_FILTER"):
             self.store.search_keywords(classification="NOT_IN_TAXONOMY")
+
+    def test_keyword_api_filters_by_validated_saved_topic_category(self):
+        with self.store.connect() as db:
+            db.execute("UPDATE classification_results SET topic_category_ids='[\"home_living\"]' WHERE keyword_id='k-classified'")
+            db.execute("UPDATE classification_results SET topic_category_ids='[\"fashion\"]' WHERE keyword_id='k-ambiguous'")
+        categories = self._request("GET", "/api/v1/taxonomy/categories")
+        self.assertEqual(categories.status_code, 200)
+        self.assertIn({"id": "home_living", "name": "Home & Living", "parent_id": None}, categories.json()["items"])
+        response = self._request("GET", "/api/v1/datasets/latest/keywords?topic_category_id=home_living")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual((response.json()["total"], response.json()["items"][0]["id"]),
+                         (1, "k-classified"))
+        invalid = self._request("GET", "/api/v1/datasets/latest/keywords?topic_category_id=not-a-topic")
+        self.assertEqual(invalid.status_code, 422)
 
     def test_api_filtered_bulk_action_uses_same_filter_scope_and_detail_has_real_evidence(self):
         filtered = self._request("GET", "/api/v1/datasets/latest/keywords?classification=AMBIGUOUS&limit=1")

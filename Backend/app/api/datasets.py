@@ -10,6 +10,15 @@ from app.collections.source_digest import PRIVATE_SOURCE_DIGEST_FIELDS
 router = APIRouter()
 
 
+@router.get('/taxonomy/categories')
+def topic_categories():
+    from app.taxonomy.registry import CATEGORIES
+    return {'items': [
+        {'id': item.id, 'name': item.display_name, 'parent_id': item.parent_id}
+        for item in CATEGORIES.values() if item.status == 'active'
+    ]}
+
+
 @router.get('/datasets/latest')
 def latest_dataset(request: Request):
     if getattr(request.state, 'latest_dataset_summary_available', False):
@@ -48,6 +57,7 @@ def latest_keywords(request: Request, q: str = Query(default='', max_length=100)
                     evidence_source: Literal['', 'wikimedia_pageviews_top_per_country',
                         'google_trends', 'google_web_serp', 'bing_web_serp',
                         'youtube_video_search'] = '',
+                    topic_category_id: str = Query(default='', max_length=100),
                     collection_ids: list[str] = Query(default=[]), source: str = Query(default='', max_length=100),
                     sort: str = Query(default='recent', pattern='^(recent|keyword|views|rank)$'),
                     date_from: date | None = None, date_to: date | None = None,
@@ -57,6 +67,7 @@ def latest_keywords(request: Request, q: str = Query(default='', max_length=100)
     return latest_keywords_for_service(
         service, q=q, state=state, classification=classification, evidence=evidence,
         evidence_source=evidence_source,
+        topic_category_id=topic_category_id,
         collection_ids=collection_ids, source=source, sort=sort,
         date_from=date_from.isoformat() if date_from else "",
         date_to=date_to.isoformat() if date_to else "",
@@ -66,7 +77,8 @@ def latest_keywords(request: Request, q: str = Query(default='', max_length=100)
 
 
 def latest_keywords_for_service(service, *, q="", state="all", classification="all",
-                                evidence="all", evidence_source="", collection_ids=(), source="", sort="recent",
+                                evidence="all", evidence_source="", topic_category_id="",
+                                collection_ids=(), source="", sort="recent",
                                 date_from="", date_to="", limit=50, offset=0,
                                 include_algorithm_results=True):
     """Run the validated keyword query for an already-authorized service."""
@@ -74,11 +86,18 @@ def latest_keywords_for_service(service, *, q="", state="all", classification="a
         raise HTTPException(422, {'code': 'INVALID_COLLECTION_FILTER'})
     if date_from and date_to and date_from > date_to:
         raise HTTPException(422, {'code': 'INVALID_OBSERVATION_DATE_RANGE'})
+    if topic_category_id:
+        from app.taxonomy.registry import resolve
+        try:
+            topic_category_id = resolve(topic_category_id).id
+        except ValueError:
+            raise HTTPException(422, {'code': 'INVALID_TOPIC_CATEGORY'}) from None
     try:
         result = service.store.search_keywords(query=q, state=state, collection_ids=collection_ids,
                                                source=source, sort=sort, limit=limit, offset=offset,
                                                classification=classification, evidence=evidence,
                                                evidence_source=evidence_source,
+                                               topic_category_id=topic_category_id,
                                                include_algorithm_results=include_algorithm_results,
                                                date_from=date_from, date_to=date_to)
     except ValueError:

@@ -1311,7 +1311,8 @@ class PostgresCollectionReader:
 
     def _keyword_search_plan(self, *, query="", state="all", collection_ids=(), source="",
                              sort="recent", classification="all", evidence="all",
-                             date_from="", date_to="", keyword_id=None, evidence_source=""):
+                             date_from="", date_to="", keyword_id=None, evidence_source="",
+                             topic_category_id=""):
         normalized = " ".join(query.casefold().split())
         clauses, parameters = [], []
         if self.data_mode_scope:
@@ -1372,6 +1373,9 @@ class PostgresCollectionReader:
                 raise ValueError("INVALID_CLASSIFICATION_FILTER")
             clauses.append("cr.classification_status=%s")
             parameters.append(classification)
+        if topic_category_id:
+            clauses.append("cr.topic_category_ids ? %s")
+            parameters.append(topic_category_id)
         metric = "(k.evidence->>'views_ceil' IS NOT NULL OR k.evidence->>'approximate_views' IS NOT NULL)"
         algorithm = ("EXISTS(SELECT 1 FROM " + algorithms
                      + " ar WHERE ar.keyword_id=k.id AND ar.status='COMPLETED' AND "
@@ -1419,11 +1423,13 @@ class PostgresCollectionReader:
     def search_keywords(self, *, query="", state="all", collection_ids=(), source="",
                         sort="recent", limit=50, offset=0, ids_only=False,
                         classification="all", evidence="all", date_from="", date_to="",
-                        keyword_id=None, evidence_source="", include_algorithm_results=True):
+                        keyword_id=None, evidence_source="", topic_category_id="",
+                        include_algorithm_results=True):
         base, where, parameters, ordering = self._keyword_search_plan(
             query=query, state=state, collection_ids=collection_ids, source=source, sort=sort,
             classification=classification, evidence=evidence, date_from=date_from,
-            date_to=date_to, keyword_id=keyword_id, evidence_source=evidence_source)
+            date_to=date_to, keyword_id=keyword_id, evidence_source=evidence_source,
+            topic_category_id=topic_category_id)
         memberships = self._table("memberships").as_string()
         algorithms = self._table("algorithm_results").as_string()
         collections = self._table("collections").as_string()

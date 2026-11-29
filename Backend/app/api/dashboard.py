@@ -109,6 +109,7 @@ def dashboard_bootstrap(
     ),
     classification: Literal["all", "CLASSIFIED", "AMBIGUOUS", "UNKNOWN", "INELIGIBLE"] = "all",
     evidence: Literal["all", "metric", "algorithm", "missing"] = "all",
+    topic_category_id: str = Query(default="", max_length=100),
     collection_ids: list[str] = Query(default=[]),
     source: str = Query(default="", max_length=100),
     sort: str = Query(default="recent", pattern="^(recent|keyword|views|rank)$"),
@@ -121,7 +122,7 @@ def dashboard_bootstrap(
     """Read initial dashboard data from one restored SQLite snapshot."""
     is_default = (
         q == "" and state == "all" and classification == "all" and evidence == "all"
-        and not collection_ids and source == "" and sort == "recent"
+        and not topic_category_id and not collection_ids and source == "" and sort == "recent"
         and date_from is None and date_to is None and limit == 20 and offset == 0
         and include_algorithm_results is False
     )
@@ -139,6 +140,7 @@ def dashboard_bootstrap(
         state=state,
         classification=classification,
         evidence=evidence,
+        topic_category_id=topic_category_id,
         collection_ids=collection_ids,
         source=source,
         sort=sort,
