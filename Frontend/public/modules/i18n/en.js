@@ -1037,6 +1037,7 @@ export const en = {
   'status.NORMALIZING': 'Normalizing',
   'status.ANALYZING': 'Analyzing',
   'status.PERSISTING': 'Saving',
+  'status.PROCESSING': 'Processing',
   'status.COMPLETED': 'Completed',
   'status.MODEL_UNAVAILABLE': 'Unavailable · keywords were saved',
   'status.PARTIAL': 'Partial data',

@@ -3,6 +3,13 @@ import test from 'node:test';
 
 import { extractRunSourceCoverage } from '../public/modules/run-history-coverage.js';
 import { collectionProcessingEvidence } from '../public/modules/run-history.js';
+import { en } from '../public/modules/i18n/en.js';
+import { vi } from '../public/modules/i18n/vi.js';
+
+test('Run History localizes the persisted Collection PROCESSING state', () => {
+  assert.equal(vi['status.PROCESSING'], 'Đang xử lý');
+  assert.equal(en['status.PROCESSING'], 'Processing');
+});
 
 test('Run History keeps provider outcome separate from deferred Collection processing', () => {
   assert.deepEqual(collectionProcessingEvidence({

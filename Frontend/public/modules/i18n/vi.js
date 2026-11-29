@@ -1037,6 +1037,7 @@ export const vi = {
   'status.NORMALIZING': 'Đang chuẩn hóa',
   'status.ANALYZING': 'Đang phân tích',
   'status.PERSISTING': 'Đang lưu',
+  'status.PROCESSING': 'Đang xử lý',
   'status.COMPLETED': 'Hoàn thành',
   'status.MODEL_UNAVAILABLE': 'Chưa khả dụng · từ khóa vẫn được lưu',
   'status.PARTIAL': 'Dữ liệu một phần',
