@@ -1,6 +1,7 @@
 import { getJson, requestJson } from './api.js';
 import { formatTimestamp } from './format.js';
 import { getLocale, t } from './i18n.js';
+import { safeMarketplaceUrl } from './ai-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 const create = (tag, value = '', className = '') => {
@@ -187,6 +188,23 @@ export function initializeProductLibrary() {
       summary.append(section);
     }
     details.append(summary); card.append(details);
+
+    const marketplaceLinks = Array.isArray(item.recommendation?.marketplace_research_links)
+      ? item.recommendation.marketplace_research_links : [];
+    const marketplace = create('section', '', 'ai-product-output-section');
+    const marketplaceList = create('ul');
+    marketplaceLinks.forEach((itemLink) => {
+      const href = safeMarketplaceUrl(itemLink?.url);
+      if (!href) return;
+      const link = create('a', itemLink.marketplace || href);
+      link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      const entry = create('li'); entry.append(link); marketplaceList.append(entry);
+    });
+    if (marketplaceList.childElementCount) {
+      marketplace.append(create('h4', label('ai.products.marketplace-links', 'Marketplace research links')));
+      marketplace.append(marketplaceList, create('p', label('ai.products.links-not-visited', 'These research links have not been visited or verified.'), 'fine-print'));
+      card.append(marketplace);
+    }
 
     const related = Array.isArray(item.recommendation?.related_context) ? item.recommendation.related_context : [];
     const relatedKeywords = new Map();

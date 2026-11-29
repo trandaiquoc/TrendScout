@@ -1781,6 +1781,10 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(first["recommendations"][0]["target_market"].startswith("United States"), True)
         self.assertEqual(first["recommendations"][0]["marketplace_research_links"][0]["marketplace"],
                          "Amazon US")
+        marketplace_links = first["recommendations"][0]["marketplace_research_links"]
+        self.assertEqual([item["marketplace"] for item in marketplace_links],
+                         ["Amazon US", "Etsy", "Walmart", "AliExpress", "Alibaba"])
+        self.assertTrue(all(item["url"].startswith("https://") for item in marketplace_links))
         self.assertNotIn(store.raw_payload, provider.calls[0]["messages"][1]["content"])
         input_payload = json.loads(provider.calls[0]["messages"][1]["content"])["keywords"][0]
         self.assertEqual(input_payload["product_research_hypothesis"], "QUALITATIVE_HYPOTHESIS_ONLY")

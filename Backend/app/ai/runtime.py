@@ -2953,6 +2953,9 @@ class AIService:
         return [
             {"marketplace": "Amazon US", "url": f"https://www.amazon.com/s?k={query}"},
             {"marketplace": "Etsy", "url": f"https://www.etsy.com/search?q={query}"},
+            {"marketplace": "Walmart", "url": f"https://www.walmart.com/search?q={query}"},
+            {"marketplace": "AliExpress", "url": f"https://www.aliexpress.com/wholesale?SearchText={query}"},
+            {"marketplace": "Alibaba", "url": f"https://www.alibaba.com/trade/search?SearchText={query}"},
         ]
 
     def recommend(self, store, keyword_ids, *, research_constraints="", idempotency_key,

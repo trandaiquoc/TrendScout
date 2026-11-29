@@ -258,12 +258,16 @@ function appendSection(card, heading, values) {
   card.append(section);
 }
 
-function safeMarketplaceUrl(value) {
+export function safeMarketplaceUrl(value) {
   try {
     const url = new URL(value);
     const host = url.hostname.toLowerCase();
     return url.protocol === 'https:' && !url.username && !url.password
-      && ['amazon.com', 'www.amazon.com', 'etsy.com', 'www.etsy.com'].includes(host) ? url.href : null;
+      && [
+        'amazon.com', 'www.amazon.com', 'etsy.com', 'www.etsy.com',
+        'walmart.com', 'www.walmart.com', 'aliexpress.com', 'www.aliexpress.com',
+        'alibaba.com', 'www.alibaba.com',
+      ].includes(host) ? url.href : null;
   } catch { return null; }
 }
 
