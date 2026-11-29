@@ -107,6 +107,28 @@
     "fix": "Set data-deep-route=true on the Niche handoff; query-preserving handler now carries keyword_ids into the Product route.",
     "fix_deployed_and_rechecked": false
   },
+  "niche_to_product_workspace_after_fix": {
+    "commit": "d484759358f57739d38621c6e961703ee56e2de3",
+    "deployment": "dpl_hLH1Eig9KFrxgzaBNZSgS3PFzaxE",
+    "deployment_state": "READY",
+    "primary_alias_active": true,
+    "route_after_click": "/products?keyword_ids=b1c4d4d6f6267f5bf7c5b9f29df3f9f99337a344a50a8c5360e9989544b81ab2",
+    "selected_keywords_after_navigation": 1,
+    "selected_keyword": "winter storm warning",
+    "ai_inference_triggered": false,
+    "temporary_niche_deleted": true,
+    "post_cleanup_niche_count": 0,
+    "result": "The saved keyword context now survives the Niche-to-Products SPA navigation and reload."
+  },
+  "seasonal_calendar_recommendation_entry_check": {
+    "year": 2026,
+    "events_rendered": 12,
+    "events_with_linked_keywords": 0,
+    "events_with_linked_collections": 0,
+    "events_with_saved_product_ideas": 0,
+    "recommendation_entrypoint_exercisable_with_current_data": false,
+    "production_data_changed": false
+  },
   "vercel_runtime_observations": {
     "regions_seen": ["sfo1", "hkg1"],
     "capabilities_success_composition_ms": [6527, 8053],
