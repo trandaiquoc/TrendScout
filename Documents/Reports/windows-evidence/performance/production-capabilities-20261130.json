@@ -47,6 +47,35 @@
     },
     "note": "One post-deploy reload measurement; the different route/region/session is not a controlled cold/warm comparison."
   },
+  "capability_read_optimization": {
+    "previous_deployment": "dpl_67oTz3TvUXGRXXE15hCNN6V3t45r",
+    "current_deployment": "dpl_9PY5T6V5Mq8gULuwVkKAiU5iVd9n",
+    "region_comparison": "sfo1 to sfo1",
+    "http_status": 200,
+    "before_ms": {
+      "composition": [6527, 7711],
+      "handler": [3104, 3127],
+      "total": [9633, 10840]
+    },
+    "after_ms": {
+      "composition": [3479, 3596],
+      "handler": [1141, 1179],
+      "total": [4623, 4777]
+    },
+    "other_region_after": {
+      "region": "hkg1",
+      "composition_ms": 3485,
+      "handler_ms": 1145,
+      "total_ms": 4630,
+      "http_status": 200
+    },
+    "change": "Capabilities GETs now validate the persisted schema without source-row initialization writes or admission initialization writes, and reuse one read-only state snapshot for quota and schedules.",
+    "limits": [
+      "Repeated Production log observations show a lower range in the same region, but the requests were not executed as a controlled cold/warm benchmark.",
+      "Warm Dashboard bootstrap remains above its 2-second target.",
+      "Actual Neon database region remains unverified."
+    ]
+  },
   "vercel_runtime_observations": {
     "regions_seen": ["sfo1", "hkg1"],
     "capabilities_success_composition_ms": [6527, 8053],

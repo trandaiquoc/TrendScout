@@ -1,4 +1,4 @@
-# MVP progress — 52/100
+# MVP progress — 57/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
@@ -15,7 +15,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 
 - [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
 - [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (6 points verified).
-- [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (6 points verified).
+- [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (11 points verified).
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior (4 points verified).
 - [ ] G5 (15): Keyword, industry and Collection workflows and links (5 points verified).
 - [ ] G6 (10): Niches, consumer topics, social and seasonal calendar (4 points verified).
@@ -30,7 +30,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 
 - G1: [x] route/history and filter state [x] responsive/keyboard [x] VI/EN and light/dark.
 - G2: [x] source coverage/freshness and top persisted Collections [x] KPI, source and industry chart drill-downs [x] active Production Dashboard has persisted rows only, no raw status/source IDs or duplicate links [ ] full keyword-new/growth/trend/opportunity summaries.
-- G3: [ ] cold/warm timings [x] shell and lazy routes [x] persisted analytics query batching with Production before/after [ ] cached navigation and details.
+- G3: [ ] controlled cold/warm timings [x] shell and lazy routes [x] persisted analytics query batching with Production before/after [x] remove capability-read write/duplicate state reads with Production before/after [ ] cached navigation and details.
 - G4: [x] cache-only provider/AI guard, unchanged results and original observation dates [ ] truthful per-source outcomes/phases [ ] bounded durable recovery.
 - G5: [x] Keywords saved taxonomy Industry/topic filter [x] keyword search/filter/bulk/detail (focused tests and Production reads) [ ] industry and Collection links and operations.
 - G6: [x] product niche workspace and evidence links [x] dated seasonal calendar, configurable lead times and saved links [ ] consumer/social evidence.
@@ -147,3 +147,5 @@ Production verification for seasonal calendar: deployment `20a8abf` is READY for
 2026-11-30: Production deployment `b99a9ee` is READY and aliases the primary host. After reloading `/trends` in Owner Chrome, the backend indicator read “Backend đã kết nối”; its persisted Run History showed seven localized “Thành công” labels and zero raw `SUCCESS`/other status enums or source IDs. The eight visible keyword links had eight distinct durable IDs; there was no transient discovery candidate list in the active Dashboard. G2's fixed 2-point cleanup item is verified; G2 is 6/10 and total progress 52/100. New/growing/trend/opportunity KPI summaries remain open. Browser API observations still exceeded the 2-second warm target, so no G3 points were added.
 
 2026-11-30: Reloading the saved keyword deep link in the same Chrome session restored the LIVE/connected banner and source evidence (`Google Trends and Search`, 2026-11-29, provider-reported approximate bucket 5,000). Its Dashboard bootstrap took 1.664 s in one browser resource timing, while capabilities took 11.660 s and keyword evidence detail 3.290 s. This is a separate route/session measurement, not a controlled warm/cold comparison; G5 is already credited for the keyword workflow and no new points are assigned.
+
+2026-11-30: Production deployment `b8cdcac` is READY on the primary alias. Capability metadata GETs now skip source-row initialization writes and the admission-ledger initialization transaction, read quota plus all schedule rows once, and preserve schema checks/fail-closed policy. Focused Backend tests: 10 passed, 4 skipped without `TRENDSCOUT_TEST_POSTGRES_URL`, 22 subtests passed; Ruff and compileall pass. Vercel logs in `sfo1` show capabilities before/after: total 9.63–10.84 s → 4.62–4.78 s, composition 6.53–7.71 s → 3.48–3.60 s, handler 3.10–3.13 s → 1.14–1.18 s. The post-change endpoint returned HTTP 200 in both `sfo1` and `hkg1`; Owner Chrome reload retained saved keyword evidence. This satisfies the fixed 5-point G3 backend/runtime optimization item. G3 is 11/15 and total 57/100. The observed Dashboard bootstrap remained 3.30–3.32 s in `sfo1` and 2.84 s in `hkg1`, above the 2-second target; these are not controlled cold/warm benchmarks. Cached navigation/detail targets remain unverified.
