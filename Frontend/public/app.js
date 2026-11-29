@@ -1,4 +1,5 @@
 import { ApiError, getJson, requestJson } from './modules/api.js';
+import { readDashboardSummary, saveDashboardSummary } from './modules/dashboard-summary-cache.js';
 import { acceptsDiscovery, canStartFetch, capabilityRetryDelayMs, defaultFetchSourceIds, isLocalLiveDemo, isRetryableCapabilityCheckError, isVercelSharedLive, loadCapabilities, readLastKnownCapabilities, renderFetchDefaults, renderSourceCapabilities, saveLastKnownCapabilities } from './modules/capabilities.js';
 import { PublicFetchController, liveFetchMessageKey } from './modules/fetch.js';
 import { normalizeFetchProgress } from './modules/fetch-progress.js';
@@ -75,6 +76,7 @@ const state = {
   latestKeywordTotal: 0,
   analytics: null,
   backendConnected: null,
+  cachedDashboardSummary: null,
 };
 let schedulerListSequence = 0;
 let schedulerEditId = null;
@@ -339,13 +341,32 @@ async function loadAnalytics(preloadedData = null) {
   }
 }
 
+function renderCachedDashboardSummary(summary, unavailable = false) {
+  const notice = $('#dashboard-cache-state');
+  if (!summary || !notice) return;
+  $('#metric-records-stored').textContent = number(summary.unique);
+  $('#metric-records-stored-note').textContent = t('analysis.unique-keywords');
+  $('#metric-topics-found').textContent = number(summary.classified);
+  $('#metric-topics-found-note').textContent = t('analysis.classified-keywords');
+  $('#metric-unclassified').textContent = number(summary.unclassified);
+  $('#metric-unclassified-note').textContent = t('analysis.unclassified-breakdown', {
+    ambiguous: number(summary.ambiguous), unknown: number(summary.unknown),
+  });
+  $('#metric-last-fetch').textContent = summary.lastFetch ? compactTimestamp(summary.lastFetch) : '—';
+  $('#metric-last-fetch-note').textContent = t('dashboard.cached-summary');
+  notice.hidden = false;
+  notice.textContent = t(unavailable ? 'dashboard.cached-unavailable' : 'dashboard.cached-refreshing', {
+    time: compactTimestamp(summary.cachedAt),
+  });
+}
+
 async function loadDashboardBootstrap() {
   if (!datasetFiltersAreValid()) return null;
   const query = currentDatasetQuery().toString();
   try {
     const data = await getJson('/api/v1/dashboard/bootstrap?' + query, { locale: getLocale() });
     recordBackendProbe('dashboard', true);
-    if (!data?.analytics || !data?.keywords) return null;
+    if (!data?.analytics || !data?.keywords) throw new Error(t('analysis.error'));
     state.persistedDataset = data.item || null;
     state.persistedDatasetAvailable = Boolean(data.item);
     renderDatasetFilterAvailability();
@@ -355,10 +376,14 @@ async function loadDashboardBootstrap() {
       renderAnalysisSourceVolume(null);
     }
     await loadAnalytics(data.analytics);
+    try { saveDashboardSummary(sessionStorage, data.analytics); } catch { /* Storage may be unavailable. */ }
+    state.cachedDashboardSummary = null;
+    $('#dashboard-cache-state').hidden = true;
     if (query === currentDatasetQuery().toString()) await loadKeywords(data.keywords);
     return data;
   } catch (error) {
     recordBackendProbe('dashboard', false);
+    if (state.cachedDashboardSummary) renderCachedDashboardSummary(state.cachedDashboardSummary, true);
     setNotice('#keyword-notice', getErrorMessage(error, 'error.keyword-fetch'), 'error');
     return null;
   }
@@ -3447,6 +3472,21 @@ bindEvents();
 setMobileNav(false);
 document.documentElement.classList.remove('js-pending');
 applyLastKnownCapabilities();
+try { state.cachedDashboardSummary = readDashboardSummary(sessionStorage); } catch { /* Storage may be unavailable. */ }
+if (state.cachedDashboardSummary) {
+  const cached = state.cachedDashboardSummary;
+  renderCachedDashboardSummary(cached);
+  window.setTimeout(() => {
+    if (state.cachedDashboardSummary !== cached) return;
+    state.cachedDashboardSummary = null;
+    try { sessionStorage.removeItem('trendscout.dashboard-summary.v1'); } catch { /* Storage may be unavailable. */ }
+    for (const id of ['metric-records-stored', 'metric-topics-found', 'metric-unclassified', 'metric-last-fetch']) {
+      $('#' + id).textContent = '—';
+      $('#' + id + '-note').textContent = t('common.unavailable');
+    }
+    $('#dashboard-cache-state').textContent = t('dashboard.cache-expired');
+  }, Math.max(0, cached.cachedAt + 300000 - Date.now()));
+}
 startupCapabilities = loadPublicCapabilities();
 const initialRoute = resolveLocation({ pathname: window.location.pathname, search: window.location.search, hash: window.location.hash });
 if (initialRoute.replace || initialRoute.invalid) window.history.replaceState(null, '', `${initialRoute.pathname}${initialRoute.search}`);
