@@ -21,7 +21,20 @@ test('initial dashboard uses one bootstrap read and does not preflight a separat
   assert.notEqual(viewLoaderEnd, -1);
   const viewLoader = app.slice(viewLoaderStart, viewLoaderEnd);
   assert.match(viewLoader, /return loadDashboardBootstrap\(\)\.then\(\(data\) =>/);
+  assert.match(viewLoader, /void loadDashboardHighlights\(\)/);
+  assert.doesNotMatch(viewLoader, /await loadDashboardHighlights\(\)/);
   assert.match(viewLoader, /if \(!data \|\| !data\.item\)[\s\S]*startupCapabilities\?\.then\(\(\) => recoverLatestVercelCollectionSnapshot\(\)\)/);
+
+  const highlightsStart = app.indexOf('async function loadDashboardHighlights()');
+  const highlightsEnd = app.indexOf('\nasync function loadAnalytics', highlightsStart);
+  assert.notEqual(highlightsStart, -1);
+  const highlights = app.slice(highlightsStart, highlightsEnd);
+  assert.match(highlights, /Promise\.allSettled\(/);
+  assert.match(highlights, /\/api\/v1\/collections/);
+  assert.match(highlights, /\/api\/v1\/ai\/product-ideas\?limit=5&offset=0/);
+  assert.match(highlights, /\/api\/v1\/seasonal-calendar\?year=/);
+  assert.doesNotMatch(highlights, /method:\s*['"]POST['"]/);
+  assert.doesNotMatch(highlights, /inference|generate/);
 
   const showViewStart = app.indexOf('function showView(');
   const showViewEnd = app.indexOf('\nfunction setDashboardTab', showViewStart);

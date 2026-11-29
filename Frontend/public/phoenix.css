@@ -487,3 +487,10 @@ body { font-size:14px; letter-spacing:-.01em; }
 .dashboard-source-link { display: flex; flex-direction: column; gap: 5px; padding: 12px; border-radius: 8px; background: var(--surface-muted, rgba(127, 127, 127, .08)); color: inherit; text-decoration: none; }
 .dashboard-source-link:hover, .dashboard-source-link:focus-visible { outline: 2px solid var(--accent, #4965e8); outline-offset: 2px; }
 .dashboard-source-link span { font-size: .85rem; }
+.dashboard-highlights { margin-top: 22px; }
+.dashboard-highlights-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; }
+.dashboard-highlights-grid h3 { margin: 0; font-size: 1rem; }
+.dashboard-highlight-list { display: grid; gap: 8px; list-style: none; margin: 12px 0; padding: 0; }
+.dashboard-highlight-list a { display: flex; justify-content: space-between; gap: 12px; color: inherit; text-decoration: none; }
+.dashboard-highlight-list a:hover, .dashboard-highlight-list a:focus-visible { color: var(--accent, #4965e8); text-decoration: underline; }
+.dashboard-highlight-list span { color: var(--muted); font-size: .85rem; white-space: nowrap; }

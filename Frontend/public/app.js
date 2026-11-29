@@ -90,6 +90,7 @@ const state = {
 let schedulerListSequence = 0;
 let schedulerEditId = null;
 let analyticsSequence = 0;
+let dashboardHighlightsSequence = 0;
 let startupCapabilities = null;
 const collectionRecoveryInFlight = new Map();
 const collectionRecoverySucceeded = new Set();
@@ -278,6 +279,87 @@ function renderDashboardIndustryDistribution(rows) {
   root.replaceChildren(list);
 }
 
+function renderDashboardHighlight(id, rows, { emptyKey, getTitle, getMeta, getHref, getRoute }) {
+  const root = $(`#${id}`);
+  if (!root) return;
+  root.replaceChildren();
+  if (!rows.length) {
+    const item = element('li', t(emptyKey), 'analysis-state--empty');
+    if (emptyKey === 'overview.summary-unavailable') {
+      const retry = element('button', t('overview.retry'), 'text-button');
+      retry.type = 'button';
+      retry.addEventListener('click', () => void loadDashboardHighlights());
+      item.append(' ', retry);
+    }
+    root.append(item);
+    return;
+  }
+  for (const row of rows) {
+    const item = element('li');
+    const link = element('a');
+    link.href = getHref(row);
+    link.dataset.route = getRoute;
+    link.append(element('strong', getTitle(row)));
+    const meta = getMeta(row);
+    if (meta) link.append(element('span', meta));
+    item.append(link);
+    root.append(item);
+  }
+}
+
+async function loadDashboardHighlights() {
+  const sequence = ++dashboardHighlightsSequence;
+  const now = new Date();
+  const year = now.getUTCFullYear() + (now.getUTCMonth() >= 9 ? 1 : 0);
+  for (const id of ['dashboard-collections', 'dashboard-opportunities', 'dashboard-events']) {
+    const root = $(`#${id}`);
+    root?.replaceChildren(element('li', t('common.loading')));
+  }
+  const results = await Promise.allSettled([
+    getJson('/api/v1/collections', { locale: getLocale() }),
+    getJson('/api/v1/ai/product-ideas?limit=5&offset=0', { locale: getLocale() }),
+    getJson(`/api/v1/seasonal-calendar?year=${year}`, { locale: getLocale() }),
+  ]);
+  if (sequence !== dashboardHighlightsSequence || state.activeView !== 'overview') return;
+  const [collectionsResult, productsResult, eventsResult] = results;
+  const collections = collectionsResult.status === 'fulfilled'
+    ? (Array.isArray(collectionsResult.value.items) ? collectionsResult.value.items : []).filter((item) => typeof item.id === 'string')
+      .sort((a, b) => (b.membership_count || 0) - (a.membership_count || 0)).slice(0, 5)
+    : [];
+  const products = productsResult.status === 'fulfilled'
+    ? (Array.isArray(productsResult.value.items) ? productsResult.value.items : []).slice(0, 5)
+    : [];
+  const today = new Date().toISOString().slice(0, 10);
+  const events = eventsResult.status === 'fulfilled'
+    ? (Array.isArray(eventsResult.value.items) ? eventsResult.value.items : []).filter((item) => item.date && item.date >= today).slice(0, 5)
+    : [];
+  renderDashboardHighlight('dashboard-collections', collections, {
+    emptyKey: collectionsResult.status === 'fulfilled' ? 'overview.collections-empty' : 'overview.summary-unavailable',
+    getTitle: (item) => item.name || t('common.unavailable'),
+    getMeta: (item) => t('overview.collection-keywords', { count: number(item.membership_count || 0) }),
+    getHref: (item) => `/collections/${encodeURIComponent(item.id)}`,
+    getRoute: 'collections',
+  });
+  renderDashboardHighlight('dashboard-opportunities', products, {
+    emptyKey: productsResult.status === 'fulfilled' ? 'overview.opportunities-empty' : 'overview.summary-unavailable',
+    getTitle: (item) => item.display?.product_name || item.recommendation?.product_name || t('common.unavailable'),
+    getMeta: (item) => {
+      const status = String(item.status || '').toLowerCase();
+      const key = `product-library.status.${status}`;
+      return status ? (t(key) === key ? t('overview.saved') : t(key)) : '';
+    },
+    getHref: (item) => `/products?idea_id=${encodeURIComponent(item.id)}`,
+    getRoute: 'products',
+  });
+  renderDashboardHighlight('dashboard-events', events, {
+    emptyKey: eventsResult.status === 'fulfilled' ? 'overview.events-empty' : 'overview.summary-unavailable',
+    getTitle: (item) => item.name || item.title || t('common.unavailable'),
+    getMeta: (item) => date(item.date),
+    getHref: () => '/seasonal-calendar',
+    getRoute: 'calendar',
+  });
+}
+
 async function loadAnalytics(preloadedData = null) {
   const sequence = ++analyticsSequence;
   try {
@@ -431,6 +513,7 @@ async function loadDashboardBootstrap() {
 
 function loadDashboardView() {
   return loadDashboardBootstrap().then((data) => {
+    void loadDashboardHighlights();
     if (!data || !data.item) {
       void startupCapabilities?.then(() => recoverLatestVercelCollectionSnapshot());
     }
@@ -3681,6 +3764,7 @@ function bindEvents() {
   document.addEventListener('trendscout:locale', () => {
     updateNavigationLabels();
     renderTopicCategoryOptions();
+    if (state.activeView === 'overview') void loadDashboardHighlights();
     if (!state.persistedDatasetAvailable && isLocalLiveDemo(state.capabilities)) {
       $('#overview-context').textContent = t('overview.no-fetch-context');
     }
