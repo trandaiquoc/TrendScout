@@ -13,6 +13,7 @@ from pathlib import Path
 
 from app.collections.analysis_storage import SQLiteAlgorithmAnalysisSession
 from app.collections.identity import fingerprint as fingerprint
+from app.collections.processing_lease import fetch_job_recovery_available
 from app.storage.local_file_security import secure_private_directory
 
 SCHEMA = """
@@ -419,6 +420,26 @@ class CollectionStore:
                 + "ORDER BY created_at DESC LIMIT ?",
                 (mode, limit) if mode else (limit,)).fetchall()
         return [dict(row) for row in rows]
+
+    def fetch_processing_snapshot(self, fetch_id):
+        scope = " AND data_mode=?" if self.data_mode_scope else ""
+        parameters = (fetch_id, self.data_mode_scope) if self.data_mode_scope else (fetch_id,)
+        with self.connect() as db:
+            row = db.execute("SELECT dataset_id,status,data_mode,source_manifest,fetched_at,"
+                "processing_status,materialization_status,algorithm_processing_status,"
+                "ai_classification_status FROM dataset_snapshots WHERE dataset_id=?" + scope,
+                parameters).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        if isinstance(result.get("source_manifest"), str):
+            try:
+                result["source_manifest"] = json.loads(result["source_manifest"])
+            except (TypeError, ValueError):
+                return None
+        if not isinstance(result.get("source_manifest"), list):
+            return None
+        return result
 
     def latest_dataset(self):
         """Return durable local dataset metadata, with an honest legacy fallback."""
@@ -1313,7 +1334,7 @@ class CollectionStore:
         return {"records": records, "skipped_bing_updates": skipped_bing}
 
     def begin_fetch_processing(self, fetch_id, sources, *, cached_context_only=False,
-                               resume_model_unavailable=False):
+                               resume_model_unavailable=False, resume_processing=False):
         from app.collections.source_digest import reusable_collection_input
 
         retry_missing_snapshot = False
@@ -1323,15 +1344,24 @@ class CollectionStore:
             if resume_model_unavailable:
                 db.execute("BEGIN IMMEDIATE")
             prior = db.execute("SELECT * FROM fetch_jobs WHERE fetch_id=?", (fetch_id,)).fetchone()
-            if (resume_model_unavailable and prior
+            if (resume_processing and prior and prior["status"] == "PROCESSING"
+                    and not fetch_job_recovery_available(dict(prior))):
+                return {"action": "RETURN", "result": dict(prior)}
+            if (resume_model_unavailable and not resume_processing and prior
                     and prior["status"] == "PROCESSING"):
                 return {"action": "RETURN", "result": dict(prior)}
-            if prior and self.data_mode_scope:
+            if prior and (self.data_mode_scope or resume_processing):
+                snapshot_scope = " AND data_mode=?" if self.data_mode_scope else ""
+                snapshot_parameters = ((fetch_id, self.data_mode_scope)
+                                       if self.data_mode_scope else (fetch_id,))
                 snapshot = db.execute(
-                    "SELECT data_mode,processing_status,received_record_count,rejected_record_count "
-                    "FROM dataset_snapshots WHERE dataset_id=?", (fetch_id,),
+                    "SELECT data_mode,processing_status,materialization_status,"
+                    "received_record_count,rejected_record_count "
+                    "FROM dataset_snapshots WHERE dataset_id=?" + snapshot_scope,
+                    snapshot_parameters,
                 ).fetchone()
-                if snapshot and snapshot["data_mode"] != self.data_mode_scope:
+                if (snapshot and self.data_mode_scope
+                        and snapshot["data_mode"] != self.data_mode_scope):
                     return {"action": "RETURN", "result": {
                         "fetch_id": fetch_id, "status": "FAILED", "error_code": "FETCH_ID_MODE_CONFLICT",
                     }}
@@ -1341,6 +1371,16 @@ class CollectionStore:
                     retry_existing_snapshot = True
                     replay_available = snapshot["received_record_count"]
                     replay_skipped = snapshot["rejected_record_count"]
+                if (snapshot and resume_processing and prior["status"] == "PROCESSING"
+                        and snapshot["materialization_status"] == "COMPLETED"):
+                    retry_existing_snapshot = True
+                    replay_available = snapshot["received_record_count"]
+                    replay_skipped = snapshot["rejected_record_count"]
+                elif (resume_processing and not sources):
+                    return {"action": "RETURN", "result": {
+                        "fetch_id": fetch_id, "status": "FAILED",
+                        "error_code": "FETCH_ID_MODE_CONFLICT",
+                    }}
                 if not snapshot:
                     replayable_sources = [source for source in sources
                         if source.get("data_mode") == self.data_mode_scope

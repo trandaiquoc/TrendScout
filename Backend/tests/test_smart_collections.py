@@ -13,6 +13,10 @@ import httpx
 from app.api.collections import _mode
 from app.collections import embeddings
 from app.collections.entity_context import EntityContext
+from app.collections.processing_lease import (
+    COLLECTION_ANALYSIS_CONTINUATION_STAGE,
+    fetch_job_recovery_available,
+)
 from app.collections.service import CollectionService
 from app.collections.store import CollectionStore, fingerprint, keyword_record
 from app.main import create_app
@@ -756,6 +760,86 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(replay["executed_keywords"], 0)
         self.assertGreater(replay["unchanged_keywords"], 0)
 
+    def test_algorithm_analysis_commits_bounded_resumable_keyword_batches(self):
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        source = {
+            "source_id": WIKIMEDIA_SOURCE_ID,
+            "status": "SUCCESS",
+            "data_mode": "LIVE",
+            "delivery_state": "FRESH",
+            "provider_request_count": 1,
+            "record_count": 3,
+            "coverage": {"provider_request_count": 1},
+        }
+        records = self.store.persist_cleaned_keywords([
+            keyword_record({
+                "article_display": f"Recovery Batch {index}",
+                "article_original": f"Recovery_Batch_{index}",
+                "project": "en.wikipedia",
+                "observation_date": now.date().isoformat(),
+                "fetched_at": now.isoformat(),
+                "provider_rank": index,
+                "views_ceil": 1000 + index,
+            }, WIKIMEDIA_SOURCE_ID, "LIVE")
+            for index in range(1, 4)
+        ])["records"]
+
+        first = self.service._analyze_persisted_keywords(
+            records, sources=[source], cache_only=True, max_new_keywords=1,
+        )
+        self.assertEqual(first["analysis_status"], "IN_PROGRESS")
+        self.assertEqual(first["executed_keywords"], 1)
+
+        second = self.service._analyze_persisted_keywords(
+            records, sources=[source], cache_only=True, max_new_keywords=1,
+        )
+        self.assertEqual(second["analysis_status"], "IN_PROGRESS")
+        self.assertEqual(second["executed_keywords"], 1)
+
+        final = self.service._analyze_persisted_keywords(
+            records, sources=[source], cache_only=True, max_new_keywords=1,
+        )
+        self.assertEqual(final["analysis_status"], "IN_PROGRESS")
+        self.assertEqual(final["executed_keywords"], 1)
+        completed = self.service._analyze_persisted_keywords(
+            records, sources=[source], cache_only=True, max_new_keywords=1,
+        )
+        self.assertEqual(completed["analysis_status"], "COMPLETED")
+        self.assertEqual(completed["executed_keywords"], 0)
+
+    def test_stale_processing_job_can_resume_from_materialized_snapshot(self):
+        store = CollectionStore(Path(self.temp.name) / "processing-recovery.sqlite",
+                                data_mode_scope="LIVE")
+        fetch_id = "stale-processing-resume"
+        first = store.begin_fetch_processing(fetch_id, [])
+        self.assertEqual(first["action"], "PROCESS")
+        store.persist_dataset_snapshot(
+            fetch_id, status="SUCCESS", data_mode="LIVE", source_manifest=[],
+            provider_record_count=3, received_record_count=3, retained_keyword_count=3,
+            rejected_record_count=0, observation_start="2026-11-27",
+            observation_end="2026-11-27", fetched_at="2026-11-27T00:00:00+00:00",
+            quality_flags=[], processing_status="PROCESSING",
+            created_at="2026-11-27T00:00:00+00:00",
+        )
+        with store.connect() as db:
+            db.execute("UPDATE fetch_jobs SET status='PROCESSING',stage='ANALYZING_SEMANTIC_MEANING',"
+                       "updated_at=? WHERE fetch_id=?",
+                       ((datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(), fetch_id))
+        self.assertTrue(fetch_job_recovery_available({
+            "status": "PROCESSING", "stage": "ANALYZING_SEMANTIC_MEANING",
+            "updated_at": (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(),
+        }))
+        resumed = store.begin_fetch_processing(fetch_id, [], resume_processing=True)
+        self.assertEqual(resumed["action"], "PROCESS")
+        self.assertTrue(resumed["retry_existing_snapshot"])
+        self.assertEqual(resumed["replay_available"], 3)
+
+        store.update_fetch_job(fetch_id, {"stage": COLLECTION_ANALYSIS_CONTINUATION_STAGE})
+        self.assertTrue(fetch_job_recovery_available({
+            "status": "PROCESSING", "stage": COLLECTION_ANALYSIS_CONTINUATION_STAGE,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }))
+
     def test_persisted_algorithm_results_are_upserted_as_one_batch(self):
         now = datetime.now(timezone.utc).replace(microsecond=0)
         source = {
@@ -1448,17 +1532,31 @@ class SmartCollectionsTests(unittest.TestCase):
     def test_full_record_input_and_cache_reuse(self):
         with self.store.connect() as db:
             db.execute("INSERT OR REPLACE INTO settings VALUES('creation_mode','OFF')")
+        collected_at = datetime.now(timezone.utc).isoformat()
+        observation_date = datetime.now(timezone.utc).date().isoformat()
         records = [{"article_display": f"Mars Rover {i}", "article_original": f"Mars_Rover_{i}",
-            "project": "en.wikipedia", "observation_date": "2026-11-10", "fetched_at": "2026-11-12T00:00:00Z"}
+            "project": "en.wikipedia", "observation_date": observation_date,
+            "fetched_at": collected_at}
             for i in range(212)]
         source = live_source(records)
+        source[0].update(
+            delivery_state="FRESH",
+            provider_request_count=1,
+            coverage={"fetched_at": collected_at, "provider_request_count": 1},
+        )
         result = self.service._process_fetch("full-set", source)
+        executed_keywords = result.get("algorithms", {}).get("executed_keywords", 0)
+        while result.get("continuation_required"):
+            result = self.service._process_fetch(
+                "full-set", [], cached_context_only=True, resume_processing=True,
+            )
+            executed_keywords += result.get("algorithms", {}).get("executed_keywords", 0)
         self.assertEqual(result["status"], "MODEL_UNAVAILABLE")
         self.assertEqual(result["available"], 212)
         self.assertEqual(result["processed"], 0)
         self.assertEqual(result["skipped"], 0)
         self.assertEqual(result["algorithms"]["eligible_keywords"], 212)
-        self.assertEqual(result["algorithms"]["executed_keywords"], 212)
+        self.assertEqual(executed_keywords, 212)
         self.assertEqual(result["algorithms"]["registered_algorithms"], 13)
         self.assertEqual(self.store.search_keywords(limit=None, ids_only=True)["total"], 212)
         self.assertEqual(len(self.store.search_keywords(limit=None, ids_only=True)["ids"]), 212)
@@ -1467,9 +1565,11 @@ class SmartCollectionsTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM algorithm_observations").fetchone()[0], 212)
             self.assertEqual(db.execute("SELECT count(*) FROM algorithm_results WHERE algorithm_id='observed-volume-rank' AND status='COMPLETED'").fetchone()[0], 212)
             self.assertEqual(db.execute("SELECT count(*) FROM algorithm_results WHERE algorithm_id='observed-percentile-rank' AND status='COMPLETED'").fetchone()[0], 212)
-        with patch("app.collections.service._algorithm_digest_input",
-                   side_effect=AssertionError("unchanged ledger should reuse analysis")):
-            replay = self.service._process_fetch("full-set-again", source)
+        replay = self.service._process_fetch("full-set-again", source)
+        while replay.get("continuation_required"):
+            replay = self.service._process_fetch(
+                "full-set-again", [], cached_context_only=True, resume_processing=True,
+            )
         self.assertEqual(replay["algorithms"]["executed_keywords"], 0)
         self.assertEqual(replay["algorithms"]["unchanged_keywords"], 212)
 

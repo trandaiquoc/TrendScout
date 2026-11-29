@@ -132,11 +132,12 @@ class CollectionService:
     async def process_fetch(self, fetch_id: str, sources: list[dict], *,
                             cached_context_only: bool = False,
                             resume_model_unavailable: bool = False,
+                            resume_processing: bool = False,
                             processing_grants=(), cache_only_fetch: bool = False):
         try:
             return await asyncio.to_thread(
                 self._process_fetch, fetch_id, sources, cached_context_only,
-                resume_model_unavailable, processing_grants, cache_only_fetch,
+                resume_model_unavailable, resume_processing, processing_grants, cache_only_fetch,
             )
         except Exception as error:
             _logger.warning("collection_processing failed error_type=%s", type(error).__name__)
@@ -147,7 +148,7 @@ class CollectionService:
             return {"fetch_id": fetch_id, "status": "FAILED", "error_code": "COLLECTION_PROCESSING_FAILED"}
 
     def _process_fetch(self, fetch_id, sources, cached_context_only=False,
-                       resume_model_unavailable=False, processing_grants=(),
+                       resume_model_unavailable=False, resume_processing=False, processing_grants=(),
                        cache_only_fetch=False):
         phase_started = time.monotonic()
 
@@ -179,12 +180,22 @@ class CollectionService:
         begin_options = {"cached_context_only": cached_context_only}
         if resume_model_unavailable:
             begin_options["resume_model_unavailable"] = True
+        if resume_processing:
+            begin_options["resume_processing"] = True
         begin = self.store.begin_fetch_processing(fetch_id, sources, **begin_options)
         if begin["action"] == "RETURN":
             return begin["result"]
         retry_existing_snapshot = begin["retry_existing_snapshot"]
         replay_available = begin["replay_available"]
         replay_skipped = begin["replay_skipped"]
+        recovery_from_snapshot = bool(resume_processing and retry_existing_snapshot and not sources)
+        if recovery_from_snapshot:
+            snapshot_reader = getattr(self.store, "fetch_processing_snapshot", None)
+            snapshot = snapshot_reader(fetch_id) if callable(snapshot_reader) else None
+            manifest = snapshot.get("source_manifest") if isinstance(snapshot, dict) else None
+            # A retained manifest provides source scope and cache provenance; records
+            # are loaded separately from the durable keyword ledger below.
+            sources = manifest if isinstance(manifest, list) else []
         records, rejected, bing_updates = [], [], []
         source_batches, bing_sources = [], []
         incremental_persistence = bool(getattr(
@@ -192,9 +203,10 @@ class CollectionService:
         ))
         entity_context_rows = []
         policy_excluded = 0
-        skipped = replay_skipped if retry_existing_snapshot and not sources else 0
-        available = (sum(len(source.get("records", [])) for source in sources
-                          if isinstance(source.get("records"), list))
+        skipped = replay_skipped if retry_existing_snapshot and recovery_from_snapshot else 0
+        available = (replay_available if recovery_from_snapshot else
+                     sum(len(source.get("records", [])) for source in sources
+                         if isinstance(source.get("records"), list))
                      if sources else replay_available if retry_existing_snapshot else 0)
         self._update_job(fetch_id, stage="EXTRACTING_KEYWORDS", available=available, skipped=skipped)
         for source in sources:
@@ -289,8 +301,11 @@ class CollectionService:
             records = persisted["records"]
             keyword_id_map.update(persisted.get("id_remap", {}))
             skipped += persisted["skipped_bing_updates"]
+        if recovery_from_snapshot:
+            persisted_keywords = self.store.load_keywords_for_fetch()
+            records = persisted_keywords.get("records", [])
         source_keyword_ids = tuple(record["id"] for record in records)
-        analysis_records = (
+        analysis_records = records if recovery_from_snapshot else (
             [record for _, batch in source_batches for record in batch]
             if incremental_persistence else records
         )
@@ -309,7 +324,7 @@ class CollectionService:
                          skipped=skipped + policy_excluded)
         mark_phase("ingestion")
         begin_phase("snapshot")
-        if sources and not fetch_id.startswith("organize-"):
+        if sources and not recovery_from_snapshot and not fetch_id.startswith("organize-"):
             self._persist_dataset_snapshot(
                 fetch_id, sources, records, available, skipped, policy_excluded,
                 bing_updates=bing_updates, entity_context_rows=entity_context_rows,
@@ -336,8 +351,23 @@ class CollectionService:
         begin_phase("algorithm_analysis")
         analysis = self._analyze_persisted_keywords(
             analysis_records, sources=sources, cache_only=cached_context_only,
+            max_new_keywords=100,
         )
         mark_phase("algorithm_analysis")
+        if analysis.get("analysis_status") == "IN_PROGRESS":
+            processed = analysis.get("executed_keywords", 0)
+            self._update_job(
+                fetch_id, stage="ANALYZING_SEMANTIC_MEANING_CONTINUATION",
+                eligible=analysis.get("eligible_keywords", 0), processed=processed,
+            )
+            return {
+                "fetch_id": fetch_id, "status": "PROCESSING",
+                "stage": "ANALYZING_SEMANTIC_MEANING_CONTINUATION",
+                "eligible": analysis.get("eligible_keywords", 0),
+                "processed": processed,
+                "continuation_required": True,
+                "algorithms": analysis,
+            }
         begin_phase("google_trends_analysis")
         trends_analysis = self._analyze_google_trends_keywords(
             records, sources=sources, cache_only=cached_context_only,
@@ -763,7 +793,8 @@ class CollectionService:
         )
         return analysis
 
-    def _analyze_persisted_keywords(self, changed_records, *, sources=(), cache_only=False):
+    def _analyze_persisted_keywords(self, changed_records, *, sources=(), cache_only=False,
+                                    max_new_keywords=None):
         """Persist bounded Wikimedia observations and analyze only compatible inputs."""
         from datetime import timedelta
 
@@ -789,6 +820,9 @@ class CollectionService:
             return parsed.astimezone(timezone.utc).isoformat()
 
         engine = algorithm_engine()
+        if (max_new_keywords is not None
+                and (type(max_new_keywords) is not int or not 1 <= max_new_keywords <= 500)):
+            raise ValueError("algorithm batch size is outside the supported bound")
         registered_count = len(engine.registry.keys())
         if cache_only:
             evidence_states = [retained_live_wikimedia_evidence_status(source)
@@ -1104,6 +1138,7 @@ class CollectionService:
             executed = unchanged = recomputed_algorithms = 0
             pending_results = []
             cacheable = True
+            continuation_required = False
             for record in analysis_rows.values():
                 keyword_id = record["id"]
                 value = prepared.get(keyword_id) or missing_current.get(keyword_id)
@@ -1270,16 +1305,20 @@ class CollectionService:
                 recomputed_algorithms += len(missing_keys)
                 if len(produced_keys) != len(missing_keys) or set(produced_keys) != set(missing_keys):
                     cacheable = False
+                if max_new_keywords is not None and executed >= max_new_keywords:
+                    continuation_required = True
+                    break
             session.upsert_results(pending_results)
             summary = {
                 "eligible_keywords": len(analysis_rows), "executed_keywords": executed,
                 "unchanged_keywords": unchanged, "recomputed_algorithms": recomputed_algorithms,
                 "registered_algorithms": registered_count, "persisted_algorithms": len(keys),
-                "analysis_status": "COMPLETED" if cacheable else "PARTIAL",
+                "analysis_status": ("IN_PROGRESS" if continuation_required else
+                                     "COMPLETED" if cacheable else "PARTIAL"),
                 "source_id": WIKIMEDIA_SOURCE_ID, "window_days": 6,
                 "retention_calendar_days": 7,
             }
-            if cacheable and summary["analysis_status"] == "COMPLETED":
+            if cacheable and not continuation_required and summary["analysis_status"] == "COMPLETED":
                 final_state_digest = session.state_digest(
                     cache_state_records, metadata_by_key,
                 )

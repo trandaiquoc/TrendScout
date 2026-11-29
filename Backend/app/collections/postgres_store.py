@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 from app.collections.analysis_storage import analysis_state_digest
 from app.collections.identity import fingerprint
 from app.collections.postgres_reads import PostgresCollectionReader, _json_result
+from app.collections.processing_lease import fetch_job_recovery_available
 from app.collections.source_lineage import (
     build_source_evidence,
     remap_source_evidence_keyword_ids,
@@ -798,13 +799,19 @@ class PostgresCollectionStore(PostgresCollectionReader):
         return self._write(operation)
 
     def begin_fetch_processing(self, fetch_id, sources, *, cached_context_only=False,
-                               resume_model_unavailable=False):
+                               resume_model_unavailable=False, resume_processing=False):
         from app.collections.source_digest import reusable_collection_input
 
         def operation(db):
             prior = db.execute(sql.SQL("SELECT * FROM {} WHERE fetch_id=%s FOR UPDATE")
                                .format(self._table("fetch_jobs")), (fetch_id,)).fetchone()
-            if (resume_model_unavailable and prior
+            if (resume_processing and prior and prior["status"] == "PROCESSING"
+                    and not fetch_job_recovery_available(dict(prior))):
+                result = dict(prior)
+                if isinstance(result.get("updated_at"), datetime):
+                    result["updated_at"] = result["updated_at"].astimezone(timezone.utc).isoformat()
+                return {"action": "RETURN", "result": result}
+            if (resume_model_unavailable and not resume_processing and prior
                     and prior["status"] == "PROCESSING"):
                 result = dict(prior)
                 if isinstance(result.get("updated_at"), datetime):
@@ -813,12 +820,13 @@ class PostgresCollectionStore(PostgresCollectionReader):
             retry_missing_snapshot = False
             retry_existing_snapshot = False
             replay_available = replay_skipped = 0
-            if prior and self.data_mode_scope:
+            if prior and (self.data_mode_scope or resume_processing):
                 snapshot = db.execute(sql.SQL("""SELECT data_mode,processing_status,
                     materialization_status,
                     received_record_count,rejected_record_count FROM {} WHERE dataset_id=%s FOR UPDATE""")
                     .format(self._table("dataset_snapshots")), (fetch_id,)).fetchone()
-                if snapshot and snapshot["data_mode"] != self.data_mode_scope:
+                if (snapshot and self.data_mode_scope
+                        and snapshot["data_mode"] != self.data_mode_scope):
                     return {"action": "RETURN", "result": {
                         "fetch_id": fetch_id, "status": "FAILED", "error_code": "FETCH_ID_MODE_CONFLICT",
                     }}
@@ -829,6 +837,16 @@ class PostgresCollectionStore(PostgresCollectionReader):
                     retry_existing_snapshot = True
                     replay_available = snapshot["received_record_count"]
                     replay_skipped = snapshot["rejected_record_count"]
+                if (snapshot and resume_processing and prior["status"] == "PROCESSING"
+                        and snapshot["materialization_status"] == "COMPLETED"):
+                    retry_existing_snapshot = True
+                    replay_available = snapshot["received_record_count"]
+                    replay_skipped = snapshot["rejected_record_count"]
+                elif (resume_processing and not sources):
+                    return {"action": "RETURN", "result": {
+                        "fetch_id": fetch_id, "status": "FAILED",
+                        "error_code": "FETCH_ID_MODE_CONFLICT",
+                    }}
                 if not snapshot:
                     replayable_sources = [source for source in sources
                         if source.get("data_mode") == self.data_mode_scope

@@ -1020,6 +1020,28 @@ class PostgresCollectionReader:
             return result
         return self._read(read)
 
+    def fetch_processing_snapshot(self, fetch_id):
+        scope = sql.SQL(" AND data_mode=%s") if self.data_mode_scope else sql.SQL("")
+        parameters = (fetch_id, self.data_mode_scope) if self.data_mode_scope else (fetch_id,)
+
+        def read(db):
+            row = db.execute(sql.SQL("""SELECT dataset_id,status,data_mode,source_manifest,
+                fetched_at,processing_status,materialization_status,algorithm_processing_status,
+                ai_classification_status FROM {} WHERE dataset_id=%s""").format(
+                    self._table("dataset_snapshots")) + scope, parameters).fetchone()
+            if row is None:
+                return None
+            item = _json_result(row)
+            manifest = item.get("source_manifest")
+            if isinstance(manifest, str):
+                try:
+                    manifest = json.loads(manifest)
+                except (TypeError, ValueError):
+                    return None
+            return {**item, "source_manifest": manifest} if isinstance(manifest, list) else None
+
+        return self._read(read)
+
     def analytics_overview_inputs(self, *, include_analysis_details=True):
         if type(include_analysis_details) is not bool:
             raise ValueError("include_analysis_details must be a boolean")

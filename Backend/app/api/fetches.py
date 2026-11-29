@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, Response
 
+from app.collections.processing_lease import fetch_job_recovery_available
 from app.jobs.public_admission import AdmissionDenied
 from app.orchestration.public_fetch import (
     FETCH_ID_RE,
@@ -793,6 +794,7 @@ async def recover_fetch_collections(fetch_id: str, request: Request, response: R
     clock = getattr(distributed, "utcnow", None)
     read_collection_job = getattr(service.store, "collection_job", None)
     collection_job = None
+    resume_processing = False
     terminal_receipt_sources = None
     if callable(read_collection_job):
         collection_job, _created = await asyncio.to_thread(read_collection_job, fetch_id)
@@ -810,6 +812,12 @@ async def recover_fetch_collections(fetch_id: str, request: Request, response: R
                     "ai_job_ids": [item["job_id"] for item in stored_ai_jobs
                                    if isinstance(item, dict)
                                    and isinstance(item.get("job_id"), str)]}
+        if collection_job and collection_job.get("status") == "PROCESSING":
+            resume_processing = fetch_job_recovery_available(collection_job)
+            if not resume_processing:
+                return {"fetch_id": fetch_id, "status": "PROCESSING",
+                        "stage": collection_job.get("stage"),
+                        "recovery_available": False}
     if callable(read_collection_result) and callable(read_job) and callable(clock):
         prior = await asyncio.to_thread(read_collection_result, fetch_id)
         if prior is not None:
@@ -848,7 +856,7 @@ async def recover_fetch_collections(fetch_id: str, request: Request, response: R
                             "ai_job_ids": [item["job_id"] for item in stored_ai_jobs
                                            if isinstance(item, dict)
                                            and isinstance(item.get("job_id"), str)]}
-    if (resume_pending_algorithms and terminal_receipt_sources is None
+    if (not resume_processing and resume_pending_algorithms and terminal_receipt_sources is None
             and callable(read_job) and callable(clock)):
         try:
             job = await asyncio.to_thread(read_job, fetch_id, now=clock())
@@ -860,8 +868,27 @@ async def recover_fetch_collections(fetch_id: str, request: Request, response: R
                 and isinstance(receipt.get("sources"), list)):
             terminal_receipt_sources = receipt["sources"]
 
+    if resume_processing:
+        resume_options = {"resume_processing": True}
+        if cache_only_fetch and getattr(service, "ai_engine", None) is not None:
+            resume_options["cache_only_fetch"] = True
+        recovered = await service.process_fetch(
+            fetch_id, [], cached_context_only=True, **resume_options,
+        )
+        if recovered.get("error_code") != "FETCH_ID_MODE_CONFLICT":
+            if recovered.get("status") == "FAILED":
+                raise HTTPException(503, {"code": "COLLECTION_PROCESSING_FAILED"})
+            return {
+                "fetch_id": fetch_id, "status": recovered.get("status", "FAILED"),
+                "stage": recovered.get("stage"),
+                "continuation_required": recovered.get("continuation_required") is True,
+                "processed": recovered.get("processed"),
+                "eligible": recovered.get("eligible"),
+                "error_code": recovered.get("error_code"),
+            }
+
     persisted_analyzer = getattr(service, "analyze_retained_live_keywords", None)
-    if resume_pending_algorithms and callable(persisted_analyzer):
+    if not resume_processing and resume_pending_algorithms and callable(persisted_analyzer):
         analysis = await asyncio.to_thread(
             persisted_analyzer, fetch_id,
             terminal_receipt_sources if isinstance(terminal_receipt_sources, list) else [],

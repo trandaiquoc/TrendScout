@@ -1659,9 +1659,25 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
           && terminalFetch?.fetch_id === fetchId) {
         const recovered = await recoverLatestVercelCollectionSnapshot(terminalFetch);
         if (recovered === 'REUSED') return;
+        if (recovered === 'CONTINUE') {
+          window.setTimeout(() => refreshCollectionJob(fetchId, terminalFetch), 250);
+          return;
+        }
         if (recovered && attempt < 120) window.setTimeout(() => poll(attempt + 1, true), 250);
         else if (!recovered) {
           $('#workbench-status').textContent = t('runs.outcome.collection-failed');
+          renderCollectionRecoveryState('unavailable');
+        }
+        return;
+      }
+      if (job.status === 'PROCESSING' && job.recovery_available === true
+          && terminalFetch?.fetch_id === fetchId) {
+        const recovered = await recoverLatestVercelCollectionSnapshot(terminalFetch);
+        if (recovered === 'CONTINUE') {
+          window.setTimeout(() => refreshCollectionJob(fetchId, terminalFetch), 250);
+        } else if (recovered) {
+          window.setTimeout(() => poll(0, true), 1000);
+        } else {
           renderCollectionRecoveryState('unavailable');
         }
         return;
@@ -1675,6 +1691,10 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
         rejected: number(job.skipped),
         });
         window.setTimeout(() => poll(attempt + 1, viewsAlreadyRefreshed), 1000);
+        return;
+      }
+      if (job.status === 'PROCESSING') {
+        window.setTimeout(() => poll(0, true), 30_000);
         return;
       }
       state.collectionJobStatus = job;
@@ -1711,6 +1731,10 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
       .then((recovered) => {
         if (recovered === 'REUSED') {
           renderCollectionRecoveryState('unchanged');
+          return;
+        }
+        if (recovered === 'CONTINUE') {
+          window.setTimeout(() => refreshCollectionJob(fetchId, terminalFetch), 250);
           return;
         }
         if (recovered) void poll(0, true);
@@ -2591,7 +2615,9 @@ async function recoverLatestVercelCollectionSnapshot(terminalFetch = null, { rep
         `/api/v1/collections/jobs/${encodeURIComponent(fetchId)}`,
         { locale: getLocale() },
       );
-      if (shouldReplay || job.status === 'NOT_PROCESSED') {
+      let continuationRequired = false;
+      if (shouldReplay || job.status === 'NOT_PROCESSED'
+          || job.status === 'PROCESSING' && job.recovery_available === true) {
         // This endpoint only replays the already retained LIVE source checkpoints.
         // It does not admit a Fetch, reserve quota, or contact a provider.
         let recovered = false;
@@ -2603,6 +2629,7 @@ async function recoverLatestVercelCollectionSnapshot(terminalFetch = null, { rep
               { method: 'POST', locale: getLocale() },
             );
             collectionReused = result?.collection_input_unchanged === true;
+            continuationRequired = result?.continuation_required === true;
             recovered = true;
           } catch (error) {
             const code = error?.body?.detail?.code || error?.body?.code;
@@ -2624,6 +2651,7 @@ async function recoverLatestVercelCollectionSnapshot(terminalFetch = null, { rep
         }
       }
       await loadDashboardBootstrap();
+      if (continuationRequired) return 'CONTINUE';
       if (state.persistedDatasetAvailable) {
         collectionRecoverySucceeded.add(fetchId);
         return true;

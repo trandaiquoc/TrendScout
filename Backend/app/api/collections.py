@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.ai.runtime import AIExecutionError
 from app.api.fetches import validate_public_request_origin
+from app.collections.processing_lease import fetch_job_recovery_available
 from app.collections.store import saved_source_record
 
 router = APIRouter()
@@ -577,6 +578,7 @@ def get_job(fetch_id: str, request: Request):
     result["ai_jobs"] = statuses
     result["ai_job_ids"] = [item["job_id"] for item in statuses]
     result["created_collection_names"] = [item["name"] for item in created]
+    result["recovery_available"] = fetch_job_recovery_available(result)
     return result
 
 

@@ -542,6 +542,7 @@ export const en = {
   'collections.stage-CLEANING': 'Cleaning keywords',
   'collections.stage-EXTRACTING_KEYWORDS': 'Extracting keywords',
   'collections.stage-ANALYZING_SEMANTIC_MEANING': 'Analyzing meaning',
+  'collections.stage-ANALYZING_SEMANTIC_MEANING_CONTINUATION': 'Continuing saved analysis',
   'collections.stage-MATCHING_EXISTING_COLLECTIONS': 'Matching existing Collections',
   'collections.stage-ASSIGNING_KEYWORDS': 'Assigning keywords',
   'collections.stage-DISCOVERING_NEW_TOPICS': 'Discovering new topics',

@@ -542,6 +542,7 @@ export const vi = {
   'collections.stage-CLEANING': 'Đang làm sạch từ khóa',
   'collections.stage-EXTRACTING_KEYWORDS': 'Đang trích xuất từ khóa',
   'collections.stage-ANALYZING_SEMANTIC_MEANING': 'Đang phân tích ngữ nghĩa',
+  'collections.stage-ANALYZING_SEMANTIC_MEANING_CONTINUATION': 'Đang tiếp tục phân tích đã lưu',
   'collections.stage-MATCHING_EXISTING_COLLECTIONS': 'Đang so khớp Bộ sưu tập hiện có',
   'collections.stage-ASSIGNING_KEYWORDS': 'Đang phân nhóm từ khóa',
   'collections.stage-DISCOVERING_NEW_TOPICS': 'Đang tìm chủ đề mới',
