@@ -184,6 +184,39 @@ export function initializeProductLibrary() {
     }
     details.append(summary); card.append(details);
 
+    const related = Array.isArray(item.recommendation?.related_context) ? item.recommendation.related_context : [];
+    const relatedKeywords = new Map();
+    const relatedCollections = new Map();
+    related.forEach((context) => {
+      if (!context || typeof context !== 'object') return;
+      if (/^[a-f0-9]{64}$/i.test(context.keyword_id || '') && typeof context.keyword === 'string' && context.keyword.trim()) {
+        relatedKeywords.set(context.keyword_id, context.keyword.trim());
+      }
+      (Array.isArray(context.collections) ? context.collections : []).forEach((collection) => {
+        if (collection?.id && typeof collection.name === 'string' && collection.name.trim()) {
+          relatedCollections.set(collection.id, collection.name.trim());
+        }
+      });
+    });
+    if (relatedKeywords.size || relatedCollections.size) {
+      const section = create('section', '', 'product-idea-related');
+      section.append(create('h4', label('product-library.related', 'Related signals')));
+      const list = create('ul');
+      relatedKeywords.forEach((name, id) => {
+        const link = create('a', name);
+        link.href = `/collections?keyword_id=${encodeURIComponent(id)}`;
+        link.dataset.deepRoute = 'true';
+        const entry = create('li'); entry.append(link); list.append(entry);
+      });
+      relatedCollections.forEach((name, id) => {
+        const link = create('a', name);
+        link.href = `/collections/${encodeURIComponent(id)}`;
+        link.dataset.deepRoute = 'true';
+        const entry = create('li'); entry.append(link); list.append(entry);
+      });
+      section.append(list); card.append(section);
+    }
+
     const edit = create('details', '', 'product-idea-edit');
     edit.append(create('summary', label('product-library.edit', 'Edit saved fields')));
     const fields = new Map();

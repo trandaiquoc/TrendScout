@@ -3276,13 +3276,18 @@ function bindEvents() {
   window.addEventListener('popstate', handleViewNavigation);
   document.addEventListener('click', (event) => {
     const link = event.target instanceof Element
-      ? event.target.closest('a[data-route], a[data-goto], a[data-nav], a[data-source-detail-route]')
+      ? event.target.closest('a[data-route], a[data-goto], a[data-nav], a[data-source-detail-route], a[data-deep-route]')
       : null;
     if (!link) return;
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const url = new URL(link.href, window.location.href);
     if (url.origin !== window.location.origin) return;
     event.preventDefault();
+    if (link.dataset.deepRoute) {
+      window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      renderRoute(resolveLocation({ pathname: url.pathname, search: url.search, hash: url.hash }));
+      return;
+    }
     if (link.dataset.sourceDetailRoute) {
       window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
       renderRoute(resolveLocation({ pathname: url.pathname, search: url.search, hash: url.hash }));

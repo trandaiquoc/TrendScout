@@ -1929,6 +1929,7 @@ export const vi = {
   "product-library.favorites-only": "Chỉ mục yêu thích",
   "product-library.count": "{count} ý tưởng đã lưu",
   "product-library.open-details": "Mở ý tưởng đã lưu",
+  "product-library.related": "Từ khóa và Bộ sưu tập liên quan",
   "product-library.product-name": "Tên sản phẩm",
   "product-library.product-category": "Danh mục sản phẩm",
   "product-library.consumer-segment": "Nhóm người tiêu dùng",

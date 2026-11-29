@@ -21,7 +21,7 @@ const date = (value) => value ? formatDate(value, getLocale()) : labels('common.
 const state = { items: [], suggestions: [], summary: null, rows: [], total: null, offset: 0, limit: 25, sequence: 0, treeRenderSequence: 0,
   selected: new Set(), allFiltered: false, mode: 'AUTO_CREATE', expanded: new Set(), query: '',
   collectionId: '', filterState: 'all', classification: 'all', source: '', evidence: 'all', sort: 'recent',
-  dateFrom: '', dateTo: '', detailSequence: 0, detailTrigger: null, detailId: null, collectionSequence: 0, mobileOpen: false };
+  dateFrom: '', dateTo: '', pendingKeywordId: '', detailSequence: 0, detailTrigger: null, detailId: null, collectionSequence: 0, mobileOpen: false };
 let aiPreview = null;
 let aiPreviewRequestDigest = null;
 let aiPreviewRequestKey = null;
@@ -735,6 +735,14 @@ async function loadRows(preloadedResult = null) {
     if (state.total === null) {
       status(labels('workbench.rows-unavailable', 'Keyword count is unavailable. Reload to try again.'), true);
     }
+    const keywordId = state.pendingKeywordId;
+    state.pendingKeywordId = '';
+    if (/^[a-f0-9]{64}$/i.test(keywordId)) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('keyword_id');
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      void openDetail(keywordId, null);
+    }
   } catch (error) {
     if (sequence !== state.sequence) return;
     state.rows = [];
@@ -1031,6 +1039,7 @@ function syncLocationFilters(event) {
   state.dateTo = params.get('date_to') || params.get('to') || '';
   state.collectionId = (route?.page === 'collections' && route.itemId)
     || params.get('category_id') || params.get('collection_id') || params.get('collection_ids') || '';
+  state.pendingKeywordId = params.get('keyword_id') || '';
   state.offset = Number(params.get('offset') || 0) || 0;
 }
 

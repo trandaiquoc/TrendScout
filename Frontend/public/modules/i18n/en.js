@@ -1929,6 +1929,7 @@ export const en = {
   "product-library.favorites-only": "Favorites only",
   "product-library.count": "{count} saved ideas",
   "product-library.open-details": "Open saved idea",
+  "product-library.related": "Related keyword and Collection",
   "product-library.product-name": "Product name",
   "product-library.product-category": "Product category",
   "product-library.consumer-segment": "Consumer segment",
