@@ -623,6 +623,14 @@ html.keyword-discovery-route #dashboard-overview-panel .table-panel { display: b
 .product-idea-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .product-idea-card-header select { max-width: 190px; }
 .product-idea-meta { color: var(--muted); font-size: 12px; }
+.product-reference-list { display: grid; gap: 8px; }
+.product-reference-list > summary { cursor: pointer; color: var(--ink-strong); font-size: 13px; font-weight: 600; }
+.product-reference-items { display: grid; gap: 8px; }
+.product-reference-form { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,170px),1fr)); gap: 8px; padding: 10px; border-radius: 9px; background: var(--surface); }
+.product-reference-form label { display: grid; gap: 4px; min-width: 0; color: var(--muted); font-size: 11px; }
+.product-reference-form textarea { min-height: 64px; }
+.product-reference-form h4, .product-reference-form label:has(textarea) { grid-column: 1 / -1; }
+.product-reference-form a, .product-reference-form button { justify-self: start; align-self: end; }
 .product-idea-edit { display: grid; gap: 8px; }
 .product-idea-edit label { display: grid; gap: 4px; }
 .product-idea-actions { display: flex; flex-wrap: wrap; gap: 8px; }

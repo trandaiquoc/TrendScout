@@ -2,6 +2,7 @@
 
 from datetime import date
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -51,6 +52,74 @@ class ProductIdeaInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     job_id: str = Field(min_length=1, max_length=80)
     recommendation_index: int = Field(ge=0, le=4)
+
+
+class ProductReferenceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=2, max_length=120)
+    retailer: str = Field(min_length=1, max_length=80)
+    price: float | None = Field(default=None, ge=0, le=1_000_000)
+    currency: str = Field(default="USD", min_length=3, max_length=3)
+    listing_url: str = Field(min_length=12, max_length=1000)
+    observed_at: date
+    evidence: str = Field(default="", max_length=800)
+    competitor_notes: str = Field(default="", max_length=800)
+
+    @field_validator("currency")
+    @classmethod
+    def valid_currency(cls, value):
+        normalized = value.strip().upper()
+        if not normalized.isascii() or not normalized.isalpha() or len(normalized) != 3:
+            raise ValueError("currency must be a three-letter code")
+        return normalized
+
+    @field_validator("listing_url")
+    @classmethod
+    def secure_listing_url(cls, value):
+        url = urlsplit(value.strip())
+        if url.scheme.lower() != "https" or not url.hostname or url.username or url.password:
+            raise ValueError("listing URL must be an HTTPS URL without credentials")
+        return url.geturl()
+
+
+class ProductReferencePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str | None = Field(default=None, min_length=2, max_length=120)
+    retailer: str | None = Field(default=None, min_length=1, max_length=80)
+    price: float | None = Field(default=None, ge=0, le=1_000_000)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    listing_url: str | None = Field(default=None, min_length=12, max_length=1000)
+    observed_at: date | None = None
+    evidence: str | None = Field(default=None, max_length=800)
+    competitor_notes: str | None = Field(default=None, max_length=800)
+
+    @field_validator("currency")
+    @classmethod
+    def valid_currency(cls, value):
+        if value is None:
+            return value
+        normalized = value.strip().upper()
+        if not normalized.isascii() or not normalized.isalpha() or len(normalized) != 3:
+            raise ValueError("currency must be a three-letter code")
+        return normalized
+
+    @field_validator("listing_url")
+    @classmethod
+    def secure_listing_url(cls, value):
+        if value is None:
+            return value
+        url = urlsplit(value.strip())
+        if url.scheme.lower() != "https" or not url.hostname or url.username or url.password:
+            raise ValueError("listing URL must be an HTTPS URL without credentials")
+        return url.geturl()
+
+    @model_validator(mode="after")
+    def non_empty(self):
+        if not self.model_fields_set:
+            raise ValueError("at least one product reference field must be changed")
+        if any(field != "price" and getattr(self, field) is None for field in self.model_fields_set):
+            raise ValueError("product reference fields cannot be null")
+        return self
 
 
 class ProductIdeaPatch(BaseModel):
@@ -127,6 +196,7 @@ def _error(exc):
         "AI_JOB_NOT_RESUMABLE": 409,
         "AI_PRODUCT_RESULT_EXPIRED": 409,
         "AI_PRODUCT_LIBRARY_FULL": 409,
+        "AI_PRODUCT_REFERENCE_LIMIT": 409,
         "AI_INPUT_CHANGED": 409,
         "AI_PREVIEW_NOT_APPLICABLE": 409,
         "AI_PREVIEW_EXPIRED": 409,
@@ -298,6 +368,55 @@ def update_product_idea(idea_id: str, value: ProductIdeaPatch, request: Request)
         if result is None:
             raise HTTPException(404, {"code": "AI_PRODUCT_IDEA_NOT_FOUND"})
         return result
+    except HTTPException:
+        raise
+    except AIExecutionError as exc:
+        raise _error(exc) from None
+    except Exception as exc:
+        raise _error(exc) from None
+
+
+@router.post("/ai/product-ideas/{idea_id}/references", status_code=201)
+def add_product_reference(idea_id: str, value: ProductReferenceInput, request: Request):
+    service = _service(request, write=True)
+    try:
+        result = service.add_product_reference(idea_id, value.model_dump(mode="json"))
+        if result is None:
+            raise HTTPException(404, {"code": "AI_PRODUCT_IDEA_NOT_FOUND"})
+        return result
+    except HTTPException:
+        raise
+    except AIExecutionError as exc:
+        raise _error(exc) from None
+    except Exception as exc:
+        raise _error(exc) from None
+
+
+@router.patch("/ai/product-ideas/{idea_id}/references/{reference_id}")
+def update_product_reference(idea_id: str, reference_id: str,
+                             value: ProductReferencePatch, request: Request):
+    service = _service(request, write=True)
+    try:
+        result = service.update_product_reference(
+            idea_id, reference_id, value.model_dump(mode="json", exclude_unset=True),
+        )
+        if result is None:
+            raise HTTPException(404, {"code": "AI_PRODUCT_REFERENCE_NOT_FOUND"})
+        return result
+    except HTTPException:
+        raise
+    except AIExecutionError as exc:
+        raise _error(exc) from None
+    except Exception as exc:
+        raise _error(exc) from None
+
+
+@router.delete("/ai/product-ideas/{idea_id}/references/{reference_id}", status_code=204)
+def delete_product_reference(idea_id: str, reference_id: str, request: Request):
+    service = _service(request, write=True)
+    try:
+        if not service.delete_product_reference(idea_id, reference_id):
+            raise HTTPException(404, {"code": "AI_PRODUCT_REFERENCE_NOT_FOUND"})
     except HTTPException:
         raise
     except AIExecutionError as exc:

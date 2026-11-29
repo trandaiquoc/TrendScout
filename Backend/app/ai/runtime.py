@@ -3349,6 +3349,101 @@ class AIService:
                 raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
             raise
 
+    def add_product_reference(self, idea_id, reference):
+        if not isinstance(idea_id, str) or not re.fullmatch(r"[a-f0-9]{32}", idea_id):
+            return None
+        now = _iso_now(self._now())
+        saved_reference = {**reference, "id": uuid.uuid4().hex, "created_at": now, "updated_at": now}
+
+        def add(state):
+            idea = state["saved_product_ideas"].get(idea_id)
+            if not isinstance(idea, dict):
+                return state, None
+            edits = dict(idea.get("user_edits", {}))
+            references = list(edits.get("marketplace_references", []))
+            total_references = 0
+            for saved in state["saved_product_ideas"].values():
+                saved_edits = saved.get("user_edits") if isinstance(saved, dict) else None
+                saved_references = saved_edits.get("marketplace_references") if isinstance(saved_edits, dict) else None
+                if isinstance(saved_references, list):
+                    total_references += len(saved_references)
+            if len(references) >= 20 or total_references >= 300:
+                raise AIExecutionError("AI_PRODUCT_REFERENCE_LIMIT")
+            references.append(saved_reference)
+            edits["marketplace_references"] = references
+            idea["user_edits"] = edits
+            idea["updated_at"] = now
+            return state, {"idea": idea, "reference": saved_reference}
+
+        try:
+            return self._transact(add)
+        except AIExecutionError:
+            raise
+        except Exception as exc:
+            if getattr(exc, "storage_failure", False):
+                raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
+            raise
+
+    def update_product_reference(self, idea_id, reference_id, updates):
+        if (not isinstance(idea_id, str) or not re.fullmatch(r"[a-f0-9]{32}", idea_id)
+                or not isinstance(reference_id, str)
+                or not re.fullmatch(r"[a-f0-9]{32}", reference_id)):
+            return None
+        now = _iso_now(self._now())
+
+        def update(state):
+            idea = state["saved_product_ideas"].get(idea_id)
+            if not isinstance(idea, dict):
+                return state, None
+            edits = dict(idea.get("user_edits", {}))
+            references = list(edits.get("marketplace_references", []))
+            reference = next((item for item in references
+                              if isinstance(item, dict) and item.get("id") == reference_id), None)
+            if reference is None:
+                return state, None
+            reference.update(updates)
+            reference["updated_at"] = now
+            edits["marketplace_references"] = references
+            idea["user_edits"] = edits
+            idea["updated_at"] = now
+            return state, {"idea": idea, "reference": reference}
+
+        try:
+            return self._transact(update)
+        except Exception as exc:
+            if getattr(exc, "storage_failure", False):
+                raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
+            raise
+
+    def delete_product_reference(self, idea_id, reference_id):
+        if (not isinstance(idea_id, str) or not re.fullmatch(r"[a-f0-9]{32}", idea_id)
+                or not isinstance(reference_id, str)
+                or not re.fullmatch(r"[a-f0-9]{32}", reference_id)):
+            return False
+        now = _iso_now(self._now())
+
+        def delete(state):
+            idea = state["saved_product_ideas"].get(idea_id)
+            if not isinstance(idea, dict):
+                return state, False
+            edits = dict(idea.get("user_edits", {}))
+            references = list(edits.get("marketplace_references", []))
+            kept = [item for item in references
+                    if not isinstance(item, dict) or item.get("id") != reference_id]
+            if len(kept) == len(references):
+                return state, False
+            edits["marketplace_references"] = kept
+            idea["user_edits"] = edits
+            idea["updated_at"] = now
+            return state, True
+
+        try:
+            return self._transact(delete)
+        except Exception as exc:
+            if getattr(exc, "storage_failure", False):
+                raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
+            raise
+
     def delete_product_idea(self, idea_id):
         if not isinstance(idea_id, str) or not re.fullmatch(r"[a-f0-9]{32}", idea_id):
             return False

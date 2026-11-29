@@ -63,6 +63,9 @@ export function initializeProductLibrary() {
       ['product-library.product-category', (item) => item.display?.product_category],
       ['product-library.consumer-segment', (item) => item.display?.consumer_segment],
       ['product-library.rationale', (item) => item.display?.why_this_product],
+      ['product-library.references', (item) => (item.user_edits?.marketplace_references || [])
+        .map((reference) => `${reference.title} — ${reference.retailer}${reference.price == null ? '' : ` · ${reference.price} ${reference.currency || ''}`}`)
+        .join('\n')],
       ['ai.products.seasonality', (item) => item.recommendation?.seasonality],
       ['ai.products.materials', (item) => item.recommendation?.possible_materials],
       ['ai.products.risks', (item) => [
@@ -110,6 +113,14 @@ export function initializeProductLibrary() {
       Array.isArray(recommendation.supporting_evidence_ids) && recommendation.supporting_evidence_ids.length
         ? `Evidence IDs: ${recommendation.supporting_evidence_ids.join(', ')}` : '',
       item.lineage ? `AI provenance: ${JSON.stringify(item.lineage).slice(0, 1500)}` : '',
+      ...(item.user_edits?.marketplace_references || []).map((reference) => [
+        `Marketplace reference: ${reference.title} — ${reference.retailer}`,
+        reference.price == null ? '' : `Observed price: ${reference.price} ${reference.currency || ''}`,
+        `Listing URL: ${reference.listing_url}`,
+        `Observed: ${reference.observed_at}`,
+        reference.evidence ? `Evidence: ${reference.evidence}` : '',
+        reference.competitor_notes ? `Competitor notes: ${reference.competitor_notes}` : '',
+      ].filter(Boolean).join('\n')),
     ].filter(Boolean).join('\n');
     const joinText = (value) => Array.isArray(value) ? value.join('\n') : String(value || '');
     const payload = {
@@ -141,6 +152,97 @@ export function initializeProductLibrary() {
       button.disabled = false;
       statusNode.textContent = error?.message || label('product-library.research-error', 'Could not save this idea to Product Research.');
     }
+  }
+
+  function referenceUrl(value) {
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+    } catch { return null; }
+  }
+
+  function renderMarketplaceReferences(item) {
+    const references = Array.isArray(item.user_edits?.marketplace_references)
+      ? item.user_edits.marketplace_references : [];
+    const details = create('details', '', 'product-reference-list');
+    details.append(create('summary', t('product-library.references-count', {
+      count: new Intl.NumberFormat(getLocale()).format(references.length),
+    })));
+    const list = create('div', '', 'product-reference-items');
+    const errorStatus = create('p', '', 'product-idea-meta'); errorStatus.setAttribute('role', 'status');
+    references.forEach((reference) => {
+      const form = create('form', '', 'product-reference-form');
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const fields = Object.fromEntries(new FormData(form));
+        fields.price = fields.price === '' ? null : Number(fields.price);
+        fields.currency = fields.currency.trim().toUpperCase();
+        try {
+          await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}/references/${encodeURIComponent(reference.id)}`, {
+            method: 'PATCH', body: fields, locale: getLocale(),
+          });
+          await load();
+        } catch (error) { errorStatus.textContent = error?.message || label('product-library.reference-error', 'Could not save reference.'); }
+      });
+      const addField = (key, type, value, required = false) => {
+        const wrapper = create('label'); wrapper.append(create('span', label(`product-library.reference.${key}`)));
+        const control = type === 'textarea' ? create('textarea') : create('input');
+        if (type !== 'textarea') control.type = type;
+        control.name = key; control.value = value ?? ''; control.required = required;
+        control.setAttribute('aria-label', label(`product-library.reference.${key}`));
+        wrapper.append(control); form.append(wrapper); return control;
+      };
+      const title = addField('title', 'text', reference.title, true); title.maxLength = 120;
+      const retailer = addField('retailer', 'text', reference.retailer, true); retailer.maxLength = 80;
+      const price = addField('price', 'number', reference.price, false); price.min = '0'; price.step = '0.01';
+      const currency = addField('currency', 'text', reference.currency || 'USD', true); currency.maxLength = 3;
+      const url = addField('listing_url', 'url', reference.listing_url, true); url.maxLength = 1000;
+      addField('observed_at', 'date', String(reference.observed_at || '').slice(0, 10), true);
+      addField('evidence', 'textarea', reference.evidence);
+      addField('competitor_notes', 'textarea', reference.competitor_notes);
+      const safeUrl = referenceUrl(reference.listing_url);
+      if (safeUrl) { const open = create('a', label('product-library.reference.open', 'Open listing')); open.href = safeUrl; open.target = '_blank'; open.rel = 'noopener noreferrer'; form.append(open); }
+      const save = create('button', label('product-library.reference.save', 'Save reference'), 'button button-secondary'); save.type = 'submit';
+      const remove = create('button', label('product-library.reference.remove', 'Remove reference'), 'text-button'); remove.type = 'button';
+      remove.addEventListener('click', async () => {
+        if (!window.confirm(label('product-library.reference.confirm-remove', 'Remove this marketplace reference?'))) return;
+        try {
+          await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}/references/${encodeURIComponent(reference.id)}`, { method: 'DELETE', locale: getLocale() });
+          await load();
+        } catch (error) { errorStatus.textContent = error?.message || label('product-library.reference-error', 'Could not remove reference.'); }
+      });
+      form.append(save, remove); list.append(form);
+    });
+    const add = create('form', '', 'product-reference-form product-reference-add');
+    add.append(create('h4', label('product-library.reference.add', 'Add a checked listing')));
+    const fields = {};
+    const addField = (key, type, required = false) => {
+      const wrapper = create('label'); wrapper.append(create('span', label(`product-library.reference.${key}`)));
+      const control = type === 'textarea' ? create('textarea') : create('input');
+      if (type !== 'textarea') control.type = type;
+      control.name = key; control.required = required;
+      control.setAttribute('aria-label', label(`product-library.reference.${key}`));
+      wrapper.append(control); add.append(wrapper); fields[key] = control;
+    };
+    addField('title', 'text', true); fields.title.maxLength = 120;
+    addField('retailer', 'text', true); fields.retailer.maxLength = 80;
+    addField('price', 'number'); fields.price.min = '0'; fields.price.step = '0.01';
+    addField('currency', 'text', true); fields.currency.value = 'USD'; fields.currency.maxLength = 3;
+    addField('listing_url', 'url', true); fields.listing_url.maxLength = 1000;
+    addField('observed_at', 'date', true); fields.observed_at.value = new Date().toISOString().slice(0, 10);
+    addField('evidence', 'textarea'); addField('competitor_notes', 'textarea');
+    const submit = create('button', label('product-library.reference.add', 'Add reference'), 'button button-secondary'); submit.type = 'submit'; add.append(submit);
+    add.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const body = Object.fromEntries(new FormData(add));
+      body.price = body.price === '' ? null : Number(body.price);
+      body.currency = body.currency.trim().toUpperCase();
+      try {
+        await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}/references`, { method: 'POST', body, locale: getLocale() });
+        await load();
+      } catch (error) { errorStatus.textContent = error?.message || label('product-library.reference-error', 'Could not add reference.'); }
+    });
+    list.append(add, errorStatus); details.append(list); return details;
   }
 
   function renderCard(item) {
@@ -188,6 +290,7 @@ export function initializeProductLibrary() {
       summary.append(section);
     }
     details.append(summary); card.append(details);
+    card.append(renderMarketplaceReferences(item));
 
     const marketplaceLinks = Array.isArray(item.recommendation?.marketplace_research_links)
       ? item.recommendation.marketplace_research_links : [];

@@ -76,6 +76,20 @@ window.fetch=(path,opts={})=>{
     const item={id:'product-idea-saved-fixture',source_ref:body.job_id+':'+body.recommendation_index,recommendation,lineage:{result_expires_at:'2027-01-01T00:00:00+00:00'},user_edits:{},status:'SAVED',is_favorite:false,created_at:'2026-11-29T00:00:00Z',updated_at:'2026-11-29T00:00:00Z',display:{...recommendation},evidence_status:'CURRENT'};
     window.fixtureProductIdeas.unshift(item);return Promise.resolve(new Response(JSON.stringify(item),{status:201}));
   }
+  if(p.startsWith('/api/v1/ai/product-ideas/')&&p.endsWith('/references')&&request.method==='POST'){
+    const ideaId=p.split('/')[5],reference={...JSON.parse(request.body),id:'f'.repeat(32),created_at:'2026-11-29T00:10:00Z',updated_at:'2026-11-29T00:10:00Z'};
+    const idea=window.fixtureProductIdeas.find(item=>item.id===ideaId);idea.user_edits={...idea.user_edits,marketplace_references:[...(idea.user_edits.marketplace_references||[]),reference]};idea.updated_at=reference.updated_at;
+    return Promise.resolve(new Response(JSON.stringify({idea,reference}),{status:201}));
+  }
+  if(p.startsWith('/api/v1/ai/product-ideas/')&&p.includes('/references/')&&request.method==='PATCH'){
+    const parts=p.split('/'),ideaId=parts[5],referenceId=parts[7],body=JSON.parse(request.body);
+    const idea=window.fixtureProductIdeas.find(item=>item.id===ideaId);const reference=idea.user_edits.marketplace_references.find(item=>item.id===referenceId);Object.assign(reference,body,{updated_at:'2026-11-29T00:11:00Z'});idea.updated_at=reference.updated_at;
+    return Promise.resolve(new Response(JSON.stringify({idea,reference}),{status:200}));
+  }
+  if(p.startsWith('/api/v1/ai/product-ideas/')&&p.includes('/references/')&&request.method==='DELETE'){
+    const parts=p.split('/'),ideaId=parts[5],referenceId=parts[7];const idea=window.fixtureProductIdeas.find(item=>item.id===ideaId);idea.user_edits.marketplace_references=idea.user_edits.marketplace_references.filter(item=>item.id!==referenceId);
+    return Promise.resolve(new Response('',{status:204}));
+  }
   if(p.startsWith('/api/v1/ai/product-ideas/')&&request.method==='PATCH'){
     const id=p.split('/').at(-1);const body=JSON.parse(request.body);
     window.fixtureProductIdeas=window.fixtureProductIdeas.map(item=>item.id===id?{...item,...body,user_edits:{...item.user_edits,...Object.fromEntries(Object.entries(body).filter(([key])=>['product_name','product_category','consumer_segment','why_this_product'].includes(key)))},display:{...item.recommendation,...item.user_edits,...body},updated_at:'2026-11-29T00:05:00Z'}:item);
@@ -537,6 +551,20 @@ CHECK = r"""<script>
     const savedHypothesis=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
     check([...savedHypothesis.querySelectorAll('.ai-product-output-section a')].map(link=>link.textContent).join('|')==='Amazon US|Etsy|Walmart|AliExpress|Alibaba','saved hypotheses retain safe marketplace research links when reopened');
     check(testRequests.some(request=>request.path==='/api/v1/ai/product-ideas'&&request.method==='POST'&&JSON.parse(request.body).job_id==='synthetic-job-fixture'&&JSON.parse(request.body).recommendation_index===0),'Save sends only the completed recommendation job reference to the Product Library');
+    savedHypothesis.querySelector('.product-reference-list summary').click();
+    const referenceAdd=savedHypothesis.querySelector('.product-reference-add');
+    for(const [name,value] of Object.entries({title:'Woven storage basket',retailer:'Fixture Market',price:'29.95',currency:'usd',listing_url:'https://example.com/listing/1',observed_at:'2026-11-29',evidence:'Manually reviewed listing',competitor_notes:'Natural fiber competitor.'}))referenceAdd.elements.namedItem(name).value=value;
+    referenceAdd.querySelector('button[type="submit"]').click();await until(()=>testRequests.some(request=>request.method==='POST'&&request.path.endsWith('/references')));
+    const renderedReference=await until(()=>[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer')?.querySelector('.product-reference-form input[name="title"]')?.value==='Woven storage basket'&&!([...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer')?.querySelector('.product-reference-form')?.classList.contains('product-reference-add')));
+    let referenceCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
+    let referenceForm=[...referenceCard.querySelectorAll('.product-reference-form')].find(form=>form.elements.namedItem('title')?.value==='Woven storage basket');
+    check(renderedReference&&Boolean(referenceForm)&&!referenceForm?.classList.contains('product-reference-add'),'manual marketplace reference is rendered after saving');
+    check(referenceForm?.querySelector('a')?.href.startsWith('https://')&&referenceForm?.querySelector('a')?.rel.includes('noopener')&&referenceForm?.querySelector('a')?.target==='_blank','manual listing link opens safely in a new tab');
+    if(referenceForm){referenceForm.elements.namedItem('price').value='34.5';referenceForm.requestSubmit();await until(()=>testRequests.some(request=>request.method==='PATCH'&&request.path.includes('/references/')));}
+    check(window.fixtureProductIdeas.find(item=>item.id==='product-idea-saved-fixture').user_edits.marketplace_references[0].price===34.5,'manual reference edits persist separately from the AI recommendation snapshot');
+    const referenceResearch=referenceCard.querySelector('.product-idea-actions button');referenceResearch.click();
+    await until(()=>testRequests.some(request=>request.method==='POST'&&request.path==='/api/v1/research'&&JSON.parse(request.body).market_evidence.includes('Woven storage basket')));
+    check(testRequests.some(request=>request.path==='/api/v1/research'&&JSON.parse(request.body).market_evidence.includes('https://example.com/listing/1')),'Product Research draft carries the checked listing and observation context');
     check(window.syntheticAiFixtureResponses===1&&!testRequests.some(request=>/openrouter|serpapi|googleapis/i.test(request.path)),'hypothesis rendering uses one in-page synthetic fixture and makes no provider calls');
     let ideaCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
     check(ideaCard.querySelector('.product-idea-related a[href="/collections?keyword_id='+('c'.repeat(64))+'"][data-deep-route]')?.textContent==='Synthetic travel keyword','saved idea links to its durable keyword detail');
@@ -547,10 +575,15 @@ CHECK = r"""<script>
     check(researchFromLibrary&&JSON.parse(researchFromLibrary.body).status==='DRAFT'&&JSON.parse(researchFromLibrary.body).keyword_id==='c'.repeat(64)&&JSON.parse(researchFromLibrary.body).market_evidence.includes('product-idea-saved-fixture')&&JSON.parse(researchFromLibrary.body).findings.includes('Interview target users.'),'Product Library creates a prefilled Research draft with its saved product, keyword, evidence, and AI provenance');
     await until(()=>ideaCard.querySelector('.product-idea-meta a[href="/research"]'));
     check(ideaCard.querySelector('.product-idea-actions button').disabled&&ideaCard.querySelector('.product-idea-meta a[href="/research"]'),'successful Research transfer disables duplicate submission and links to the Research workspace');
-    ideaCard.querySelector('.product-idea-actions input[type=checkbox]').click();
+    const ideaCompare=ideaCard.querySelector('.product-idea-actions input[type=checkbox]');ideaCompare.checked=true;ideaCompare.dispatchEvent(new Event('change',{bubbles:true}));
     const seededIdeaCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Saved fixture organizer');
-    seededIdeaCard.querySelector('.product-idea-actions input[type=checkbox]').click();
+    const seededCompare=seededIdeaCard.querySelector('.product-idea-actions input[type=checkbox]');seededCompare.checked=true;seededCompare.dispatchEvent(new Event('change',{bubbles:true}));
     check(document.querySelector('#product-library-compare table')?.textContent.includes('Synthetic travel organizer'),'saved opportunities can be compared side by side');
+    check(document.querySelector('#product-library-compare table')?.textContent.includes('Woven storage basket'),'Product Library comparison includes manual marketplace references');
+    referenceCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
+    window.confirm=()=>true;
+    referenceCard.querySelector('.product-reference-form button.text-button').click();await wait(50);
+    check(!window.fixtureProductIdeas.find(item=>item.id==='product-idea-saved-fixture').user_edits.marketplace_references.length,'manual marketplace reference can be removed');
     const industryFilter=document.querySelector('#product-library-industry');industryFilter.value='gaming';industryFilter.dispatchEvent(new Event('input',{bubbles:true}));await wait(300);
     check(testRequests.some(request=>request.path.includes('industry=gaming'))&&document.querySelectorAll('#product-library-records .product-idea-card').length===2,'Industry/topic filter uses saved taxonomy context');
     const collectionFilter=document.querySelector('#product-library-collection');collectionFilter.value='fixture collection';collectionFilter.dispatchEvent(new Event('input',{bubbles:true}));await wait(300);
@@ -566,7 +599,7 @@ CHECK = r"""<script>
     check(testRequests.length===requestCountBeforeInvalidUpdatedRange&&document.querySelector('#product-library-status-message').textContent.includes('ngày kết thúc'),'invalid updated-date range is caught without sending another request');
     updatedFrom.value='';updatedTo.value='';updatedTo.dispatchEvent(new Event('change',{bubbles:true}));await wait(50);
     ideaCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
-    const editDetails=ideaCard.querySelectorAll('details')[1];editDetails.open=true;
+    const editDetails=ideaCard.querySelector('.product-idea-edit');editDetails.open=true;
     const editedName=editDetails.querySelector('input');editedName.value='Edited synthetic travel kit';
     editDetails.querySelector('button').click();
     await until(()=>[...document.querySelectorAll('#product-library-records .product-idea-card h3')].some(node=>node.textContent==='Edited synthetic travel kit'));
@@ -654,7 +687,7 @@ CHECK = r"""<script>
     check(document.querySelector('#global-notice').textContent.includes('30 lần kiểm tra'),'polling stop status');
     window.setTimeout=nativeTimeout;
     const writes=testRequests.filter(request=>request.method!=='GET');
-    check(writes.length===18&&writes.every(request=>[
+    check(writes.length===21&&writes.every(request=>[
       'POST /api/v1/collections','PATCH /api/v1/collections/collection-a',
       'DELETE /api/v1/collections/collection-a','POST /api/v1/collections/bulk',
       'POST /api/v1/collections/suggestions/proposal-a/accept',
@@ -662,6 +695,9 @@ CHECK = r"""<script>
       'PATCH /api/v1/ai/proposals/proposal-a','POST /api/v1/ai/classifications/reclassify',
       'POST /api/v1/research','PATCH /api/v1/research/research-fixture',
       'POST /api/v1/ai/recommendations','POST /api/v1/ai/product-ideas','PATCH /api/v1/ai/product-ideas/product-idea-saved-fixture',
+      'POST /api/v1/ai/product-ideas/product-idea-saved-fixture/references',
+      'PATCH /api/v1/ai/product-ideas/product-idea-saved-fixture/references/'+'f'.repeat(32),
+      'DELETE /api/v1/ai/product-ideas/product-idea-saved-fixture/references/'+'f'.repeat(32),
       'DELETE /api/v1/ai/product-ideas/product-idea-saved-fixture',
       'POST /api/v1/scheduler','PATCH /api/v1/scheduler/'+'e'.repeat(32)
     ].includes(request.method+' '+request.path)),'offline browser writes match explicitly exercised Collection, Research, Product Library, and Scheduler actions');

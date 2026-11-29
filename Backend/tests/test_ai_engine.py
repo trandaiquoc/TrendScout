@@ -47,15 +47,20 @@ from app.api.ai import (
     ClassificationInput,
     ProductIdeaInput,
     ProductIdeaPatch,
+    ProductReferenceInput,
+    ProductReferencePatch,
     RecommendationInput,
     _collection_service,
     _error,
+    add_product_reference,
     apply_classification_preview,
     delete_product_idea,
+    delete_product_reference,
     list_product_ideas,
     reclassify,
     save_product_idea,
     update_product_idea,
+    update_product_reference,
 )
 from app.sources.ai_transfer_policy import project_public_data_payload
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID
@@ -2061,6 +2066,41 @@ class AIServiceTests(unittest.TestCase):
             self.assertEqual(listed["total"], 1)
             self.assertTrue(updated["is_favorite"])
             self.assertEqual(updated["status"], "SHORTLIST")
+            reference = add_product_reference(
+                created["id"], ProductReferenceInput(
+                    title="Woven storage basket", retailer="Example Market", price=29.95,
+                    currency="usd", listing_url="https://example.com/listing/1",
+                    observed_at="2026-11-26", evidence="Manual listing review",
+                    competitor_notes="Natural fiber version.",
+                ), request("POST", f"/api/v1/ai/product-ideas/{created['id']}/references"),
+            )
+            self.assertEqual(reference["reference"]["currency"], "USD")
+            edited_reference = update_product_reference(
+                created["id"], reference["reference"]["id"],
+                ProductReferencePatch(price=32.5, competitor_notes="Price changed on revisit."),
+                request("PATCH", f"/api/v1/ai/product-ideas/{created['id']}/references/{reference['reference']['id']}"),
+            )
+            self.assertEqual(edited_reference["reference"]["price"], 32.5)
+            self.assertEqual(edited_reference["idea"]["recommendation"], created["recommendation"])
+            self.assertEqual(len(edited_reference["idea"]["user_edits"]["marketplace_references"]), 1)
+            cleared_price = update_product_reference(
+                created["id"], reference["reference"]["id"], ProductReferencePatch(price=None),
+                request("PATCH", f"/api/v1/ai/product-ideas/{created['id']}/references/{reference['reference']['id']}"),
+            )
+            self.assertIsNone(cleared_price["reference"]["price"])
+            delete_product_reference(
+                created["id"], reference["reference"]["id"],
+                request("DELETE", f"/api/v1/ai/product-ideas/{created['id']}/references/{reference['reference']['id']}"),
+            )
+            reference_payload = ProductReferenceInput(
+                title="Woven storage basket", retailer="Example Market",
+                listing_url="https://example.com/listing/1", observed_at="2026-11-26",
+            ).model_dump(mode="json")
+            for _ in range(20):
+                service.add_product_reference(created["id"], reference_payload)
+            with self.assertRaises(AIExecutionError) as too_many_references:
+                service.add_product_reference(created["id"], reference_payload)
+            self.assertEqual(too_many_references.exception.code, "AI_PRODUCT_REFERENCE_LIMIT")
             delete_product_idea(
                 created["id"], request("DELETE", f"/api/v1/ai/product-ideas/{created['id']}"),
             )
@@ -2073,6 +2113,18 @@ class AIServiceTests(unittest.TestCase):
             ProductIdeaPatch.model_validate({})
         with self.assertRaises(ValidationError):
             ProductIdeaPatch.model_validate({"is_favorite": None})
+
+    def test_marketplace_reference_requires_secure_url_and_valid_date(self):
+        with self.assertRaises(ValidationError):
+            ProductReferenceInput(
+                title="A reference", retailer="Store",
+                listing_url="http://example.com/item", observed_at="2026-11-26",
+            )
+        with self.assertRaises(ValidationError):
+            ProductReferenceInput(
+                title="A reference", retailer="Store",
+                listing_url="https://user:pass@example.com/item", observed_at="2026-11-26",
+            )
 
     def test_reclassify_api_supports_collection_scope_and_preview_apply_routes(self):
         provider = FakeProvider([classification_response])
