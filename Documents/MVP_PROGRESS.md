@@ -1,4 +1,4 @@
-# MVP progress — 32/100
+# MVP progress — 33/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
@@ -6,7 +6,7 @@ Only verified acceptance earns points. Work in progress earns none.
 - [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal.
 - [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (1 point verified).
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior.
-- [ ] G5 (15): Keyword, industry and Collection workflows and links.
+- [ ] G5 (15): Keyword, industry and Collection workflows and links (1 point verified).
 - [ ] G6 (10): Niches, consumer topics, social and seasonal calendar (4 points verified).
 - [ ] G7 (10): Product opportunities and saved library (7 points verified).
 - [ ] G8 (10): Marketplace references, research and comparison (4 points verified).
@@ -21,7 +21,7 @@ Only verified acceptance earns points. Work in progress earns none.
 - G2: [ ] source coverage/freshness [ ] keywords, Collections and opportunities drill-down [ ] no transient overwrite or duplicate discovery.
 - G3: [ ] cold/warm timings and bottleneck [x] shell and lazy routes [ ] cached navigation and details.
 - G4: [ ] cache-only no provider/AI calls or duplicate data [ ] partial outcomes and phases [ ] bounded durable source processing.
-- G5: [ ] keyword search/filter/bulk/detail [ ] industry and Collection links and operations.
+- G5: [x] Keywords saved taxonomy Industry/topic filter [ ] remaining keyword search/filter/bulk/detail [ ] industry and Collection links and operations.
 - G6: [x] product niche workspace and evidence links [x] dated seasonal calendar, configurable lead times and saved links [ ] consumer/social evidence.
 - G7: [x] discover candidates from persisted keyword/industry/Collection/niche evidence [ ] recommendation entry points from keyword/Collection/industry/niche/event (Collection-to-candidate route now verified offline; remaining entry points and Production check open) [x] save a completed recommendation by durable job reference without inference [x] reopen/search/category/status/favorite/paginate saved ideas [x] edit user fields separately from immutable AI snapshot [x] compare/delete saved ideas [x] expose evidence freshness [x] filter by industry/Collection/created/updated date [x] link saved ideas to related keyword and Collection details.
 - G8: [x] marketplace search links for Amazon/Etsy/Walmart/AliExpress/Alibaba (unverified listings) [x] manual reference CRUD and Product Library comparison (offline verified; no Production mutation) [x] prefilled Research linked to Product Opportunity, Keyword and Collection, including the one-step recommendation action, references, materials, manufacturing/export considerations and risks (offline verified; Production interaction open).
@@ -86,3 +86,5 @@ Production verification for seasonal calendar: deployment `20a8abf` is READY for
 2026-11-29: Replaced two remaining active Wikimedia-only empty/error messages in Keywords and Collections with source-neutral copy in English and Vietnamese. The focused locale contract and full frontend suite pass (79). Production commit `685c668` is READY; authenticated read-only GETs for both locale catalogs returned HTTP 200 and contained the source-neutral copy. No MVP points are added because the underlying multi-source drill-down and Production interaction checks remain open.
 
 2026-11-29: Product Opportunities now loads the active taxonomy and filters saved keyword candidates by a validated topic category, alongside its existing Collection filter. SQLite and PostgreSQL readers apply the filter to persisted classification IDs; a route can reopen a saved topic scope. The offline Chrome fixture verifies combined Collection/topic query behavior at six viewport widths without provider Fetch or AI inference. Frontend tests (79), JavaScript syntax and diff checks pass. The backend pytest modules could not run in this environment because `pytest` is not installed. Production verification remains pending; this is partial G5/G7 workflow coverage and adds no points.
+
+2026-11-29: The Keywords Industry/topic filter now reads the same active taxonomy as Product Opportunities and sends a saved classification ID separately from Collection membership. Collections remain a separate filter; labels state that taxonomy classification does not measure industry demand. The offline Chrome fixture verifies the filter request at six viewport widths; Keyword Workbench UI checks (6), frontend tests (79), syntax checks and diff checks pass. The corresponding taxonomy and saved-keyword API are deployed and returned HTTP 200; no Production keyword matched the selected Home & Living topic. This verifies 1 G5 point. Full backend pytest coverage remains unavailable because `pytest`/`httpx` are missing from this Python environment.

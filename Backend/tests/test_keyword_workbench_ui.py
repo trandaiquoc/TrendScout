@@ -10,10 +10,12 @@ class KeywordWorkbenchUITests(unittest.TestCase):
     def test_collections_is_the_persisted_workbench_route(self):
         html = (PUBLIC / "index.html").read_text(encoding="utf-8")
         app = (PUBLIC / "app.js").read_text(encoding="utf-8")
+        router = (PUBLIC / "modules" / "router.js").read_text(encoding="utf-8")
         module = (PUBLIC / "modules" / "keyword-workbench.js").read_text(encoding="utf-8")
         self.assertIn('id="workbench-root"', html)
-        self.assertIn("name === 'results' || name === 'keywords'", app)
-        self.assertIn("legacyOverview ? 'collections'", app)
+        self.assertIn("['/collections', { page: 'collections', nav: 'collections'", router)
+        self.assertIn("import('./modules/keyword-workbench.js')", app)
+        self.assertIn("if (shouldLoadView && selected === 'collections') loadCollections()", app)
         for contract in (
             "/api/v1/datasets/latest/keywords?",
             "/api/v1/collections/keywords/",
@@ -50,7 +52,7 @@ class KeywordWorkbenchUITests(unittest.TestCase):
         self.assertIn("sequence!==state.collectionSequence", module)
         self.assertIn("workbench.summary-unavailable", module)
         self.assertIn("workbench.rows-unavailable", module)
-        self.assertIn("Number.isInteger(result.total)&&result.total>=0?result.total:null", module)
+        self.assertIn("state.total = Number.isInteger(result.total) && result.total >= 0 ? result.total : null", module)
         self.assertNotIn("state.total=result.total||0", module)
         self.assertIn("'workbench.rows-unavailable'", english)
         self.assertIn("'workbench.rows-unavailable'", vietnamese)

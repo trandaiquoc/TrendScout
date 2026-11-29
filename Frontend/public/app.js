@@ -36,6 +36,9 @@ const state = {
   sort: 'recent',
   datasetSource: '',
   datasetCategoryId: '',
+  datasetTopicCategoryId: '',
+  topicCategories: [],
+  topicCategoriesLoaded: false,
   datasetClassification: 'all',
   datasetEvidence: 'all',
   datasetDateFrom: '',
@@ -91,12 +94,14 @@ let startupCapabilities = null;
 const collectionRecoveryInFlight = new Map();
 const collectionRecoverySucceeded = new Set();
 let collectionFiltersPromise = null;
+let topicCategoriesPromise = null;
 const initialQuery = new URLSearchParams(window.location.search);
 state.query = initialQuery.get('q') || '';
 state.sort = initialQuery.get('sort') || 'recent';
 state.collectionFilters = new Set(initialQuery.getAll('collection_ids').filter((value) => value.length <= 64));
 state.datasetSource = initialQuery.get('source') || '';
 state.datasetCategoryId = initialQuery.get('category_id') || '';
+state.datasetTopicCategoryId = initialQuery.get('topic_category_id') || '';
 state.datasetClassification = initialQuery.get('classification') || 'all';
 state.datasetEvidence = initialQuery.get('evidence') || 'all';
 state.datasetDateFrom = initialQuery.get('date_from') || initialQuery.get('from') || '';
@@ -2170,6 +2175,7 @@ function currentDatasetQuery() {
   if (state.datasetSource) params.set('source', state.datasetSource);
   if (state.datasetDateFrom) params.set('date_from', state.datasetDateFrom);
   if (state.datasetDateTo) params.set('date_to', state.datasetDateTo);
+  if (state.datasetTopicCategoryId) params.set('topic_category_id', state.datasetTopicCategoryId);
   for (const id of new Set([...state.collectionFilters, state.datasetCategoryId].filter(Boolean))) {
     params.append('collection_ids', id);
   }
@@ -2208,29 +2214,20 @@ function renderDatasetFilterAvailability() {
 function renderTopicCategoryOptions() {
   const select = $('#keyword-category-filter');
   if (!select) return;
-  const selected = state.datasetCategoryId;
+  const selected = state.datasetTopicCategoryId;
   select.replaceChildren(new Option(t('dataset.category-all'), ''));
-  const categories = new Map();
-  for (const collection of state.collections) {
-    if (typeof collection?.category_id !== 'string' || !collection.category_id || !collection.id) continue;
-    const current = categories.get(collection.category_id);
-    if (!current || collection.name.localeCompare(current.name) < 0) {
-      categories.set(collection.category_id, { id: collection.id, name: collection.name || collection.category_id,
-        categoryId: collection.category_id });
-    }
+  for (const category of state.topicCategories) {
+    if (!category?.id || category.id === 'unclassified' || typeof category.name !== 'string') continue;
+    const key = `topic.${category.id}`;
+    const name = t(key) === key ? category.name : t(key);
+    select.add(new Option(category.parent_id ? `↳ ${name}` : name, category.id));
   }
-  const choices = [...categories.values()].sort((left, right) => left.name.localeCompare(right.name));
-  for (const category of choices) {
-    const key = `topic.${category.categoryId}`;
-    const label = t(key) === key ? category.name : t(key);
-    select.add(new Option(label, category.id));
-  }
-  select.value = choices.some((category) => category.id === selected) ? selected : '';
+  select.value = state.topicCategories.some((category) => category.id === selected) ? selected : '';
 }
 
 function syncDatasetFiltersToUrl() {
   const params = new URLSearchParams(window.location.search);
-  for (const key of ['q', 'state', 'sort', 'source', 'category_id', 'classification', 'evidence', 'date_from', 'date_to', 'from', 'to', 'collection_ids']) {
+  for (const key of ['q', 'state', 'sort', 'source', 'category_id', 'topic_category_id', 'classification', 'evidence', 'date_from', 'date_to', 'from', 'to', 'collection_ids']) {
     params.delete(key);
   }
   if (state.query) params.set('q', state.query);
@@ -2239,6 +2236,7 @@ function syncDatasetFiltersToUrl() {
   if (state.sort !== 'recent') params.set('sort', state.sort);
   if (state.datasetSource) params.set('source', state.datasetSource);
   if (state.datasetCategoryId) params.set('category_id', state.datasetCategoryId);
+  if (state.datasetTopicCategoryId) params.set('topic_category_id', state.datasetTopicCategoryId);
   if (state.datasetClassification !== 'all') params.set('classification', state.datasetClassification);
   if (state.datasetEvidence !== 'all') params.set('evidence', state.datasetEvidence);
   if (state.datasetDateFrom) params.set('date_from', state.datasetDateFrom);
@@ -2269,6 +2267,7 @@ function resetDatasetFilters() {
   state.sort = 'recent';
   state.datasetSource = '';
   state.datasetCategoryId = '';
+  state.datasetTopicCategoryId = '';
   state.datasetClassification = 'all';
   state.datasetEvidence = 'all';
   state.datasetDateFrom = '';
@@ -2293,7 +2292,7 @@ function resetDatasetFilters() {
 
 function applyOverviewDatasetFilters() {
   state.datasetSource = $('#keyword-source-filter').value;
-  state.datasetCategoryId = $('#keyword-category-filter').value;
+  state.datasetTopicCategoryId = $('#keyword-category-filter').value;
   state.datasetClassification = $('#keyword-classification-filter').value;
   state.datasetEvidence = $('#keyword-evidence-filter').value;
   state.datasetDateFrom = $('#keyword-date-from').value;
@@ -2344,12 +2343,16 @@ function renderCollectionFilters() {
 async function loadCollectionFilters() {
   if (state.collectionsLoaded) {
     renderCollectionFilters();
+    void loadTopicCategories();
     return;
   }
   if (collectionFiltersPromise) return collectionFiltersPromise;
   collectionFiltersPromise = (async () => {
     try {
-      const response = await getJson('/api/v1/collections', { locale: getLocale() });
+      const [response] = await Promise.all([
+        getJson('/api/v1/collections', { locale: getLocale() }),
+        loadTopicCategories(),
+      ]);
       if (!Array.isArray(response.items)) throw new Error(t('error.keyword-invalid'));
       state.collections = response.items;
       state.collectionsLoaded = true;
@@ -2361,6 +2364,25 @@ async function loadCollectionFilters() {
     }
   })();
   return collectionFiltersPromise;
+}
+
+async function loadTopicCategories() {
+  if (state.topicCategoriesLoaded) return;
+  if (topicCategoriesPromise) return topicCategoriesPromise;
+  topicCategoriesPromise = (async () => {
+    try {
+      const response = await getJson('/api/v1/taxonomy/categories', { locale: getLocale() });
+      if (!Array.isArray(response.items)) throw new Error(t('error.keyword-invalid'));
+      state.topicCategories = response.items;
+      state.topicCategoriesLoaded = true;
+      renderTopicCategoryOptions();
+    } catch (error) {
+      setNotice('#keyword-notice', getErrorMessage(error, 'error.keyword-fetch'));
+    } finally {
+      topicCategoriesPromise = null;
+    }
+  })();
+  return topicCategoriesPromise;
 }
 
 async function loadLatestDataset() {
@@ -3629,6 +3651,7 @@ function bindEvents() {
   });
   document.addEventListener('trendscout:locale', () => {
     updateNavigationLabels();
+    renderTopicCategoryOptions();
     if (!state.persistedDatasetAvailable && isLocalLiveDemo(state.capabilities)) {
       $('#overview-context').textContent = t('overview.no-fetch-context');
     }

@@ -340,6 +340,15 @@ CHECK = r"""<script>
       check(link.getAttribute('aria-current')==='page','aria current '+link.dataset.nav);
       check(document.documentElement.scrollWidth<=innerWidth+1,'horizontal overflow '+link.dataset.nav);
     }
+    await go('keywords');
+    const advancedKeywordFilters=document.querySelector('#keyword-advanced-filter-toggle');advancedKeywordFilters.open=true;advancedKeywordFilters.dispatchEvent(new Event('toggle'));
+    const keywordTopicFilter=document.querySelector('#keyword-category-filter');
+    await until(()=>[...keywordTopicFilter.options].some(option=>option.value==='home_living'));
+    keywordTopicFilter.value='home_living';keywordTopicFilter.dispatchEvent(new Event('change',{bubbles:true}));
+    await until(()=>testRequests.some(request=>request.path.startsWith('/api/v1/datasets/latest/keywords?')&&request.path.includes('topic_category_id=home_living')));
+    check(testRequests.some(request=>request.path.startsWith('/api/v1/datasets/latest/keywords?')&&request.path.includes('topic_category_id=home_living')&&!request.path.includes('collection_ids=')),'Keywords Industry/topic filter uses saved topic IDs independently of Collection membership');
+    keywordTopicFilter.value='';keywordTopicFilter.dispatchEvent(new Event('change',{bubbles:true}));
+    await until(()=>!new URLSearchParams(location.search).has('topic_category_id'));
     applyLocale('en');await wait(80);await go('watchlist');await until(()=>document.querySelector('#watchlist-records .watchlist-entry'));
     check(document.querySelector('#watchlist-records').textContent.includes('Stored observations changed')&&document.querySelector('#watchlist-records').textContent.includes('This user-defined niche has no direct source observation'),'Watchlist presents source-backed changes and keeps a niche observation unavailable');
     const watchForm=document.querySelector('#watchlist-follow-form');watchForm.elements.namedItem('entity_type').value='NICHE';watchForm.elements.namedItem('entity_id').value='Handmade organizers';watchForm.elements.namedItem('label').value='Handmade organizers';watchForm.requestSubmit();
