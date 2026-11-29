@@ -1122,6 +1122,7 @@ dialog::backdrop { background: rgb(12 20 34 / 58%); backdrop-filter: blur(3px); 
 .analysis-filters { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-3); margin-bottom:var(--space-4); }
 .analysis-filters label { color:var(--muted); font-size:var(--type-label); font-weight:700; }
 .analysis-filters select { min-width:140px; }
+.analysis-filters small { flex-basis:100%; }
 .analysis-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-4); }
 .analysis-card { min-width:0; }
 .analysis-card--wide { grid-column:1 / -1; }

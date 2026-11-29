@@ -79,6 +79,8 @@ const state = {
   selectAllFiltered: false,
   latestKeywordTotal: 0,
   analytics: null,
+  analysisHistorySource: '',
+  analysisHistoryDays: 'all',
   backendConnected: null,
   cachedDashboardSummary: null,
 };
@@ -270,6 +272,7 @@ async function loadAnalytics(preloadedData = null) {
     renderDataTable($('#analysis-source-volume'), [t('analysis.source'), t('analysis.keyword-count'), t('analysis.period')],
       (data.source_volume || []).map(row => [localizedSourceName(row.source), number(row.keywords), `${row.first_seen || '—'} – ${row.last_seen || '—'}`]), t('analysis.source-volume-note'));
     renderCountChart($('#analysis-source-volume-chart'), data.source_volume || [], 'source', 'keywords', 'analysis.source-volume-title');
+    renderAnalysisHistoryFilters(data);
     renderDataTable($('#analysis-source-roles'), [t('analysis.source'), t('analysis.source-role'),
       t('analysis.measurement'), t('analysis.keyword-count'), t('analysis.verification-count'),
       t('analysis.persisted-methods'), t('analysis.scope-limits')], (data.source_roles || []).map(profile => [
@@ -301,10 +304,7 @@ async function loadAnalytics(preloadedData = null) {
     renderDataTable($('#analysis-coverage'), [t('analysis.source'), t('analysis.keyword-count'), t('analysis.period')],
       (data.multi_source_coverage?.sources || []).map(row => [localizedSourceName(row.source), number(row.keywords), `${row.first_seen || '—'} – ${row.last_seen || '—'}`]),
       data.multi_source_coverage?.status === 'INSUFFICIENT_SOURCES' ? t('analysis.coverage-insufficient') : t('analysis.coverage-caveat'));
-    renderCoverageHeatmap(data.observations_over_time || []);
-    renderObservationHistoryChart(data.observations_over_time || []);
-    renderDataTable($('#analysis-history'), [t('analysis.date'), t('analysis.source'), t('analysis.observed'), t('analysis.unavailable')],
-      (data.observations_over_time || []).map(row => [row.observation_date, localizedSourceName(row.source), number(row.observed), number(row.unavailable)]), t('analysis.history-note'));
+    renderFilteredAnalysisHistory(data);
     renderDataTable($('#quality-observations'), [t('analysis.date'), t('analysis.source'), t('analysis.observed'), t('analysis.unavailable')],
       (data.observations_over_time || []).map(row => [row.observation_date, localizedSourceName(row.source), number(row.observed), number(row.unavailable)]), t('phoenix.quality-observations-note'));
     renderDataTable($('#quality-algorithms'), [t('analysis.evaluation'), t('analysis.reason')],
@@ -326,6 +326,8 @@ async function loadAnalytics(preloadedData = null) {
       if(note)note.textContent=getErrorMessage(error,'analysis.error');
     }
     renderDashboardSourceCoverage(null);
+    renderAnalysisHistoryFilters(null);
+    renderFilteredAnalysisHistory(null);
     const qualitySnapshot=$('#quality-snapshot');
     if (qualitySnapshot) qualitySnapshot.replaceChildren(element('p',getErrorMessage(error,'analysis.error')));
     for (const id of ['analysis-source-volume','analysis-source-roles','analysis-algorithms','analysis-effectiveness','analysis-source-operations','analysis-coverage','analysis-history','quality-observations','quality-algorithms']) {
@@ -781,6 +783,69 @@ function renderObservationHistoryChart(rows) {
     row.append(label, track, value);
     chart.append(row);
   }
+}
+
+function renderAnalysisHistoryFilters(data) {
+  const sourceSelect = $('#analysis-source-filter');
+  const periodSelect = $('#analysis-period-filter');
+  const unavailable = $('#analysis-filters-unavailable');
+  const coverage = $('#analysis-filter-coverage');
+  if (!sourceSelect || !periodSelect || !unavailable || !coverage) return;
+  const rows = Array.isArray(data?.observations_over_time) ? data.observations_over_time : [];
+  const sourceIds = [...new Set([
+    ...(Array.isArray(data?.source_volume) ? data.source_volume.map((row) => row.source) : []),
+    ...rows.map((row) => row.source),
+  ].filter((source) => typeof source === 'string' && source.length))].sort();
+  const dates = [...new Set(rows.map((row) => row.observation_date)
+    .filter((value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)))].sort();
+  sourceSelect.replaceChildren(new Option(t('analysis.all-sources'), ''));
+  for (const source of sourceIds) sourceSelect.add(new Option(localizedSourceName(source), source));
+  if (!sourceIds.includes(state.analysisHistorySource)) state.analysisHistorySource = '';
+  sourceSelect.value = state.analysisHistorySource;
+  sourceSelect.disabled = sourceIds.length < 2;
+  periodSelect.replaceChildren(new Option(t('analysis.available-window'), 'all'));
+  if (dates.length > 1) {
+    for (const days of [7, 30, 90]) {
+      periodSelect.add(new Option(t(`analysis.period-${days}`), String(days)));
+    }
+  }
+  if (state.analysisHistoryDays !== 'all'
+      && ![...periodSelect.options].some((option) => option.value === state.analysisHistoryDays)) {
+    state.analysisHistoryDays = 'all';
+  }
+  periodSelect.value = state.analysisHistoryDays;
+  periodSelect.disabled = dates.length < 2;
+  const filtersAvailable = !sourceSelect.disabled || !periodSelect.disabled;
+  unavailable.hidden = filtersAvailable;
+  coverage.textContent = dates.length
+    ? t('analysis.filter-coverage', {
+      start: date(dates[0]), end: date(dates.at(-1)), sources: number(sourceIds.length),
+    }) : t('analysis.no-data');
+}
+
+function filteredAnalysisHistoryRows(data) {
+  let rows = Array.isArray(data?.observations_over_time) ? [...data.observations_over_time] : [];
+  if (state.analysisHistorySource) {
+    rows = rows.filter((row) => row.source === state.analysisHistorySource);
+  }
+  if (state.analysisHistoryDays !== 'all' && rows.length) {
+    const latest = rows.map((row) => row.observation_date).filter(Boolean).sort().at(-1);
+    const cutoff = new Date(`${latest}T00:00:00Z`);
+    cutoff.setUTCDate(cutoff.getUTCDate() - (Number(state.analysisHistoryDays) - 1));
+    const cutoffDate = cutoff.toISOString().slice(0, 10);
+    rows = rows.filter((row) => typeof row.observation_date === 'string'
+      && row.observation_date >= cutoffDate);
+  }
+  return rows;
+}
+
+function renderFilteredAnalysisHistory(data) {
+  const rows = filteredAnalysisHistoryRows(data);
+  renderCoverageHeatmap(rows);
+  renderObservationHistoryChart(rows);
+  renderDataTable($('#analysis-history'), [t('analysis.date'), t('analysis.source'), t('analysis.observed'), t('analysis.unavailable')],
+    rows.map((row) => [row.observation_date, localizedSourceName(row.source), number(row.observed), number(row.unavailable)]),
+    t('analysis.history-note'));
 }
 
 function formatAge(seconds) {
@@ -3224,6 +3289,14 @@ function addAlgorithmDetail(list, label, value) {
 }
 
 function bindEvents() {
+  $('#analysis-source-filter').addEventListener('change', (event) => {
+    state.analysisHistorySource = event.currentTarget.value;
+    if (state.analytics) renderFilteredAnalysisHistory(state.analytics);
+  });
+  $('#analysis-period-filter').addEventListener('change', (event) => {
+    state.analysisHistoryDays = event.currentTarget.value;
+    if (state.analytics) renderFilteredAnalysisHistory(state.analytics);
+  });
   renderDatasetSourceOptions();
   $('#keyword-state-filter').value = ['all', 'unassigned', 'ai', 'manual', 'needs_review', 'excluded', 'non_topic']
     .includes(initialQuery.get('state')) ? initialQuery.get('state') : 'all';

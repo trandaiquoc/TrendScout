@@ -34,12 +34,12 @@ window.fetch=(path,options={})=>{
       observation_start:'2026-11-10',observation_end:'2026-11-10',fetched_at:'2026-11-11T03:00:00Z',
       quality_flags:[],ledger_coverage_status:'SNAPSHOT_ONLY'},
     analytics:{keyword_totals:{unique:3,eligible:3,excluded:0,classified:2,ambiguous:0,unknown:1,ineligible:0,unclassified:1},active_sources:[],
-      source_volume:[{source:'wikimedia_pageviews_top_per_country',keywords:3,first_seen:'2026-11-10',last_seen:'2026-11-10'}],
+      source_volume:[{source:'wikimedia_pageviews_top_per_country',keywords:3,first_seen:'2026-11-09',last_seen:'2026-11-10'},{source:'google_web_serp',keywords:2,first_seen:'2026-11-10',last_seen:'2026-11-10'}],
       algorithm_distribution:[{algorithm_id:'observed-volume-rank',version:'v3',status:'COMPLETED',count:3},{algorithm_id:'observed-volume-rank',version:'v3',status:'SKIPPED',count:1}],
       algorithm_effectiveness:{status:'NOT_YET_EVALUATED',reason:'No comparable labeled historical evaluation is stored.'},
       source_operations:[{fetched_at:'2026-11-11T03:00:00Z',status:'PARTIAL',source_manifest:[{source_id:'wikimedia_pageviews_top_per_country',status:'PARTIAL',accepted_records:3,record_count:4}]}],
-      multi_source_coverage:{status:'INSUFFICIENT_SOURCES',sources:[{source:'wikimedia_pageviews_top_per_country',keywords:3,first_seen:'2026-11-10',last_seen:'2026-11-10'}]},
-      observations_over_time:[{source:'wikimedia_pageviews_top_per_country',observation_date:'2026-11-10',observed:0,unavailable:null}],
+      multi_source_coverage:{status:'SOURCE_LEDGER_ONLY',sources:[{source:'wikimedia_pageviews_top_per_country',keywords:3,first_seen:'2026-11-09',last_seen:'2026-11-10'},{source:'google_web_serp',keywords:2,first_seen:'2026-11-10',last_seen:'2026-11-10'}]},
+      observations_over_time:[{source:'wikimedia_pageviews_top_per_country',observation_date:'2026-11-09',observed:1,unavailable:0},{source:'wikimedia_pageviews_top_per_country',observation_date:'2026-11-10',observed:0,unavailable:null},{source:'google_web_serp',observation_date:'2026-11-10',observed:2,unavailable:0}],
       top_observed:[{rank:1,keyword:'Example topic',metric:'views_ceil',unit:'approx_pageviews_upper_bound',observed_value:8400}],
       top_observed_context:{source:'wikimedia_pageviews_top_per_country',project:'en.wikipedia',observation_date:'2026-11-10',cohort_size:3,
         scope:['wikimedia_pageviews_top_per_country','US','all-access','en.wikipedia','views_ceil','approx_pageviews_upper_bound'],quality_flags:['CENSORED_TOP_LIST','SYNTHETIC_FIXTURE']},
@@ -169,18 +169,29 @@ window.waitFor=async function(p){for(let n=0;n<100;n++){if(p())return true;await
             evaluate("document.querySelector('#dashboard-analysis-tab').click()")
             if not evaluate("window.waitFor(()=>document.querySelector('#analysis-algorithms').textContent.includes('Xếp hạng theo lượng ghi nhận'))", await_promise=True):
                 raise RuntimeError("algorithm analysis table exposed a technical identifier instead of the localized registry name")
-            if not evaluate("document.querySelectorAll('#analysis-history-chart .chart-row').length===1 && Boolean(document.querySelector('#analysis-history-chart').getAttribute('aria-label'))"):
+            if not evaluate("document.querySelectorAll('#analysis-history-chart .chart-row').length===2 && Boolean(document.querySelector('#analysis-history-chart').getAttribute('aria-label'))"):
                 raise RuntimeError("daily observation coverage chart did not render with an accessible label")
-            if not evaluate("document.querySelectorAll('#analysis-source-volume-chart .chart-row').length===1 && document.querySelector('#analysis-source-volume-chart').getAttribute('aria-label').length>0"):
+            if not evaluate("document.querySelectorAll('#analysis-source-volume-chart .chart-row').length===2 && document.querySelector('#analysis-source-volume-chart').getAttribute('aria-label').length>0"):
                 raise RuntimeError("source volume chart did not render from persisted fixture data")
             if not evaluate("document.querySelectorAll('#analysis-algorithm-chart .chart-row').length===1 && document.querySelector('#analysis-algorithm-chart .chart-row').getAttribute('aria-label').includes('Bỏ qua')"):
                 raise RuntimeError("algorithm distribution chart did not show localized outcome counts")
             if not evaluate("document.querySelectorAll('#analysis-operations-chart .chart-row').length===1 && document.querySelector('#analysis-operations-chart .chart-row').getAttribute('aria-label').includes('Một phần')"):
                 raise RuntimeError("source operations chart did not show persisted partial run status")
-            if not evaluate("document.querySelectorAll('#analysis-coverage-chart .coverage-heatmap-row').length===2 && Boolean(document.querySelector('#analysis-coverage-chart').getAttribute('aria-label'))"):
+            if not evaluate("document.querySelectorAll('#analysis-coverage-chart .coverage-heatmap-row').length===3 && Boolean(document.querySelector('#analysis-coverage-chart').getAttribute('aria-label'))"):
                 raise RuntimeError("source/date coverage heatmap did not render with an accessible label")
-            if not evaluate("document.querySelector('#analysis-coverage-chart .coverage-cell').textContent==='0/'+String.fromCharCode(0x2014) && document.querySelector('#analysis-coverage-chart .coverage-cell').classList.contains('coverage-cell--incomplete') && document.querySelector('#analysis-history-chart .chart-value').textContent.includes(String.fromCharCode(0x2014))"):
+            if not evaluate("document.querySelectorAll('#analysis-history-chart .chart-value').length===2 && document.querySelector('#analysis-coverage-chart .coverage-cell--incomplete').textContent==='0/'+String.fromCharCode(0x2014) && document.querySelector('#analysis-history-chart .chart-row:last-child .chart-value').textContent.includes(String.fromCharCode(0x2014))"):
                 raise RuntimeError("dashboard converted missing coverage count to zero")
+            if not evaluate("!document.querySelector('#analysis-source-filter').disabled&&!document.querySelector('#analysis-period-filter').disabled"):
+                raise RuntimeError("saved source and date history did not enable applicable filters")
+            evaluate("document.querySelector('#analysis-source-filter').value='google_web_serp';document.querySelector('#analysis-source-filter').dispatchEvent(new Event('change',{bubbles:true}))")
+            if not evaluate("document.querySelectorAll('#analysis-history tbody tr').length===1&&document.querySelector('#analysis-history tbody tr td:nth-child(2)').textContent.includes('Google')"):
+                raise RuntimeError("source filter did not narrow the observation history table")
+            evaluate("document.querySelector('#analysis-period-filter').value='7';document.querySelector('#analysis-period-filter').dispatchEvent(new Event('change',{bubbles:true}))")
+            if not evaluate("document.querySelectorAll('#analysis-history-chart .chart-row').length===1"):
+                raise RuntimeError("date range did not narrow the chart to recorded observation dates")
+            evaluate("document.querySelector('#analysis-source-filter').value='wikimedia_pageviews_top_per_country';document.querySelector('#analysis-source-filter').dispatchEvent(new Event('change',{bubbles:true}))")
+            if not evaluate("document.querySelectorAll('#analysis-history tbody tr').length===2"):
+                raise RuntimeError("source filter did not show the two recorded Wikimedia dates")
             evaluate("document.querySelector('[data-nav=settings]').click()")
             if not evaluate("window.waitFor(()=>document.querySelector('#settings-schedules .schedule-empty'))", await_promise=True):
                 raise RuntimeError("settings did not show the honest empty scheduler state")
