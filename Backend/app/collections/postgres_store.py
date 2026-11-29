@@ -1869,8 +1869,9 @@ class PostgresCollectionStore(PostgresCollectionReader):
                     raise ValueError("AI_INPUT_CHANGED")
             if expected_collection_ids is not None:
                 current_collection_ids = db.execute(sql.SQL(
-                    "SELECT id FROM {} WHERE status='ACTIVE' AND category_id IS NULL").format(
-                    self._table("collections"))).fetchall()
+                    "SELECT id FROM {} WHERE status='ACTIVE' "
+                    "AND (category_id IS NULL OR id=ANY(%s))").format(
+                    self._table("collections")), (expected_collection_ids,)).fetchall()
                 if {row["id"] for row in current_collection_ids} != set(expected_collection_ids):
                     raise ValueError("AI_INPUT_CHANGED")
             if expected_collection_versions:

@@ -1948,7 +1948,14 @@ class AIService:
                                             or not IDEMPOTENCY_KEY.fullmatch(idempotency_key)):
             raise AIExecutionError("AI_JOB_NOT_RESUMABLE")
         try:
-            context = store.ai_classification_context(ids, allowed_sources=self._allowed_sources)
+            public_collection_ids = (
+                self.config.public_data_collection_ids
+                if self.config.data_profile == PUBLIC_DATA else frozenset()
+            )
+            context = store.ai_classification_context(
+                ids, allowed_sources=self._allowed_sources,
+                public_collection_ids=public_collection_ids,
+            )
         except ValueError as exc:
             code = str(exc) if str(exc) in {"AI_KEYWORD_NOT_FOUND", "AI_POLICY_DENIED"} else "AI_KEYWORD_NOT_FOUND"
             raise AIExecutionError(code, status="FAILED") from None

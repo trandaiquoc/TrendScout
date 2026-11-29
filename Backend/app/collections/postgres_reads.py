@@ -431,12 +431,19 @@ class PostgresCollectionReader:
 
         return self._read(read)
 
-    def ai_classification_context(self, identifiers, *, allowed_sources):
+    def ai_classification_context(self, identifiers, *, allowed_sources, public_collection_ids=()):
         """Load only normalized keyword text, override state, approved evidence IDs, and Collections."""
         identifiers = list(dict.fromkeys(identifiers))
         if not identifiers or len(identifiers) > 200 or any(
                 not isinstance(value, str) or not value or len(value) > 64 for value in identifiers):
             raise ValueError("AI_KEYWORD_NOT_FOUND")
+        if not isinstance(public_collection_ids, (tuple, list, set, frozenset)):
+            raise ValueError("AI_POLICY_DENIED")
+        public_collection_ids = list(dict.fromkeys(public_collection_ids))
+        if (len(public_collection_ids) > 100
+                or any(not isinstance(value, str) or not value or len(value) > 64
+                       for value in public_collection_ids)):
+            raise ValueError("AI_POLICY_DENIED")
         sources = sorted(set(allowed_sources))
         if any(not isinstance(value, str) or not value or len(value) > 100 for value in sources):
             raise ValueError("AI_POLICY_DENIED")
@@ -503,8 +510,9 @@ class PostgresCollectionReader:
             if found != set(identifiers):
                 raise ValueError("AI_KEYWORD_NOT_FOUND")
             collections = db.execute(sql.SQL("""SELECT id,name,description,version,auto_match
-                FROM {} WHERE status='ACTIVE' AND category_id IS NULL
-                ORDER BY id COLLATE "C" """).format(self._table("collections"))).fetchall()
+                FROM {} WHERE status='ACTIVE' AND (category_id IS NULL OR id=ANY(%s))
+                ORDER BY id COLLATE "C" """).format(self._table("collections")),
+                (public_collection_ids,)).fetchall()
             result = []
             for row in rows:
                 item = dict(row)

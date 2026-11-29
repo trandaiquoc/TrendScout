@@ -57,6 +57,7 @@ class ProposalThenAssignProvider:
     def __init__(self):
         self.calls = 0
         self.proposal_name = "Outdoor recreation"
+        self.inputs = []
 
     def verify_model(self, model_id):
         assert model_id == MODEL_ID
@@ -65,6 +66,7 @@ class ProposalThenAssignProvider:
     def complete(self, verified, *, messages, schema, max_tokens):
         self.calls += 1
         request = json.loads(messages[1]["content"])
+        self.inputs.append(request)
         keywords = request["keywords"]
         collections = request["collections"]
         collection_id = collections[0]["id"] if collections else None
@@ -87,6 +89,14 @@ class ProposalThenAssignProvider:
                 "evidence_ids": sorted({ref for item in keywords for ref in item["evidence_ids"]}),
             })
         return json.dumps(payload), {"input_tokens": 12, "output_tokens": 9}, None
+
+
+class PublicDataProposalProvider(ProposalThenAssignProvider):
+    data_profile = PUBLIC_DATA
+
+    def verify_model(self, model_id):
+        assert model_id == MODEL_ID
+        return VerifiedModel(MODEL_ID, "Particle AI", "particle-ai/us", 262_144, 8192, True)
 
 
 class CountingProvider:
@@ -396,6 +406,71 @@ def test_postgres_ai_proposal_acceptance_and_targeted_reclassification():
                                     .format(sql.Identifier(schema, "memberships")),
                                     (keyword_ids[0],)).fetchone()
         assert tuple(manual) == ("USER", 1)
+
+
+def test_public_data_ai_context_includes_only_approved_auto_match_taxonomy():
+    with isolated_schema() as (environment, schema, connection):
+        keyword_ids = _seed_proposal_keywords(connection, schema, count=1)
+        keyword_table = sql.Identifier(schema, "keywords")
+        connection.execute(sql.SQL("UPDATE {} SET keyword=%s,normalized=%s WHERE id=%s")
+                           .format(keyword_table),
+                           ("Grand Theft Auto VI", "grand theft auto vi", keyword_ids[0]))
+        approved_id = "topic-approved-video-games"
+        rejected_id = "topic-unapproved-politics"
+        collection_table = sql.Identifier(schema, "collections")
+        with connection.transaction():
+            for identifier, name, category_id in (
+                (approved_id, "Video Games", "category-video-games"),
+                (rejected_id, "News & Politics", "category-politics"),
+            ):
+                connection.execute(sql.SQL("""INSERT INTO {}(id,name,description,category_id,
+                    created_by,auto_match,created_at,updated_at)
+                    VALUES (%s,%s,%s,%s,'AI',1,%s,%s)""").format(collection_table),
+                    (identifier, name, f"Public taxonomy for {name.casefold()}.", category_id,
+                     NOW, NOW))
+        config = AIConfig(
+            enabled=True,
+            collection_model=MODEL_ID,
+            recommendation_model=MODEL_ID,
+            allowed_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
+            transfer_approved_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
+            api_key_present=True,
+            data_profile=PUBLIC_DATA,
+            public_data_collection_ids=frozenset({approved_id}),
+            bounded_unknown_quota_enabled=True,
+        )
+        provider = PublicDataProposalProvider()
+        store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
+        service = AIService(
+            PostgresAtomicStateStore(environment, schema=schema),
+            config=config, provider=provider, utcnow=lambda: NOW,
+        )
+
+        context = store.ai_classification_context(
+            keyword_ids, allowed_sources={WIKIMEDIA_SOURCE_ID},
+            public_collection_ids=config.public_data_collection_ids,
+        )
+        assert {item["id"] for item in context["collections"]} == {approved_id}
+        validation = service.classify_keyword_ids(store, keyword_ids, validate_only=True)
+        assert validation["eligible"], validation["skip_reasons"]
+        result = service.classify_keyword_ids(
+            store, keyword_ids, idempotency_key="public-data-taxonomy-match",
+        )
+
+        assert result["status"] == "COMPLETED", result.get("error_code")
+        assert result["assigned"] == [{
+            "keyword_id": keyword_ids[0], "collection_id": approved_id,
+            "score": 0.94, "reason": "The term fits the supplied topic context.",
+        }]
+        assert provider.inputs[0]["collections"] == [{
+            "id": approved_id, "name": "Video Games",
+            "description": "Public taxonomy for video games.",
+            "version": 1, "auto_match": True,
+        }]
+        membership = connection.execute(sql.SQL("SELECT collection_id,origin FROM {} "
+            "WHERE keyword_id=%s").format(sql.Identifier(schema, "memberships")),
+            (keyword_ids[0],)).fetchone()
+        assert tuple(membership) == (approved_id, "LOCAL_AI")
 
 
 def test_postgres_proposal_edit_and_concurrent_accept_are_atomic_and_idempotent():

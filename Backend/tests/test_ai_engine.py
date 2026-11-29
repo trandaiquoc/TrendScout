@@ -169,7 +169,7 @@ class FakeCollectionStore:
         self.recommendation_reads = 0
         self.raw_payload = "PRIVATE_RAW_PAYLOAD_SENTINEL"
 
-    def ai_classification_context(self, identifiers, *, allowed_sources):
+    def ai_classification_context(self, identifiers, *, allowed_sources, public_collection_ids=()):
         self.context_reads += 1
         return {
             "keywords": [{"id": identifier, **deepcopy(self.keywords[identifier])}
