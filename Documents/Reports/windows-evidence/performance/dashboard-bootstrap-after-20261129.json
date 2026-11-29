@@ -1,0 +1,34 @@
+{
+  "captured_at_utc": "2026-11-29T16:43:31Z",
+  "environment": "Production, authenticated read-only checks",
+  "browser": "Owner Chrome DevTools Protocol at 127.0.0.1:9223",
+  "commit": "eb4207d747fee489ed92955e98829230d49c1827",
+  "deployment": {
+    "id": "dpl_CeobzJPrFqYSJTsNGCYwzv4Z2obi",
+    "state": "READY",
+    "primary_alias": "trend-scout-mu.vercel.app",
+    "region_configuration": ["iad1"]
+  },
+  "request": "GET /api/v1/dashboard/bootstrap?q=&state=all&classification=all&evidence=all&sort=recent&limit=20&offset=0&include_algorithm_results=false",
+  "browser_observations": [
+    {"http_status": 200, "elapsed_ms": 3917.1, "response_bytes": 17324, "keyword_rows": 20},
+    {"http_status": 200, "elapsed_ms": 2254.8, "response_bytes": 17324}
+  ],
+  "vercel_handler_observations_ms": {
+    "hkg1": [1704, 3038, 3049],
+    "sfo1": [3226, 3298]
+  },
+  "production_ui_reload": {
+    "route": "/trends",
+    "document_ready_state": "complete",
+    "recent_keyword_rows": 8,
+    "recent_keyword_links": 8,
+    "rows_with_source_date_or_metric_text": 8
+  },
+  "payload_comparison": {
+    "before_bytes": 79224,
+    "after_bytes": 17324,
+    "reduction_percent": 78.1
+  },
+  "notes": "The deployed keyword projection preserves 20 durable IDs, dates, sources and the compact metrics needed by Dashboard lists; each row retains the fields needed to open its saved detail. The UI reload confirms eight recent rows and links render. Request timings vary across region and warm state; browser warm time remains slightly over the 2-second goal, so this evidence does not pass the full performance acceptance. GET-only; no owner records were changed, and no provider Fetch or AI inference ran."
+}

@@ -118,7 +118,7 @@ test('dashboard highlight links preserve Collection and product detail context',
 test('persisted Google Trends evidence keeps its provider and approximate bucket semantics', async () => {
   const app = await readFile(appUrl, 'utf8');
   const detailStart = app.indexOf('function renderPersistedKeywordDetail(');
-  const detailEnd = app.indexOf('\nfunction renderPublicCandidateDetail', detailStart);
+  const detailEnd = app.indexOf('\nasync function openDetail', detailStart);
   assert.notEqual(detailStart, -1);
   assert.notEqual(detailEnd, -1);
   const detail = app.slice(detailStart, detailEnd);
@@ -144,7 +144,7 @@ test('persisted PostgreSQL keyword rows open the durable keyword detail endpoint
   assert.match(detail, /\/api\/v1\/collections\/keywords\//);
   assert.match(detail, /__persistedKeyword: true/);
   const rendererStart = app.indexOf('function renderPersistedKeywordDetail(');
-  const rendererEnd = app.indexOf('\nfunction renderPublicCandidateDetail', rendererStart);
+  const rendererEnd = app.indexOf('\nasync function openDetail', rendererStart);
   const renderer = app.slice(rendererStart, rendererEnd);
   assert.match(renderer, /detail\.evidence/);
   assert.match(renderer, /detail\.algorithm_results/);
