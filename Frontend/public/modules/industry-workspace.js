@@ -39,10 +39,10 @@ function list(root, rows, emptyText) {
   root.append(ul);
 }
 
-function link(text, href, route = '') {
+function link(text, href) {
   const node = make('a', text);
   node.href = href;
-  if (route) node.dataset.route = route;
+  node.dataset.deepRoute = 'true';
   return node;
 }
 
@@ -64,7 +64,7 @@ function renderCategoryIndex() {
     const ul = make('ul', '', 'dashboard-highlight-list');
     categories.forEach((category) => {
       const li = make('li');
-      li.append(link(categoryName(category), `/industries/${encodeURIComponent(category.id)}`, 'industries'));
+      li.append(link(categoryName(category), `/industries/${encodeURIComponent(category.id)}`));
       ul.append(li);
     });
     section.append(ul);
@@ -104,7 +104,7 @@ function renderTable(rows, categoryId) {
   rows.slice(0, 20).forEach((row) => {
     const tr = make('tr');
     const keywordCell = make('td');
-    keywordCell.append(link(row.keyword, `/keywords?topic_category_id=${encodeURIComponent(categoryId)}&q=${encodeURIComponent(row.keyword)}`, 'keywords'));
+    keywordCell.append(link(row.keyword, `/keywords?topic_category_id=${encodeURIComponent(categoryId)}&keyword_id=${encodeURIComponent(row.id)}&q=${encodeURIComponent(row.keyword)}`));
     tr.append(keywordCell,
       make('td', sourceName(row.source)),
       make('td', row.observed_at ? formatDate(row.observed_at, getLocale()) : label('common.unavailable', '—')),
@@ -116,7 +116,7 @@ function renderTable(rows, categoryId) {
   wrap.append(table); root.append(wrap);
   if (rows.length > 20) {
     root.append(link(label('industry.view-all', 'View all saved keywords'),
-      `/keywords?topic_category_id=${encodeURIComponent(categoryId)}`, 'keywords'));
+      `/keywords?topic_category_id=${encodeURIComponent(categoryId)}`));
   }
 }
 
@@ -126,7 +126,7 @@ function renderCoverage(rows, categoryId) {
     if (row.source) counts.set(row.source, (counts.get(row.source) || 0) + 1);
   }
   const items = [...counts].sort((a, b) => b[1] - a[1]).map(([source, count]) => {
-    const a = link(sourceName(source), `/keywords?topic_category_id=${encodeURIComponent(categoryId)}&source=${encodeURIComponent(source)}`, 'keywords');
+    const a = link(sourceName(source), `/keywords?topic_category_id=${encodeURIComponent(categoryId)}&source=${encodeURIComponent(source)}`);
     a.append(make('span', label('industry.coverage-count', '{count} saved keywords').replace('{count}', number(count))));
     return a;
   });
@@ -146,7 +146,7 @@ function renderCollections(rows) {
     }
   }
   const items = [...counts].sort((a, b) => b[1].count - a[1].count).slice(0, 10).map(([id, item]) => {
-    const a = link(item.name, `/collections/${encodeURIComponent(id)}`, 'collections');
+    const a = link(item.name, `/collections/${encodeURIComponent(id)}`);
     a.append(make('span', label('industry.collection-count', '{count} matching keywords').replace('{count}', number(item.count))));
     return a;
   });
@@ -171,7 +171,7 @@ function renderHistory(rows) {
 function renderOpportunities(ideas) {
   const items = (Array.isArray(ideas) ? ideas : []).slice(0, 5).map((idea) =>
     link(idea.display?.product_name || idea.recommendation?.product_name || label('common.unavailable', '—'),
-      `/products?idea_id=${encodeURIComponent(idea.id)}`, 'products'));
+      `/products?idea_id=${encodeURIComponent(idea.id)}`));
   list($('#industry-opportunities'), items, label('industry.no-opportunities', 'No saved product opportunities match this industry yet.'));
 }
 

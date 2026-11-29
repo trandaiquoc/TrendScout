@@ -13,8 +13,21 @@ test('industry view is built from saved taxonomy, keyword, membership, and idea 
   assert.match(workspace, /\/api\/v1\/ai\/product-ideas\?industry=/);
   assert.match(workspace, /row\.memberships/);
   assert.match(workspace, /row\.observed_at/);
+  assert.match(workspace, /keyword_id=\$\{encodeURIComponent\(row\.id\)\}/);
   assert.match(workspace, /Provider rank/);
   assert.doesNotMatch(workspace, /requestJson|method:\s*['"]POST['"]|inference|fake/i);
+});
+
+test('saved keyword deep links open durable detail without requiring a transient run ID', async () => {
+  const app = await readFile(appUrl, 'utf8');
+  assert.match(app, /state\.pendingKeywordId = initialQuery\.get\('keyword_id'\)/);
+  assert.match(app, /if \(target\) \{[\s\S]*?void openDetail\(keywordId\)/);
+  const start = app.indexOf('async function openDetail(id)');
+  const end = app.indexOf('\nfunction showView', start);
+  const detail = app.slice(start, end);
+  assert.match(detail, /const persistedKeyword = state\.persistedDatasetAvailable && !state\.dataRunId/);
+  assert.match(detail, /if \(!state\.dataRunId && !persistedKeyword\) return/);
+  assert.match(detail, /\/api\/v1\/collections\/keywords\//);
 });
 
 test('industry taxonomy labels lead to dedicated drill-down and Product Library filters', async () => {
@@ -22,5 +35,6 @@ test('industry taxonomy labels lead to dedicated drill-down and Product Library 
   assert.match(html, /href="\/industries"[^>]*data-nav="industries"/);
   assert.match(html, /data-view="industries"/);
   assert.match(app, /link\.href = `\/industries\/\$\{encodeURIComponent\(category\.category_id\)\}`/);
+  assert.match(app, /link\.dataset\.deepRoute = 'true'/);
   assert.match(app, /selected === 'industries'/);
 });

@@ -52,6 +52,7 @@ const state = {
   runSequence: 0,
   keywordSequence: 0,
   detailSequence: 0,
+  pendingKeywordId: '',
   detail: null,
   capabilityRetryTimer: null,
   capabilityRetryAttempt: 0,
@@ -108,6 +109,7 @@ state.datasetClassification = initialQuery.get('classification') || 'all';
 state.datasetEvidence = initialQuery.get('evidence') || 'all';
 state.datasetDateFrom = initialQuery.get('date_from') || initialQuery.get('from') || '';
 state.datasetDateTo = initialQuery.get('date_to') || initialQuery.get('to') || '';
+state.pendingKeywordId = initialQuery.get('keyword_id') || '';
 
 function number(value) {
   return formatNumber(value, getLocale());
@@ -268,7 +270,7 @@ function renderDashboardIndustryDistribution(rows) {
     const item = element('li');
     const link = element('a', null, 'dashboard-source-link');
     link.href = `/industries/${encodeURIComponent(category.category_id)}`;
-    link.dataset.route = 'industries';
+    link.dataset.deepRoute = 'true';
     const parent = category.parent_id ? t(`topic.${category.parent_id}`) : '';
     const name = t(`topic.${category.category_id}`);
     link.append(element('strong', name === `topic.${category.category_id}`
@@ -2807,6 +2809,14 @@ async function loadKeywords(preloadedResult = null) {
         };
       });
       renderRows(rows);
+      if (state.pendingKeywordId) {
+        const target = result.items.find((item) => item.id === state.pendingKeywordId);
+        if (target) {
+          const keywordId = state.pendingKeywordId;
+          state.pendingKeywordId = '';
+          void openDetail(keywordId);
+        }
+      }
       state.next = result.next_offset;
       state.latestKeywordTotal = result.total;
       updateKeywordBulkUi();
@@ -3111,7 +3121,8 @@ async function openDetail(id) {
     if (!dialog.open) dialog.showModal();
     return;
   }
-  if (!state.dataRunId) return;
+  const persistedKeyword = state.persistedDatasetAvailable && !state.dataRunId;
+  if (!state.dataRunId && !persistedKeyword) return;
   const runId = state.dataRunId;
   const sequence = ++state.detailSequence;
   const dialog = $('#detail-dialog');
