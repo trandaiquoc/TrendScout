@@ -27,6 +27,7 @@ from app.main import (
 )
 from app.normal_wikimedia_live_policy import GOOGLE_STATE_KEY, normal_google_live_policy
 from app.orchestration.normal_google_live_composition import (
+    _prepare_postgres_runtime,
     _should_run_youtube_retention_cleanup,
     normal_google_live_composition,
 )
@@ -97,6 +98,34 @@ def _seed_cutover_readiness(connection, environment, schema, *, now):
 
 
 class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
+    def test_capability_get_validates_postgres_without_initializing_source_rows(self):
+        environment = {"DATABASE_URL": "masked"}
+        with patch(
+            "app.storage.postgres_runtime.verify_postgres_runtime"
+        ) as verify, patch(
+            "app.storage.postgres_runtime.initialize_postgres_runtime_defaults"
+        ) as initialize:
+            _prepare_postgres_runtime(
+                environment, "trendscout", capability_metadata_request=True,
+            )
+
+        verify.assert_called_once_with(environment, schema="trendscout")
+        initialize.assert_not_called()
+
+    def test_mutating_composition_still_initializes_postgres_source_rows(self):
+        environment = {"DATABASE_URL": "masked"}
+        with patch(
+            "app.storage.postgres_runtime.verify_postgres_runtime"
+        ) as verify, patch(
+            "app.storage.postgres_runtime.initialize_postgres_runtime_defaults"
+        ) as initialize:
+            _prepare_postgres_runtime(
+                environment, "trendscout", capability_metadata_request=False,
+            )
+
+        initialize.assert_called_once_with(environment, schema="trendscout")
+        verify.assert_not_called()
+
     def test_capability_reads_skip_startup_youtube_retention_cleanup(self):
         self.assertFalse(_should_run_youtube_retention_cleanup(
             preserve_expired_data=False, uses_firestore=False,

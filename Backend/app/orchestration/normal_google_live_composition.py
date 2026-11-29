@@ -393,6 +393,19 @@ def _should_run_youtube_retention_cleanup(
     return not preserve_expired_data and not uses_firestore and not capability_metadata_request
 
 
+def _prepare_postgres_runtime(environment, schema, *, capability_metadata_request):
+    """Validate runtime state without writing source metadata for a capability GET."""
+    from app.storage.postgres_runtime import (
+        initialize_postgres_runtime_defaults,
+        verify_postgres_runtime,
+    )
+
+    if capability_metadata_request:
+        verify_postgres_runtime(environment, schema=schema)
+    else:
+        initialize_postgres_runtime_defaults(environment, schema=schema)
+
+
 @asynccontextmanager
 async def normal_google_live_composition(*, user_agent,
                                          utcnow=lambda: datetime.now(timezone.utc),
@@ -493,10 +506,10 @@ async def normal_google_live_composition(*, user_agent,
         from app.storage.postgres_atomic_state import PostgresAtomicStateStore
         from app.storage.postgres_payloads import PostgresSourcePayloads
         from app.storage.postgres_retention import PostgresRetentionStore
-        from app.storage.postgres_runtime import initialize_postgres_runtime_defaults
 
-        initialize_postgres_runtime_defaults(
-            postgres_environment, schema=postgres_schema
+        _prepare_postgres_runtime(
+            postgres_environment, postgres_schema,
+            capability_metadata_request=capability_metadata_request,
         )
         store = PostgresAtomicStateStore(postgres_environment, schema=postgres_schema)
         store.vercel_runtime_enabled = vercel_postgres_runtime
@@ -534,16 +547,29 @@ async def normal_google_live_composition(*, user_agent,
         owner_manual_youtube_live=youtube_manual_live,
         require_quota_evidence=uses_postgres,
     )
+    capability_state_snapshot = None
     if uses_postgres:
-        # Initialize only the admission shape. Missing quota evidence remains
-        # UNKNOWN and is checked per source before admission or reservation.
-        try:
-            admission.initialize_operational_state(now=utcnow())
-        except AdmissionDenied:
-            # Malformed or mismatched operational state remains unchanged and
-            # will be reported by the fail-closed readiness check below.
-            pass
-        existing_state = store.read_many([GOOGLE_STATE_KEY])[GOOGLE_STATE_KEY]
+        # Fetch requests initialize the admission shape. Capability GETs only
+        # read the same durable state and still fail closed on invalid ledgers.
+        if capability_metadata_request:
+            schedule_keys = (
+                (GOOGLE_REFRESH_STATE_KEY, BING_REFRESH_STATE_KEY)
+                if youtube_manual_live else
+                (GOOGLE_REFRESH_STATE_KEY, BING_REFRESH_STATE_KEY,
+                 YOUTUBE_REFRESH_STATE_KEY)
+            )
+            capability_state_snapshot = store.read_many(
+                [GOOGLE_STATE_KEY, *schedule_keys]
+            )
+            existing_state = capability_state_snapshot[GOOGLE_STATE_KEY]
+        else:
+            try:
+                admission.initialize_operational_state(now=utcnow())
+            except AdmissionDenied:
+                # Malformed or mismatched operational state remains unchanged and
+                # will be reported by the fail-closed readiness check below.
+                pass
+            existing_state = store.read_many([GOOGLE_STATE_KEY])[GOOGLE_STATE_KEY]
     elif uses_firestore:
         existing_state = (
             {} if capability_metadata_request
@@ -1445,7 +1471,11 @@ async def normal_google_live_composition(*, user_agent,
                      YOUTUBE_REFRESH_STATE_KEY)
                 )
                 keys = (GOOGLE_STATE_KEY, *schedules)
-                state_snapshot = read_many(list(keys))
+                state_snapshot = (
+                    capability_state_snapshot
+                    if capability_metadata_request
+                    else read_many(list(keys))
+                )
                 if (not isinstance(state_snapshot, dict)
                         or set(state_snapshot) != set(keys)):
                     raise ValueError("capability state batch is incomplete")
