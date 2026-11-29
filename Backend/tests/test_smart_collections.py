@@ -942,6 +942,63 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(result["status"], "MODEL_UNAVAILABLE")
         self.assertEqual(result["error_code"], "MODEL_INFERENCE_DEFERRED")
 
+    def test_cache_only_replay_preserves_observation_date_and_does_not_duplicate_or_infer(self):
+        observation_date = "2026-11-10"
+        fetched_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        source = live_source([{
+            "article_display": "Cache Replay History",
+            "article_original": "Cache_Replay_History",
+            "project": "en.wikipedia",
+            "observation_date": observation_date,
+            "fetched_at": fetched_at,
+            "provider_rank": 1,
+            "views_ceil": 1000,
+        }])
+        self.service._process_fetch("cache-history-seed", source)
+        with self.store.connect() as db:
+            keyword_id = db.execute("SELECT id FROM keywords").fetchone()[0]
+            original_observations = [tuple(row) for row in db.execute(
+                "SELECT observation_date,status,value FROM algorithm_observations "
+                "WHERE keyword_id=? ORDER BY observation_date,source", (keyword_id,),
+            )]
+            original_result_count = db.execute(
+                "SELECT count(*) FROM algorithm_results WHERE keyword_id=?", (keyword_id,),
+            ).fetchone()[0]
+        self.assertTrue(original_observations)
+        self.assertTrue(all(row[0] == observation_date for row in original_observations))
+
+        class ForbiddenAI:
+            def classify_keyword_ids(self, *args, **kwargs):
+                raise AssertionError("cache-only replay must not invoke AI")
+
+        self.service.ai_engine = ForbiddenAI()
+        self.service.fetch_model_inference_enabled = True
+        cached_source = deepcopy(source[0])
+        cached_source.update(delivery_state="CACHED", provider_request_count=0)
+        cached_source["coverage"] = {
+            "provider_request_count": 0,
+            "cached_provider_request_count": 1,
+            "cache_fetched_at": fetched_at,
+        }
+
+        result = self.service._process_fetch(
+            "cache-history-replay", [cached_source],
+            cached_context_only=True, cache_only_fetch=True,
+        )
+
+        self.assertEqual(result["error_code"], "MODEL_INFERENCE_DEFERRED")
+        with self.store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM keywords").fetchone()[0], 1)
+            replay_observations = [tuple(row) for row in db.execute(
+                "SELECT observation_date,status,value FROM algorithm_observations "
+                "WHERE keyword_id=? ORDER BY observation_date,source", (keyword_id,),
+            )]
+            result_count = db.execute(
+                "SELECT count(*) FROM algorithm_results WHERE keyword_id=?", (keyword_id,),
+            ).fetchone()[0]
+        self.assertEqual(replay_observations, original_observations)
+        self.assertEqual(result_count, original_result_count)
+
     def test_model_unavailable_live_checkpoint_resumes_local_algorithms_only(self):
         now = datetime.now(timezone.utc).replace(microsecond=0)
         live_store = CollectionStore(

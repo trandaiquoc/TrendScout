@@ -1,4 +1,4 @@
-# MVP progress — 42/100
+# MVP progress — 46/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
@@ -16,7 +16,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 - [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
 - [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal.
 - [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (6 points verified).
-- [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior.
+- [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior (4 points verified).
 - [ ] G5 (15): Keyword, industry and Collection workflows and links (5 points verified).
 - [ ] G6 (10): Niches, consumer topics, social and seasonal calendar (4 points verified).
 - [ ] G7 (10): Product opportunities and saved library (7 points verified).
@@ -31,7 +31,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 - G1: [x] route/history and filter state [x] responsive/keyboard [x] VI/EN and light/dark.
 - G2: [ ] source coverage/freshness [ ] keywords, Collections and opportunities drill-down [ ] no transient overwrite or duplicate discovery.
 - G3: [ ] cold/warm timings [x] shell and lazy routes [x] persisted analytics query batching with Production before/after [ ] cached navigation and details.
-- G4: [ ] cache-only no provider/AI calls or duplicate data [ ] partial outcomes and phases [ ] bounded durable source processing.
+- G4: [x] cache-only provider/AI guard, unchanged results and original observation dates [ ] truthful per-source outcomes/phases [ ] bounded durable recovery.
 - G5: [x] Keywords saved taxonomy Industry/topic filter [x] keyword search/filter/bulk/detail (focused tests and Production reads) [ ] industry and Collection links and operations.
 - G6: [x] product niche workspace and evidence links [x] dated seasonal calendar, configurable lead times and saved links [ ] consumer/social evidence.
 - G7: [x] discover candidates from persisted keyword/industry/Collection/niche evidence [ ] recommendation entry points from keyword/Collection/industry/niche/event (Collection-to-candidate route now verified offline; remaining entry points and Production check open) [x] save a completed recommendation by durable job reference without inference [x] reopen/search/category/status/favorite/paginate saved ideas [x] edit user fields separately from immutable AI snapshot [x] compare/delete saved ideas [x] expose evidence freshness [x] filter by industry/Collection/created/updated date [x] link saved ideas to related keyword and Collection details.
@@ -105,3 +105,5 @@ Production verification for seasonal calendar: deployment `20a8abf` is READY for
 2026-11-29: `analytics_overview_inputs` had 13 serial PostgreSQL statements; timed logs showed eleven taking about 220 ms each, one 1.04 s, and the top-evidence read 2.12 s. They now run in one psycopg pipeline within the existing repeatable-read, read-only transaction. The isolated test verifies all 13 statements synchronize once. Backend suite: 1,414 passed, 92 skipped; frontend suite: 81 passed; Ruff clean. Production deployment `549caf2` is READY, and its dashboard bootstrap returned HTTP 200 with the same 2,076 saved keyword total and 92,744-character response. `analytics_overview_inputs` measured 3.2–4.8 s after batching versus 5.5–7.3 s before; warm-route handler observations were 8.9 s after versus 10.9–11.2 s before. These are Production runtime observations, not a controlled cold/warm test; shell (<1 s), warm dashboard (<2 s), cached navigation/detail targets and capabilities startup remain open. This verifies the fixed 5-point G3 query/cache improvement item, raising G3 from 1 to 6 and total from 33 to 38.
 
 2026-11-29: G5 keyword search/filter/bulk/detail is verified. Backend keyword workbench tests (33 passed, 3 subtests) cover saved filters, filtered bulk actions and evidence detail; frontend detail contract tests pass. Read-only Production keyword search for `winter storm warning` returned one match and the matching durable detail endpoint returned HTTP 200 with stored source evidence, classification, memberships and algorithm results. This verifies 4 G5 points, raising G5 from 1 to 5 and total from 38 to 42; Collection operations, Industry drill-down and contextual handoffs remain open.
+
+2026-11-29: CACHE_ONLY acceptance is verified across retained-production and offline evidence. The previously captured Production replay reported one cached source, 1,000 cached records and zero provider requests. Current offline tests confirm the CACHE_ONLY worker uses its separate handler registry; changed-input recovery suppresses AI inference; unchanged-input recovery does not resume algorithms; replay preserves the original observation date, does not duplicate the keyword or observations, and leaves saved algorithm-result count unchanged. Focused tests: 4 Collections, 1 distributed worker and 2 recovery tests passed. No live Fetch or AI inference was performed for these tests. This verifies the fixed 4-point G4 cache-invariants item, raising total from 42 to 46; per-source progress phases, bounded durable recovery and persisted UI refresh remain open.
