@@ -75,6 +75,48 @@ def dashboard_keyword_projection(payload):
     return result
 
 
+def dashboard_dataset_projection(analytics):
+    """Reuse the persisted snapshot and ledger totals already read for Dashboard."""
+    if not isinstance(analytics, dict):
+        return None
+    snapshot = analytics.get("latest_dataset")
+    totals = analytics.get("keyword_totals")
+    if not isinstance(snapshot, dict) or not isinstance(totals, dict):
+        return None
+    result = dict(snapshot)
+    manifest = result.get("source_manifest")
+    result["sources"] = [
+        item["source_id"] for item in manifest
+        if isinstance(item, dict) and isinstance(item.get("source_id"), str)
+    ] if isinstance(manifest, list) else []
+    snapshot_count = result.get("retained_keyword_count")
+    ledger_count = totals.get("unique")
+    if type(snapshot_count) is not int or type(ledger_count) is not int:
+        return None
+    result["snapshot_retained_keyword_count"] = snapshot_count
+    result["retained_keyword_count"] = ledger_count
+    result["ledger_coverage_status"] = (
+        "MIXED_OR_UNKNOWN" if snapshot_count < ledger_count else "SNAPSHOT_ONLY"
+    )
+    if result["ledger_coverage_status"] == "MIXED_OR_UNKNOWN":
+        result["quality_flags"] = sorted(set(result.get("quality_flags") or [])
+                                          | {"PRIOR_LEDGER_COVERAGE_UNKNOWN"})
+    result["coverage_status"] = "PARTIAL" if result.get("status") == "PARTIAL" else "RECORDED"
+    result["restoration_status"] = "CACHED"
+    timestamp = result.get("created_at") or result.get("fetched_at")
+    try:
+        observed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        if observed.tzinfo is None or observed.utcoffset() is None:
+            raise ValueError("timezone missing")
+    except (AttributeError, TypeError, ValueError):
+        result["age_seconds"] = None
+    else:
+        result["age_seconds"] = max(
+            0, int((datetime.now(timezone.utc) - observed.astimezone(timezone.utc)).total_seconds())
+        )
+    return result
+
+
 def build_default_dashboard_bootstrap(
     service, *, available_sources, latest_summary=_LATEST_SUMMARY_NOT_PROVIDED,
 ):
@@ -197,8 +239,16 @@ async def dashboard_bootstrap(
         result["keywords"] = dashboard_keyword_projection(result["keywords"])
         return result
 
+    request_state = getattr(request, "state", None)
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    service = (getattr(request_state, "collection_service", None)
+               or getattr(app_state, "collection_service", None))
+    postgres_dashboard = callable(
+        getattr(getattr(service, "store", None), "search_dashboard_keywords", None)
+    )
     dataset, analytics, keywords = await asyncio.gather(
-        asyncio.to_thread(latest_dataset, request),
+        (asyncio.sleep(0, result=None) if postgres_dashboard
+         else asyncio.to_thread(latest_dataset, request)),
         asyncio.to_thread(analytics_overview, request, summary_only=True),
         asyncio.to_thread(
             latest_dashboard_keywords,
@@ -218,8 +268,15 @@ async def dashboard_bootstrap(
             include_algorithm_results=include_algorithm_results,
         ),
     )
+    if postgres_dashboard:
+        item = dashboard_dataset_projection(analytics)
+        if item is None and (analytics.get("keyword_totals", {}).get("unique", 0) or 0):
+            dataset = await asyncio.to_thread(latest_dataset, request)
+            item = dataset.get("item")
+    else:
+        item = dataset.get("item")
     return {
-        "item": dataset.get("item"),
+        "item": item,
         "analytics": analytics,
         "keywords": dashboard_keyword_projection(keywords),
     }

@@ -23,6 +23,51 @@ from app.main import (
 
 
 class DashboardBootstrapTests(unittest.TestCase):
+    def test_dashboard_dataset_projection_reuses_analytics_snapshot_totals(self):
+        payload = {
+            "latest_dataset": {
+                "dataset_id": "dataset-1", "status": "PARTIAL",
+                "source_manifest": [{"source_id": "google_web_serp"}],
+                "retained_keyword_count": 10,
+                "quality_flags": [], "created_at": "2026-11-30T00:00:00+00:00",
+            },
+            "keyword_totals": {"unique": 12},
+        }
+
+        result = dashboard.dashboard_dataset_projection(payload)
+
+        self.assertEqual(result["sources"], ["google_web_serp"])
+        self.assertEqual(result["snapshot_retained_keyword_count"], 10)
+        self.assertEqual(result["retained_keyword_count"], 12)
+        self.assertEqual(result["ledger_coverage_status"], "MIXED_OR_UNKNOWN")
+        self.assertIn("PRIOR_LEDGER_COVERAGE_UNKNOWN", result["quality_flags"])
+        self.assertEqual(result["coverage_status"], "PARTIAL")
+        self.assertEqual(result["restoration_status"], "CACHED")
+
+    def test_postgres_dashboard_reuses_analytics_read_instead_of_reading_dataset_twice(self):
+        service = SimpleNamespace(store=SimpleNamespace(search_dashboard_keywords=lambda **_filters: {}))
+        analytics_payload = {
+            "latest_dataset": {
+                "dataset_id": "dataset-1", "status": "SUCCESS",
+                "source_manifest": [{"source_id": "google_web_serp"}],
+                "retained_keyword_count": 1, "quality_flags": [],
+                "created_at": "2026-11-30T00:00:00+00:00",
+            },
+            "keyword_totals": {"unique": 1},
+        }
+        request = SimpleNamespace(state=SimpleNamespace(collection_service=service))
+
+        with (
+            patch.object(dashboard, "latest_dataset", side_effect=AssertionError),
+            patch.object(dashboard, "analytics_overview", return_value=analytics_payload),
+            patch.object(dashboard, "latest_dashboard_keywords", return_value={"items": []}),
+        ):
+            result = asyncio.run(dashboard.dashboard_bootstrap(request))
+
+        self.assertEqual(result["item"]["dataset_id"], "dataset-1")
+        self.assertEqual(result["item"]["sources"], ["google_web_serp"])
+        self.assertEqual(result["item"]["retained_keyword_count"], 1)
+
     def test_dashboard_keyword_read_uses_narrow_store_projection_when_available(self):
         captured = {}
 

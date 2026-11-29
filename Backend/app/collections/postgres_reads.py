@@ -16,11 +16,13 @@ from app.storage.postgres_migrations import _SCHEMA_NAME
 
 _logger = logging.getLogger(__name__)
 _TIMED_READS = frozenset({
-    "analytics_overview_inputs", "latest_dataset", "search_keywords",
+    "analytics_overview_inputs", "latest_dataset", "search_keywords", "search_dashboard_keywords",
     "keyword_detail_metadata", "multi_source_trend_profile", "list_collections",
 })
 _SLOW_ANALYTICS_QUERY_MS = 100
-_STATEMENT_TIMED_READS = frozenset({"analytics_overview_inputs", "list_collections"})
+_STATEMENT_TIMED_READS = frozenset({
+    "analytics_overview_inputs", "list_collections", "search_dashboard_keywords",
+})
 
 
 class _TimedAnalyticsConnection:
