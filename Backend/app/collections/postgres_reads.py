@@ -19,6 +19,28 @@ _TIMED_READS = frozenset({
     "analytics_overview_inputs", "latest_dataset", "search_keywords",
     "keyword_detail_metadata", "multi_source_trend_profile",
 })
+_SLOW_ANALYTICS_QUERY_MS = 100
+
+
+class _TimedAnalyticsConnection:
+    """Measure slow overview statements without logging SQL or bound values."""
+
+    def __init__(self, connection):
+        self._connection = connection
+        self._statement_number = 0
+
+    def execute(self, query, params=(), **kwargs):
+        self._statement_number += 1
+        started = perf_counter()
+        cursor = self._connection.execute(query, params, **kwargs)
+        elapsed_ms = round((perf_counter() - started) * 1000)
+        if elapsed_ms >= _SLOW_ANALYTICS_QUERY_MS:
+            _logger.info(
+                "PostgreSQL analytics statement timing statement=%d elapsed_ms=%d",
+                self._statement_number,
+                elapsed_ms,
+            )
+        return cursor
 
 
 class CollectionReadError(RuntimeError):
@@ -174,7 +196,12 @@ class PostgresCollectionReader:
                     db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                     db.execute("SELECT set_config('statement_timeout', '30s', true)")
                     query_started = perf_counter()
-                    result = operation(db)
+                    read_connection = (
+                        _TimedAnalyticsConnection(db)
+                        if operation_name == "analytics_overview_inputs"
+                        else db
+                    )
+                    result = operation(read_connection)
                     query_finished = perf_counter()
                 if operation_name in _TIMED_READS:
                     _logger.info(
