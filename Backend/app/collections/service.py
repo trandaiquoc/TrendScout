@@ -132,11 +132,11 @@ class CollectionService:
     async def process_fetch(self, fetch_id: str, sources: list[dict], *,
                             cached_context_only: bool = False,
                             resume_model_unavailable: bool = False,
-                            processing_grants=()):
+                            processing_grants=(), cache_only_fetch: bool = False):
         try:
             return await asyncio.to_thread(
                 self._process_fetch, fetch_id, sources, cached_context_only,
-                resume_model_unavailable, processing_grants,
+                resume_model_unavailable, processing_grants, cache_only_fetch,
             )
         except Exception as error:
             _logger.warning("collection_processing failed error_type=%s", type(error).__name__)
@@ -147,7 +147,8 @@ class CollectionService:
             return {"fetch_id": fetch_id, "status": "FAILED", "error_code": "COLLECTION_PROCESSING_FAILED"}
 
     def _process_fetch(self, fetch_id, sources, cached_context_only=False,
-                       resume_model_unavailable=False, processing_grants=()):
+                       resume_model_unavailable=False, processing_grants=(),
+                       cache_only_fetch=False):
         phase_started = time.monotonic()
 
         def mark_phase(phase):
@@ -485,8 +486,9 @@ class CollectionService:
                 policy_excluded=policy_excluded, eligible=eligible,
                 unassigned=len(records), error_code="AI_DISABLED", algorithms=analysis,
             )
-        if (candidate_ids and not self.fetch_model_inference_enabled
-                and getattr(self.store, "supports_incremental_fetch_persistence", False)):
+        if (candidate_ids and (cache_only_fetch or (
+                not self.fetch_model_inference_enabled
+                and getattr(self.store, "supports_incremental_fetch_persistence", False)))):
             return self._model_unavailable_result(
                 fetch_id, available=available, skipped=skipped,
                 policy_excluded=policy_excluded, eligible=eligible,

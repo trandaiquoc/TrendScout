@@ -68,7 +68,7 @@ The overview displays source coverage from saved analytics; each source links to
 
 - `POST /api/v1/fetches` accepts only `sources` (optional non-empty unique source IDs) and `mode` (`LIVE` or `CACHE_ONLY`). It requires an `Idempotency-Key`. The server returns HTTP 202 with a stable fetch/job ID and status information when enabled.
 - The UI does not expose provider IDs, credentials, or API tokens. Provider keys remain server-side. A source is selectable only if the runtime capabilities enable it for the current operation and applicable policy consent is satisfied.
-- Cache-only is exposed only when the backend reports that it is available. Recovery/reconnect reuses the existing durable fetch ID and idempotency context. Reloading or an uncertain client timeout is not permission to start a new provider request.
+- CACHE_ONLY jobs and their Collections recovery do not invoke AI inference; unchanged inputs are reused without resuming pending algorithm work. If a historical job mode cannot be verified, recovery does not start AI inference. Cache-only is exposed only when the backend reports that it is available. Recovery/reconnect reuses the existing durable fetch ID and idempotency context. Reloading or an uncertain client timeout is not permission to start a new provider request.
 - `POST /api/v1/fetches/history` accepts `days` from 1 to 2 and is currently a Wikimedia-only historical request. It is not an arbitrary date-range or all-source backfill.
 
 ### Status shape and UI rendering

@@ -323,8 +323,8 @@ class PublicFetchApiTests(unittest.IsolatedAsyncioTestCase):
         calls = []
 
         class CollectionServiceProbe:
-            async def process_fetch(self, fetch_id, sources, *, cached_context_only=False):
-                calls.append((fetch_id, sources, cached_context_only))
+            async def process_fetch(self, fetch_id, sources, *, cached_context_only=False, cache_only_fetch=False):
+                calls.append((fetch_id, sources, cached_context_only, cache_only_fetch))
                 return {"status": "MODEL_UNAVAILABLE"}
 
         class DistributedProbe:
@@ -344,7 +344,7 @@ class PublicFetchApiTests(unittest.IsolatedAsyncioTestCase):
         await _process_fetch_collections(request, distributed, "cache-only-fetch")
 
         self.assertEqual(distributed.asserted_options, (True, False))
-        self.assertEqual(calls, [("cache-only-fetch", [], True)])
+        self.assertEqual(calls, [("cache-only-fetch", [], True, True)])
 
     async def test_wikimedia_and_youtube_cache_misses_never_reach_providers(self):
         with tempfile.TemporaryDirectory() as directory:

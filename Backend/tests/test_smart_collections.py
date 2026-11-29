@@ -928,6 +928,20 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(result["evidence_state"], "EXPIRED")
         self.assertEqual(result["executed_keywords"], 0)
 
+    def test_cache_only_fetch_never_calls_ai_inference(self):
+        class ForbiddenAI:
+            def classify_keyword_ids(self, *args, **kwargs):
+                raise AssertionError("cache-only must not invoke AI")
+
+        service = CollectionService(self.store, fetch_model_inference_enabled=True, ai_engine=ForbiddenAI())
+        rows = [{"article_display": "Cache Only Test", "article_original": "Cache_Only_Test",
+                 "project": "en.wikipedia", "observation_date": "2026-11-10",
+                 "fetched_at": "2026-11-12T00:00:00Z", "views_ceil": 1000}]
+        result = service._process_fetch("cache-only-no-ai", live_source(rows),
+                                        cached_context_only=True, cache_only_fetch=True)
+        self.assertEqual(result["status"], "MODEL_UNAVAILABLE")
+        self.assertEqual(result["error_code"], "MODEL_INFERENCE_DEFERRED")
+
     def test_model_unavailable_live_checkpoint_resumes_local_algorithms_only(self):
         now = datetime.now(timezone.utc).replace(microsecond=0)
         live_store = CollectionStore(

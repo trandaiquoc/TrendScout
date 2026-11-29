@@ -1851,6 +1851,64 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("worker_finished", events)
         self.assertLess(events.index("collections_processed"), events.index("snapshot_saved"))
 
+    async def test_cache_only_recovery_does_not_resume_unchanged_algorithms(self):
+        app, _events, _client, facade, _factory = self.app(enabled=True)
+        facade.postgres_live = True
+        facade.firestore_shared_live = False
+        facade.collection_reuse_for_fetch = lambda _id: {
+            "terminal": True, "collection_input_unchanged": True,
+            "fetch_mode": "CACHE_ONLY", "dataset_id": "b" * 32,
+            "algorithm_processing_status": "PENDING", "source_manifest": [],
+        }
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="https://trend-scout.example") as browser:
+                response = await browser.post(
+                    f"/api/v1/fetches/{_JOB_ID}/collections",
+                    headers={"Origin": "https://trend-scout.example",
+                             "x-vercel-oidc-token": "synthetic-test-token"},
+                )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "REUSED")
+        self.assertTrue(response.json()["collection_input_unchanged"])
+
+    async def test_changed_cache_only_recovery_disables_ai_inference(self):
+        app, _events, _client, facade, _factory = self.app(enabled=True)
+        calls = []
+
+        class Store:
+            data_mode_scope = "LIVE"
+
+        class Service:
+            store = Store()
+            ai_engine = object()
+
+            async def process_fetch(self, fetch_id, sources, *, cached_context_only=False,
+                                    cache_only_fetch=False):
+                calls.append((fetch_id, cached_context_only, cache_only_fetch))
+                return {"status": "MODEL_UNAVAILABLE"}
+
+        facade.postgres_live = True
+        facade.firestore_shared_live = False
+        facade.collection_service = Service()
+        facade.collection_reuse_for_fetch = lambda _id: {
+            "terminal": True, "collection_input_unchanged": False,
+            "fetch_mode": "CACHE_ONLY",
+        }
+        facade.status = lambda _id, **_kwargs: {
+            "terminal": True, "data_mode": "LIVE", "sources": [],
+        }
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="https://trend-scout.example") as browser:
+                response = await browser.post(
+                    f"/api/v1/fetches/{_JOB_ID}/collections",
+                    headers={"Origin": "https://trend-scout.example",
+                             "x-vercel-oidc-token": "synthetic-test-token"},
+                )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(calls, [(_JOB_ID, True, True)])
+
     async def test_recovery_resumes_only_fresh_unanalyzed_wikimedia_algorithms(self):
         app, _events, _client, facade, _client_factory = self.app(enabled=True)
         now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -1893,7 +1951,7 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         facade.data_mode = "LIVE"
         facade.collection_service = _Service()
         facade.collection_reuse_for_fetch = lambda _fetch_id: {
-            "terminal": True, "collection_input_unchanged": False,
+            "terminal": True, "collection_input_unchanged": False, "fetch_mode": "LIVE",
         }
         facade.utcnow = lambda: now
         facade.admission.read_job = lambda _fetch_id, now: {
@@ -1965,7 +2023,7 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         facade.data_mode = "LIVE"
         facade.collection_service = _Service()
         facade.collection_reuse_for_fetch = lambda _fetch_id: {
-            "terminal": True, "collection_input_unchanged": False,
+            "terminal": True, "collection_input_unchanged": False, "fetch_mode": "LIVE",
         }
         facade.utcnow = lambda: now
         facade.admission.read_job = lambda _fetch_id, now: {
@@ -2348,8 +2406,8 @@ class PostgresFetchCollectionsReuseTests(unittest.IsolatedAsyncioTestCase):
 
         class CollectionServiceProbe:
             async def process_fetch(self, current_fetch_id, sources, *,
-                                    cached_context_only=False):
-                processed.append((current_fetch_id, sources, cached_context_only))
+                                    cached_context_only=False, cache_only_fetch=False):
+                processed.append((current_fetch_id, sources, cached_context_only, cache_only_fetch))
                 return {"status": "COMPLETED"}
 
         class Distributed:
@@ -2383,7 +2441,7 @@ class PostgresFetchCollectionsReuseTests(unittest.IsolatedAsyncioTestCase):
             fetch_id,
             [{**worker_result["sources"][GOOGLE_SOURCE_ID],
               "source_id": GOOGLE_SOURCE_ID}],
-            True,
+            True, True,
         )])
 
     async def test_recovery_without_worker_result_reads_durable_terminal_payload(self):
@@ -2403,8 +2461,8 @@ class PostgresFetchCollectionsReuseTests(unittest.IsolatedAsyncioTestCase):
 
         class CollectionServiceProbe:
             async def process_fetch(self, current_fetch_id, sources, *,
-                                    cached_context_only=False):
-                processed.append((current_fetch_id, sources, cached_context_only))
+                                    cached_context_only=False, cache_only_fetch=False):
+                processed.append((current_fetch_id, sources, cached_context_only, cache_only_fetch))
                 return {"status": "COMPLETED"}
 
         class Distributed:
@@ -2433,7 +2491,7 @@ class PostgresFetchCollectionsReuseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(result)
         self.assertEqual(distributed.asserted_status_call, (fetch_id, True, False))
-        self.assertEqual(processed, [(fetch_id, [source], True)])
+        self.assertEqual(processed, [(fetch_id, [source], True, True)])
 
     async def test_unchanged_postgres_input_skips_collection_processing_without_snapshot_flags(self):
         from app.api.fetches import _process_fetch_collections

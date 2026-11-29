@@ -329,6 +329,7 @@ def _terminal_worker_sources(worker_result: dict | None, fetch_id: str) -> list[
 
 async def _process_fetch_collections(request: Request, distributed, fetch_id: str, *,
                                      cached_context_only: bool = False,
+                                     cache_only_fetch: bool = False,
                                      worker_result: dict | None = None):
     firestore_shared_live = getattr(distributed, "firestore_shared_live", False)
     shared_store_live = firestore_shared_live or getattr(distributed, "postgres_live", False)
@@ -351,7 +352,7 @@ async def _process_fetch_collections(request: Request, distributed, fetch_id: st
     if worker_sources is not None:
         result = {
             "terminal": True,
-            "fetch_mode": "CACHE_ONLY" if cached_context_only else "LIVE",
+            "fetch_mode": "CACHE_ONLY" if cache_only_fetch else "LIVE",
             "sources": worker_sources,
         }
     else:
@@ -368,10 +369,11 @@ async def _process_fetch_collections(request: Request, distributed, fetch_id: st
                    or getattr(request.app.state, "collection_service", None))
         if service is None:
             return
-        if cached_context_only or result.get("fetch_mode") == "CACHE_ONLY":
-            processed = await service.process_fetch(
-                fetch_id, result.get("sources", []), cached_context_only=True
-            )
+        if cache_only_fetch or cached_context_only or result.get("fetch_mode") == "CACHE_ONLY":
+            options = {"cached_context_only": True}
+            if cache_only_fetch or result.get("fetch_mode") == "CACHE_ONLY":
+                options["cache_only_fetch"] = True
+            processed = await service.process_fetch(fetch_id, result.get("sources", []), **options)
         else:
             processed = await service.process_fetch(
                 fetch_id, result.get("sources", []),
@@ -446,6 +448,7 @@ async def _run_fetch_and_collections(request: Request, distributed, fetch_id: st
         await _process_fetch_collections(
             request, distributed, fetch_id,
             cached_context_only=shared_live or cached_context_only,
+            cache_only_fetch=cached_context_only,
             worker_result=result if run_worker else None,
         )
     return result
@@ -741,10 +744,21 @@ async def recover_fetch_collections(fetch_id: str, request: Request, response: R
     reuse_check = getattr(distributed, "collection_reuse_for_fetch", None)
     reusable = (await asyncio.to_thread(reuse_check, fetch_id)
                 if callable(reuse_check) else None)
+    # Unknown historical metadata fails closed for AI inference. A normal LIVE
+    # job may still resume its existing classification workflow.
+    mode = reusable.get("fetch_mode") if isinstance(reusable, dict) else None
+    if mode not in {"LIVE", "CACHE_ONLY"}:
+        read_unmetered = getattr(getattr(distributed, "admission", None), "read_job_unmetered", None)
+        if callable(read_unmetered):
+            job_metadata = await asyncio.to_thread(read_unmetered, fetch_id)
+            metadata = job_metadata.get("request_metadata") if isinstance(job_metadata, dict) else None
+            if isinstance(metadata, dict):
+                mode = "CACHE_ONLY" if metadata.get("cache_only") is True else "LIVE"
+    cache_only_fetch = mode != "LIVE"
     if (shared_store_live and isinstance(reusable, dict)
             and reusable.get("terminal") is True
             and reusable.get("collection_input_unchanged") is True):
-        resume_pending_algorithms = _algorithm_recovery_pending(
+        resume_pending_algorithms = not cache_only_fetch and _algorithm_recovery_pending(
             reusable.get("algorithm_processing_status"), reusable.get("source_manifest"),
         )
         if not resume_pending_algorithms:
@@ -816,9 +830,10 @@ async def recover_fetch_collections(fetch_id: str, request: Request, response: R
                             and isinstance(entry.get("snapshot"), dict)
                             and entry["snapshot"].get("data_mode") == "LIVE"
                             for entry in checkpoints.values())):
-                resume_pending_algorithms = resume_pending_algorithms or _algorithm_recovery_pending(
-                    (collection_job or {}).get("algorithm_processing_status"), checkpoints,
-                )
+                resume_pending_algorithms = (not cache_only_fetch and (
+                    resume_pending_algorithms or _algorithm_recovery_pending(
+                        (collection_job or {}).get("algorithm_processing_status"), checkpoints,
+                    )))
                 if not resume_pending_algorithms:
                     if firestore_shared_live:
                         request.state.vercel_fetch_snapshot_unchanged = True
@@ -883,7 +898,9 @@ async def recover_fetch_collections(fetch_id: str, request: Request, response: R
         distributed, fetch_id, result.get("sources", [])
     )
     resume_options = ({"resume_model_unavailable": True}
-                      if resume_pending_algorithms else {})
+                      if resume_pending_algorithms and not cache_only_fetch else {})
+    if cache_only_fetch and getattr(service, "ai_engine", None) is not None:
+        resume_options["cache_only_fetch"] = True
     recovered = await service.process_fetch(
         fetch_id, sources, cached_context_only=True, **resume_options,
     )

@@ -971,6 +971,7 @@ class DistributedPublicFetch:
             "status": job["state"],
             "terminal": True,
             "collection_input_unchanged": unchanged,
+            "fetch_mode": "CACHE_ONLY" if metadata.get("cache_only") is True else "LIVE",
             "source_manifest": manifest,
             **({"dataset_id": summary.get("dataset_id")}
                if unchanged and isinstance(summary.get("dataset_id"), str) else {}),
