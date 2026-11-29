@@ -34,6 +34,7 @@ test('initial dashboard uses one bootstrap read and does not preflight a separat
   assert.match(highlights, /\/api\/v1\/collections/);
   assert.match(highlights, /\/api\/v1\/ai\/product-ideas\?limit=5&offset=0/);
   assert.match(highlights, /\/api\/v1\/seasonal-calendar\?year=/);
+  assert.match(highlights, /item\.name_key \? t\(item\.name_key\)/);
   assert.doesNotMatch(highlights, /method:\s*['"]POST['"]/);
   assert.doesNotMatch(highlights, /inference|generate/);
 

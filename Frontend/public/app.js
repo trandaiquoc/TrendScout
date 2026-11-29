@@ -417,7 +417,7 @@ async function loadDashboardHighlights() {
   });
   renderDashboardHighlight('dashboard-events', events, {
     emptyKey: eventsResult.status === 'fulfilled' ? 'overview.events-empty' : 'overview.summary-unavailable',
-    getTitle: (item) => item.name || item.title || t('common.unavailable'),
+    getTitle: (item) => item.name || item.title || (item.name_key ? t(item.name_key) : t('common.unavailable')),
     getMeta: (item) => date(item.date),
     getHref: () => '/seasonal-calendar',
     getRoute: 'calendar',
