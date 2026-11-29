@@ -273,6 +273,16 @@ def test_summary_and_tree_match_legacy_on_isolated_postgres(tmp_path):
                     for item in result.get("items", []):
                         item["memberships"].sort(key=lambda membership: membership["id"])
                 assert actual == expected
+            dashboard_page = reader.search_dashboard_keywords(limit=20)
+            full_page = reader.search_keywords(limit=20, include_algorithm_results=False)
+            projected_fields = {
+                "id", "keyword", "source", "project", "observed_at", "data_mode", "eligible", "evidence",
+            }
+            assert dashboard_page["total"] == full_page["total"]
+            assert dashboard_page["items"] == [
+                {key: value for key, value in row.items() if key in projected_fields}
+                for row in full_page["items"]
+            ]
             connection.execute(sql.SQL("DELETE FROM {}.dataset_snapshots").format(sql.Identifier(schema)))
             with legacy.connect() as source:
                 source.execute("DELETE FROM dataset_snapshots")

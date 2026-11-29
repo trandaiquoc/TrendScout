@@ -16,7 +16,11 @@ from app.api.analytics import (
     overview as analytics_overview,
 )
 from app.api.collections import collection_workbench_for_service
-from app.api.datasets import latest_dataset, latest_keywords, latest_keywords_for_service
+from app.api.datasets import (
+    latest_dashboard_keywords,
+    latest_dataset,
+    latest_keywords_for_service,
+)
 from app.api.fetches import validate_public_request_origin
 from app.api.research import research_bootstrap_for_service
 
@@ -197,7 +201,7 @@ async def dashboard_bootstrap(
         asyncio.to_thread(latest_dataset, request),
         asyncio.to_thread(analytics_overview, request, summary_only=True),
         asyncio.to_thread(
-            latest_keywords,
+            latest_dashboard_keywords,
             request,
             q=q,
             state=state,

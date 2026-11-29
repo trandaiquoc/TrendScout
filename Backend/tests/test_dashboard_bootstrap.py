@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.api import analytics, collections, dashboard, research
+from app.api import analytics, collections, dashboard, datasets, research
 from app.collections.store import CollectionStore
 from app.main import (
     _algorithm_results_projection_request,
@@ -23,6 +23,33 @@ from app.main import (
 
 
 class DashboardBootstrapTests(unittest.TestCase):
+    def test_dashboard_keyword_read_uses_narrow_store_projection_when_available(self):
+        captured = {}
+
+        class Store:
+            def search_dashboard_keywords(self, **filters):
+                captured.update(filters)
+                return {"items": [], "total": 0, "limit": filters["limit"], "offset": filters["offset"]}
+
+            def search_keywords(self, **_filters):
+                raise AssertionError("Dashboard should avoid loading the full keyword detail projection")
+
+        service = SimpleNamespace(store=Store())
+        request = SimpleNamespace()
+        filters = {
+            "q": "storm", "state": "all", "classification": "all", "evidence": "all",
+            "evidence_source": "", "topic_category_id": "", "collection_ids": [],
+            "source": "", "sort": "recent", "date_from": "", "date_to": "",
+            "limit": 20, "offset": 0,
+        }
+        with patch.object(datasets, "_service", return_value=service):
+            result = datasets.latest_dashboard_keywords(request, **filters)
+
+        self.assertEqual(result["state"], "all")
+        self.assertEqual(captured["query"], "storm")
+        self.assertEqual(captured["limit"], 20)
+        self.assertNotIn("include_algorithm_results", captured)
+
     def test_default_dashboard_refresh_does_not_deepcopy_unreturned_read_model_sections(self):
         class Uncopiable:
             def __deepcopy__(self, memo):
@@ -163,7 +190,7 @@ class DashboardBootstrapTests(unittest.TestCase):
         with (
             patch.object(dashboard, "latest_dataset", return_value=dataset) as read_dataset,
             patch.object(dashboard, "analytics_overview", return_value=analytics) as read_analytics,
-            patch.object(dashboard, "latest_keywords", return_value=keywords) as read_keywords,
+            patch.object(dashboard, "latest_dashboard_keywords", return_value=keywords) as read_keywords,
         ):
             result = asyncio.run(dashboard.dashboard_bootstrap(
                 request,
@@ -219,7 +246,7 @@ class DashboardBootstrapTests(unittest.TestCase):
                          side_effect=lambda *_args, **_kwargs: concurrent_result({"item": None})),
             patch.object(dashboard, "analytics_overview",
                          side_effect=lambda *_args, **_kwargs: concurrent_result({"view": "dashboard"})),
-            patch.object(dashboard, "latest_keywords",
+            patch.object(dashboard, "latest_dashboard_keywords",
                          side_effect=lambda *_args, **_kwargs: concurrent_result({"items": []})),
         ):
             result = asyncio.run(dashboard.dashboard_bootstrap(request))
@@ -321,7 +348,7 @@ class DashboardBootstrapTests(unittest.TestCase):
         with (
             patch.object(dashboard, "latest_dataset", side_effect=AssertionError),
             patch.object(dashboard, "analytics_overview", side_effect=AssertionError),
-            patch.object(dashboard, "latest_keywords", side_effect=AssertionError),
+            patch.object(dashboard, "latest_dashboard_keywords", side_effect=AssertionError),
             patch.object(dashboard, "validate_public_request_origin"),
         ):
             result = asyncio.run(dashboard.dashboard_bootstrap(

@@ -80,7 +80,7 @@ def latest_keywords_for_service(service, *, q="", state="all", classification="a
                                 evidence="all", evidence_source="", topic_category_id="",
                                 collection_ids=(), source="", sort="recent",
                                 date_from="", date_to="", limit=50, offset=0,
-                                include_algorithm_results=True):
+                                include_algorithm_results=True, dashboard_projection=False):
     """Run the validated keyword query for an already-authorized service."""
     if len(collection_ids) > 20 or any(not value or len(value) > 64 for value in collection_ids):
         raise HTTPException(422, {'code': 'INVALID_COLLECTION_FILTER'})
@@ -95,14 +95,32 @@ def latest_keywords_for_service(service, *, q="", state="all", classification="a
         except ValueError:
             raise HTTPException(422, {'code': 'INVALID_TOPIC_CATEGORY'}) from None
     try:
-        result = service.store.search_keywords(query=q, state=state, collection_ids=collection_ids,
-                                               source=source, sort=sort, limit=limit, offset=offset,
-                                               classification=classification, evidence=evidence,
-                                               evidence_source=evidence_source,
-                                               topic_category_id=topic_category_id,
-                                               include_algorithm_results=include_algorithm_results,
-                                               date_from=date_from, date_to=date_to)
+        dashboard_reader = getattr(service.store, "search_dashboard_keywords", None)
+        if dashboard_projection and not include_algorithm_results and callable(dashboard_reader):
+            result = dashboard_reader(
+                query=q, state=state, collection_ids=collection_ids, source=source,
+                sort=sort, limit=limit, offset=offset, classification=classification,
+                evidence=evidence, evidence_source=evidence_source,
+                topic_category_id=topic_category_id, date_from=date_from, date_to=date_to,
+            )
+        else:
+            result = service.store.search_keywords(query=q, state=state, collection_ids=collection_ids,
+                                                   source=source, sort=sort, limit=limit, offset=offset,
+                                                   classification=classification, evidence=evidence,
+                                                   evidence_source=evidence_source,
+                                                   topic_category_id=topic_category_id,
+                                                   include_algorithm_results=include_algorithm_results,
+                                                   date_from=date_from, date_to=date_to)
     except ValueError:
         raise HTTPException(422, {'code': 'INVALID_KEYWORD_QUERY'}) from None
     result['state'] = state
     return result
+
+
+def latest_dashboard_keywords(request, **filters):
+    """Read the Dashboard's narrow persisted keyword projection."""
+    filters.pop("include_algorithm_results", None)
+    return latest_keywords_for_service(
+        _service(request), include_algorithm_results=False,
+        dashboard_projection=True, **filters,
+    )
