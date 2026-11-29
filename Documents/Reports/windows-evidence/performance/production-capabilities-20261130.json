@@ -76,6 +76,24 @@
       "Actual Neon database region remains unverified."
     ]
   },
+  "industry_to_product_workspace": {
+    "from": "/industries/entertainment.film",
+    "link_destination": "/products?industry=Movies&topic_category_id=entertainment.film",
+    "selected_topic": "entertainment.film",
+    "saved_keywords_shown": 20,
+    "saved_keyword_total": 49,
+    "saved_idea_library": "empty",
+    "data_requests_observed": [
+      "GET /api/v1/ai/product-ideas",
+      "GET /api/v1/collections",
+      "GET /api/v1/datasets/latest/keywords",
+      "GET /api/v1/taxonomy/categories",
+      "GET /api/v1/ai/capabilities"
+    ],
+    "recommendation_generation_triggered": false,
+    "production_mutation": false,
+    "result": "Industry context restored and persisted keyword evidence listed without creating a recommendation."
+  },
   "vercel_runtime_observations": {
     "regions_seen": ["sfo1", "hkg1"],
     "capabilities_success_composition_ms": [6527, 8053],
