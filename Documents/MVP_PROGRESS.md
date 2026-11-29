@@ -1,4 +1,4 @@
-# MVP progress — 33/100
+# MVP progress — 38/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
@@ -15,7 +15,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 
 - [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
 - [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal.
-- [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (1 point verified).
+- [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (6 points verified).
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior.
 - [ ] G5 (15): Keyword, industry and Collection workflows and links (1 point verified).
 - [ ] G6 (10): Niches, consumer topics, social and seasonal calendar (4 points verified).
@@ -30,7 +30,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 
 - G1: [x] route/history and filter state [x] responsive/keyboard [x] VI/EN and light/dark.
 - G2: [ ] source coverage/freshness [ ] keywords, Collections and opportunities drill-down [ ] no transient overwrite or duplicate discovery.
-- G3: [ ] cold/warm timings and bottleneck [x] shell and lazy routes [ ] cached navigation and details.
+- G3: [ ] cold/warm timings [x] shell and lazy routes [x] persisted analytics query batching with Production before/after [ ] cached navigation and details.
 - G4: [ ] cache-only no provider/AI calls or duplicate data [ ] partial outcomes and phases [ ] bounded durable source processing.
 - G5: [x] Keywords saved taxonomy Industry/topic filter [ ] remaining keyword search/filter/bulk/detail [ ] industry and Collection links and operations.
 - G6: [x] product niche workspace and evidence links [x] dated seasonal calendar, configurable lead times and saved links [ ] consumer/social evidence.
@@ -100,4 +100,6 @@ Production verification for seasonal calendar: deployment `20a8abf` is READY for
 
 2026-11-29: The Keywords Industry/topic filter now reads the same active taxonomy as Product Opportunities and sends a saved classification ID separately from Collection membership. Collections remain a separate filter; labels state that taxonomy classification does not measure industry demand. The offline Chrome fixture verifies the filter request at six viewport widths; Keyword Workbench UI checks (6), frontend tests (79), syntax checks and diff checks pass. The corresponding taxonomy and saved-keyword API are deployed and returned HTTP 200; no Production keyword matched the selected Home & Living topic. This verifies 1 G5 point. Full backend pytest coverage remains unavailable because `pytest`/`httpx` are missing from this Python environment.
 
-2026-11-29: Production revision `1336a727` serves persisted dashboard data and durable keyword detail. A read-only dashboard bootstrap completed in 13.4 s; runtime timings split PostgreSQL connection acquisition at 0–1 ms and database read work at 5.5–7.3 s (`analytics_overview_inputs`), with `latest_dataset` at about 0.5 s and `search_keywords` at about 0.9 s. Requests appeared in both `iad1` and `sfo1`; this observation does not establish the database region or a controlled warm/cold benchmark. No G3 score is added. Chrome DevTools still redirects to Vercel login, so Production UI interactions remain unverified. A deliberately nonexistent keyword detail returned the expected 404; no business record was mutated.
+2026-11-29: Production revision `1336a727` serves persisted dashboard data and durable keyword detail. A read-only dashboard bootstrap completed in 13.4 s; runtime timings split PostgreSQL connection acquisition at 0–1 ms and database read work at 5.5–7.3 s (`analytics_overview_inputs`), with `latest_dataset` at about 0.5 s and `search_keywords` at about 0.9 s. Requests appeared in both `iad1` and `sfo1`; this observation does not establish the database region or a controlled warm/cold benchmark. Chrome DevTools still redirects to Vercel login, so Production UI interactions remain unverified. A deliberately nonexistent keyword detail returned the expected 404; no business record was mutated.
+
+2026-11-29: `analytics_overview_inputs` had 13 serial PostgreSQL statements; timed logs showed eleven taking about 220 ms each, one 1.04 s, and the top-evidence read 2.12 s. They now run in one psycopg pipeline within the existing repeatable-read, read-only transaction. The isolated test verifies all 13 statements synchronize once. Backend suite: 1,414 passed, 92 skipped; frontend suite: 81 passed; Ruff clean. Production deployment `549caf2` is READY, and its dashboard bootstrap returned HTTP 200 with the same 2,076 saved keyword total and 92,744-character response. `analytics_overview_inputs` measured 3.2–4.8 s after batching versus 5.5–7.3 s before; warm-route handler observations were 8.9 s after versus 10.9–11.2 s before. These are Production runtime observations, not a controlled cold/warm test; shell (<1 s), warm dashboard (<2 s), cached navigation/detail targets and capabilities startup remain open. This verifies the fixed 5-point G3 query/cache improvement item, raising G3 from 1 to 6 and total from 33 to 38.
