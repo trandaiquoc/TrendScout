@@ -18,6 +18,18 @@ test('industry view is built from saved taxonomy, keyword, membership, and idea 
   assert.doesNotMatch(workspace, /requestJson|method:\s*['"]POST['"]|inference|fake/i);
 });
 
+test('industry recommendation handoff keeps the durable taxonomy scope', async () => {
+  const [workspace, ai] = await Promise.all([
+    readFile(moduleUrl, 'utf8'),
+    readFile(new URL('../public/modules/ai-ui.js', import.meta.url), 'utf8'),
+  ]);
+  assert.match(workspace, /new URLSearchParams\(\{\s*industry: category\.name,\s*topic_category_id: categoryId/);
+  assert.match(workspace, /`\/products\?\$\{productQuery\}`/);
+  assert.match(ai, /new URLSearchParams\(window\.location\.search\)\.get\('topic_category_id'\)/);
+  assert.match(ai, /select\.value = topicCategoryId/);
+  assert.match(ai, /void searchKeywords\(\)/);
+});
+
 test('saved keyword deep links open durable detail without requiring a transient run ID', async () => {
   const app = await readFile(appUrl, 'utf8');
   assert.match(app, /state\.pendingKeywordId = initialQuery\.get\('keyword_id'\)/);

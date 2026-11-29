@@ -210,7 +210,11 @@ export function initializeIndustryWorkspace() {
       const rows = Array.isArray(result.items) ? result.items : [];
       $('#industry-category-list').hidden = true;
       $('#industry-detail').hidden = false;
-      $('#industry-product-link').href = `/products?industry=${encodeURIComponent(category.name)}`;
+      const productQuery = new URLSearchParams({
+        industry: category.name,
+        topic_category_id: categoryId,
+      });
+      $('#industry-product-link').href = `/products?${productQuery}`;
       renderTable(rows, categoryId);
       renderCoverage(rows, categoryId);
       renderCollections(rows);
