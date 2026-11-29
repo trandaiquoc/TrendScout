@@ -26,8 +26,6 @@ const state = {
   dataRunId: null,
   run: null,
   publicFetchDiscovery: null,
-  publicFetchSources: [],
-  publicFetchFinishedAt: null,
   category: 'all',
   query: '',
   sort: 'recent',
@@ -76,7 +74,7 @@ const state = {
   selectAllFiltered: false,
   latestKeywordTotal: 0,
   analytics: null,
-  backendProbes: { capabilities: null, dashboard: null, api: null },
+  backendConnected: null,
 };
 let schedulerListSequence = 0;
 let schedulerEditId = null;
@@ -110,11 +108,8 @@ function timestamp(value) {
 }
 
 function renderBackendConnection() {
-  const results = Object.values(state.backendProbes);
-  const connected = results.includes(true);
-  const completed = results.filter((result) => result !== null);
-  const disconnected = completed.length > 0
-    && completed.every((result) => result === false);
+  const connected = state.backendConnected === true;
+  const disconnected = state.backendConnected === false;
   const dot = $('#connection-dot');
   const text = $('#connection-text');
   if (!dot || !text) return;
@@ -123,7 +118,7 @@ function renderBackendConnection() {
 }
 
 function recordBackendProbe(name, connected) {
-  state.backendProbes[name] = connected;
+  state.backendConnected = connected;
   renderBackendConnection();
 }
 
@@ -218,6 +213,31 @@ function renderDataTable(root, headers, rows, note = '') {
   table.append(body); const wrap=element('div',null,'table-wrap'); wrap.append(table); root.append(wrap);
 }
 
+function renderDashboardSourceCoverage(rows) {
+  const root = $('#dashboard-source-coverage');
+  if (!root) return;
+  const sources = (Array.isArray(rows) ? rows : []).filter((row) =>
+    typeof row?.source === 'string' && row.source.length > 0);
+  if (!sources.length) {
+    root.replaceChildren(element('p', t('analysis.no-data'), 'analysis-state--empty'));
+    return;
+  }
+  const list = element('ul', null, 'dashboard-source-list');
+  for (const source of sources) {
+    const item = element('li');
+    const link = element('a', null, 'dashboard-source-link');
+    link.href = `/keywords?source=${encodeURIComponent(source.source)}`;
+    link.append(element('strong', localizedSourceName(source.source)),
+      element('span', t('overview.coverage-keywords', { count: number(source.keywords) })),
+      element('span', t('overview.coverage-last', {
+        date: source.last_seen ? date(source.last_seen) : t('common.unavailable'),
+      })));
+    item.append(link);
+    list.append(item);
+  }
+  root.replaceChildren(list);
+}
+
 async function loadAnalytics(preloadedData = null) {
   const sequence = ++analyticsSequence;
   try {
@@ -233,6 +253,7 @@ async function loadAnalytics(preloadedData = null) {
     $('#metric-unclassified-note').textContent = t('analysis.unclassified-breakdown',{ambiguous:number(totals.ambiguous),unknown:number(totals.unknown)});
     const latest = data.latest_dataset;
     renderQualitySnapshot(latest);
+    renderDashboardSourceCoverage(data.source_volume);
     const successful = data.last_successful_fetch;
     const lastFetchAt = successful?.created_at || successful?.fetched_at;
     if (lastFetchAt) {
@@ -298,6 +319,7 @@ async function loadAnalytics(preloadedData = null) {
       if(value)value.textContent='—';
       if(note)note.textContent=getErrorMessage(error,'analysis.error');
     }
+    renderDashboardSourceCoverage(null);
     const qualitySnapshot=$('#quality-snapshot');
     if (qualitySnapshot) qualitySnapshot.replaceChildren(element('p',getErrorMessage(error,'analysis.error')));
     for (const id of ['analysis-source-volume','analysis-source-roles','analysis-algorithms','analysis-effectiveness','analysis-source-operations','analysis-coverage','analysis-history','quality-observations','quality-algorithms']) {
@@ -1694,32 +1716,25 @@ function handleFetchTerminal(runId, fetchStatus) {
     let dashboardRefreshHandled = false;
     if (runId) {
       state.publicFetchDiscovery = null;
-      state.publicFetchSources = [];
-      state.publicFetchFinishedAt = null;
       loadRun(runId);
     } else if (isVercelSharedLive(state.capabilities)) {
-      const hasDiscovery = acceptsDiscovery(state.capabilities, fetchStatus?.discovery);
       const unchangedDataset = fetchStatus?.collection_input_unchanged === true;
       const missingPersistedDataset = !state.persistedDatasetAvailable;
       if (!unchangedDataset && fetchStatus?.fetch_id) {
         refreshCollectionJob(fetchStatus?.fetch_id, fetchStatus);
-      } else if (unchangedDataset && missingPersistedDataset
-          && state.capabilities.deployment_environment === 'production') {
+      } else if (unchangedDataset && (!missingPersistedDataset
+          || state.capabilities.deployment_environment === 'production')) {
         void loadDashboardBootstrap();
       } else if (!fetchStatus?.fetch_id) {
         void loadDashboardBootstrap();
       }
-      state.publicFetchDiscovery = hasDiscovery ? fetchStatus.discovery : null;
-      state.publicFetchSources = Array.isArray(fetchStatus?.sources) ? fetchStatus.sources : [];
-      state.publicFetchFinishedAt = typeof fetchStatus?.finished_at === 'string'
-        ? fetchStatus.finished_at : null;
+      state.publicFetchDiscovery = null;
       state.runId = null;
       state.dataRunId = null;
       state.run = null;
       state.offset = 0;
       showView('overview', { loadDashboard: false });
       dashboardRefreshHandled = true;
-      renderPublicFetchDiscovery();
       if (unchangedDataset && missingPersistedDataset
           && state.capabilities.deployment_environment !== 'production') {
         void loadDashboardBootstrap().then((data) => {
@@ -1735,9 +1750,6 @@ function handleFetchTerminal(runId, fetchStatus) {
       refreshCollectionJob(fetchStatus.fetch_id, fetchStatus);
       const localLive = isLocalLiveDemo(state.capabilities);
       state.publicFetchDiscovery = localLive ? null : fetchStatus.discovery;
-      state.publicFetchSources = Array.isArray(fetchStatus.sources) ? fetchStatus.sources : [];
-      state.publicFetchFinishedAt = typeof fetchStatus.finished_at === 'string'
-        ? fetchStatus.finished_at : null;
       state.runId = null;
       state.dataRunId = null;
       state.run = null;
@@ -1747,9 +1759,7 @@ function handleFetchTerminal(runId, fetchStatus) {
         showView('overview', { loadDashboard: false });
         dashboardRefreshHandled = true;
         if (!fetchStatus?.fetch_id) void loadDashboardBootstrap();
-        if (sharedLive) renderPublicFetchDiscovery();
       } else {
-        renderPublicFetchDiscovery();
         showView('collections');
         loadKeywords();
       }
@@ -1836,7 +1846,6 @@ function safeExternalEvidenceUrl(value) {
 
 function updateRun(run) {
   state.run = run;
-  renderSyntheticDiscovery(run);
   const status = typeof run.status === 'string' ? run.status : '';
   $('#run-status').textContent = t('status.' + status) === 'status.' + status
     ? (status || t('common.unavailable'))
@@ -1918,141 +1927,6 @@ function updateRun(run) {
   announce(warnings.join(' '), status === 'FAILED' || status === 'ABORTED');
 }
 
-function renderSyntheticDiscovery(run) {
-  const bundle = run?.mode === 'synthetic' && run.synthetic_discovery?.data_mode === 'SYNTHETIC'
-    ? run.synthetic_discovery : null;
-  renderDiscoveryBundle(bundle);
-}
-
-function renderPublicFetchDiscovery() {
-  const bundle = state.publicFetchDiscovery
-    ? { ...state.publicFetchDiscovery, sources: state.publicFetchSources }
-    : null;
-  if (state.publicFetchDiscovery) updatePublicDiscoverySummary(state.publicFetchDiscovery, state.publicFetchSources);
-  renderDiscoveryBundle(bundle);
-}
-
-function updatePublicDiscoverySummary(discovery, sources) {
-  const source = (Array.isArray(sources) ? sources : []).find((item) => item?.source_id === 'wikimedia_pageviews_top_per_country');
-  const recordCount = Number.isInteger(source?.record_count) ? source.record_count : null;
-  const omitted = Number.isInteger(source?.coverage?.records_omitted_storage_limit)
-    ? source.coverage.records_omitted_storage_limit : null;
-  const candidates = Array.isArray(discovery?.candidates) ? discovery.candidates : [];
-  const observations = candidates.flatMap((candidate) => Array.isArray(candidate.evidence) ? candidate.evidence : []);
-  const observedDate = observations.find((item) => typeof item.observed_at === 'string')?.observed_at?.slice(0, 10);
-  const fetchedAt = observations.find((item) => typeof item.fetched_at === 'string')?.fetched_at;
-  const delivery = source?.delivery_state || observations[0]?.delivery_mode || 'FRESH';
-  $('#metric-records-returned').textContent = recordCount == null ? '—' : number(recordCount + (omitted || 0));
-  $('#metric-records-returned-note').textContent = t('metric.provider-accepted');
-  $('#metric-records-stored').textContent = recordCount == null ? '—' : number(recordCount);
-  $('#metric-records-stored-note').textContent = omitted == null ? t('metric.local-storage')
-    : t('metric.storage-omitted', { count: number(omitted) });
-  $('#metric-topics-found').textContent = number(discovery?.candidate_count ?? 0);
-  $('#metric-topics-found-note').textContent = t('metric.candidates-shown', { count: number(discovery?.shown_count ?? candidates.length) });
-  const lastFetch = state.publicFetchFinishedAt || fetchedAt;
-  $('#metric-last-fetch').textContent = lastFetch ? compactTimestamp(lastFetch) : '—';
-  $('#metric-last-fetch-note').textContent = lastFetch ? t('metric.last-fetch-context') : t('metric.fetch-to-begin');
-  const dataMode = discovery.data_mode === 'LIVE'
-    ? t(isVercelSharedLive(state.capabilities) ? 'fetch.shared-live-label' : 'fetch.live-label')
-    : discovery.data_mode === 'SYNTHETIC' ? t('fetch.synthetic-label')
-      : discovery.data_mode || t('common.unavailable');
-  const context = [t('chart.scope'), dataMode, delivery, observedDate ? date(observedDate) : '—',
-    fetchedAt ? t('overview.context-source-fetched', { value: timestamp(fetchedAt) }) : '—'].join(' · ');
-  $('#overview-context').replaceChildren(element('span', '◉', 'meta-mark'), element('span', context));
-
-  const unique = new Map();
-  for (const item of observations) {
-    if (item.source_id !== 'wikimedia_pageviews_top_per_country'
-        || !Number.isInteger(item.approximate_views) || item.approximate_views < 0) continue;
-    const key = [item.project, item.article, item.observed_at, item.scope].join('|');
-    if (!unique.has(key)) unique.set(key, item);
-  }
-  const chartRows = [...unique.values()].sort((a, b) => (a.provider_rank ?? 9999) - (b.provider_rank ?? 9999)).slice(0, 5);
-  const chart = $('#pageviews-chart');
-  chart.replaceChildren();
-  $('#overview-chart-scope').textContent = `${t('source.name.wikimedia')} · ${t('chart.scope')}`;
-  $('#pageviews-empty').hidden = chartRows.length > 0;
-  if (chartRows.length) {
-    const max = Math.max(...chartRows.map((item) => item.approximate_views), 1);
-    for (const item of chartRows) {
-      const row = element('li', null, 'chart-row');
-      const label = element('span', item.article || '—', 'chart-label');
-      const track = element('span', null, 'chart-track');
-      const bar = element('span', null, 'chart-bar');
-      bar.style.width = `${(item.approximate_views / max) * 100}%`;
-      track.append(bar);
-      row.append(label, track, element('strong', number(item.approximate_views), 'chart-value'));
-      chart.append(row);
-    }
-  }
-}
-
-function renderDiscoveryBundle(bundle) {
-  const sourcePanel = $('#demo-source-results');
-  const panel = $('#demo-discovery');
-  sourcePanel.hidden = !bundle;
-  panel.hidden = !bundle;
-  const sourceList = $('#demo-source-list');
-  const list = $('#demo-discovery-list');
-  sourceList.replaceChildren();
-  list.replaceChildren();
-  if (!bundle) return;
-  const liveData = bundle.data_mode === 'LIVE';
-  $('#demo-discovery-title').textContent = t(liveData ? 'demo.live-discovery-title' : 'demo.discovery-title');
-  $('#demo-discovery-help').textContent = t(liveData ? 'demo.live-discovery-help' : 'demo.discovery-help');
-  if (bundle.error) {
-    sourceList.append(element('li', t('demo.failed')));
-    $('#demo-discovery-count').textContent = t('demo.failed');
-    return;
-  }
-  for (const source of Array.isArray(bundle.sources) ? bundle.sources : []) {
-    const name = ({ wikimedia_pageviews_top_per_country: 'Wikimedia',
-      google_web_serp: 'Google / SerpApi', bing_web_serp: 'Bing / SerpApi',
-      youtube_video_search: 'YouTube' })[source.source_id] || source.source_id || '—';
-    const sourceStatus = source.error_code === 'RATE_LIMITED'
-      ? t('fetch.source-status.RATE_LIMITED') : source.status;
-    const delivery = ['SUCCESS', 'PARTIAL'].includes(source.status)
-      ? source.delivery_state : null;
-    sourceList.append(element('li', `${name} · ${source.data_mode || '—'} · ${sourceStatus} · ${source.record_count ?? 0} · ${delivery || source.stop_reason || '—'}`));
-  }
-  const category = state.category === 'home_goods' ? 'home_living' : state.category;
-  const query = state.query.normalize('NFC').trim().toLocaleLowerCase();
-  const candidates = (Array.isArray(bundle.candidates) ? bundle.candidates : []).filter((candidate) => {
-    const categories = Array.isArray(candidate.categories) ? candidate.categories : [];
-    return (!query || String(candidate.keyword || '').normalize('NFC').toLocaleLowerCase().includes(query))
-      && (category === 'all' || categories.includes(category));
-  });
-  $('#demo-discovery-count').textContent = t(liveData ? 'demo.live-count' : 'demo.count', {
-    shown: candidates.length, total: bundle.candidate_count ?? 0,
-  });
-  for (const candidate of candidates) {
-    const item = element('li');
-    item.append(element('strong', candidate.keyword));
-    const assessments = Array.isArray(candidate.assessments) ? candidate.assessments : [];
-    const classifications = [...new Set(assessments.map((assessment) => assessment.classification))];
-    const status = classifications.length ? classifications.join(', ')
-      : localizedStatus('keywordstatus.', candidate.status || 'INSUFFICIENT_DATA');
-    item.append(element('span', ` · ${candidate.data_mode || '—'} · ${status}`));
-    const details = element('details');
-    details.append(element('summary', t('demo.evidence')));
-    const evidenceList = element('ul');
-    for (const evidence of Array.isArray(candidate.evidence) ? candidate.evidence : []) {
-      const observedDate = typeof evidence.observed_at === 'string'
-        ? evidence.observed_at.slice(0, 10) : evidence.observed_at;
-      evidenceList.append(element('li', [evidence.source_id, evidence.market_evidence, evidence.data_mode,
-        evidence.delivery_mode, date(observedDate), timestamp(evidence.fetched_at), evidence.scope,
-        evidence.article ? t('demo.evidence-article', { value: evidence.article }) : '',
-        evidence.project ? t('demo.evidence-project', { value: evidence.project }) : '',
-        Number.isInteger(evidence.provider_rank) ? t('demo.evidence-rank', { value: evidence.provider_rank }) : '',
-        Number.isInteger(evidence.approximate_views) ? t('demo.evidence-views', { value: number(evidence.approximate_views) }) : '',
-        ...(Array.isArray(evidence.query_evidence) ? evidence.query_evidence : [])].join(' · ')));
-    }
-    details.append(evidenceList);
-    item.append(details);
-    list.append(item);
-  }
-}
-
 async function loadRun(id, { poll = false } = {}) {
   const runId = String(id || '').trim().toLowerCase();
   if (!/^[a-f0-9]{32}$/i.test(runId)) {
@@ -2065,8 +1939,6 @@ async function loadRun(id, { poll = false } = {}) {
     state.runSequence += 1;
     state.detailSequence += 1;
     state.publicFetchDiscovery = null;
-    state.publicFetchSources = [];
-    state.publicFetchFinishedAt = null;
     announce('');
   }
   const sequence = ++state.runSequence;
@@ -3423,8 +3295,6 @@ function bindEvents() {
     button.setAttribute('aria-pressed', 'true');
     state.category = button.dataset.category;
     state.offset = 0;
-    if (state.publicFetchDiscovery) renderPublicFetchDiscovery();
-    else if (state.run) renderSyntheticDiscovery(state.run);
     loadKeywords();
   }));
   let searchTimer;
@@ -3438,8 +3308,6 @@ function bindEvents() {
       state.offset = 0;
       state.selectedKeywordIds.clear();
       state.selectAllFiltered = false;
-      if (state.publicFetchDiscovery) renderPublicFetchDiscovery();
-      else if (state.run) renderSyntheticDiscovery(state.run);
       loadKeywords();
     }, 350);
   });
@@ -3540,9 +3408,6 @@ function bindEvents() {
     updateNavigationLabels();
     if (!state.persistedDatasetAvailable && isLocalLiveDemo(state.capabilities)) {
       $('#overview-context').textContent = t('overview.no-fetch-context');
-    }
-    if (state.publicFetchDiscovery) {
-      renderPublicFetchDiscovery();
     }
     if (state.activeNav === 'algorithms') loadAlgorithmCatalog();
     if (state.dataRunId || state.publicFetchDiscovery || state.persistedDatasetAvailable) {

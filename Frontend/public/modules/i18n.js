@@ -23,7 +23,7 @@ export function applyLocale(next = locale, { persist = true } = {}) {
   locale = next === 'en' ? 'en' : 'vi';
   document.documentElement.lang = locale;
   document.documentElement.dataset.locale = locale;
-  document.title = locale === 'en' ? 'TrendScout — Discover Wikimedia topics' : 'TrendScout — Khám phá chủ đề Wikimedia';
+  document.title = locale === 'en' ? 'TrendScout — Market intelligence' : 'TrendScout — Tín hiệu thị trường';
   document.querySelector('meta[name="description"]')?.setAttribute('content', t('meta.description'));
   document.querySelectorAll('[data-i18n]').forEach((node) => {
     node.textContent = t(node.dataset.i18n);

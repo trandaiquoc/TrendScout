@@ -118,6 +118,10 @@ test('API requests report transport connectivity for the startup status indicato
     assert.equal(events.at(-1).type, 'trendscout:api-connection');
     assert.deepEqual(events.at(-1).detail, { connected: true });
 
+    globalThis.fetch = async () => new Response('<html>Not found</html>', { status: 404 });
+    await assert.rejects(getJson(`/api/v1/capabilities?invalid=${Date.now()}`));
+    assert.deepEqual(events.at(-1).detail, { connected: false });
+
     globalThis.fetch = async () => { throw new TypeError('network unavailable'); };
     await assert.rejects(getJson(`/api/v1/capabilities?connectivity=${Date.now()}`));
     assert.deepEqual(events.at(-1).detail, { connected: false });

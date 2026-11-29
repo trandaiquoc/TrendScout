@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f7fb">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Discover topics in Wikimedia Pageviews with clear source evidence and bounded local search.">
-  <title>TrendScout — Discover Wikimedia topics</title>
+  <meta name="description" content="Explore market signals with source evidence and research context.">
+  <title>TrendScout — Market intelligence</title>
   <script>
     (() => {
       document.documentElement.classList.add('js-pending');
@@ -80,7 +80,6 @@
       <div class="content">
         <div id="global-notice" class="notice notice--warning" role="status" aria-live="polite" hidden></div>
         <section data-view="overview" aria-labelledby="overview-heading">
-          <div class="panel" id="demo-discovery" hidden><h2 id="demo-discovery-title" data-i18n="demo.discovery-title"></h2><p id="demo-discovery-help" data-i18n="demo.discovery-help"></p><p id="demo-discovery-count"></p><ul id="demo-discovery-list"></ul></div>
           <div class="hero">
             <div class="hero-copy">
               <p class="hero-kicker" data-i18n="overview.kicker"></p>
@@ -107,7 +106,7 @@
           <div id="dashboard-overview-panel" role="tabpanel" aria-labelledby="dashboard-overview-tab" data-dashboard-panel="overview" tabindex="0">
           <section class="dashboard-snapshot" aria-labelledby="dashboard-snapshot-title">
           <div class="dashboard-section-heading"><div><p class="section-kicker" data-i18n="overview.snapshot-kicker"></p><h2 id="dashboard-snapshot-title" data-i18n="overview.snapshot-title"></h2></div><a class="text-link" href="/runs" data-route="runs" data-goto="runs"><span data-i18n="overview.open-runs"></span><span aria-hidden="true"> →</span></a></div>
-          <div class="metrics-grid" aria-label="Wikimedia Fetch summary" data-i18n-aria="overview.metrics-label">
+          <div class="metrics-grid" aria-label="Source and keyword summary" data-i18n-aria="overview.metrics-label">
             <article class="metric-card"><div class="metric-label"><span data-i18n="metric.records-returned"></span><span aria-hidden="true">↙</span></div><strong id="metric-records-returned" class="metric-value">—</strong><span id="metric-records-returned-note" class="metric-foot" data-i18n="metric.fetch-to-begin"></span></article>
             <article class="metric-card"><div class="metric-label"><span data-i18n="metric.records-stored"></span><span aria-hidden="true">▣</span></div><strong id="metric-records-stored" class="metric-value">—</strong><span id="metric-records-stored-note" class="metric-foot" data-i18n="metric.fetch-to-begin"></span></article>
             <article class="metric-card"><div class="metric-label"><span data-i18n="metric.topics-found"></span><span aria-hidden="true">⌁</span></div><strong id="metric-topics-found" class="metric-value">—</strong><span id="metric-topics-found-note" class="metric-foot" data-i18n="metric.fetch-to-begin"></span></article>
@@ -119,7 +118,7 @@
           <div class="discover-grid">
             <article class="panel chart-panel">
               <div class="panel-heading"><div><p class="section-kicker" data-i18n="chart.kicker"></p><h2 data-i18n="phoenix.observed-chart-title"></h2><p class="panel-subtitle" data-i18n="phoenix.observed-chart-help"></p></div><span id="overview-chart-scope" class="source-scope-pill" data-i18n="common.unavailable"></span></div>
-              <ol id="pageviews-chart" class="pageviews-chart" aria-label="Top Wikimedia pageviews"></ol>
+              <ol id="pageviews-chart" class="pageviews-chart" aria-label="Comparable source observations"></ol>
               <p id="pageviews-empty" class="chart-empty" data-i18n="chart.empty"></p>
               <details class="dashboard-evidence"><summary data-i18n="phoenix.view-evidence"></summary><div id="overview-top-keywords" class="analysis-state" role="status"></div></details>
             </article>
@@ -131,6 +130,11 @@
               <a class="text-link" href="/sources" data-route="sources" data-goto="sources"><span data-i18n="overview.source-details"></span><span aria-hidden="true">→</span></a>
             </article>
           </div>
+          <section class="panel dashboard-source-coverage" aria-labelledby="dashboard-source-coverage-title">
+            <div class="panel-heading"><div><p class="section-kicker" data-i18n="overview.coverage-kicker"></p><h2 id="dashboard-source-coverage-title" data-i18n="overview.coverage-title"></h2></div></div>
+            <p class="panel-subtitle" data-i18n="overview.coverage-help"></p>
+            <div id="dashboard-source-coverage" role="status" aria-live="polite"></div>
+          </section>
           <div class="section-row discover-results-heading" id="discover-results-heading"><div><p class="section-kicker" data-i18n="keywords.kicker"></p><h2 data-i18n="keywords.title"></h2></div><span id="results-count" class="count-chip">—</span></div>
           <div id="candidate-coverage-note" class="notice notice--info candidate-coverage-note" role="status" aria-live="polite" hidden></div>
           <div id="keyword-notice" class="notice notice--warning" role="status" aria-live="polite" hidden></div>
@@ -192,7 +196,6 @@
               <p class="fine-print" data-i18n="sources.no-aggregation"></p>
             </div>
           </details>
-          <div class="panel" id="demo-source-results" hidden><h2 data-i18n="demo.source-title"></h2><p data-i18n="demo.source-help"></p><ul id="demo-source-list"></ul></div>
         </section>
 
         <section class="view-panel" data-view="runs" hidden aria-labelledby="runs-heading">

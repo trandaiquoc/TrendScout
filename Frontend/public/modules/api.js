@@ -122,7 +122,6 @@ async function sendRequestJson(path, {
   const effectiveTimeoutMs = requestTimeoutMs(path, timeoutMs);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
-  let responseReceived = false;
   try {
     const response = await fetch(path, {
       method,
@@ -137,8 +136,6 @@ async function sendRequestJson(path, {
       cache: 'no-store',
       redirect: 'error',
     });
-    responseReceived = true;
-    notifyApiConnectivity(true);
     let body;
     try {
       body = await response.json();
@@ -163,9 +160,10 @@ async function sendRequestJson(path, {
         : 'Không thể hoàn tất yêu cầu (HTTP ' + response.status + ').'),
       response.status, body, Number(response.headers.get('retry-after')) || null);
     }
+    notifyApiConnectivity(true);
     return body;
   } catch (error) {
-    if (!responseReceived) notifyApiConnectivity(false);
+    notifyApiConnectivity(false);
     if (error instanceof ApiError) {
       throw error;
     }

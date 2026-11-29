@@ -565,7 +565,6 @@ export function renderSourceCapabilities(capabilities, translate) {
     }
   }
 
-  const wikimedia = descriptors.get('wikimedia_pageviews_top_per_country');
   const activeCount = document.querySelector('#metric-active-sources');
   const activeNote = document.querySelector('#metric-active-sources-note');
   if (activeCount) {
@@ -576,7 +575,6 @@ export function renderSourceCapabilities(capabilities, translate) {
       : new Intl.NumberFormat(document.documentElement.lang || 'vi').format(count);
     if (activeNote) activeNote.textContent = translate('metric.active-sources-help');
   }
-  const enabled = wikimedia?.enabled_for_current_operation === true;
   const sidebarStatus = document.querySelector('#sidebar-source-status');
   const sidebarDot = document.querySelector('#sidebar-source-dot');
   const mainStatus = document.querySelector('#main-source-status');
@@ -587,15 +585,12 @@ export function renderSourceCapabilities(capabilities, translate) {
       ? translate('source.sidebar-summary', { enabled: enabledSourceCount, total: sourceList.length })
       : translate('common.unavailable');
   }
-  if (!isVercelSharedLive(capabilities)
-      && wikimedia?.local_live_verification_status === 'LOCAL_LIVE_VERIFIED') {
-    if (mainStatus) mainStatus.textContent = translate(enabled ? 'source.enabled-local-verified' : 'source.historical-local-verified');
-  } else if (mainStatus) {
-    mainStatus.textContent = translate(enabled ? 'source.enabled' : 'source.disabled');
+  if (mainStatus) {
+    mainStatus.textContent = sourceList
+      ? translate('source.sidebar-summary', { enabled: enabledSourceCount, total: sourceList.length })
+      : translate('common.unavailable');
+    mainStatus.classList.toggle('pill--green', enabledSourceCount > 0);
+    mainStatus.classList.toggle('pill--gray', !(enabledSourceCount > 0));
   }
   if (sidebarDot) sidebarDot.className = `status-dot ${enabledSourceCount > 0 ? 'status-dot--green' : 'status-dot--muted'}`;
-  if (mainStatus) {
-    mainStatus.classList.toggle('pill--green', enabled);
-    mainStatus.classList.toggle('pill--gray', !enabled);
-  }
 }

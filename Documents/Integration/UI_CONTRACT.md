@@ -60,7 +60,7 @@ Vercel route behavior follows its documented filesystem precedence and ordered r
 | `limit`, `offset` | Limit 1–100; offset 0–1,000,000 |
 | `include_algorithm_results` | Boolean; disabled for the normal overview list |
 
-The UI supports search, sorting, pagination, source, saved Collection, topic-category, classification, evidence, date, status, and selection/bulk actions within these limits. A category choice resolves to the ID of a saved Collection from the current taxonomy and is submitted as a Collection filter. The backend has no independent market-industry facet; the UI labels this as a topic category and says so in the filter scope note. Missing data stays unavailable; zero is preserved as zero.
+The overview displays source coverage from saved analytics; each source links to the saved-keyword view with its source filter. Completed shared Fetch responses do not replace the persisted overview with transient discovery candidates. The UI supports search, sorting, pagination, source, saved Collection, topic-category, classification, evidence, date, status, and selection/bulk actions within these limits. A category choice resolves to the ID of a saved Collection from the current taxonomy and is submitted as a Collection filter. The backend has no independent market-industry facet; the UI labels this as a topic category and says so in the filter scope note. Missing data stays unavailable; zero is preserved as zero.
 
 ## 4. Fetch, status, and recovery
 

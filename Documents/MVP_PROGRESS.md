@@ -1,0 +1,29 @@
+# MVP progress — 0/100
+
+Only verified acceptance earns points. Work in progress earns none.
+
+- [ ] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes.
+- [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal.
+- [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation.
+- [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior.
+- [ ] G5 (15): Keyword, industry and Collection workflows and links.
+- [ ] G6 (10): Niches, consumer topics, social and seasonal calendar.
+- [ ] G7 (10): Product opportunities and saved library.
+- [ ] G8 (10): Marketplace references, research and comparison.
+- [ ] G9 (5): History, watchlist, sources, scheduler and settings.
+- [ ] G10 (5): Full browser regression, production deployment and verification.
+
+2026-11-29: Production baseline captured through Chrome DevTools MCP. Dashboard is Wikimedia-centric; Products is keyword-to-AI form; Research is local. The all-source CACHE_ONLY attempt was redirected to YouTube consent; a Wikimedia-only CACHE_ONLY request was accepted (HTTP 202, 15.5 s) and completed successfully with 1,000 cached records; its two observed POSTs took 15.5 s and 41.9 s. End-to-end elapsed time was not captured. One production load measured capabilities 19.5 s and dashboard bootstrap 30.5 s; these are individual browser observations, not diagnosed causes. Local work removes the transient discovery panel and source-specific summary overwrite, adds source coverage links from saved analytics, and avoids treating an invalid API response as a confirmed connection. Isolated Chrome fixture verified source links and source-filtered bootstrap; 71 existing frontend tests pass. An isolated CACHE_ONLY completion test verified that the dashboard rereads persisted bootstrap, keeps the saved count, and does not render the transient discovery list. Production acceptance remains unverified. No provider or AI request was made for testing.
+
+## Verification checklist
+
+- G1: [ ] route/history and filter state [ ] responsive/keyboard [ ] VI/EN and light/dark.
+- G2: [ ] source coverage/freshness [ ] keywords, Collections and opportunities drill-down [ ] no transient overwrite or duplicate discovery.
+- G3: [ ] cold/warm timings and bottleneck [ ] shell and lazy routes [ ] cached navigation and details.
+- G4: [ ] cache-only no provider/AI calls or duplicate data [ ] partial outcomes and phases [ ] bounded durable source processing.
+- G5: [ ] keyword search/filter/bulk/detail [ ] industry and Collection links and operations.
+- G6: [ ] niches [ ] consumer/social evidence [ ] dated seasonal calendar and configurable lead times.
+- G7: [ ] opportunity discovery and recommendation entry points [ ] saved editable library and provenance.
+- G8: [ ] marketplace references/comparison [ ] prefilled linked Research and workflow.
+- G9: [ ] history and watchlist [ ] source catalog [ ] scheduler/settings reflect actual state.
+- G10: [ ] full browser regression and timing comparison [ ] commit/push [ ] deployed revision and Production verification.

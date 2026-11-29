@@ -480,3 +480,9 @@ body { font-size:14px; letter-spacing:-.01em; }
 .fetch-source-outcome > span:last-child { grid-column: 2; grid-row: 2; }
 .fetch-source-technical-details { grid-row:3; }
 .source-card .source-brand-mark { overflow: hidden; }
+
+.dashboard-source-coverage { margin-top: 20px; }
+.dashboard-source-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; list-style: none; margin: 16px 0 0; padding: 0; }
+.dashboard-source-link { display: flex; flex-direction: column; gap: 5px; padding: 12px; border-radius: 8px; background: var(--surface-muted, rgba(127, 127, 127, .08)); color: inherit; text-decoration: none; }
+.dashboard-source-link:hover, .dashboard-source-link:focus-visible { outline: 2px solid var(--accent, #4965e8); outline-offset: 2px; }
+.dashboard-source-link span { font-size: .85rem; }
