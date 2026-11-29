@@ -55,7 +55,10 @@ _SOURCE_POLICIES = MappingProxyType({
         source_id=YOUTUBE_SOURCE_ID,
         provider_max_age_days=30,
         review_status="reviewed",
-        scope="General YouTube Search API data; no approved statistical-data exception is assumed.",
+        scope=("General YouTube Search API data; titles and channel names are retained for at most 30 days, "
+               "then deleted/refreshed under Developer Policies III.E.4; official policy reviewed 2026-11-30 "
+               "at https://developers.google.com/youtube/terms/developer-policies. No statistical-data "
+               "exception is assumed."),
     ),
     GOOGLE_SOURCE_ID: SourceRetentionPolicy(
         source_id=GOOGLE_SOURCE_ID,

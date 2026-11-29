@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from datetime import date, datetime, timezone
 
 from app.analysis.keyword_identity import canonical_keyword_digest
@@ -23,6 +24,7 @@ from app.sources.catalog import (
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_CONTEXT_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
+    YOUTUBE_SOURCE_ID,
     source_capability,
 )
 
@@ -315,6 +317,37 @@ def _external_id(content):
     return None
 
 
+def _youtube_social_payload(content):
+    """Keep only bounded public video metadata needed by the Social workspace."""
+    video_id = content.get("provider_video_id")
+    if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        return None
+    result = {
+        "kind": "youtube_search_observation",
+        "video_id": video_id,
+        "watch_url": f"https://www.youtube.com/watch?v={video_id}",
+    }
+    for source_key, output_key, maximum in (
+        ("title", "title", 500),
+        ("channel_title", "channel_title", 200),
+        ("query", "query", 180),
+        ("market_filter", "market_filter", 40),
+        ("language_filter", "language_filter", 40),
+    ):
+        value = content.get(source_key)
+        if isinstance(value, str) and value.strip():
+            result[output_key] = value.strip()[:maximum]
+    published_at = content.get("published_at")
+    if isinstance(published_at, datetime | date):
+        result["published_at"] = published_at.isoformat()
+    elif isinstance(published_at, str) and published_at.strip() and len(published_at) <= 40:
+        result["published_at"] = published_at.strip()
+    rank = content.get("result_rank")
+    if type(rank) is int and 1 <= rank <= 1000:
+        result["result_rank"] = rank
+    return result if result.get("title") else None
+
+
 def _source_display_name(source_id):
     if source_id in _INTERNAL_SOURCE_NAMES:
         return _INTERNAL_SOURCE_NAMES[source_id]
@@ -409,6 +442,9 @@ def build_source_evidence(sources, *, bing_updates=(), entity_context_rows=()):
             collected_at.isoformat(),
         ))
         evidence_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        social_observation = (
+            _youtube_social_payload(content) if source_id == YOUTUBE_SOURCE_ID else None
+        )
         field_lineage = [
             item for item in keyword_field_lineage
             if isinstance(item, dict)
@@ -425,7 +461,8 @@ def build_source_evidence(sources, *, bing_updates=(), entity_context_rows=()):
                 "geography": _geography(content),
                 "observed_at": observed_at,
                 "collected_at": collected_at,
-                "payload": None,
+                "payload": ({"youtube_social_observation": social_observation}
+                            if social_observation else None),
                 "keyword_field_lineage": [],
                 "entity_context_lineage": [],
                 "expires_at": expires_at,
@@ -562,17 +599,17 @@ def build_source_evidence(sources, *, bing_updates=(), entity_context_rows=()):
     rows = []
     for row in evidence_by_id.values():
         row["keyword_ids"] = tuple(sorted(row["keyword_ids"]))
+        payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
         if row["keyword_field_lineage"] or row["entity_context_lineage"]:
-            row["payload"] = {
-                "retention_lineage": {
+            payload["retention_lineage"] = {
                     "version": 1,
                     "keyword_fields": row["keyword_field_lineage"],
                     "entity_context_rows": sorted(
                         row["entity_context_lineage"],
                         key=lambda item: (item["keyword_id"], item["value_sha256"]),
                     ),
-                },
             }
+        row["payload"] = payload or None
         del row["keyword_field_lineage"]
         del row["entity_context_lineage"]
         rows.append(row)
