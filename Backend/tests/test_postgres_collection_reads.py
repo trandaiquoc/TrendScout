@@ -127,6 +127,32 @@ def test_narrow_dashboard_read_omits_classification_join_only_when_unfiltered():
     assert "classification_results" in unassigned_base
 
 
+def test_narrow_dashboard_read_can_reuse_analytics_total_without_count_query():
+    class Cursor:
+        def fetchall(self):
+            return [{"id": "a", "keyword": "alpha", "evidence": {}}]
+
+    class Connection:
+        def __init__(self):
+            self.queries = []
+
+        def execute(self, query, params=()):
+            self.queries.append((query, params))
+            return Cursor()
+
+    reader = PostgresCollectionReader({"DATABASE_URL": "postgresql://test"})
+    connection = Connection()
+    reader._read = lambda operation: operation(connection)
+
+    result = reader.search_dashboard_keywords(limit=20, include_total=False)
+
+    assert len(connection.queries) == 1
+    assert "SELECT k.id,k.keyword" in connection.queries[0][0]
+    assert "count(*)" not in connection.queries[0][0]
+    assert result["items"][0]["keyword"] == "alpha"
+    assert result["total"] is None
+
+
 def test_summary_and_tree_match_legacy_on_isolated_postgres(tmp_path):
     url = os.environ.get("TRENDSCOUT_TEST_POSTGRES_URL")
     if not url:

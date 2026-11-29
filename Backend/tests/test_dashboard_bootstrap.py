@@ -60,13 +60,22 @@ class DashboardBootstrapTests(unittest.TestCase):
         with (
             patch.object(dashboard, "latest_dataset", side_effect=AssertionError),
             patch.object(dashboard, "analytics_overview", return_value=analytics_payload),
-            patch.object(dashboard, "latest_dashboard_keywords", return_value={"items": []}),
+            patch.object(dashboard, "latest_dashboard_keywords", return_value={
+                "items": [], "total": None, "limit": 20, "offset": 0, "next_offset": None,
+            }) as read_keywords,
         ):
-            result = asyncio.run(dashboard.dashboard_bootstrap(request))
+            result = asyncio.run(dashboard.dashboard_bootstrap(
+                request, q="", state="all", classification="all", evidence="all",
+                topic_category_id="", collection_ids=[], source="", sort="recent",
+                date_from=None, date_to=None, limit=20, offset=0,
+                include_algorithm_results=False,
+            ))
 
         self.assertEqual(result["item"]["dataset_id"], "dataset-1")
         self.assertEqual(result["item"]["sources"], ["google_web_serp"])
         self.assertEqual(result["item"]["retained_keyword_count"], 1)
+        self.assertEqual(result["keywords"]["total"], 1)
+        self.assertTrue(read_keywords.call_args.kwargs["dashboard_unfiltered"])
 
     def test_dashboard_keyword_read_uses_narrow_store_projection_when_available(self):
         captured = {}
@@ -85,7 +94,7 @@ class DashboardBootstrapTests(unittest.TestCase):
             "q": "storm", "state": "all", "classification": "all", "evidence": "all",
             "evidence_source": "", "topic_category_id": "", "collection_ids": [],
             "source": "", "sort": "recent", "date_from": "", "date_to": "",
-            "limit": 20, "offset": 0,
+            "limit": 20, "offset": 0, "dashboard_unfiltered": True,
         }
         with patch.object(datasets, "_service", return_value=service):
             result = datasets.latest_dashboard_keywords(request, **filters)
@@ -93,6 +102,7 @@ class DashboardBootstrapTests(unittest.TestCase):
         self.assertEqual(result["state"], "all")
         self.assertEqual(captured["query"], "storm")
         self.assertEqual(captured["limit"], 20)
+        self.assertFalse(captured["include_total"])
         self.assertNotIn("include_algorithm_results", captured)
 
     def test_default_dashboard_refresh_does_not_deepcopy_unreturned_read_model_sections(self):
@@ -276,6 +286,7 @@ class DashboardBootstrapTests(unittest.TestCase):
             limit=20,
             offset=0,
             include_algorithm_results=False,
+            dashboard_unfiltered=True,
         )
 
     def test_bootstrap_reads_independent_persisted_projections_concurrently(self):

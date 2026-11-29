@@ -246,6 +246,11 @@ async def dashboard_bootstrap(
     postgres_dashboard = callable(
         getattr(getattr(service, "store", None), "search_dashboard_keywords", None)
     )
+    dashboard_unfiltered = (
+        q == "" and state == "all" and classification == "all" and evidence == "all"
+        and not topic_category_id and not collection_ids and source == ""
+        and date_from is None and date_to is None
+    )
     dataset, analytics, keywords = await asyncio.gather(
         (asyncio.sleep(0, result=None) if postgres_dashboard
          else asyncio.to_thread(latest_dataset, request)),
@@ -266,9 +271,17 @@ async def dashboard_bootstrap(
             limit=limit,
             offset=offset,
             include_algorithm_results=include_algorithm_results,
+            dashboard_unfiltered=dashboard_unfiltered,
         ),
     )
     if postgres_dashboard:
+        if dashboard_unfiltered:
+            total = analytics.get("keyword_totals", {}).get("unique")
+            if type(total) is int and isinstance(keywords, dict):
+                keywords["total"] = total
+                keywords["next_offset"] = (
+                    offset + limit if offset + limit < total else None
+                )
         item = dashboard_dataset_projection(analytics)
         if item is None and (analytics.get("keyword_totals", {}).get("unique", 0) or 0):
             dataset = await asyncio.to_thread(latest_dataset, request)

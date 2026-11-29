@@ -1635,7 +1635,8 @@ class PostgresCollectionReader:
     def search_dashboard_keywords(self, *, query="", state="all", collection_ids=(), source="",
                                   sort="recent", limit=50, offset=0,
                                   classification="all", evidence="all", date_from="",
-                                  date_to="", evidence_source="", topic_category_id=""):
+                                  date_to="", evidence_source="", topic_category_id="",
+                                  include_total=True):
         """Read only the durable keyword fields rendered by Dashboard lists."""
         base, _, parameters, ordering = self._keyword_search_plan(
             query=query, state=state, collection_ids=collection_ids, source=source,
@@ -1645,7 +1646,8 @@ class PostgresCollectionReader:
         )
 
         def read(db):
-            total = db.execute("SELECT count(*) AS total" + base, parameters).fetchone()["total"]
+            total = (db.execute("SELECT count(*) AS total" + base, parameters).fetchone()["total"]
+                     if include_total else None)
             rows = db.execute(
                 "SELECT k.id,k.keyword,k.source,k.project,k.observed_at,k.data_mode,"
                 "k.eligible,k.evidence" + base + " ORDER BY " + ordering
@@ -1657,7 +1659,8 @@ class PostgresCollectionReader:
                 "total": total,
                 "limit": limit,
                 "offset": offset,
-                "next_offset": (offset + limit if limit is not None and offset + limit < total
+                "next_offset": (offset + limit if total is not None and limit is not None
+                                and offset + limit < total
                                 else None),
             }
 

@@ -80,7 +80,8 @@ def latest_keywords_for_service(service, *, q="", state="all", classification="a
                                 evidence="all", evidence_source="", topic_category_id="",
                                 collection_ids=(), source="", sort="recent",
                                 date_from="", date_to="", limit=50, offset=0,
-                                include_algorithm_results=True, dashboard_projection=False):
+                                include_algorithm_results=True, dashboard_projection=False,
+                                dashboard_include_total=True):
     """Run the validated keyword query for an already-authorized service."""
     if len(collection_ids) > 20 or any(not value or len(value) > 64 for value in collection_ids):
         raise HTTPException(422, {'code': 'INVALID_COLLECTION_FILTER'})
@@ -102,6 +103,7 @@ def latest_keywords_for_service(service, *, q="", state="all", classification="a
                 sort=sort, limit=limit, offset=offset, classification=classification,
                 evidence=evidence, evidence_source=evidence_source,
                 topic_category_id=topic_category_id, date_from=date_from, date_to=date_to,
+                include_total=dashboard_include_total,
             )
         else:
             result = service.store.search_keywords(query=q, state=state, collection_ids=collection_ids,
@@ -120,7 +122,8 @@ def latest_keywords_for_service(service, *, q="", state="all", classification="a
 def latest_dashboard_keywords(request, **filters):
     """Read the Dashboard's narrow persisted keyword projection."""
     filters.pop("include_algorithm_results", None)
+    unfiltered = filters.pop("dashboard_unfiltered", False)
     return latest_keywords_for_service(
         _service(request), include_algorithm_results=False,
-        dashboard_projection=True, **filters,
+        dashboard_projection=True, dashboard_include_total=not unfiltered, **filters,
     )
