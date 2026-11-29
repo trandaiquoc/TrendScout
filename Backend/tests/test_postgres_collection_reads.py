@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
@@ -15,6 +15,85 @@ from app.collections.store import CollectionStore
 from app.storage.postgres_connection import postgres_connection
 from app.storage.postgres_migrations import apply_migrations
 from app.storage.sqlite_to_postgres import import_backup
+
+
+def test_analytics_overview_batches_independent_reads_in_one_pipeline(monkeypatch):
+    class Cursor:
+        def __init__(self, connection, row=None, rows=()):
+            self.connection = connection
+            self.row = row
+            self.rows = rows
+
+        def _assert_synced(self):
+            assert self.connection.pipeline_syncs == 1
+
+        def fetchone(self):
+            self._assert_synced()
+            return self.row
+
+        def fetchall(self):
+            self._assert_synced()
+            return list(self.rows)
+
+    class Pipeline:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __enter__(self):
+            self.connection.in_pipeline = True
+            return self
+
+        def __exit__(self, *_):
+            self.connection.in_pipeline = False
+            return False
+
+        def sync(self):
+            self.connection.pipeline_syncs += 1
+
+    class Connection:
+        def __init__(self):
+            self.pipeline_syncs = 0
+            self.analytics_statements = 0
+            self.in_pipeline = False
+
+        def transaction(self):
+            return nullcontext()
+
+        def pipeline(self):
+            return Pipeline(self)
+
+        def execute(self, query, params=(), **kwargs):
+            if not self.in_pipeline:
+                return Cursor(self)
+            self.analytics_statements += 1
+            rows = [
+                {"keywords": 0, "eligible": 0, "excluded": 0},
+                [], [], [],
+                {"google_trends_candidates": 0, "google_search_candidates": 0,
+                 "bing_search_candidates": 0},
+                [], [], [], None, [], None,
+                {"count": 0}, {"count": 0},
+            ]
+            result = rows[self.analytics_statements - 1]
+            return Cursor(self, row=result if isinstance(result, dict) or result is None else None,
+                          rows=result if isinstance(result, list) else ())
+
+    connection = Connection()
+
+    @contextmanager
+    def fake_postgres_connection(_environment):
+        yield connection
+
+    monkeypatch.setattr("app.collections.postgres_reads.postgres_connection", fake_postgres_connection)
+    reader = PostgresCollectionReader({"DATABASE_URL": "postgresql://test"})
+
+    result = reader.analytics_overview_inputs()
+
+    assert result["totals"] == {"keywords": 0, "eligible": 0, "excluded": 0}
+    assert result["latest"] is None
+    assert result["membership_count"] == result["unassigned_topic_count"] == 0
+    assert connection.pipeline_syncs == 1
+    assert connection.analytics_statements == 13
 
 
 def test_summary_and_tree_match_legacy_on_isolated_postgres(tmp_path):

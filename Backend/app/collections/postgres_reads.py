@@ -42,6 +42,9 @@ class _TimedAnalyticsConnection:
             )
         return cursor
 
+    def pipeline(self, *args, **kwargs):
+        return self._connection.pipeline(*args, **kwargs)
+
 
 class CollectionReadError(RuntimeError):
     """Collection data could not be read without changing its meaning."""
