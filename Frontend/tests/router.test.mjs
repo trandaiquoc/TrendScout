@@ -9,6 +9,11 @@ test('clean routes resolve to a page and active navigation destination', () => {
   assert.equal(resolveLocation({ pathname: '/trends' }).tab, 'analysis');
   assert.equal(resolveLocation({ pathname: '/keywords' }).focus, 'discover-results-heading');
   assert.equal(resolveLocation({ pathname: '/collections' }).mode, 'collections');
+  assert.deepEqual(resolveLocation({ pathname: '/industries/entertainment.film' }), {
+    page: 'industries', nav: 'industries', pathname: '/industries/entertainment.film',
+    search: '', itemId: 'entertainment.film', replace: false,
+  });
+  assert.equal(resolveLocation({ pathname: '/industries' }).page, 'industries');
   assert.equal(resolveLocation({ pathname: '/watchlist' }).page, 'watchlist');
   assert.equal(resolveLocation({ pathname: '/niches' }).nav, 'niches');
   assert.equal(resolveLocation({ pathname: '/seasonal-calendar' }).page, 'calendar');
@@ -32,7 +37,7 @@ test('unknown paths fall back to overview without dropping the query', () => {
 });
 
 test('route names have no dashboard prefix', () => {
-  for (const name of ['overview', 'keywords', 'collections', 'niches', 'calendar', 'products', 'research', 'watchlist', 'trends', 'sources', 'algorithms', 'runs', 'quality', 'settings']) {
+  for (const name of ['overview', 'keywords', 'industries', 'collections', 'niches', 'calendar', 'products', 'research', 'watchlist', 'trends', 'sources', 'algorithms', 'runs', 'quality', 'settings']) {
     assert.equal(pathForView(name).includes('dashboard'), false);
   }
 });

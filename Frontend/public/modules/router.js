@@ -1,6 +1,7 @@
 export const ROUTE_PATHS = Object.freeze({
   overview: '/',
   keywords: '/keywords',
+  industries: '/industries',
   collections: '/collections',
   niches: '/niches',
   calendar: '/seasonal-calendar',
@@ -18,6 +19,7 @@ export const ROUTE_PATHS = Object.freeze({
 const ROUTES = new Map([
   ['/', { page: 'overview', nav: 'overview', tab: 'overview' }],
   ['/keywords', { page: 'overview', nav: 'keywords', tab: 'overview', focus: 'discover-results-heading' }],
+  ['/industries', { page: 'industries', nav: 'industries' }],
   ['/collections', { page: 'collections', nav: 'collections', mode: 'collections' }],
   ['/niches', { page: 'niches', nav: 'niches' }],
   ['/seasonal-calendar', { page: 'calendar', nav: 'calendar' }],
@@ -65,6 +67,9 @@ function matchRoute(pathname) {
     } catch {
       return null;
     }
+  }
+  if (base === 'industries' && segments.length === 1 && /^[a-z0-9_.-]{1,100}$/i.test(segments[0])) {
+    return { ...ROUTES.get('/industries'), pathname, itemId: segments[0] };
   }
   return null;
 }

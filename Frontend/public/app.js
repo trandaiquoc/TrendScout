@@ -25,6 +25,7 @@ let keywordWorkbenchPromise = null;
 let productLibrary = null;
 let productLibraryPromise = null;
 let nicheWorkspace = null;
+let industryWorkspace = null;
 let seasonalCalendarWorkspace = null;
 const state = {
   runId: null,
@@ -266,7 +267,8 @@ function renderDashboardIndustryDistribution(rows) {
   for (const category of categories) {
     const item = element('li');
     const link = element('a', null, 'dashboard-source-link');
-    link.href = `/keywords?topic_category_id=${encodeURIComponent(category.category_id)}`;
+    link.href = `/industries/${encodeURIComponent(category.category_id)}`;
+    link.dataset.route = 'industries';
     const parent = category.parent_id ? t(`topic.${category.parent_id}`) : '';
     const name = t(`topic.${category.category_id}`);
     link.append(element('strong', name === `topic.${category.category_id}`
@@ -3200,6 +3202,11 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
   if (shouldLoadView && selected === 'overview' && loadDashboard) loadDashboardView();
   if (shouldLoadView && selected === 'quality') loadAnalytics();
   if (shouldLoadView && selected === 'collections') loadCollections();
+  if (shouldLoadView && selected === 'industries') void import('./modules/industry-workspace.js')
+    .then(({ initializeIndustryWorkspace }) => {
+      if (!industryWorkspace) industryWorkspace = initializeIndustryWorkspace();
+      return industryWorkspace.load(route.itemId || '');
+    });
   if (shouldLoadView && selected === 'algorithms') loadAlgorithmCatalog();
   if (shouldLoadView && selected === 'runs') runHistory.load();
   if (shouldLoadView && selected === 'sources') sourceLibrary.load();

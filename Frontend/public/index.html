@@ -38,6 +38,7 @@
       <nav id="workspace-nav" aria-label="Workspace">
         <a class="nav-link active" href="/" data-route="overview" data-nav="overview" aria-current="page"><span class="nav-icon" aria-hidden="true">O</span><span data-i18n="nav.overview"></span></a>
         <a class="nav-link" href="/keywords" data-route="keywords" data-nav="keywords"><span class="nav-icon" aria-hidden="true">K</span><span data-i18n="nav.keywords"></span></a>
+        <a class="nav-link" href="/industries" data-route="industries" data-nav="industries"><span class="nav-icon" aria-hidden="true">▤</span><span data-i18n="nav.industries"></span></a>
         <a class="nav-link" href="/collections" data-route="collections" data-nav="collections"><span class="nav-icon" aria-hidden="true">C</span><span data-i18n="nav.collections"></span></a>
         <a class="nav-link" href="/niches" data-route="niches" data-nav="niches"><span class="nav-icon" aria-hidden="true">N</span><span data-i18n="nav.niches"></span></a>
         <a class="nav-link" href="/seasonal-calendar" data-route="calendar" data-nav="calendar"><span class="nav-icon" aria-hidden="true">▦</span><span data-i18n="nav.calendar"></span></a>
@@ -194,6 +195,22 @@
               <div class="panel-actions"><button class="button button-primary" type="submit" data-i18n="calendar.save"></button><button class="button button-secondary" id="calendar-cancel" type="button" data-i18n="calendar.cancel"></button></div>
             </form>
           </dialog>
+        </section>
+
+        <section class="view-panel industry-workspace" data-view="industries" hidden aria-labelledby="industries-heading">
+          <header class="page-heading"><div><p class="section-kicker" data-i18n="industry.kicker"></p><h1 id="industries-heading" data-i18n="industry.title"></h1><p data-i18n="industry.description"></p></div><a id="industry-product-link" class="button button-secondary" href="/products" data-route="products" data-i18n="industry.products"></a></header>
+          <p id="industry-scope-note" class="fine-print" data-i18n="industry.scope-note"></p>
+          <div id="industry-category-list" class="industry-category-list" aria-live="polite"></div>
+          <div id="industry-detail" hidden>
+            <div class="analysis-grid">
+              <article class="panel analysis-card analysis-card--wide"><h2 data-i18n="industry.keywords"></h2><div id="industry-keywords" aria-live="polite"></div></article>
+              <article class="panel analysis-card"><h2 data-i18n="industry.collections"></h2><div id="industry-collections" aria-live="polite"></div></article>
+              <article class="panel analysis-card"><h2 data-i18n="industry.coverage"></h2><div id="industry-coverage" aria-live="polite"></div></article>
+              <article class="panel analysis-card"><h2 data-i18n="industry.history"></h2><div id="industry-history" aria-live="polite"></div></article>
+              <article class="panel analysis-card"><h2 data-i18n="industry.opportunities"></h2><div id="industry-opportunities" aria-live="polite"></div></article>
+            </div>
+          </div>
+          <p id="industry-error" class="notice notice--error" role="alert" hidden></p>
         </section>
 
         <section class="view-panel" data-view="collections" hidden aria-labelledby="collections-heading">

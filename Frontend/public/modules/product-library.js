@@ -23,13 +23,17 @@ const editableFields = [
 export function initializeProductLibrary() {
   const state = { items: [], nextOffset: null, selectedIds: new Set(), researchCreated: new Set(), sequence: 0, timer: null };
   const root = $('#product-library-records');
+  const routeIndustry = new URLSearchParams(window.location.search).get('industry');
+  const industryFilter = $('#product-library-industry');
+  if (routeIndustry && industryFilter && !industryFilter.value) industryFilter.value = routeIndustry;
 
   function requestParams(offset = 0) {
     const params = new URLSearchParams({ limit: '50', offset: String(offset) });
     const ideaId = new URLSearchParams(window.location.search).get('idea_id');
     const query = $('#product-library-search')?.value.trim();
     const category = $('#product-library-category')?.value.trim();
-    const industry = $('#product-library-industry')?.value.trim();
+    const industry = $('#product-library-industry')?.value.trim()
+      || new URLSearchParams(window.location.search).get('industry')?.trim();
     const collection = $('#product-library-collection')?.value.trim();
     const createdFrom = $('#product-library-created-from')?.value;
     const createdTo = $('#product-library-created-to')?.value;
@@ -513,7 +517,12 @@ export function initializeProductLibrary() {
   $('#product-library-favorites')?.addEventListener('change', () => void load());
   $('#product-library-more')?.addEventListener('click', () => void load({ append: true }));
   document.addEventListener('trendscout:route', (event) => {
-    if (event.detail?.page === 'products') void load();
+    if (event.detail?.page === 'products') {
+      const industry = new URLSearchParams(window.location.search).get('industry');
+      const field = $('#product-library-industry');
+      if (industry && field) field.value = industry;
+      void load();
+    }
   });
   document.addEventListener('trendscout:product-idea-saved', () => void load());
   document.addEventListener('trendscout:locale', () => {
