@@ -236,6 +236,94 @@ function safeMarketplaceUrl(value) {
   } catch { return null; }
 }
 
+function researchText(value) {
+  if (Array.isArray(value)) return value.filter((item) => typeof item === 'string').map((item) => item.trim()).filter(Boolean).join('\n');
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function boundedResearchText(value, limit) {
+  return researchText(value).slice(0, limit);
+}
+
+export function buildResearchPayload(recommendation, evidenceLines = [], keywords = selectedKeywords) {
+  if (!recommendation || typeof recommendation !== 'object') return null;
+  const subject = boundedResearchText(recommendation.product_name, 180);
+  const hypothesisParts = [
+    researchText(recommendation.why_this_product),
+    recommendation.seasonality ? `Seasonality: ${researchText(recommendation.seasonality)}` : '',
+    recommendation.possible_materials ? `Possible materials: ${researchText(recommendation.possible_materials)}` : '',
+    recommendation.manufacturing_considerations ? `Manufacturing considerations: ${researchText(recommendation.manufacturing_considerations)}` : '',
+    recommendation.export_considerations ? `Vietnam-to-US research considerations: ${researchText(recommendation.export_considerations)}` : '',
+    recommendation.target_market ? `Market framing: ${researchText(recommendation.target_market)}` : '',
+  ].filter(Boolean);
+  const hypothesis = boundedResearchText(hypothesisParts.join('\n\n'), 2000);
+  if (!subject || !hypothesis) return null;
+
+  const relatedIds = Array.isArray(recommendation.related_keyword_ids)
+    ? [...new Set(recommendation.related_keyword_ids.filter((id) =>
+      typeof id === 'string' && id.length > 0 && id.length <= 64 && keywords?.has?.(id)))]
+    : [];
+  const linkedKeywordId = relatedIds.length === 1 ? relatedIds[0] : null;
+  const keywordNames = relatedIds.map((id) => keywords?.get?.(id)?.name || id);
+  const evidence = [
+    keywordNames.length ? `Related saved keywords: ${keywordNames.join(', ')}` : '',
+    ...evidenceLines,
+  ].filter(Boolean).join('\n');
+  const competitionRisks = researchText(recommendation.competition_risks);
+  const ipRisks = researchText(recommendation.ip_risks);
+  const regulatoryRisks = researchText(recommendation.regulatory_risks);
+  const uncertainties = researchText(recommendation.uncertainty);
+  const researchSteps = researchText(recommendation.research_steps);
+  return {
+    keyword_id: linkedKeywordId,
+    subject,
+    hypothesis,
+    product_category: boundedResearchText(recommendation.product_category, 160),
+    niche: boundedResearchText(recommendation.consumer_segment, 160),
+    competitor_notes: boundedResearchText(competitionRisks, 4000),
+    market_evidence: boundedResearchText(evidence, 4000),
+    ip_notes: boundedResearchText(ipRisks, 3000),
+    risk_notes: boundedResearchText([
+      uncertainties ? `Uncertainty: ${uncertainties}` : '',
+      regulatoryRisks ? `Regulatory risks: ${regulatoryRisks}` : '',
+    ].filter(Boolean).join('\n\n'), 3000),
+    findings: boundedResearchText(researchSteps, 4000),
+    status: 'DRAFT',
+  };
+}
+
+function addSaveToResearchAction(card, recommendation, evidenceLines) {
+  const actions = make('div', '', 'ai-product-card-actions');
+  const button = make('button', label('ai.products.save-research', 'Save to Product Research'), 'button button-secondary');
+  button.type = 'button';
+  const status = make('p', '', 'fine-print');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  button.addEventListener('click', async () => {
+    const payload = buildResearchPayload(recommendation, evidenceLines);
+    if (!payload) {
+      status.textContent = label('ai.products.save-research-invalid', 'This hypothesis needs a title and rationale before it can be saved.');
+      return;
+    }
+    button.disabled = true;
+    status.textContent = label('ai.products.saving-research', 'Saving a draft to Product Research…');
+    try {
+      await requestJson('/api/v1/research', { method: 'POST', body: payload, locale: getLocale() });
+      button.textContent = label('ai.products.saved-research', 'Saved as a draft in Product Research');
+      status.textContent = '';
+      const link = make('a', label('ai.products.open-research', 'Open Product Research'));
+      link.href = '/research';
+      link.dataset.route = 'research';
+      status.append(link);
+    } catch (error) {
+      button.disabled = false;
+      status.textContent = error?.message || label('ai.products.save-research-error', 'Could not save this hypothesis to Product Research.');
+    }
+  });
+  actions.append(button);
+  card.append(actions, status);
+}
+
 function renderRecommendations(result) {
   const root = $('#ai-product-results');
   if (!root) return;
@@ -276,6 +364,7 @@ function renderRecommendations(result) {
       item.limitations,
     ].filter(Boolean).join(' · '));
     appendSection(card, label('ai.products.evidence', 'Supporting evidence'), evidenceLines.length ? evidenceLines : [...evidenceIds]);
+    addSaveToResearchAction(card, recommendation, evidenceLines);
     const links = Array.isArray(recommendation.marketplace_research_links) ? recommendation.marketplace_research_links : [];
     if (links.length) {
       const section = make('section', '', 'ai-product-output-section');

@@ -1905,6 +1905,12 @@ export const en = {
   "ai.products.marketplace-links": "Marketplace research links",
   "ai.products.links-not-visited": "These are research links; TrendScout has not visited or verified marketplace listings.",
   "ai.products.no-recommendations": "No validated recommendations were returned.",
+  "ai.products.save-research": "Save to Product Research",
+  "ai.products.saving-research": "Saving a draft to Product Research…",
+  "ai.products.saved-research": "Saved as a draft in Product Research",
+  "ai.products.open-research": "Open Product Research",
+  "ai.products.save-research-invalid": "This hypothesis needs a product name and rationale before it can be saved.",
+  "ai.products.save-research-error": "Could not save this hypothesis to Product Research.",
 
   "ai.error.rate-limited": "AI provider rate limited the request. Try again after the reported cooldown.",
   "ai.error.rate-limited-retry": "AI provider rate limited the request. Retry after about {seconds} seconds.",

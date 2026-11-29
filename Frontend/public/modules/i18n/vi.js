@@ -1905,6 +1905,12 @@ export const vi = {
   "ai.products.marketplace-links": "Liên kết nghiên cứu sàn thương mại",
   "ai.products.links-not-visited": "Đây là liên kết để nghiên cứu; TrendScout chưa truy cập hoặc xác minh tin đăng trên sàn.",
   "ai.products.no-recommendations": "Không có đề xuất nào vượt qua kiểm tra xác thực.",
+  "ai.products.save-research": "Lưu vào Nghiên cứu sản phẩm",
+  "ai.products.saving-research": "Đang lưu bản nháp vào Nghiên cứu sản phẩm…",
+  "ai.products.saved-research": "Đã lưu bản nháp trong Nghiên cứu sản phẩm",
+  "ai.products.open-research": "Mở Nghiên cứu sản phẩm",
+  "ai.products.save-research-invalid": "Giả thuyết cần có tên sản phẩm và lý do trước khi lưu.",
+  "ai.products.save-research-error": "Không thể lưu giả thuyết vào Nghiên cứu sản phẩm.",
 
   "ai.error.rate-limited": "Nhà cung cấp AI giới hạn tần suất. Hãy thử lại sau thời gian chờ được báo.",
   "ai.error.rate-limited-retry": "Nhà cung cấp AI giới hạn tần suất. Có thể thử lại sau khoảng {seconds} giây.",
