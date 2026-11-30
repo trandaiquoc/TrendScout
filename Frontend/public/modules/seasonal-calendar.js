@@ -165,8 +165,7 @@ export function initializeSeasonalCalendar({ announce = () => {} } = {}) {
       collections = Array.isArray(collectionResult.items) ? collectionResult.items : [];
       products = Array.isArray(productResult.items) ? productResult.items : [];
       events.forEach((event) => root.append(render(event)));
-      status.textContent = label('calendar.count', '{count} events for {year}')
-        .replace('{count}', String(events.length)).replace('{year}', String(year));
+      status.textContent = t('calendar.count', { count: events.length, year });
     } catch (error) {
       status.textContent = error?.message || label('calendar.error', 'Could not load the calendar.');
       root.replaceChildren(node('p', label('calendar.error-help', 'Try again later.'), 'fine-print'));

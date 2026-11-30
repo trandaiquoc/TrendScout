@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { t } from '../public/modules/i18n.js';
 
 const publicUrl = new URL('../public/', import.meta.url);
 
@@ -33,4 +34,10 @@ test('seasonal events preserve linked keyword or Collection IDs and date context
   assert.match(html, /id="ai-product-seasonal-context"[^>]*hidden/);
   assert.match(english, /"ai\.products\.seasonal-context":/);
   assert.match(vietnamese, /"ai\.products\.seasonal-context":/);
+});
+
+test('seasonal calendar event count preserves localized count and year values', async () => {
+  const calendar = await readFile(new URL('modules/seasonal-calendar.js', publicUrl), 'utf8');
+  assert.match(calendar, /status\.textContent = t\('calendar\.count', \{ count: events\.length, year \}\)/);
+  assert.equal(t('calendar.count', { count: 13, year: 2026 }), '13 sự kiện trong năm 2026');
 });
