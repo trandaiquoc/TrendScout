@@ -16,6 +16,7 @@ from app.sources.catalog import (
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_CONTEXT_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
+    YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
 
@@ -59,6 +60,13 @@ _SOURCE_POLICIES = MappingProxyType({
                "then deleted/refreshed under Developer Policies III.E.4; official policy reviewed 2026-11-30 "
                "at https://developers.google.com/youtube/terms/developer-policies. No statistical-data "
                "exception is assumed."),
+    ),
+    YOUTUBE_SEARCH_TRENDS_SOURCE_ID: SourceRetentionPolicy(
+        source_id=YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
+        provider_max_age_days=None,
+        review_status="partial",
+        scope=("DataForSEO Google Trends YouTube-property related-query data; provider storage terms "
+               "and upstream Google-derived analytics conditions require account-level review."),
     ),
     GOOGLE_SOURCE_ID: SourceRetentionPolicy(
         source_id=GOOGLE_SOURCE_ID,

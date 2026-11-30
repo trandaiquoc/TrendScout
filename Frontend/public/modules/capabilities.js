@@ -65,6 +65,10 @@ const SOURCE_TEXT = {
     "meaning": "Position in query-scoped YouTube search results",
     "scope": "US regionCode filter; not author or viewer residence"
   },
+  "youtube_search_trends": {
+    "meaning": "Google Trends relative interest for YouTube Search related queries",
+    "scope": "Seeded query discovery; US country scope does not establish searcher residence"
+  },
   "google_web_serp": {
     "meaning": "Position in the returned Google SERP sample",
     "scope": "Google gl=us localization filter; not author or viewer residence"
@@ -150,6 +154,7 @@ export function renderFetchDefaults(capabilities, translate) {
     google_web_serp: 'fetch.source.google',
     bing_web_serp: 'fetch.source.bing',
     youtube_video_search: 'fetch.source.youtube',
+    youtube_search_trends: 'fetch.source.youtube-trends',
   };
   fieldset.replaceChildren();
   for (const source of Array.isArray(capabilities?.sources) ? capabilities.sources : []) {

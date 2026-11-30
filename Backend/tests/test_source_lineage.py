@@ -333,6 +333,7 @@ def test_source_policy_registry_covers_catalog_and_keeps_the_stricter_deadline()
     catalog_source_ids = {item.source_id for item in SOURCE_CAPABILITIES}
     assert catalog_source_ids == {
         WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID,
+        "youtube_search_trends",
     }
     for source_id in (*catalog_source_ids, WIKIMEDIA_CONTEXT_SOURCE_ID):
         assert source_retention_policy(source_id).source_id == source_id
@@ -345,6 +346,7 @@ def test_source_policy_registry_covers_catalog_and_keeps_the_stricter_deadline()
     )
     assert source_retention_policy(GOOGLE_SOURCE_ID).review_status == "partial"
     assert source_retention_policy(WIKIMEDIA_CONTEXT_SOURCE_ID).review_status == "partial"
+    assert source_retention_policy("youtube_search_trends").review_status == "partial"
     with pytest.raises(ValueError, match="not registered"):
         source_retention_policy("unreviewed-provider")
 

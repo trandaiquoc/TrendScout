@@ -165,6 +165,9 @@ function renderRunHistoryDetail(item, errorMessage = null) {
       source.youtubePageCapReached ? t('fetch.youtube-evidence-page-cap') : null,
       source.query ? `${t('runs.source-query')}: ${source.query}` : null,
       source.queryScopes.length ? `${t('runs.source-scope')}: ${source.queryScopes.join(', ')}` : null,
+      source.seedScopes?.length ? `${t('runs.source-seed')}: ${source.seedScopes.map(seed =>
+        `${seed.query}${seed.sourceId ? ` (${localizedSourceName(seed.sourceId)})` : ''}`
+      ).join(', ')}` : null,
       source.marketFilter ? `${t('runs.source-market')}: ${source.marketFilter}` : null,
       source.languageFilter ? `${t('runs.source-language')}: ${source.languageFilter}` : null,
     ].filter(Boolean).join(' · ');

@@ -167,6 +167,8 @@ def _observation(source_id: str, record: dict, source_result: dict) -> tuple[Obs
         source_metric_unit = capability.metric_unit
         source_metric_value = record.get("metric_value")
         raw_source_keyword = record.get("raw_source_keyword") or phrase
+        if source_id == "youtube_search_trends":
+            source_metrics = record.get("evidence")
 
     if (not phrase or len(phrase) > 10_000 or len(_WORD.findall(phrase)) > 100
             or not document or len(scope) > 256):
@@ -229,7 +231,8 @@ def _observation(source_id: str, record: dict, source_result: dict) -> tuple[Obs
         query_evidence=query_evidence, market_evidence=market,
         data_mode=mode, parser_version=version,
         extraction_mode=extraction_mode,
-        language="und" if mode == "LIVE" else "en",
+        language=("en" if source_id == "youtube_search_trends" else
+                  "und" if mode == "LIVE" else "en"),
         source_url=url, delivery_mode=delivery,
         article=(_text(record.get("article_original")) or phrase
                  if source_id == WIKIMEDIA_SOURCE_ID else None),

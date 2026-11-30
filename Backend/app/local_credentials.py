@@ -13,7 +13,9 @@ from app.storage.local_file_security import (
     verify_private_file,
 )
 
-REFERENCES = frozenset({"YOUTUBE_API_KEY", "SERPAPI_API_KEY"})
+REFERENCES = frozenset({
+    "YOUTUBE_API_KEY", "SERPAPI_API_KEY", "DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD",
+})
 MAX_FILE_SIZE = 8192
 
 

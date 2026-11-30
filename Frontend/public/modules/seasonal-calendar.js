@@ -14,6 +14,7 @@ const sourceLabel = (source) => {
   const key = ({
     wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
     youtube_video_search: 'source.name.youtube',
+    youtube_search_trends: 'source.name.youtube-search-trends',
     google_web_serp: 'source.name.google',
     bing_web_serp: 'source.name.bing',
   })[source];

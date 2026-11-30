@@ -18,6 +18,7 @@ _ALLOWED_PROFILES = frozenset({"local", "development", "test", "production", "ve
 _SOURCE_ENV_NAMES = {
     "wikimedia_pageviews_top_per_country": "TREND_SCOUT_SOURCE_WIKIMEDIA_ENABLED",
     "youtube_video_search": "TREND_SCOUT_SOURCE_YOUTUBE_ENABLED",
+    "youtube_search_trends": "TREND_SCOUT_SOURCE_YOUTUBE_SEARCH_TRENDS_ENABLED",
     "google_web_serp": "TREND_SCOUT_SOURCE_GOOGLE_ENABLED",
     "bing_web_serp": "TREND_SCOUT_SOURCE_BING_ENABLED",
 }

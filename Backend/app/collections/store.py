@@ -2635,7 +2635,7 @@ def bing_verification_update(record: dict, data_mode: str) -> dict | None:
 
 def saved_source_record(record: dict) -> dict:
     """Reconstruct source evidence for a cache-only collection reclassification."""
-    from app.sources.catalog import GOOGLE_SOURCE_ID
+    from app.sources.catalog import GOOGLE_SOURCE_ID, YOUTUBE_SEARCH_TRENDS_SOURCE_ID
 
     if not isinstance(record, dict):
         raise ValueError("saved keyword row is required")
@@ -2647,6 +2647,26 @@ def saved_source_record(record: dict) -> dict:
         evidence = {}
     if record.get("source") == GOOGLE_SOURCE_ID:
         return {**evidence, "canonical_keyword": record.get("keyword")}
+    if record.get("source") == YOUTUBE_SEARCH_TRENDS_SOURCE_ID:
+        from app.analysis.keyword_identity import canonical_keyword_digest
+
+        return {
+            "canonical_keyword": record.get("keyword"),
+            "canonical_keyword_identity": canonical_keyword_digest(record.get("keyword")),
+            "keyword_extraction_mode": "DIRECT_KEYWORD",
+            "source_record_id": canonical_keyword_digest(record.get("keyword")),
+            "project": record.get("project"),
+            "scope": "youtube-search-trends:US:en:related-queries",
+            "fetched_at": evidence.get("fetched_at"),
+            "observed_at": record.get("observed_at"),
+            "data_mode": record.get("data_mode"),
+            "provider_id": evidence.get("provider_id"),
+            "market_evidence": evidence.get("market_evidence"),
+            "property": evidence.get("property"),
+            "country_scope": evidence.get("country"),
+            "query_scope": evidence.get("query_scope"),
+            "evidence": evidence,
+        }
     return {
         "article_display": record.get("keyword"),
         "article_original": record.get("keyword"),
@@ -2661,6 +2681,55 @@ def saved_source_record(record: dict) -> dict:
 
 
 def keyword_record(record: dict, source: str, data_mode: str, *, snapshot_status="SUCCESS") -> dict | None:
+    from app.sources.catalog import YOUTUBE_SEARCH_TRENDS_SOURCE_ID
+
+    if source == YOUTUBE_SEARCH_TRENDS_SOURCE_ID:
+        try:
+            from app.analysis.keyword_identity import normalize_keyword_text
+
+            title, identity = normalize_keyword_text(record.get("canonical_keyword"))
+            fetched = datetime.fromisoformat(record.get("fetched_at", "").replace("Z", "+00:00"))
+            observed = datetime.fromisoformat(record.get("observed_at", "").replace("Z", "+00:00"))
+            digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+            if (data_mode != "LIVE" or record.get("data_mode") != data_mode
+                    or record.get("canonical_keyword_identity") != digest
+                    or record.get("provider_id") != "dataforseo_google_trends"
+                    or record.get("keyword_extraction_mode") != "DIRECT_KEYWORD"
+                    or record.get("market_evidence") != "US_COUNTRY_SCOPED"
+                    or record.get("property") != "youtube"
+                    or record.get("project") != "youtube_search_trends:US:en"
+                    or record.get("query_scope", {}).get("market") != "US"
+                    or record.get("query_scope", {}).get("property") != "youtube"
+                    or fetched.tzinfo is None or fetched.utcoffset() is None
+                    or observed.tzinfo is None or observed.utcoffset() is None
+                    or observed > fetched):
+                return None
+            identity_id = keyword_identity(record, source)
+            if not identity_id:
+                return None
+            evidence = record.get("evidence")
+            if not isinstance(evidence, dict):
+                return None
+            encoded = json.dumps({**evidence, "snapshot_status": snapshot_status,
+                                  "metric_definition": (
+                                      "Google Trends relative interest; not absolute search volume."
+                                  )}, ensure_ascii=False, sort_keys=True,
+                                 allow_nan=False, separators=(",", ":"))
+            return {
+                "id": identity_id,
+                "keyword": title,
+                "normalized": identity,
+                "source": source,
+                "project": record["project"],
+                "observed_at": observed.astimezone(timezone.utc).isoformat(),
+                "data_mode": data_mode,
+                "evidence": encoded,
+                "context": ("US YouTube Search related query; seeded discovery with "
+                            "provider-reported relative interest."),
+            }
+        except (AttributeError, TypeError, ValueError, UnicodeError, OverflowError):
+            return None
+
     if source == "google_web_serp" and record.get("data_source") == "GOOGLE_TRENDS":
         from app.sources.google_trends.trending_now import normalize_keyword
 

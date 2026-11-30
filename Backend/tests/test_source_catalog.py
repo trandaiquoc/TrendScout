@@ -91,6 +91,9 @@ class SourceCatalogTests(unittest.TestCase):
             YOUTUBE_SOURCE_ID: ("youtube_data_api_v3", "IMPLEMENTED", False),
             GOOGLE_SOURCE_ID: ("serpapi_google", "PENDING_APPROVAL", False),
             BING_SOURCE_ID: ("serpapi_bing", "PENDING_APPROVAL", False),
+            "youtube_search_trends": (
+                "dataforseo_google_trends", "IMPLEMENTED", False,
+            ),
         }
 
         self.assertEqual({item.source_id for item in SOURCE_CAPABILITIES}, set(expected))

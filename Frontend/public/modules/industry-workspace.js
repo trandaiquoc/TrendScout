@@ -16,6 +16,7 @@ const sourceName = (source) => {
   const key = ({
     wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
     youtube_video_search: 'source.name.youtube',
+    youtube_search_trends: 'source.name.youtube-search-trends',
     google_web_serp: 'source.name.google',
     google_trends: 'source.name.google-trends',
     bing_web_serp: 'source.name.bing',

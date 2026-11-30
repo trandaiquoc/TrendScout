@@ -637,6 +637,15 @@ async def capabilities(request: Request, response: Response):
     if (YOUTUBE_SOURCE_ID in operational_source_ids
             and (not youtube_approval_current or not youtube_live_configured)):
         operational_source_ids.discard(YOUTUBE_SOURCE_ID)
+    youtube_search_trends_live_configured = (
+        getattr(distributed, "google_capabilities", {}).get("youtube_search_trends")
+        == "LIVE_CONFIGURED"
+        or vercel_shared_live
+        and google_workflow.get("youtube_search_trends") == "LIVE_CONFIGURED"
+    )
+    if ("youtube_search_trends" in operational_source_ids
+            and not youtube_search_trends_live_configured):
+        operational_source_ids.discard("youtube_search_trends")
 
     def operational_readiness_reason(source_id):
         if source_id in operational_source_ids:
@@ -645,6 +654,8 @@ async def capabilities(request: Request, response: Response):
             return block_reason or "SOURCE_NOT_ALLOWED"
         if source_id == YOUTUBE_SOURCE_ID and not youtube_approval_current:
             return "SOURCE_NOT_APPROVED"
+        if source_id == "youtube_search_trends" and not youtube_search_trends_live_configured:
+            return "SOURCE_NOT_CONFIGURED"
         if source_id in {BING_SOURCE_ID, YOUTUBE_SOURCE_ID}:
             return "SOURCE_NOT_CONFIGURED"
         return block_reason or "SOURCE_NOT_ALLOWED"
@@ -732,14 +743,18 @@ async def capabilities(request: Request, response: Response):
                 "display_name": item.display_name,
                 "icon": item.icon,
                 "provider_id": item.provider_id,
-                "category": ("trends_search_interest" if item.source_id == "wikimedia_pageviews_top_per_country" else "video_streaming" if item.source_id == "youtube_video_search" else "search_engines"),
-                "documentation_url": ("https://doc.wikimedia.org/generated-data-platform/aqs/" if item.source_id == "wikimedia_pageviews_top_per_country" else "https://developers.google.com/youtube/data/reference/rest/v3/search/list?hl=en" if item.source_id == "youtube_video_search" else "https://serpapi.com/bing-search-api" if item.source_id == "bing_web_serp" else "https://serpapi.com/search-api"),
+                "category": ("trends_search_interest" if item.source_id in {"wikimedia_pageviews_top_per_country", "youtube_search_trends"} else "video_streaming" if item.source_id == "youtube_video_search" else "search_engines"),
+                "documentation_url": ("https://doc.wikimedia.org/generated-data-platform/aqs/" if item.source_id == "wikimedia_pageviews_top_per_country" else "https://docs.dataforseo.com/v3/keywords_data/google_trends/explore/live/" if item.source_id == "youtube_search_trends" else "https://developers.google.com/youtube/data/reference/rest/v3/search/list?hl=en" if item.source_id == "youtube_video_search" else "https://serpapi.com/bing-search-api" if item.source_id == "bing_web_serp" else "https://serpapi.com/search-api"),
                 "quota": {"status": "UNKNOWN", "remaining": None, "total": None, "reset_at": None},
                 "provider_quota_status": (
                     youtube_workflow.get("provider_quota_status", "UNKNOWN")
                     if item.source_id == YOUTUBE_SOURCE_ID else "UNKNOWN"
                 ),
                 "adapter_status": (
+                    "LIVE_CONFIGURED"
+                    if item.source_id == "youtube_search_trends"
+                    and youtube_search_trends_live_configured
+                    else
                     "LIVE_CONFIGURED"
                     if vercel_shared_live and item.source_id == WIKIMEDIA_SOURCE_ID
                     else "LIVE_CONFIGURED"
@@ -776,6 +791,9 @@ async def capabilities(request: Request, response: Response):
                          or google_workflow.get("rss_discovery") == "LIVE_CONFIGURED")
                     else youtube_workflow.get("approval_status", item.approval_status)
                     if item.source_id == "youtube_video_search"
+                    else "OWNER_DEMO_AUTHORIZED"
+                    if item.source_id == "youtube_search_trends"
+                    and youtube_search_trends_live_configured
                     else "APPROVED_FOR_LOCAL_RUNTIME"
                     if item.source_id == "bing_web_serp"
                     and getattr(distributed, "normal_bing_live", False)
@@ -791,6 +809,9 @@ async def capabilities(request: Request, response: Response):
                 "configuration_status": (
                     youtube_workflow.get("configuration_status", item.configuration_status)
                     if item.source_id == "youtube_video_search"
+                    else ("PRESENT" if youtube_search_trends_live_configured else
+                          google_workflow.get("dataforseo_credential_status", item.configuration_status))
+                    if item.source_id == "youtube_search_trends"
                     else "PRESENT"
                     if vercel_shared_live and item.source_id == "bing_web_serp"
                     and google_workflow.get("bing_serp_verification") == "LIVE_CONFIGURED"
@@ -830,7 +851,9 @@ async def capabilities(request: Request, response: Response):
                          or getattr(distributed, "normal_bing_live", False)
                          and item.source_id == "bing_web_serp"
                          or getattr(distributed, "normal_youtube_live", False)
-                         and item.source_id == "youtube_video_search")
+                         and item.source_id == "youtube_video_search"
+                         or youtube_search_trends_live_configured
+                         and item.source_id == "youtube_search_trends")
                     or (vercel_shared_live and item.source_id in source_ids)
                 )
                     else list(item.supported_data_modes)),

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 WIKIMEDIA_SOURCE_ID = "wikimedia_pageviews_top_per_country"
 YOUTUBE_SOURCE_ID = "youtube_video_search"
+YOUTUBE_SEARCH_TRENDS_SOURCE_ID = "youtube_search_trends"
 GOOGLE_SOURCE_ID = "google_web_serp"
 BING_SOURCE_ID = "bing_web_serp"
 WIKIMEDIA_CONTEXT_SOURCE_ID = "wikimedia_entity_context"
@@ -124,6 +125,48 @@ SOURCE_CAPABILITIES = (
         evidence_roles=("VIDEO_EVIDENCE_ONLY",),
         independence_domain="youtube_data_api_search",
         policy_restricted_roles=("VIDEO_EVIDENCE_ONLY",),
+    ),
+    SourceCapability(
+        source_id=YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
+        display_name="YouTube Search Trends",
+        icon="↗",
+        provider_id="dataforseo_google_trends",
+        capability_version=1,
+        endpoint=(
+            "https://api.dataforseo.com/v3/keywords_data/google_trends/explore/live"
+        ),
+        method="POST",
+        readiness="IMPLEMENTED",
+        default_enabled=False,
+        adapter_status="OFFLINE_CONTRACT_VERIFIED",
+        approval_status="OWNER_DEMO_AUTHORIZED",
+        configuration_status="SERVER_SIDE_CREDENTIALS_REQUIRED",
+        live_verification_status="NOT_VERIFIED",
+        local_live_verification_status="NOT_VERIFIED",
+        production_readiness="NOT_CONFIGURED",
+        supported_data_modes=("LIVE",),
+        known_limitations=(
+            "Seeded related-query discovery; this provider does not return a seedless US query feed.",
+            "Google Trends relative interest is not absolute search volume or purchase intent.",
+            "US country scope does not establish searcher residence or population demand.",
+            "Top and rising query lists are provider aggregates, not TrendScout growth calculations.",
+            "Provider access and upstream Google terms remain subject to account configuration and rights.",
+        ),
+        credential_reference="DATAFORSEO_LOGIN,DATAFORSEO_PASSWORD",
+        market="Google Trends country scope US; not searcher residence",
+        language="en provider language scope",
+        query_based=True,
+        metric_name="google_trends_relative_interest",
+        metric_unit="relative index 0-100",
+        metric_description=(
+            "Google Trends relative popularity for related YouTube Search queries; "
+            "the separate rising value is provider-reported"
+        ),
+        capabilities=("related_query_discovery", "relative_interest", "rising_queries"),
+        keyword_extraction_modes=("DIRECT_KEYWORD",),
+        platform_id="youtube_search",
+        evidence_roles=("TREND_SIGNAL",),
+        independence_domain="dataforseo_google_trends_youtube_search",
     ),
     SourceCapability(
         source_id=GOOGLE_SOURCE_ID,

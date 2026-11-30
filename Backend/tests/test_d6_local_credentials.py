@@ -4,9 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from local_security_helpers import grant_authenticated_users, private_test_directory
+
 from app.local_credentials import InvalidCredentialConfig, LocalCredentialProvider
 from app.storage.local_file_security import verify_private_directory
-from local_security_helpers import grant_authenticated_users, private_test_directory
 
 
 class LocalCredentialProviderTests(unittest.TestCase):
@@ -32,7 +33,11 @@ class LocalCredentialProviderTests(unittest.TestCase):
         self.assertEqual(self.provider.resolve("YOUTUBE_API_KEY"), "sample-key-123")
         self.assertIsNone(self.provider.resolve("OTHER"))
         self.assertEqual(self.provider.status(), {
-            "SERPAPI_API_KEY": "MISSING", "YOUTUBE_API_KEY": "PRESENT"})
+            "DATAFORSEO_LOGIN": "MISSING",
+            "DATAFORSEO_PASSWORD": "MISSING",
+            "SERPAPI_API_KEY": "MISSING",
+            "YOUTUBE_API_KEY": "PRESENT",
+        })
 
     def test_accepts_standard_quoted_env_values_and_utf8_bom(self):
         self.write('\ufeffSERPAPI_API_KEY="sample-serp-key-123"\n')

@@ -172,6 +172,36 @@ test('extracts Google discovery provenance without treating RSS records as verif
   });
 });
 
+test('keeps YouTube Search trend provider and seed lineage separate from video evidence', () => {
+  const result = extractRunSourceCoverage({ source_manifest: [{
+    source_id: 'youtube_search_trends',
+    status: 'SUCCESS',
+    record_count: 4,
+    delivery_state: 'FRESH',
+    coverage: {
+      provider_method: 'google_trends_queries_list',
+      provider_request_count: 1,
+      seed_scopes: [{
+        seed_keyword_id: 'saved-keyword-1',
+        seed_source_id: 'wikimedia_pageviews_top_per_country',
+        seed_query: 'coffee grinder',
+        seed_origin: 'SAVED_KEYWORD',
+        market: 'US',
+        property: 'youtube',
+      }],
+    },
+  }] });
+
+  assert.equal(result.sources[0].providerMethod, 'google_trends_queries_list');
+  assert.equal(result.sources[0].providerRequestCount, 1);
+  assert.deepEqual(result.sources[0].seedScopes, [{
+    query: 'coffee grinder',
+    keywordId: 'saved-keyword-1',
+    sourceId: 'wikimedia_pageviews_top_per_country',
+    origin: 'SAVED_KEYWORD',
+  }]);
+});
+
 test('keeps YouTube provider count, storage omission, observation and cache delivery distinct', () => {
   const result = extractRunSourceCoverage({
     provider_record_count: 47,

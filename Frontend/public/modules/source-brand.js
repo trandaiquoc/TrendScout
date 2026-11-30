@@ -1,4 +1,4 @@
-/** @typedef {'wikimedia_pageviews_top_per_country'|'google_web_serp'|'bing_web_serp'|'youtube_video_search'} RuntimeSourceId */
+/** @typedef {'wikimedia_pageviews_top_per_country'|'google_web_serp'|'bing_web_serp'|'youtube_video_search'|'youtube_search_trends'} RuntimeSourceId */
 
 const BRANDS = Object.freeze({
   wikimedia_pageviews_top_per_country: { mark: 'W', label: 'source.name.wikimedia', className: 'wikimedia' },
@@ -6,6 +6,9 @@ const BRANDS = Object.freeze({
   bing_web_serp: { mark: 'B', label: 'source.name.bing', className: 'bing' },
   youtube_video_search: {
     mark: 'Y', label: 'source.name.youtube', className: 'youtube', image: '/assets/youtube-logo.svg',
+  },
+  youtube_search_trends: {
+    mark: '↗', label: 'source.name.youtube-search-trends', className: 'youtube-trends',
   },
 });
 

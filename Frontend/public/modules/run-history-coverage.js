@@ -100,6 +100,16 @@ export function extractRunSourceCoverage(item) {
           ? query.original_query : null).filter(Boolean).join(' · ') || null : null,
       queryScopes: Array.isArray(coverage.query_scopes)
         ? coverage.query_scopes.filter(value => typeof value === 'string') : [],
+      ...(Array.isArray(coverage.seed_scopes) ? { seedScopes: coverage.seed_scopes
+        .filter(value => value && typeof value === 'object'
+          && typeof value.seed_query === 'string' && value.seed_query.length <= 256
+          && value.property === 'youtube' && value.market === 'US')
+          .map(value => ({
+            query: value.seed_query,
+            keywordId: typeof value.seed_keyword_id === 'string' ? value.seed_keyword_id : null,
+            sourceId: typeof value.seed_source_id === 'string' ? value.seed_source_id : null,
+            origin: typeof value.seed_origin === 'string' ? value.seed_origin : null,
+          })) } : {}),
       marketFilter: typeof coverage.market_filter === 'string' ? coverage.market_filter : null,
       languageFilter: typeof coverage.language_filter === 'string' ? coverage.language_filter : null,
     };

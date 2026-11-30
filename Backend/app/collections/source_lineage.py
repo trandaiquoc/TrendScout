@@ -24,6 +24,7 @@ from app.sources.catalog import (
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_CONTEXT_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
+    YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
     source_capability,
 )
@@ -44,6 +45,9 @@ _SCOPE_FIELDS = (
     "plan_version", "project", "provider_id", "query", "redirected_from", "region",
     "regionCode", "source_metric_name", "source_metric_unit", "source_url", "status",
     "time_window_hours", "title", "transport_id",
+    "property", "country_scope", "discovery_method", "seed_keyword_id",
+    "seed_query", "seed_origin", "seed_source_id", "relative_interest_0_to_100",
+    "provider_rising_percentage", "data_source",
     "verification_mode",
 )
 _OBSERVATION_FIELDS = (
@@ -65,6 +69,13 @@ _WIKIMEDIA_KEYWORD_FIELDS = frozenset({
     "article_original", "article_display", "provider_rank", "views_ceil",
     "country_scope", "access", "observation_date", "fetched_at", "source_url",
     "quality_flags",
+})
+_YOUTUBE_TRENDS_KEYWORD_FIELDS = frozenset({
+    "evidence", "query_scope", "canonical_keyword", "canonical_keyword_identity",
+    "seed_keyword_id", "seed_source_id", "seed_query", "seed_origin",
+    "observed_at", "fetched_at",
+    "property", "country_scope", "relative_interest_0_to_100",
+    "provider_rising_percentage",
 })
 
 
@@ -102,6 +113,10 @@ def _keyword_field_lineage(source_id, keyword_id, content, *, evidence_kind,
         values = content
     elif source_id == WIKIMEDIA_SOURCE_ID and evidence_kind == "provider_record":
         fields = _WIKIMEDIA_KEYWORD_FIELDS
+        values = content
+    elif (source_id == YOUTUBE_SEARCH_TRENDS_SOURCE_ID
+          and evidence_kind == "provider_record"):
+        fields = _YOUTUBE_TRENDS_KEYWORD_FIELDS
         values = content
     elif source_id == BING_SOURCE_ID and evidence_kind == "search_verification":
         fields = frozenset({"bing_verification"})
@@ -297,6 +312,9 @@ def _observed_at(content):
 
 
 def _geography(content):
+    if content.get("country_scope") == "US" and content.get("property") == "youtube":
+        return {"field": "country_scope", "value": "US",
+                "meaning": "Google Trends country scope for YouTube Search"}
     for field, meaning in _GEOGRAPHY_FIELDS.items():
         value = content.get(field)
         if isinstance(value, str) and value.strip():

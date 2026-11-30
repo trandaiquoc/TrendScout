@@ -5,6 +5,7 @@ from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
+    YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
@@ -41,7 +42,8 @@ def normal_google_live_policy(*, serpapi_daily_budget: int = 6,
                               fetch_starts_per_hour: int = 60,
                               bing_enabled: bool = False,
                               bing_daily_budget: int = 3,
-                              youtube_enabled: bool = False) -> AdmissionPolicy:
+                              youtube_enabled: bool = False,
+                              youtube_search_trends_enabled: bool = False) -> AdmissionPolicy:
     """Local, owner-only Google policy with explicit SerpApi and RSS ledgers.
 
     SerpApi has a bounded 10-attempt daily / 180-attempt monthly ceiling;
@@ -59,7 +61,8 @@ def normal_google_live_policy(*, serpapi_daily_budget: int = 6,
     ):
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f"{name} is outside the reviewed bounded range")
-    if type(bing_enabled) is not bool or type(youtube_enabled) is not bool:
+    if (type(bing_enabled) is not bool or type(youtube_enabled) is not bool
+            or type(youtube_search_trends_enabled) is not bool):
         raise ValueError("source approval must be an explicit boolean")
     enabled_sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
     pools = {
@@ -115,6 +118,15 @@ def normal_google_live_policy(*, serpapi_daily_budget: int = 6,
             daily_requests=6, monthly_requests=200,
             daily_cost_units=6, monthly_cost_units=200,
             cost_per_attempt=1, max_inflight=1, attempt_timeout_seconds=30,
+        )
+    if youtube_search_trends_enabled:
+        enabled_sources.add(YOUTUBE_SEARCH_TRENDS_SOURCE_ID)
+        pools["dataforseo_youtube_trends"] = PoolLimit(
+            # DataForSEO documents a shared 500K daily upstream capacity. This
+            # independent pool leaves Google/Bing's SerpApi allocation untouched.
+            daily_requests=500_000, monthly_requests=1_000_000,
+            daily_cost_units=500_000, monthly_cost_units=1_000_000,
+            cost_per_attempt=1, max_inflight=1, attempt_timeout_seconds=60,
         )
     return AdmissionPolicy(
         enabled_sources=frozenset(enabled_sources),
