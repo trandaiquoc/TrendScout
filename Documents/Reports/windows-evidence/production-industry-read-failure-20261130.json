@@ -37,6 +37,47 @@
       "message": "AI workflow failure exception_type=OperationalError sqlstate=none failure_phase=CONNECT latency_ms=1"
     }
   ],
+  "recovery_check": {
+    "verified_on_utc_date": "2026-11-30",
+    "runtime": {
+      "http_status": 200,
+      "system_status": "AVAILABLE",
+      "storage_status": "AVAILABLE",
+      "storage_engine": "POSTGRESQL",
+      "keyword_records": 2076,
+      "database_size_bytes": 75563008
+    },
+    "industry_reads": {
+      "capabilities_http_status": 200,
+      "taxonomy_categories_http_status": 200,
+      "taxonomy_category_count": 123,
+      "latest_keywords_http_status": 200,
+      "latest_keywords_total": 49,
+      "saved_product_ideas_http_status": 200,
+      "saved_product_ideas_total": 0,
+      "first_keyword": "Madden (film)",
+      "first_keyword_observation_date": "2026-11-27",
+      "first_keyword_approx_pageviews": 11900
+    },
+    "collection_read": {
+      "route": "/collections/topic-2ff5c8989ee188b626e77fc6d40ba319",
+      "collection_name": "Movies",
+      "collection_total": 34,
+      "current_page_keyword_rows": 25,
+      "visible_source": "Wikimedia Pageviews",
+      "visible_observation_date": "2026-11-27",
+      "visible_keyword": "Madden (film)",
+      "visible_approx_pageviews": 11900,
+      "api_reads_http_statuses": [200, 200, 200]
+    },
+    "request_safety": {
+      "requests_used_for_recovery_check": "GET only",
+      "fetch_submitted": false,
+      "ai_inference_requested": false,
+      "production_data_mutated": false
+    },
+    "interpretation": "The earlier PostgreSQL connect failures were intermittent. Runtime, Industry and Collection reads now succeed, but this recovery does not diagnose the cause or establish sustained availability. The full G5 fixed acceptance bundle remains open, so no points were added."
+  },
   "result": {
     "g5_score_change": 0,
     "overall_score_change": 0,
