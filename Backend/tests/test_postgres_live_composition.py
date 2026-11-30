@@ -194,6 +194,24 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                 {"DATABASE_URL": "masked"}, schema="trendscout", data_mode_scope="LIVE",
             )
 
+    async def test_collection_job_read_composition_attaches_shared_ai_state_without_provider_calls(self):
+        store = object()
+        ai_state_store = SimpleNamespace(transact=lambda operation: operation({}))
+        with patch.dict(os.environ, {"VERCEL": "1"}), patch(
+            "app.collections.postgres_store.PostgresCollectionStore", return_value=store,
+        ), patch(
+            "app.storage.postgres_atomic_state.PostgresAtomicStateStore",
+            return_value=ai_state_store,
+        ):
+            async with vercel_postgres_read_composition(
+                postgres_environment={"DATABASE_URL": "masked"},
+                ai_service_required=True,
+            ) as facade:
+                self.assertIs(facade.ai_service.state_store, ai_state_store)
+                self.assertIsNone(facade.collection_service.ai_engine)
+                self.assertFalse(facade.collection_service.fetch_model_inference_enabled)
+                self.assertEqual(facade.ai_service.config.data_profile, "PUBLIC_DATA")
+
     def test_persisted_get_routes_select_provider_free_composition_only(self):
         for path in (
             "/api/v1/dashboard/bootstrap",
@@ -203,6 +221,7 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
             "/api/v1/datasets/latest/keywords",
             "/api/v1/seasonal-calendar",
             "/api/v1/ai/product-ideas",
+            "/api/v1/collections/jobs/fetch-123",
         ):
             with self.subTest(path=path):
                 self.assertTrue(_vercel_postgres_lightweight_read_request("GET", path))

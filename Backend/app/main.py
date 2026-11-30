@@ -923,6 +923,9 @@ class VercelSharedLiveMiddleware:
             if (use_lightweight_postgres_read
                     and scope.get("path") == "/api/v1/ai/product-ideas"):
                 context_options = {"ai_product_library": True}
+            elif (use_lightweight_postgres_read
+                  and scope.get("path", "").startswith("/api/v1/collections/jobs/")):
+                context_options = {"ai_service_required": True}
             else:
                 context_options = {}
             capability_metadata_request = (

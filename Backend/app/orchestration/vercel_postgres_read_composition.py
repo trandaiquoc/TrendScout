@@ -13,6 +13,7 @@ async def vercel_postgres_read_composition(
     postgres_environment: dict[str, str],
     postgres_schema: str = "trendscout",
     ai_product_library: bool = False,
+    ai_service_required: bool = False,
     **_ignored,
 ):
     """Build only the stores required by a GET; never initialize source workers."""
@@ -31,7 +32,7 @@ async def vercel_postgres_read_composition(
         postgres_environment, schema=postgres_schema, data_mode_scope="LIVE",
     )
     ai_service = None
-    if ai_product_library:
+    if ai_product_library or ai_service_required:
         from app.ai.runtime import AIConfig, AIService
         from app.storage.postgres_atomic_state import PostgresAtomicStateStore
 
