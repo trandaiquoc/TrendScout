@@ -845,6 +845,8 @@ export const en = {
   'source.checking': 'Checking',
   'fetch.cta': 'Collect data',
   'fetch.cache-only-cta': 'Use saved data',
+  'fetch.cache-only-label': 'Saved cache only',
+  'fetch.cache-only-ready': 'LIVE Fetch is temporarily blocked; saved cache is still available.',
   'fetch.cache-only-submitting': 'Submitting a cache-only Fetch; providers will not be called.',
   'fetch.cache-only-queued': 'Cache-only Fetch is queued; providers will not be called.',
   'fetch.cache-only-running': 'Reading saved cache; providers will not be called.',

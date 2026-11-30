@@ -1,7 +1,7 @@
 import { ApiError, getJson, requestJson } from './modules/api.js';
 import { readDashboardSummary, saveDashboardSummary } from './modules/dashboard-summary-cache.js';
 import { buildProviderGrowthSummary } from './modules/dashboard-growth.js';
-import { acceptsDiscovery, canStartFetch, capabilityRetryDelayMs, defaultFetchSourceIds, enabledFetchSourceIds, isLocalLiveDemo, isRetryableCapabilityCheckError, isVercelSharedLive, loadCapabilities, readLastKnownCapabilities, renderFetchDefaults, renderSourceCapabilities, saveLastKnownCapabilities } from './modules/capabilities.js';
+import { acceptsDiscovery, cacheOnlySourceIds, canStartCacheOnly, canStartFetch, capabilityRetryDelayMs, defaultFetchSourceIds, enabledFetchSourceIds, isLocalLiveDemo, isRetryableCapabilityCheckError, isVercelSharedLive, loadCapabilities, readLastKnownCapabilities, renderFetchDefaults, renderSourceCapabilities, saveLastKnownCapabilities } from './modules/capabilities.js';
 import { PublicFetchController, liveFetchMessageKey } from './modules/fetch.js';
 import { normalizeFetchProgress } from './modules/fetch-progress.js';
 import { formatDate, formatNumber, formatTimestamp } from './modules/format.js';
@@ -1512,6 +1512,7 @@ function renderFetchPresentation() {
   const canRetry = ['retryable', 'submission-rejected', 'poll-limit', 'poll-error', 'recovery-available'].includes(presentation.kind);
   const canResume = ['poll-limit', 'poll-error', 'recovery-available'].includes(presentation.kind);
   const busy = Boolean(presentation.busy);
+  const cacheOnlyReady = canStartCacheOnly(state.capabilities);
   const youtubeSelected = effectiveFetchSourceIds().includes(YOUTUBE_SOURCE_ID);
   const youtubeWorkflow = state.capabilities?.youtube_workflow || {};
   const youtubePolicyPending = youtubeSelected && youtubeWorkflow.policy_status !== 'APPROVED';
@@ -1540,7 +1541,7 @@ function renderFetchPresentation() {
   button.disabled = !state.fetchReady || busy || presentation.kind === 'rate-limited'
     || youtubePolicyPending;
   const sourceSelect = $('#fetch-source-select');
-  if (sourceSelect) sourceSelect.disabled = !state.fetchReady || busy;
+  if (sourceSelect) sourceSelect.disabled = !(state.fetchReady || cacheOnlyReady) || busy;
   const buttonKey = ['retryable', 'submission-rejected'].includes(presentation.kind)
     ? 'fetch.retry'
     : canResume ? 'fetch.resume'
@@ -1551,7 +1552,7 @@ function renderFetchPresentation() {
   const liveFetch = isLocalLiveDemo(state.capabilities) || isVercelSharedLive(state.capabilities);
   if (cacheOnlyButton) {
     cacheOnlyButton.hidden = !liveFetch;
-    cacheOnlyButton.disabled = !state.fetchReady || busy || presentation.kind === 'rate-limited'
+    cacheOnlyButton.disabled = !cacheOnlyReady || busy || presentation.kind === 'rate-limited'
       || youtubePolicyPending;
   }
   historyButton.hidden = !isLocalLiveDemo(state.capabilities);
@@ -1571,15 +1572,16 @@ function renderFetchPresentation() {
   badge.textContent = t(policySyncRequired ? 'fetch.policy-sync-label'
     : capabilityCheckPending || capabilityRetryPending ? 'fetch.checking'
       : state.fetchReady ? (liveFetch ? 'fetch.live-label' : 'fetch.synthetic-label')
-        : 'fetch.unavailable');
-  badge.classList.toggle('pill--green', state.fetchReady && !policySyncRequired);
-  badge.classList.toggle('pill--amber', !state.fetchReady || policySyncRequired);
+        : cacheOnlyReady ? 'fetch.cache-only-label' : 'fetch.unavailable');
+  badge.classList.toggle('pill--green', (state.fetchReady || cacheOnlyReady) && !policySyncRequired);
+  badge.classList.toggle('pill--amber', !(state.fetchReady || cacheOnlyReady) || policySyncRequired);
   readiness.textContent = capabilityRetryPending ? t('fetch.capabilities-retrying')
     : capabilityCheckPending ? t('fetch.capabilities-loading')
     : state.capabilityCheckFailed && !state.capabilities ? t('fetch.capability-unavailable')
     : youtubePolicyPending ? t('fetch.youtube-policy-pending')
     : youtubeConsentMissing ? t('fetch.youtube-consent-required')
-      : state.fetchReady ? t(policySyncRequired
+      : !state.fetchReady && cacheOnlyReady ? t('fetch.cache-only-ready')
+        : state.fetchReady ? t(policySyncRequired
         ? 'fetch.policy-sync-ready'
         : liveFetch ? 'fetch.live-ready' : 'fetch.ready') : t(blockKey);
   status.hidden = !isActionState;
@@ -1842,7 +1844,12 @@ function effectiveFetchSourceIds() {
   if (selectedSource) return [selectedSource];
   const savedDefaults = defaultFetchSourceIds(state.capabilities);
   if (Array.isArray(savedDefaults) && savedDefaults.length) return savedDefaults;
-  return enabledFetchSourceIds(state.capabilities);
+  const enabledSources = enabledFetchSourceIds(state.capabilities);
+  if (enabledSources.length) return enabledSources;
+  const cachedSources = canStartCacheOnly(state.capabilities)
+    ? cacheOnlySourceIds(state.capabilities) : [];
+  if (cachedSources.includes(WIKIMEDIA_SOURCE_ID)) return [WIKIMEDIA_SOURCE_ID];
+  return cachedSources.slice(0, 1);
 }
 
 function acceptedYoutubePolicyVersion() {
@@ -1961,24 +1968,29 @@ function applyPublicCapabilities(capabilities) {
   state.capabilities = capabilities;
   renderDatasetSourceOptions();
   renderYoutubePolicySettings();
-  const sourceSelect = $('#fetch-source-select');
-  const sourceControl = $('#fetch-source-control');
-  const enabledSources = enabledFetchSourceIds(capabilities);
-  if (sourceSelect && sourceControl) {
-    const previous = sourceSelect.value;
-    sourceSelect.replaceChildren(new Option(t('fetch.source-all'), ''));
-    for (const sourceId of enabledSources) {
-      const key = FETCH_SOURCE_LABELS[sourceId];
-      sourceSelect.add(new Option(key ? t(key) : sourceId, sourceId));
-    }
-    sourceSelect.value = enabledSources.includes(previous) ? previous : '';
-    sourceControl.hidden = capabilities.source_selection_supported !== true
-      || enabledSources.length < 2;
-  }
   state.fetchBlockReason = capabilities.fetch_block_reason || null;
   state.fetchReady = canStartFetch(capabilities);
   if (!state.fetchReady && !state.fetchBlockReason) {
     state.fetchBlockReason = 'FEATURE_DISABLED';
+  }
+  const sourceSelect = $('#fetch-source-select');
+  const sourceControl = $('#fetch-source-control');
+  const enabledSources = enabledFetchSourceIds(capabilities);
+  const cachedSources = canStartCacheOnly(capabilities)
+    ? cacheOnlySourceIds(capabilities) : [];
+  const selectableSources = state.fetchReady ? enabledSources : cachedSources;
+  if (sourceSelect && sourceControl) {
+    const previous = sourceSelect.value;
+    sourceSelect.replaceChildren(new Option(t('fetch.source-all'), ''));
+    for (const sourceId of selectableSources) {
+      const key = FETCH_SOURCE_LABELS[sourceId];
+      sourceSelect.add(new Option(key ? t(key) : sourceId, sourceId));
+    }
+    sourceSelect.value = selectableSources.includes(previous) ? previous
+      : !state.fetchReady && cachedSources.includes(WIKIMEDIA_SOURCE_ID)
+        ? WIKIMEDIA_SOURCE_ID : '';
+    sourceControl.hidden = capabilities.source_selection_supported !== true
+      || selectableSources.length < 2;
   }
   if (state.fetchReady) {
     clearTimeout(state.capabilityRetryTimer);

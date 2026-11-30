@@ -845,6 +845,8 @@ export const vi = {
   'source.checking': 'Đang kiểm tra',
   'fetch.cta': 'Thu thập dữ liệu',
   'fetch.cache-only-cta': 'Sử dụng dữ liệu đã lưu',
+  'fetch.cache-only-label': 'Chỉ dùng cache',
+  'fetch.cache-only-ready': 'Fetch LIVE đang tạm khóa; bạn vẫn có thể đọc cache đã lưu.',
   'fetch.cache-only-submitting': 'Đang gửi Fetch chỉ đọc cache; không gọi nhà cung cấp.',
   'fetch.cache-only-queued': 'Fetch chỉ đọc cache đã được xếp hàng; không gọi nhà cung cấp.',
   'fetch.cache-only-running': 'Đang đọc cache đã lưu; không gọi nhà cung cấp.',

@@ -1201,6 +1201,9 @@ class _FetchFacade:
         self.events = events
         self.client = client
         self.available_sources = frozenset({WIKIMEDIA_SOURCE_ID})
+        self.worker = SimpleNamespace(
+            cache_only_handlers={WIKIMEDIA_SOURCE_ID: lambda _context: None},
+        )
         self.data_mode = "LIVE"
         self.firestore_shared_live = True
         self.vercel_wikimedia_live = True
@@ -2439,6 +2442,31 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(response.json()["shared_policy_reconciliation_required"])
         self.assertTrue(response.json()["vercel_shared_live"])
 
+    async def test_quota_unknown_keeps_cache_only_capability_without_enabling_live_fetch(self):
+        app, _events, _client, facade, _client_factory = self.app(enabled=True)
+        facade.capability_runtime_metadata = lambda: {
+            "admission_status": "AVAILABLE",
+            "operational_enabled": True,
+            "quota_unknown_pools": ["wikimedia_pageviews_top_per_country"],
+        }
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="https://trend-scout.example",
+            ) as browser:
+                response = await browser.get(
+                    "/api/v1/capabilities",
+                    headers={"x-vercel-oidc-token": "synthetic-test-token"},
+                )
+
+        payload = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(payload["public_fetch_enabled"])
+        self.assertEqual(payload["fetch_block_reason"], "QUOTA_UNKNOWN")
+        self.assertTrue(payload["vercel_shared_live"])
+        self.assertTrue(payload["cache_only_enabled"])
+        self.assertEqual(payload["cache_only_source_ids"], [WIKIMEDIA_SOURCE_ID])
+
     async def test_policy_sync_failure_stops_before_job_admission_or_provider_worker(self):
         app, events, _client, facade, _client_factory = self.app(enabled=True)
 
@@ -2491,6 +2519,7 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(response.json()["vercel_shared_live"])
         self.assertFalse(response.json()["shared_policy_reconciliation_required"])
         self.assertEqual(response.json()["fetch_block_reason"], "POLICY_MISMATCH")
+        self.assertFalse(response.json()["cache_only_enabled"])
 
 
 class PostgresFetchCollectionsReuseTests(unittest.IsolatedAsyncioTestCase):

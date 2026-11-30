@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  cacheOnlySourceIds,
+  canStartCacheOnly,
+  canStartFetch,
   defaultFetchSourceIds,
   initialFetchDefaultSourceIds,
 } from '../public/modules/capabilities.js';
@@ -101,4 +104,37 @@ test('blocked sources are excluded from the selectable Fetch list', () => {
 
 test('invalid saved data fails back to server defaults', () => {
   withStorage('{broken', () => assert.equal(defaultFetchSourceIds(caps), null));
+});
+
+test('quota-blocked Vercel LIVE can expose cache-only sources without enabling LIVE Fetch', () => {
+  const quotaBlocked = {
+    ...caps,
+    environment_mode: 'vercel',
+    read_only: false,
+    data_mode: 'LIVE',
+    vercel_shared_live: true,
+    authentication_required: false,
+    public_fetch_enabled: false,
+    fetch_enabled: false,
+    fetch_block_reason: 'QUOTA_UNKNOWN',
+    cache_only_enabled: true,
+    cache_only_source_ids: ['wikimedia_pageviews_top_per_country'],
+  };
+  assert.equal(canStartFetch(quotaBlocked), false);
+  assert.equal(canStartCacheOnly(quotaBlocked), true);
+  assert.deepEqual(cacheOnlySourceIds(quotaBlocked), ['wikimedia_pageviews_top_per_country']);
+});
+
+test('cache-only source options must belong to the server capability source catalog', () => {
+  const malformed = {
+    ...caps,
+    environment_mode: 'vercel',
+    read_only: false,
+    data_mode: 'LIVE',
+    vercel_shared_live: true,
+    authentication_required: false,
+    cache_only_enabled: true,
+    cache_only_source_ids: ['unknown_provider', 'wikimedia_pageviews_top_per_country'],
+  };
+  assert.deepEqual(cacheOnlySourceIds(malformed), ['wikimedia_pageviews_top_per_country']);
 });

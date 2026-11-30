@@ -105,6 +105,17 @@ def _source_known_limitations(item, *, vercel_shared_live):
     return list(item.known_limitations)
 
 
+def _cache_only_source_ids(distributed, source_ids):
+    worker = getattr(distributed, "worker", None)
+    handlers = getattr(worker, "cache_only_handlers", None)
+    if not isinstance(handlers, dict):
+        return []
+    available = set(source_ids or ())
+    return sorted(source_id for source_id, handler in handlers.items()
+                  if isinstance(source_id, str) and callable(handler)
+                  and source_id in available)
+
+
 def _public_saved_account_snapshot(value):
     if not isinstance(value, dict):
         return None
@@ -550,6 +561,17 @@ async def capabilities(request: Request, response: Response):
              or getattr(distributed, "normal_youtube_live", False))
         and distributed.data_mode == "LIVE"
     )
+    cache_only_sources = _cache_only_source_ids(distributed, source_ids)
+    cache_only_runtime = vercel_shared_live or (
+        settings.environment_profile == "local" and normal_local_live_runtime
+    )
+    cache_only_enabled = bool(
+        request.app.state.public_fetch_enabled
+        and cache_only_runtime
+        and cache_only_sources
+        and (enabled or block_reason == "QUOTA_UNKNOWN")
+        and not postgres_block_reason
+    )
     if runtime_metadata is not None:
         google_quota = runtime_metadata.get("google")
     elif (distributed is not None
@@ -649,6 +671,8 @@ async def capabilities(request: Request, response: Response):
         "refresh_schedule": refresh_schedule,
         "public_fetch_enabled": enabled,
         "fetch_enabled": enabled,
+        "cache_only_enabled": cache_only_enabled,
+        "cache_only_source_ids": cache_only_sources if cache_only_enabled else [],
         "fetch_block_reason": block_reason,
         "shared_policy_reconciliation_required": shared_policy_reconciliation_required,
         "data_mode": (distributed.data_mode

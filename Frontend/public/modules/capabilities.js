@@ -333,6 +333,21 @@ export function isVercelSharedLive(capabilities) {
     && capabilities.environment_mode === 'vercel' && capabilities.read_only === false;
 }
 
+export function cacheOnlySourceIds(capabilities) {
+  if (!Array.isArray(capabilities?.cache_only_source_ids)) return [];
+  const knownSources = new Set((Array.isArray(capabilities.sources) ? capabilities.sources : [])
+    .map((source) => source?.source_id).filter((sourceId) => typeof sourceId === 'string'));
+  return [...new Set(capabilities.cache_only_source_ids.filter((sourceId) =>
+    typeof sourceId === 'string' && knownSources.has(sourceId)))];
+}
+
+export function canStartCacheOnly(capabilities) {
+  return capabilities?.cache_only_enabled === true
+    && capabilities.authentication_required === false
+    && (isVercelSharedLive(capabilities) || isLocalLiveDemo(capabilities))
+    && cacheOnlySourceIds(capabilities).length > 0;
+}
+
 export function canStartFetch(capabilities) {
   return capabilities?.public_fetch_enabled === true && capabilities.fetch_enabled === true
     && capabilities.authentication_required === false
