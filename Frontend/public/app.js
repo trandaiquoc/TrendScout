@@ -17,6 +17,7 @@ import { createSourceMark } from './modules/source-brand.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const WIKIMEDIA_SOURCE_ID = 'wikimedia_pageviews_top_per_country';
 const GOOGLE_SOURCE_ID = 'google_web_serp';
 const BING_SOURCE_ID = 'bing_web_serp';
 const YOUTUBE_SOURCE_ID = 'youtube_video_search';
