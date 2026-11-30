@@ -12,5 +12,9 @@ test('niche recommendation handoff keeps saved keyword IDs in the Product route'
   ]);
   assert.match(workspace, /products\.href = `\/products\$\{item\.keyword_ids\.length \? `\?keyword_ids=/);
   assert.match(workspace, /products\.dataset\.deepRoute = 'true'/);
+  assert.match(workspace, /formatTimestamp\(keyword\.observed_at, getLocale\(\)\)/);
+  assert.match(workspace, /sourceLabel\(keyword\.source\)/);
+  assert.match(workspace, /link\.href = `\/collections\?keyword_id=/);
+  assert.match(workspace, /link\.dataset\.deepRoute = 'true'/);
   assert.match(app, /if \(link\.dataset\.deepRoute\) \{[\s\S]*?window\.history\.pushState\(null, '', `\$\{url\.pathname\}\$\{url\.search\}\$\{url\.hash\}`\)/);
 });

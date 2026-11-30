@@ -19,6 +19,10 @@ test('seasonal events preserve linked keyword or Collection IDs and date context
   assert.match(calendar, /collectionId: event\.collection_ids\[0\], \.\.\.context/);
   assert.match(calendar, /trendscout:seasonal-event-products/);
   assert.doesNotMatch(calendar, /if \(event\.keyword_ids\.length \|\| event\.collection_ids\.length\)/);
+  assert.match(calendar, /formatTimestamp\(item\.observed_at, getLocale\(\)\)/);
+  assert.match(calendar, /sourceLabel\(item\.source\)/);
+  assert.match(calendar, /link\.href = `\/collections\?keyword_id=/);
+  assert.match(calendar, /link\.dataset\.deepRoute = 'true'/);
 
   assert.match(aiUi, /function navigateToProducts\(ids, \{ seasonalEventId = '', seasonalEventYear = null \} = \{\}\)/);
   assert.match(aiUi, /url\.searchParams\.append\('keyword_id', id\)/);

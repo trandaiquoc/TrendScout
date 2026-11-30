@@ -1,4 +1,5 @@
 import { getJson, requestJson } from './api.js';
+import { formatTimestamp } from './format.js';
 import { getLocale, t } from './i18n.js';
 import { followEntity, watchlistLabel } from './watchlist-actions.js';
 
@@ -10,6 +11,15 @@ const make = (tag, value = '', className = '') => {
   return node;
 };
 const label = (key, fallback = key) => t(key) === key ? fallback : t(key);
+const sourceLabel = (source) => {
+  const key = ({
+    wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
+    youtube_video_search: 'source.name.youtube',
+    google_web_serp: 'source.name.google',
+    bing_web_serp: 'source.name.bing',
+  })[source];
+  return key ? label(key, source) : source || label('common.unavailable', 'Unavailable');
+};
 
 export function initializeNicheWorkspace({ announce = () => {} } = {}) {
   const form = $('#niche-form');
@@ -68,8 +78,8 @@ export function initializeNicheWorkspace({ announce = () => {} } = {}) {
       const ul = make('ul', '', 'niche-evidence-list');
       for (const keyword of linkedKeywords) {
         const li = make('li');
-        const link = make('a', keyword.keyword); link.href = `/collections?keyword_id=${encodeURIComponent(keyword.id)}`; link.dataset.route = 'collections';
-        li.append(link, make('span', `${keyword.source || label('common.unavailable', 'Unavailable')} · ${keyword.observed_at || '—'}`, 'fine-print'));
+        const link = make('a', keyword.keyword); link.href = `/collections?keyword_id=${encodeURIComponent(keyword.id)}`; link.dataset.route = 'collections'; link.dataset.deepRoute = 'true';
+        li.append(link, make('span', `${sourceLabel(keyword.source)} · ${formatTimestamp(keyword.observed_at, getLocale())}`, 'fine-print'));
         ul.append(li);
       }
       card.append(ul);

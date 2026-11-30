@@ -1,4 +1,5 @@
 import { getJson, requestJson } from './api.js';
+import { formatTimestamp } from './format.js';
 import { getLocale, t } from './i18n.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -9,6 +10,15 @@ const node = (tag, value = '', className = '') => {
   return element;
 };
 const label = (key, fallback = key) => t(key) === key ? fallback : t(key);
+const sourceLabel = (source) => {
+  const key = ({
+    wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
+    youtube_video_search: 'source.name.youtube',
+    google_web_serp: 'source.name.google',
+    bing_web_serp: 'source.name.bing',
+  })[source];
+  return key ? label(key, source) : source || label('common.unavailable', 'Unavailable');
+};
 
 export function initializeSeasonalCalendar({ announce = () => {} } = {}) {
   const yearSelect = $('#calendar-year');
@@ -98,7 +108,10 @@ export function initializeSeasonalCalendar({ announce = () => {} } = {}) {
     const evidence = node('div', '', 'calendar-evidence');
     evidence.append(node('h3', `${label('calendar.keywords', 'Related keywords')} (${event.keyword_ids.length})`));
     evidence.append(linkedLabels(event.keyword_ids, keywords, (item) => {
-      const link = node('a', item.keyword || item.id); link.href = `/collections?keyword_id=${encodeURIComponent(item.id)}`; link.dataset.route = 'collections'; return link;
+      const link = node('a', item.keyword || item.id); link.href = `/collections?keyword_id=${encodeURIComponent(item.id)}`; link.dataset.route = 'collections'; link.dataset.deepRoute = 'true';
+      const itemWrap = node('div', '', 'calendar-keyword-evidence');
+      itemWrap.append(link, node('small', `${sourceLabel(item.source)} · ${formatTimestamp(item.observed_at, getLocale())}`, 'fine-print'));
+      return itemWrap;
     }));
     evidence.append(node('h3', `${label('calendar.collections', 'Related Collections')} (${event.collection_ids.length})`));
     evidence.append(linkedLabels(event.collection_ids, collections, (item) => {
