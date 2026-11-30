@@ -22,9 +22,10 @@ def test_bundled_versions_are_stable_and_consecutive():
     migrations = bundled_migrations()
     assert [item.version for item in migrations] == list(range(1, len(migrations) + 1))
     assert all(len(item.checksum) == 64 for item in migrations)
-    assert migrations[-1].version == 20
-    assert "CREATE TABLE seasonal_event_config" in migrations[-3].statement
-    assert "CREATE TABLE keyword_first_saved" in migrations[-2].statement
+    assert migrations[-1].version == 21
+    assert "CREATE TABLE seasonal_event_config" in migrations[17].statement
+    assert "CREATE TABLE keyword_first_saved" in migrations[18].statement
+    assert "policy_restricted_keyword_count" in migrations[20].statement
 
 
 def test_rejects_unsafe_schema_before_using_connection():
@@ -80,7 +81,7 @@ def test_upgrade_from_version_twelve_verifies_0013_0014_checksum_and_compatibili
         pytest.skip("TRENDSCOUT_TEST_POSTGRES_URL is not configured")
     schema = "ts_test_db07_" + uuid.uuid4().hex
     migrations = bundled_migrations()
-    assert len(migrations) == 20
+    assert len(migrations) == 21
 
     with postgres_connection({"DATABASE_URL_UNPOOLED": url}, direct=True) as connection:
         connection.autocommit = True
@@ -100,7 +101,7 @@ def test_upgrade_from_version_twelve_verifies_0013_0014_checksum_and_compatibili
                 status,created_at,updated_at) VALUES
                 ('pre-ai08-proposal','Legacy proposal','Existing proposal',%s,'legacy','PENDING',now(),now())""")
                 .format(sql.Identifier(schema, "proposals")), (Jsonb(["old-keyword-1", "old-keyword-2"]),))
-            assert apply_migrations(connection, schema=schema) == tuple(range(13, 21))
+            assert apply_migrations(connection, schema=schema) == tuple(range(13, 22))
             verify_migrations(connection, schema=schema)
             assert apply_migrations(connection, schema=schema) == ()
 
@@ -109,10 +110,12 @@ def test_upgrade_from_version_twelve_verifies_0013_0014_checksum_and_compatibili
             ).format(sql.Identifier(schema))).fetchall()
             assert ledger == [(item.version, item.name, item.checksum) for item in migrations]
             fetch_row = connection.execute(sql.SQL(
-                "SELECT status,ai_jobs FROM {} WHERE fetch_id='pre-ai08-fetch'"
+                "SELECT status,ai_jobs,policy_restricted_keyword_count FROM {} "
+                "WHERE fetch_id='pre-ai08-fetch'"
             ).format(sql.Identifier(schema, "fetch_jobs"))).fetchone()
             assert fetch_row[0] == "COMPLETED"
             assert fetch_row[1] == []
+            assert fetch_row[2] == 0
             proposal_row = connection.execute(sql.SQL(
                 "SELECT status,expires_at,accepted_collection_id FROM {} WHERE id='pre-ai08-proposal'"
             ).format(sql.Identifier(schema, "proposals"))).fetchone()
@@ -124,11 +127,12 @@ def test_upgrade_from_version_twelve_verifies_0013_0014_checksum_and_compatibili
                 "('source_ingestion_status','materialization_status','algorithm_processing_status',"
                 "'ai_classification_status')) OR "
                 "(table_name='classification_results' AND column_name='classification_input_digest') OR "
-                "(table_name='fetch_jobs' AND column_name='ai_jobs') OR "
+                "(table_name='fetch_jobs' AND column_name IN "
+                "('ai_jobs','policy_restricted_keyword_count')) OR "
                 "(table_name='proposals' AND column_name IN ('expires_at','accepted_collection_id'))) ",
                 (schema,),
             ).fetchall()
-            assert len(columns) == 8
+            assert len(columns) == 9
             assert connection.execute(
                 "SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname=%s "
                 "AND indexname='proposals_pending_expiry')", (schema,),

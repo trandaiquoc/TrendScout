@@ -76,7 +76,8 @@ CREATE TABLE IF NOT EXISTS fetch_jobs (
  error_code TEXT, updated_at TEXT NOT NULL, stage TEXT NOT NULL DEFAULT 'QUEUED',
  eligible INTEGER NOT NULL DEFAULT 0, cached_embeddings INTEGER NOT NULL DEFAULT 0,
  inferred_embeddings INTEGER NOT NULL DEFAULT 0,
- membership_reconciliation_id TEXT, ai_jobs TEXT NOT NULL DEFAULT '[]'
+ membership_reconciliation_id TEXT, ai_jobs TEXT NOT NULL DEFAULT '[]',
+ policy_restricted_keyword_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS algorithm_observations (
  keyword_id TEXT NOT NULL, source TEXT NOT NULL, observation_date TEXT NOT NULL,
@@ -249,7 +250,8 @@ class CollectionStore:
                                       ("cached_embeddings", "INTEGER NOT NULL DEFAULT 0"),
                                       ("inferred_embeddings", "INTEGER NOT NULL DEFAULT 0"),
                                       ("membership_reconciliation_id", "TEXT"),
-                                      ("ai_jobs", "TEXT NOT NULL DEFAULT '[]'")):
+                                      ("ai_jobs", "TEXT NOT NULL DEFAULT '[]'"),
+                                      ("policy_restricted_keyword_count", "INTEGER NOT NULL DEFAULT 0")):
                 if name not in job_columns:
                     db.execute(f"ALTER TABLE fetch_jobs ADD COLUMN {name} {declaration}")
             collection_columns = {row["name"] for row in db.execute("PRAGMA table_info(collections)")}
@@ -1497,7 +1499,8 @@ class CollectionStore:
                 (*mode_parameters, *source_parameters)).fetchall()]
         return {"records": records, "excluded_records": excluded, "eligible": eligible}
 
-    def load_keywords_for_collection_processing(self, *, include_invalid_google=False):
+    def load_keywords_for_collection_processing(self, *, include_invalid_google=False,
+                                                unassigned_only=False):
         query = "SELECT * FROM keywords"
         clauses, parameters = [], []
         if include_invalid_google:
@@ -1506,6 +1509,15 @@ class CollectionStore:
         if self.data_mode_scope:
             clauses.append("data_mode=?")
             parameters.append(self.data_mode_scope)
+        if unassigned_only:
+            clauses.extend((
+                "eligible=1",
+                "COALESCE((SELECT classification_status FROM classification_results cr "
+                "WHERE cr.keyword_id=keywords.id),'')<>'INELIGIBLE'",
+                "NOT EXISTS (SELECT 1 FROM memberships m WHERE m.keyword_id=keywords.id)",
+                "NOT EXISTS (SELECT 1 FROM keyword_decisions kd "
+                "WHERE kd.keyword_id=keywords.id AND kd.decision='EXCLUDED')",
+            ))
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         with self.connect() as db:
@@ -1680,17 +1692,36 @@ class CollectionStore:
             if self.data_mode_scope:
                 row = db.execute("""SELECT f.*,d.materialization_status,
                     d.algorithm_processing_status,d.ai_classification_status,
-                    d.policy_restricted_keyword_count FROM fetch_jobs f JOIN dataset_snapshots d
-                    ON d.dataset_id=f.fetch_id AND d.data_mode=? WHERE f.fetch_id=?""",
-                    (self.data_mode_scope, fetch_id)).fetchone()
+                    d.policy_restricted_keyword_count AS dataset_policy_restricted_keyword_count
+                    FROM fetch_jobs f LEFT JOIN dataset_snapshots d
+                    ON d.dataset_id=f.fetch_id WHERE f.fetch_id=? AND
+                    (d.data_mode=? OR f.fetch_id LIKE 'organize-LIVE-%')""",
+                    (fetch_id, self.data_mode_scope)).fetchone()
             else:
                 row = db.execute("""SELECT f.*,d.materialization_status,
                     d.algorithm_processing_status,d.ai_classification_status,
-                    d.policy_restricted_keyword_count FROM fetch_jobs f LEFT JOIN dataset_snapshots d
+                    d.policy_restricted_keyword_count AS dataset_policy_restricted_keyword_count
+                    FROM fetch_jobs f LEFT JOIN dataset_snapshots d
                     ON d.dataset_id=f.fetch_id WHERE f.fetch_id=?""", (fetch_id,)).fetchone()
+            if row is not None:
+                row = dict(row)
+                dataset_count = row.pop("dataset_policy_restricted_keyword_count", None)
+                if dataset_count is not None:
+                    row["policy_restricted_keyword_count"] = dataset_count
             created = db.execute("SELECT name FROM collections WHERE created_by='AI' AND reason LIKE ? "
                                  "ORDER BY created_at", (f"%{fetch_id}%",)).fetchall()
         return row, created
+
+    def latest_open_collection_job(self, prefix):
+        if not isinstance(prefix, str) or not prefix or len(prefix) > 48:
+            raise ValueError("INVALID_COLLECTION_JOB_PREFIX")
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT fetch_id FROM fetch_jobs WHERE status='PROCESSING' "
+                "AND fetch_id LIKE ? ORDER BY updated_at DESC LIMIT 1",
+                (prefix + "%",),
+            ).fetchone()
+        return row["fetch_id"] if row else None
 
     def add_local_ai_memberships(self, collection_id, keyword_ids, reason):
         with self.connect() as db:
@@ -1915,10 +1946,12 @@ class CollectionStore:
         if not isinstance(fetch_id, str) or type(count) is not int or count < 0:
             raise ValueError("policy-restricted keyword count is invalid")
         with self.connect() as db:
+            job_cursor = db.execute("UPDATE fetch_jobs SET policy_restricted_keyword_count=? "
+                                    "WHERE fetch_id=?", (count, fetch_id))
             cursor = db.execute("UPDATE dataset_snapshots SET policy_restricted_keyword_count=?,"
                 "ai_classification_status='PROCESSING' WHERE dataset_id=?",
                 (count, fetch_id))
-        return cursor.rowcount == 1
+        return job_cursor.rowcount == 1 or cursor.rowcount == 1
 
     def mark_fetch_failed(self, fetch_id, error_code):
         stamp = now()
