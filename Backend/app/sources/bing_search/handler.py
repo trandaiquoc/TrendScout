@@ -35,6 +35,7 @@ from app.sources.serpapi.pagination import initial_offset
 
 _CACHE_RETENTION = timedelta(days=7)
 _MAX_CANDIDATES = 5_000
+BING_HTTP_TIMEOUT_SECONDS = 25
 
 
 def _parse_timestamp(value):
@@ -701,7 +702,7 @@ class BingSavedCandidateHandler:
             await self.gateway.fetch_page(
                 context=serp_context, cursor=initial_offset(serp_context),
                 job_id=context.job_id, owner=context.owner, fence=context.fence,
-                attempt_id=attempt_id, timeout_seconds=15,
+                attempt_id=attempt_id, timeout_seconds=BING_HTTP_TIMEOUT_SECONDS,
                 on_page_receipt=save_receipt,
             )
         except (GatewayError, SerpApiError, AdmissionDenied) as error:

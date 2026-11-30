@@ -20,7 +20,7 @@ from app.orchestration.normal_google_live_composition import (
     _google_candidate_rows,
     _persisted_google_candidate_rows,
 )
-from app.sources.bing_search.handler import BingSavedCandidateHandler
+from app.sources.bing_search.handler import BING_HTTP_TIMEOUT_SECONDS, BingSavedCandidateHandler
 from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID
 from app.sources.google_trends.trending_now import normalize_keyword
 from app.sources.live_gateway import GatewayError, GatewayPage
@@ -121,6 +121,8 @@ class BingSavedCandidateHandlerTests(unittest.IsolatedAsyncioTestCase):
         receipts = []
         result = await self.handler(work_context(checkpointed=receipts))
         self.assertEqual(len(self.gateway.calls), 1)
+        self.assertEqual(self.gateway.calls[0]["timeout_seconds"], BING_HTTP_TIMEOUT_SECONDS)
+        self.assertEqual(BING_HTTP_TIMEOUT_SECONDS, 25)
         self.assertEqual(len(self.budget_calls), 1)
         self.assertEqual(result["status"], "SUCCESS")
         self.assertEqual(result["delivery_state"], "FRESH")

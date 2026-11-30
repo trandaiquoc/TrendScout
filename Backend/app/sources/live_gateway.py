@@ -9,6 +9,7 @@ import asyncio
 import html
 import inspect
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -61,6 +62,7 @@ from app.workers.guarded_attempt import GuardedAttemptRunner
 _MAX_RESPONSE_BYTES = 1_000_000
 _SOURCES = frozenset({GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID})
 _NETWORK_CONSTRUCTION = object()
+_LOGGER = logging.getLogger(__name__)
 
 
 def _contains_secret(value: str, secret: str) -> bool:
@@ -543,6 +545,14 @@ class LivePageGateway:
                 receipt = await parse_response(response)
             except (SerpApiError, YouTubeSourceError) as exc:
                 parsed_receipt.append((None, exc))
+                record_diagnostic(
+                    getattr(exc, "code", "PROVIDER_RESPONSE_ERROR"),
+                    "PROVIDER_RESPONSE",
+                    http_status=(getattr(exc, "status", None)
+                                 if type(getattr(exc, "status", None)) is int else None),
+                    exception_class=("SerpApiError" if isinstance(exc, SerpApiError)
+                                     else "YouTubeSourceError"),
+                )
                 return
             parsed_receipt.append((receipt, None))
             callback_result = await asyncio.to_thread(on_page_receipt, receipt)
@@ -685,18 +695,51 @@ class LivePageGateway:
                     error_code=outcome.status,
                     failure_reason=outcome.failure_reason,
                 )
+            elif self.source_id == BING_SOURCE_ID:
+                failure_diagnostic = LiveGatewayFailureDiagnostic(
+                    source_id=self.source_id,
+                    failure_phase=("ATTEMPT_DEADLINE" if outcome.status == "UPSTREAM_TIMEOUT"
+                                   else "ATTEMPT_EXECUTION"),
+                    http_status=None,
+                    exception_class=("GuardedAttemptTimeout"
+                                     if outcome.status == "UPSTREAM_TIMEOUT" else None),
+                    bytes_received=0,
+                    response_size_limit=0,
+                    attempt_id=attempt_id,
+                    error_code=outcome.status,
+                    failure_reason=outcome.failure_reason,
+                )
+            self._log_bing_failure(failure_diagnostic)
             raise GatewayError(outcome.status, diagnostic=failure_diagnostic)
         if outcome.settlement_pending and not parsed_receipt:
+            self._log_bing_failure(failure_diagnostic)
             raise GatewayError("SETTLEMENT_PENDING", diagnostic=failure_diagnostic)
         code, response = outcome.value
         if code != "RESPONSE":
+            self._log_bing_failure(failure_diagnostic)
             raise GatewayError(code, diagnostic=failure_diagnostic)
         if parsed_receipt:
             receipt, error = parsed_receipt[0]
             if error is not None:
+                self._log_bing_failure(failure_diagnostic)
                 raise error
             return receipt
         return await parse_response(response)
+
+    def _log_bing_failure(self, diagnostic):
+        """Log bounded Bing transport facts without URLs, headers, or bodies."""
+        if self.source_id != BING_SOURCE_ID or diagnostic is None:
+            return
+        _LOGGER.warning(
+            "provider_request_failed source=%s code=%s phase=%s http_status=%s "
+            "exception=%s bytes_received=%s",
+            diagnostic.source_id,
+            diagnostic.error_code,
+            diagnostic.failure_phase,
+            diagnostic.http_status,
+            diagnostic.exception_class,
+            diagnostic.bytes_received,
+        )
 
     async def aclose(self):
         if not self._closed:

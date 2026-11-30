@@ -383,6 +383,23 @@ class LiveGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(diagnostic.error_code, "UPSTREAM_ERROR")
         self.assertNotIn(FAKE_SECRET, repr(diagnostic))
 
+    async def test_bing_failure_logs_safe_transport_phase(self):
+        def handler(request):
+            raise httpx.ConnectError("private connection detail " + FAKE_SECRET,
+                                     request=request)
+
+        gateway = self.gateway(BING_SOURCE_ID, handler)
+        with self.assertLogs("app.sources.live_gateway", logging.WARNING) as logs:
+            with self.assertRaisesRegex(GatewayError, "UPSTREAM_ERROR") as caught:
+                await gateway.fetch_page(**self.args(BING_SOURCE_ID))
+
+        self.assertEqual(caught.exception.diagnostic.failure_phase, "REQUEST_DISPATCH")
+        output = " ".join(logs.output)
+        self.assertIn("source=bing_web_serp", output)
+        self.assertIn("phase=REQUEST_DISPATCH", output)
+        self.assertIn("exception=ConnectError", output)
+        self.assertNotIn(FAKE_SECRET, output)
+
     async def test_receipt_persistence_failure_has_safe_diagnostic(self):
         payload = {
             "search_metadata": {"status": "Success"},

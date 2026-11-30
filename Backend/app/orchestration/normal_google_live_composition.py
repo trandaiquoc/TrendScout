@@ -27,7 +27,10 @@ from app.normal_wikimedia_live_policy import (
     normal_google_live_policy,
 )
 from app.orchestration.distributed_public_fetch import DistributedPublicFetch
-from app.sources.bing_search.handler import BingSavedCandidateHandler
+from app.sources.bing_search.handler import (
+    BING_HTTP_TIMEOUT_SECONDS,
+    BingSavedCandidateHandler,
+)
 from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
@@ -43,6 +46,7 @@ from app.sources.google_trends.rss_gateway import GoogleTrendsRSSGateway
 from app.sources.google_trends.rss_handler import GoogleTrendsRSSHandler
 from app.sources.google_trends.workflow import GoogleDiscoveryFallbackHandler
 from app.sources.guarded_collector import CollectionLimits, GuardedQueryCollector
+from app.sources.http_policy import HttpPolicy
 from app.sources.live_gateway import LivePageGateway, SourceApproval
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.refresh_eligibility import (
@@ -935,10 +939,20 @@ async def normal_google_live_composition(*, user_agent,
 
         bing_gateway = None
         if paid_ready and config.paid_bing_approved:
+            # The prior Bing timeout used a 15-second HTTP cap while the
+            # 30-second fenced attempt and 75-second source deadline still had
+            # room. Reserve 5 seconds for settlement and stay inside Vercel's
+            # 120-second function ceiling.
+            bing_http_policy = HttpPolicy(
+                connect_timeout_seconds=5,
+                read_timeout_seconds=BING_HTTP_TIMEOUT_SECONDS - 3,
+                total_timeout_seconds=BING_HTTP_TIMEOUT_SECONDS,
+                max_retries=0,
+            )
             bing_gateway = await LivePageGateway.controlled_network(
                 BING_SOURCE_ID, serpapi_credentials,
                 runtime_approval(BING_SOURCE_ID),
-                runner, clock=utcnow,
+                runner, clock=utcnow, policy=bing_http_policy,
             )
             resources.append(bing_gateway)
 

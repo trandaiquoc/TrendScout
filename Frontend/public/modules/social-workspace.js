@@ -18,6 +18,23 @@ function node(tag, value = '', className = '') {
   return result;
 }
 
+export function decodeProviderText(value) {
+  if (typeof value !== 'string' || !value.includes('&')) return value;
+  return value.replace(/&(?:amp|lt|gt|quot|apos|nbsp|#39|#\d+|#x[\da-f]+);/gi, (entity) => {
+    const reference = entity.slice(1, -1).toLowerCase();
+    const named = {
+      amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', '#39': "'",
+    };
+    if (Object.hasOwn(named, reference)) return named[reference];
+    const radix = reference.startsWith('#x') ? 16 : 10;
+    const digits = reference.slice(radix === 16 ? 2 : 1);
+    const codePoint = Number.parseInt(digits, radix);
+    if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff
+        || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return entity;
+    return String.fromCodePoint(codePoint);
+  });
+}
+
 function field(labelKey, value) {
   const row = node('div');
   row.append(node('dt', t(labelKey)), node('dd', value || '—'));
@@ -77,7 +94,7 @@ export function initializeSocialWorkspace() {
           || typeof video.title !== 'string' || !video.title.trim()) continue;
       const card = node('article', '', 'social-video-card');
       const heading = node('div', '', 'social-video-heading');
-      heading.append(node('h3', video.title));
+      heading.append(node('h3', decodeProviderText(video.title)));
       const source = node('a', t('social.open-video'), 'text-link');
       source.href = `https://www.youtube.com/watch?v=${video.video_id}`;
       source.target = '_blank';
@@ -87,7 +104,7 @@ export function initializeSocialWorkspace() {
 
       const details = node('dl', '', 'detail-list social-video-details');
       details.append(
-        field('social.channel', video.channel_title),
+        field('social.channel', decodeProviderText(video.channel_title)),
         field('social.published', publishedDate(video.published_at, locale)),
       );
       if (Number.isSafeInteger(video.result_rank) && video.result_rank > 0) {

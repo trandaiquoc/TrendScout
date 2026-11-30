@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import { en } from '../public/modules/i18n/en.js';
 import { vi } from '../public/modules/i18n/vi.js';
+import { decodeProviderText } from '../public/modules/social-workspace.js';
 
 const workspaceUrl = new URL('../public/modules/social-workspace.js', import.meta.url);
 const htmlUrl = new URL('../public/index.html', import.meta.url);
@@ -22,6 +23,14 @@ test('Social workspace reads persisted evidence and has no mutation or AI handof
   assert.match(workspace, /topic_category_id: topic\.category_id/);
   assert.match(workspace, /source: source\.source_id/);
   assert.doesNotMatch(workspace, /requestJson|\/api\/v1\/ai|method:\s*['"]POST/);
+  assert.match(workspace, /result\.textContent = String\(value\)/);
+});
+
+test('Social metadata decodes common HTML entities and keeps rendering text-only', () => {
+  assert.equal(decodeProviderText('Food &amp; Drink &#39;trends&#39;'), "Food & Drink 'trends'");
+  assert.equal(decodeProviderText('&lt;script&gt;safe text&lt;/script&gt;'), '<script>safe text</script>');
+  assert.equal(decodeProviderText('&unknown;'), '&unknown;');
+  assert.equal(decodeProviderText('plain text'), 'plain text');
 });
 
 test('Social workspace labels and states are localized in Vietnamese and English', async () => {
