@@ -87,6 +87,7 @@ const STATUS_FIELDS = [
   ['sources.production-readiness', 'production_readiness'],
 ];
 const FETCH_DEFAULTS_KEY = 'trendscout.fetch-default-sources.v1';
+let sourceDescriptors = new Map();
 
 function enabledSourceIds(capabilities) {
   return (Array.isArray(capabilities?.sources) ? capabilities.sources : [])
@@ -439,7 +440,10 @@ export function renderSourceCapabilities(capabilities, translate) {
   renderSerpApiProviderBudget(capabilities, translate);
   renderYouTubeBudget(capabilities, translate);
   const descriptors = new Map((Array.isArray(capabilities?.sources) ? capabilities.sources : []).map(source => [source.source_id, source]));
+  sourceDescriptors = descriptors;
   const grid = document.querySelector('#source-registry-list');
+  const readyList = document.querySelector('#source-ready-list');
+  const lockedList = document.querySelector('#source-locked-list');
   const state = document.querySelector('#source-registry-state');
   if (state) {
     state.hidden = Boolean(capabilities && Array.isArray(capabilities.sources) && descriptors.size);
@@ -449,6 +453,8 @@ export function renderSourceCapabilities(capabilities, translate) {
   if (retry) retry.hidden = Boolean(capabilities && Array.isArray(capabilities.sources));
   if (grid) {
     grid.replaceChildren();
+    readyList?.replaceChildren();
+    lockedList?.replaceChildren();
     for (const descriptor of descriptors.values()) {
       const card=document.createElement('article'); card.className='panel source-card';
       card.dataset.sourceId = descriptor.source_id;
@@ -592,6 +598,28 @@ export function renderSourceCapabilities(capabilities, translate) {
       const enabled=descriptor.enabled_for_current_operation===true; card.classList.toggle('source-card--active',enabled);
       badge.textContent=translate(enabled?'source.enabled':'source.disabled'); badge.classList.toggle('pill--green',enabled);
       grid.append(card);
+      const sourceButton = document.createElement('button');
+      sourceButton.type = 'button';
+      sourceButton.className = 'source-list-item';
+      sourceButton.dataset.sourceId = descriptor.source_id;
+      sourceButton.setAttribute('aria-pressed', 'false');
+      const sourceIcon = createSourceMark(descriptor.source_id);
+      sourceIcon.classList.add('source-list-logo');
+      const sourceCopy = document.createElement('span');
+      sourceCopy.className = 'source-list-copy';
+      const sourceName = document.createElement('strong');
+      sourceName.textContent = descriptor.display_name || descriptor.source_id;
+      const sourceStatus = document.createElement('small');
+      sourceStatus.textContent = translate(enabled ? 'sources.status-ready' : 'sources.status-locked');
+      sourceCopy.append(sourceName, sourceStatus);
+      sourceButton.append(sourceIcon, sourceCopy);
+      sourceButton.addEventListener('click', () => showSourceDetail(descriptor.source_id, translate));
+      (enabled ? readyList : lockedList)?.append(sourceButton);
+    }
+    if (descriptors.size) {
+      const first = [...descriptors.values()].find(item => item.enabled_for_current_operation === true)
+        || descriptors.values().next().value;
+      if (first) showSourceDetail(first.source_id, translate);
     }
   }
 
@@ -623,4 +651,59 @@ export function renderSourceCapabilities(capabilities, translate) {
     mainStatus.classList.toggle('pill--gray', !(enabledSourceCount > 0));
   }
   if (sidebarDot) sidebarDot.className = `status-dot ${enabledSourceCount > 0 ? 'status-dot--green' : 'status-dot--muted'}`;
+}
+
+export function showSourceDetail(sourceId, translate = (key) => key) {
+  const card = [...(document.querySelector('#source-registry-list')?.children || [])]
+    .find((item) => item.dataset.sourceId === sourceId);
+  const panel = document.querySelector('#source-center-detail');
+  const details = card?.querySelector('.source-capability-details');
+  if (!card || !panel || !details) return false;
+
+  document.querySelectorAll('.source-list-item').forEach((item) => {
+    const selected = item.dataset.sourceId === sourceId;
+    item.classList.toggle('is-selected', selected);
+    item.setAttribute('aria-pressed', String(selected));
+  });
+  const heading = document.createElement('div');
+  heading.className = 'source-detail-heading';
+  const name = document.createElement('h2');
+  name.textContent = card.querySelector('h2')?.textContent || sourceId;
+  const summary = card.querySelector(':scope > p')?.cloneNode(true);
+  const status = card.querySelector('.source-card-badges > span')?.cloneNode(true);
+  heading.append(name);
+  if (status) heading.append(status);
+  panel.replaceChildren(heading);
+  if (summary) panel.append(summary);
+  const descriptor = sourceDescriptors.get(sourceId);
+  const rows = document.createElement('dl');
+  rows.className = 'detail-list';
+  const saved = descriptor?.last_saved_fetch || {};
+  const readiness = descriptor?.operational_readiness || descriptor?.configuration_status
+    || descriptor?.adapter_status;
+  capabilityRow(rows, translate('sources.connection-status'), readiness
+    ? localizedStatus(readiness, translate) : translate('common.unavailable'));
+  capabilityRow(rows, translate('sources.latest-fetch'), savedFetchSummary(saved, translate));
+  const recordCount = Number.isInteger(saved.record_count) && saved.record_count >= 0
+    ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(saved.record_count)
+    : translate('common.unavailable');
+  capabilityRow(rows, translate('sources.data-count'), recordCount);
+  const quotaState = descriptor?.provider_quota_status;
+  capabilityRow(rows, translate('sources.quota'), quotaState
+    ? localizedStatus(quotaState, translate) : translate('sources.quota-unknown'));
+  capabilityRow(rows, translate('sources.metric'), descriptor?.metric
+    ? `${localizedMetric(descriptor.metric.name, 'metric', translate)} (${localizedMetric(descriptor.metric.unit, 'unit', translate)})`
+    : translate('common.unavailable'));
+  capabilityRow(rows, translate('sources.scope'), descriptor
+    ? localizedSourceText(descriptor, 'scope', descriptor.market_scope, translate)
+    : translate('common.unavailable'));
+  if (typeof saved.error_code === 'string' && saved.error_code) {
+    const errorKey = `fetch.source-error.${saved.error_code}`;
+    const errorLabel = translate(errorKey);
+    capabilityRow(rows, translate('sources.latest-error'), errorLabel === errorKey ? saved.error_code : errorLabel);
+  }
+  panel.append(rows);
+  const docs = details.querySelector('a[href]')?.cloneNode(true);
+  if (docs) panel.append(docs);
+  return true;
 }

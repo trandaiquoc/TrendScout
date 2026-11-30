@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import {canStartFetch, acceptsDiscovery, isVercelSharedLive} from './Frontend/public/modules/capabilities.js';
 const base = {public_fetch_enabled: true, fetch_enabled: true, authentication_required: false,
   environment_mode: 'local', read_only: false, local_live_demo: true, data_mode: 'LIVE',
-  sources: [{enabled_for_current_operation: true}]};
+  sources: [{source_id:'wikimedia_pageviews_top_per_country', enabled_for_current_operation: true}]};
 assert.equal(canStartFetch(base), true);
 assert.equal(acceptsDiscovery(base, {data_mode:'LIVE'}), true);
 assert.equal(acceptsDiscovery(base, {data_mode:'MIXED'}), true);

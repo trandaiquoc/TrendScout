@@ -1,6 +1,6 @@
 # TrendScout Dashboard
 
-The dashboard is a browser-native HTML, CSS, and JavaScript workspace served by FastAPI at **/dashboard/**. Overview summarizes persisted keyword observations, source coverage, taxonomy, Collections, product opportunities, and seasonal events. Fetch selects enabled sources and shows source-neutral collection status; source-specific evidence remains attributed in the relevant views. Sources, Product Research, and Settings are primary navigation; Runs, keyword detail, algorithms, quality, refresh, and usage views are under Advanced. It uses native ES modules; no frontend framework, npm install, or local bundling step is required.
+The dashboard is a browser-native HTML, CSS, and JavaScript workspace served by FastAPI at **/dashboard/**. Its primary views are Overview, Keywords, Collections, Product recommendations, Sources, and Settings; Advanced contains Run History and Algorithms. Fetch selects available sources and reports source-specific outcomes. Product recommendations use saved keyword or Collection signals and keep supporting evidence visible. Legacy paths redirect into the current views. It uses native ES modules; no frontend framework, npm install, or local bundling step is required.
 
 ## Run locally
 
@@ -16,13 +16,13 @@ To use a different port, set `$env:TREND_SCOUT_DEMO_PORT = '8123'` before runnin
 
 Collection counts show keywords placed directly in a Collection; parent counts include unique keywords in subcollections. Missing counts display as unavailable, not zero. Keyword details keep source records, analysis results and data limitations collapsed until opened. Wikimedia pageviews are approximate observed pageviews; they do not measure search volume or purchase intent.
 
-After a Fetch, source progress is shown separately from dataset materialization, algorithm processing and AI classification. AI jobs can remain pending, be policy-restricted, rate-limited or deferred; the UI shows processed counts and retry time when the server reports them. The Products view lets a user explicitly select up to 20 saved keywords from Keywords, Trends or Collections and request AI product hypotheses. Opening Products does not request inference. Regeneration is a deliberate action and consumes shared quota; cached results are labeled. Settings shows the server-reported models, shared/provider quota, cooldown and eligible/restricted sources. Product output is a research hypothesis, not a validated sales or market claim.
+After a Fetch, source progress is shown separately from dataset materialization, algorithm processing, AI classification, and Collection updates. AI jobs can remain pending, be policy-restricted, rate-limited, or deferred; the UI shows counts and retry time when the server reports them. Product recommendations can start from saved keywords or a Collection. Opening the Products view does not request inference. Regeneration is a deliberate action and consumes shared quota; cached results are labeled. Product output is an evidence-linked hypothesis, not a validated sales or market claim.
 
 ## Frontend structure
 
 - **public/index.html** contains the semantic workspace shell and all ten views.
 - **public/styles.css** supplies the shared foundations; **public/phoenix.css** supplies the rebuilt shell and workspace layouts, Light/Dark presentation, and responsive refinements.
-- **public/app.js** composes shared views and capability state; **public/modules/source-library.js**, **research-workspace.js**, and **run-history.js** own their respective screen interactions and request state.
+- **public/app.js** composes shared views and capability state; focused modules handle Fetch, AI recommendations, source details, settings tabs, and Run History.
 - **public/modules/api.js** is the single HTTP boundary. It issues same-origin GET/POST requests with a bounded timeout and validates JSON/HTTP errors. Fetch submission and checkpoint-recovery POSTs use the Vercel function deadline; only the idempotent Fetch controller retries them with the same request key.
 - **public/modules/capabilities.js** loads server-owned source and Fetch readiness and stores the last-known public response for immediate, stale-labelled rendering after reload.
 - **public/modules/fetch.js** owns the anonymous, idempotent Fetch, bounded status polling, automatic same-key recovery after transient errors or lease expiry, and explicit recovery of a durable job. Hosted LIVE starts the first bounded source slice after enqueue acknowledgement. Each successful continuation response reports whether the slice returned the durable job to the queue, so the browser can start the next slice without an intervening status GET; deferred, concurrent, terminal, and uncertain work still uses the status endpoint.
@@ -45,7 +45,7 @@ Source status is deliberately limited to runtime capability and returned source 
 - **Wikimedia Pageviews:** normal local LIVE composition is available; individual Fetch requests can fail or return partial/cached data. The dashboard distinguishes LIVE from cached delivery.
 - **YouTube, Google Search, and Bing Search:** the Windows LIVE profile enables these when the corresponding credentials are present and runtime gates pass. Capability readiness does not verify that a provider will accept a request; quota, schedule, consent and provider errors can still prevent or limit a Fetch.
 
-Capability data distinguishes adapter implementation from approval, configuration, live verification, and source limitations. No cross-source data is combined. Local search/filter operates only on the API-returned candidate subset (maximum 100); the dashboard identifies this bound when extraction returns more candidates. Weekly refresh, AI usage, and product research screens disclose their unconfigured or illustrative state.
+Capability data distinguishes adapter implementation from approval, configuration, live verification, and source limitations. The interface does not treat a failed capability request as evidence that a provider is unconfigured. Product recommendations disclose when outputs are hypotheses and show the source evidence returned by the server.
 
 ## Static assets and Vercel
 

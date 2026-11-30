@@ -8,7 +8,7 @@ const indexUrl = new URL('../public/index.html', import.meta.url);
 test('initial dashboard uses one bootstrap read and does not preflight a separate dataset read', async () => {
   const app = await readFile(appUrl, 'utf8');
   const bootstrapStart = app.indexOf('async function loadDashboardBootstrap()');
-  const bootstrapEnd = app.indexOf('\nfunction renderQualitySnapshot', bootstrapStart);
+  const bootstrapEnd = app.indexOf('\nfunction localizedAlgorithmName', bootstrapStart);
   assert.notEqual(bootstrapStart, -1);
   assert.notEqual(bootstrapEnd, -1);
   const bootstrap = app.slice(bootstrapStart, bootstrapEnd);
@@ -24,7 +24,7 @@ test('initial dashboard uses one bootstrap read and does not preflight a separat
   assert.match(app.slice(tabStart, tabEnd), /selected === 'analysis' && state\.analytics\?\.view !== 'full'\) void loadAnalytics\(\)/);
 
   const viewLoaderStart = app.indexOf('function loadDashboardView()');
-  const viewLoaderEnd = app.indexOf('\nfunction renderQualitySnapshot', viewLoaderStart);
+  const viewLoaderEnd = app.indexOf('\nfunction localizedAlgorithmName', viewLoaderStart);
   assert.notEqual(viewLoaderStart, -1);
   assert.notEqual(viewLoaderEnd, -1);
   const viewLoader = app.slice(viewLoaderStart, viewLoaderEnd);
@@ -40,8 +40,8 @@ test('initial dashboard uses one bootstrap read and does not preflight a separat
   assert.match(highlights, /Promise\.allSettled\(/);
   assert.match(highlights, /\/api\/v1\/collections\?view=highlights/);
   assert.match(highlights, /\/api\/v1\/ai\/product-ideas\?limit=5&offset=0/);
-  assert.match(highlights, /\/api\/v1\/seasonal-calendar\?year=/);
-  assert.match(highlights, /item\.name_key \? t\(item\.name_key\)/);
+  assert.doesNotMatch(highlights, /\/api\/v1\/seasonal-calendar/);
+  assert.doesNotMatch(highlights, /dashboard-events/);
   assert.doesNotMatch(highlights, /method:\s*['"]POST['"]/);
   assert.doesNotMatch(highlights, /inference|generate/);
 
@@ -71,7 +71,7 @@ test('Dashboard shows persisted cross-source observations instead of a Wikimedia
   assert.doesNotMatch(html, /id="pageviews-chart"|id="overview-top-keywords"|id="main-source-status"/);
   assert.doesNotMatch(html, /data-i18n="brand\.demo"/);
   assert.match(html, /href="\/keywords" data-route="keywords"/);
-  assert.match(html, /href="\/industries" data-route="industries"/);
+  assert.match(html, /href="\/keywords\?classification=CLASSIFIED" data-deep-route="true"/);
   assert.match(html, /href="\/keywords\?classification=UNKNOWN" data-deep-route="true"/);
   assert.match(html, /href="\/sources" data-route="sources"/);
   assert.match(app, /renderDashboardRecentKeywords\(data\.keywords\)/);
@@ -86,6 +86,19 @@ test('Dashboard shows persisted cross-source observations instead of a Wikimedia
   assert.doesNotMatch(app, /renderObservedVolumeChart|top_observed_context/);
 });
 
+test('Keywords route presents a focused heading and hides dashboard-only panels', async () => {
+  const [app, html, styles] = await Promise.all([
+    readFile(appUrl, 'utf8'), readFile(indexUrl, 'utf8'),
+    readFile(new URL('../public/styles.css', import.meta.url), 'utf8'),
+  ]);
+  assert.match(html, /class="keyword-page-heading"[\s\S]*?id="keyword-page-title"/);
+  assert.match(app, /route\.nav === 'keywords' \? 'keyword-page-title' : 'overview-heading'/);
+  assert.match(app, /setKeywordResultCount\(number\(result\.total\)\)/);
+  assert.match(styles, /html\.keyword-discovery-route \[data-view="overview"\] > \.hero/);
+  assert.match(styles, /html\.keyword-discovery-route #dashboard-overview-panel > \.dashboard-snapshot/);
+  assert.match(styles, /html\.keyword-discovery-route #dashboard-overview-panel \.table-panel \{ display: block !important; \}/);
+});
+
 test('Dashboard defers analysis-only DOM until the Analysis tab is opened', async () => {
   const app = await readFile(appUrl, 'utf8');
   const analyticsStart = app.indexOf('async function loadAnalytics(');
@@ -94,7 +107,7 @@ test('Dashboard defers analysis-only DOM until the Analysis tab is opened', asyn
   assert.notEqual(analyticsEnd, -1);
   const analytics = app.slice(analyticsStart, analyticsEnd);
   assert.match(analytics, /async function loadAnalytics\(preloadedData = null, \{ includeDetails = true \} = \{\}\)/);
-  assert.match(analytics, /if \(includeDetails\) renderQualitySnapshot\(latest\)/);
+  assert.doesNotMatch(analytics, /renderQualitySnapshot|quality-snapshot/);
   assert.match(analytics, /if \(!includeDetails\) return;[\s\S]*?renderDataTable\(\$\('#analysis-source-volume'\)/);
   const tabStart = app.indexOf('function setDashboardTab(');
   const tabEnd = app.indexOf('\nfunction updateNavigationLabels', tabStart);

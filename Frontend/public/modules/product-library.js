@@ -1,8 +1,6 @@
 import { getJson, requestJson } from './api.js';
 import { formatTimestamp } from './format.js';
 import { getLocale, t } from './i18n.js';
-import { safeMarketplaceUrl } from './ai-ui.js';
-import { followEntity, watchlistLabel } from './watchlist-actions.js';
 
 const $ = (selector) => document.querySelector(selector);
 const create = (tag, value = '', className = '') => {
@@ -12,7 +10,6 @@ const create = (tag, value = '', className = '') => {
   return node;
 };
 const label = (key, fallback = key) => t(key) === key ? fallback : t(key);
-const statusValues = ['SAVED', 'SHORTLIST', 'RESEARCHING', 'NEEDS_REVIEW', 'VALIDATED', 'ARCHIVED'];
 const editableFields = [
   ['product_name', 'product-library.product-name', 120],
   ['product_category', 'product-library.product-category', 120],
@@ -21,37 +18,29 @@ const editableFields = [
 ];
 
 export function initializeProductLibrary() {
-  const state = { items: [], nextOffset: null, selectedIds: new Set(), researchCreated: new Set(), sequence: 0, timer: null };
+  const state = { items: [], nextOffset: null, selectedIds: new Set(), sequence: 0, timer: null };
   const root = $('#product-library-records');
-  const routeIndustry = new URLSearchParams(window.location.search).get('industry');
-  const industryFilter = $('#product-library-industry');
-  if (routeIndustry && industryFilter && !industryFilter.value) industryFilter.value = routeIndustry;
-
   function requestParams(offset = 0) {
     const params = new URLSearchParams({ limit: '50', offset: String(offset) });
     const ideaId = new URLSearchParams(window.location.search).get('idea_id');
     const query = $('#product-library-search')?.value.trim();
-    const category = $('#product-library-category')?.value.trim();
-    const industry = $('#product-library-industry')?.value.trim()
-      || new URLSearchParams(window.location.search).get('industry')?.trim();
-    const collection = $('#product-library-collection')?.value.trim();
-    const createdFrom = $('#product-library-created-from')?.value;
-    const createdTo = $('#product-library-created-to')?.value;
-    const updatedFrom = $('#product-library-updated-from')?.value;
-    const updatedTo = $('#product-library-updated-to')?.value;
-    const status = $('#product-library-status')?.value;
     if (query) params.set('q', query);
     if (/^[a-f0-9]{32}$/i.test(ideaId || '')) params.set('idea_id', ideaId);
-    if (category) params.set('category', category);
-    if (industry) params.set('industry', industry);
-    if (collection) params.set('collection', collection);
-    if (createdFrom) params.set('created_from', createdFrom);
-    if (createdTo) params.set('created_to', createdTo);
-    if (updatedFrom) params.set('updated_from', updatedFrom);
-    if (updatedTo) params.set('updated_to', updatedTo);
-    if (status) params.set('status', status);
     if ($('#product-library-favorites')?.checked) params.set('favorite', 'true');
     return params;
+  }
+
+  async function patchIdea(item, updates, statusNode) {
+    if (statusNode) statusNode.textContent = label('product-library.saving', 'Saving…');
+    try {
+      await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}`, {
+        method: 'PATCH', body: updates, locale: getLocale(),
+      });
+      if (statusNode) statusNode.textContent = label('product-library.saved', 'Saved');
+      await load();
+    } catch (error) {
+      if (statusNode) statusNode.textContent = error?.message || label('product-library.save-error', 'Could not save changes.');
+    }
   }
 
   function appendCompare() {
@@ -88,88 +77,6 @@ export function initializeProductLibrary() {
       body.append(row);
     }
     table.append(body); compareRoot.append(table);
-  }
-
-  async function patchIdea(item, updates, statusNode) {
-    if (statusNode) statusNode.textContent = label('product-library.saving', 'Saving…');
-    try {
-      await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}`, {
-        method: 'PATCH', body: updates, locale: getLocale(),
-      });
-      if (statusNode) statusNode.textContent = label('product-library.saved', 'Saved');
-      await load();
-    } catch (error) {
-      if (statusNode) statusNode.textContent = error?.message || label('product-library.save-error', 'Could not save changes.');
-    }
-  }
-
-  async function createResearch(item, statusNode, button) {
-    const recommendation = item.recommendation || {};
-    const subject = String(recommendation.product_name || '').trim();
-    const hypothesis = String(recommendation.why_this_product || '').trim();
-    if (!subject || !hypothesis) {
-      statusNode.textContent = label('product-library.research-invalid', 'This saved idea needs a product name and rationale before it can be researched.');
-      return;
-    }
-    const relatedIds = Array.isArray(recommendation.related_keyword_ids)
-      ? [...new Set(recommendation.related_keyword_ids.filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 128))]
-      : [];
-    const collectionIds = [...new Set((Array.isArray(recommendation.related_context) ? recommendation.related_context : [])
-      .flatMap((context) => Array.isArray(context?.collections) ? context.collections : [])
-      .map((collection) => collection?.id)
-      .filter((id) => typeof id === 'string' && id.trim() && id.length <= 128))].slice(0, 20);
-    const evidence = [
-      `Saved product idea: ${item.id}`,
-      relatedIds.length ? `Related keyword IDs: ${relatedIds.join(', ')}` : '',
-      Array.isArray(recommendation.supporting_evidence_ids) && recommendation.supporting_evidence_ids.length
-        ? `Evidence IDs: ${recommendation.supporting_evidence_ids.join(', ')}` : '',
-      item.lineage ? `AI provenance: ${JSON.stringify(item.lineage).slice(0, 1500)}` : '',
-      ...(item.user_edits?.marketplace_references || []).map((reference) => [
-        `Marketplace reference: ${reference.title} — ${reference.retailer}`,
-        reference.price == null ? '' : `Observed price: ${reference.price} ${reference.currency || ''}`,
-        `Listing URL: ${reference.listing_url}`,
-        `Observed: ${reference.observed_at}`,
-        reference.evidence ? `Evidence: ${reference.evidence}` : '',
-        reference.competitor_notes ? `Competitor notes: ${reference.competitor_notes}` : '',
-      ].filter(Boolean).join('\n')),
-    ].filter(Boolean).join('\n');
-    const joinText = (value) => Array.isArray(value) ? value.join('\n') : String(value || '');
-    const payload = {
-      keyword_id: relatedIds.length === 1 ? relatedIds[0] : null,
-      product_idea_id: item.id,
-      collection_ids: collectionIds,
-      subject,
-      hypothesis,
-      product_category: String(recommendation.product_category || '').slice(0, 160),
-      niche: String(recommendation.consumer_segment || '').slice(0, 160),
-      competitor_notes: joinText(recommendation.competition_risks).slice(0, 4000),
-      market_evidence: evidence.slice(0, 4000),
-      ip_notes: joinText(recommendation.ip_risks).slice(0, 3000),
-      risk_notes: [
-        recommendation.uncertainty ? `Uncertainty: ${recommendation.uncertainty}` : '',
-        recommendation.regulatory_risks ? `Regulatory risks: ${joinText(recommendation.regulatory_risks)}` : '',
-      ].filter(Boolean).join('\n\n').slice(0, 3000),
-      findings: [
-        recommendation.possible_materials ? `Materials: ${joinText(recommendation.possible_materials)}` : '',
-        recommendation.manufacturing_considerations ? `Manufacturing considerations: ${joinText(recommendation.manufacturing_considerations)}` : '',
-        recommendation.export_considerations ? `Export considerations: ${joinText(recommendation.export_considerations)}` : '',
-        recommendation.research_steps ? `Research steps: ${joinText(recommendation.research_steps)}` : '',
-      ].filter(Boolean).join('\n\n').slice(0, 4000),
-      status: 'DRAFT',
-    };
-    button.disabled = true;
-    statusNode.textContent = label('product-library.research-saving', 'Saving a draft to Product Research…');
-    try {
-      await requestJson('/api/v1/research', { method: 'POST', body: payload, locale: getLocale() });
-      state.researchCreated.add(item.id);
-      button.textContent = label('product-library.research-saved', 'Saved to Product Research');
-      statusNode.replaceChildren();
-      const link = create('a', label('product-library.open-research', 'Open Product Research'));
-      link.href = '/research'; link.dataset.route = 'research'; statusNode.append(link);
-    } catch (error) {
-      button.disabled = false;
-      statusNode.textContent = error?.message || label('product-library.research-error', 'Could not save this idea to Product Research.');
-    }
   }
 
   function referenceUrl(value) {
@@ -268,12 +175,7 @@ export function initializeProductLibrary() {
     const card = create('article', '', 'product-idea-card');
     const header = create('div', '', 'product-idea-card-header');
     header.append(create('h3', display.product_name || label('common.unavailable', 'Unavailable')));
-    const status = create('select');
-    status.setAttribute('aria-label', t('product-library.status-for', { name: display.product_name || '' }));
-    statusValues.forEach((value) => status.add(new Option(label(`product-library.status.${value.toLowerCase()}`, value), value)));
-    status.value = item.status;
-    status.addEventListener('change', () => void patchIdea(item, { status: status.value }));
-    header.append(status); card.append(header);
+    card.append(header);
     card.append(create('p', display.product_category || label('common.unavailable', 'Unavailable'), 'product-idea-meta'));
     const meta = create('p', '', 'product-idea-meta');
     meta.textContent = t('product-library.dates', {
@@ -309,23 +211,6 @@ export function initializeProductLibrary() {
     }
     details.append(summary); card.append(details);
     card.append(renderMarketplaceReferences(item));
-
-    const marketplaceLinks = Array.isArray(item.recommendation?.marketplace_research_links)
-      ? item.recommendation.marketplace_research_links : [];
-    const marketplace = create('section', '', 'ai-product-output-section');
-    const marketplaceList = create('ul');
-    marketplaceLinks.forEach((itemLink) => {
-      const href = safeMarketplaceUrl(itemLink?.url);
-      if (!href) return;
-      const link = create('a', itemLink.marketplace || href);
-      link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer';
-      const entry = create('li'); entry.append(link); marketplaceList.append(entry);
-    });
-    if (marketplaceList.childElementCount) {
-      marketplace.append(create('h4', label('ai.products.marketplace-links', 'Marketplace research links')));
-      marketplace.append(marketplaceList, create('p', label('ai.products.links-not-visited', 'These research links have not been visited or verified.'), 'fine-print'));
-      card.append(marketplace);
-    }
 
     const related = Array.isArray(item.recommendation?.related_context) ? item.recommendation.related_context : [];
     const relatedKeywords = new Map();
@@ -380,45 +265,6 @@ export function initializeProductLibrary() {
     edit.append(save, editStatus); card.append(edit);
 
     const actions = create('div', '', 'product-idea-actions');
-    const followStatus = create('p', '', 'product-idea-meta');
-    followStatus.setAttribute('role', 'status');
-    const watchActions = create('div', '', 'product-idea-watch-actions');
-    const followProduct = create('button', label('watchlist.follow-product', 'Follow Product Opportunity'), 'button button-secondary');
-    followProduct.type = 'button';
-    followProduct.addEventListener('click', async () => {
-      followProduct.disabled = true;
-      try {
-        await followEntity('PRODUCT_OPPORTUNITY', item.id, display.product_name || 'Product Opportunity');
-        followStatus.textContent = watchlistLabel('watchlist.saved', 'Item added to the Watchlist.');
-      } catch (error) {
-        followProduct.disabled = false;
-        followStatus.textContent = error?.message || watchlistLabel('watchlist.error', 'Could not update the Watchlist.');
-      }
-    });
-    watchActions.append(followProduct);
-    if (typeof display.consumer_segment === 'string' && display.consumer_segment.trim()) {
-      const followNiche = create('button', label('watchlist.follow-niche', 'Follow niche'), 'button button-secondary');
-      followNiche.type = 'button';
-      followNiche.addEventListener('click', async () => {
-        followNiche.disabled = true;
-        try {
-          await followEntity('NICHE', display.consumer_segment, display.consumer_segment.trim());
-          followStatus.textContent = watchlistLabel('watchlist.saved', 'Item added to the Watchlist.');
-        } catch (error) {
-          followNiche.disabled = false;
-          followStatus.textContent = error?.message || watchlistLabel('watchlist.error', 'Could not update the Watchlist.');
-        }
-      });
-      watchActions.append(followNiche);
-    }
-    const researchStatus = create('p', '', 'product-idea-meta');
-    researchStatus.setAttribute('role', 'status'); researchStatus.setAttribute('aria-live', 'polite');
-    const research = create('button', state.researchCreated.has(item.id)
-      ? label('product-library.research-saved', 'Saved to Product Research')
-      : label('product-library.create-research', 'Save to Research'), 'button button-secondary');
-    research.type = 'button'; research.disabled = state.researchCreated.has(item.id);
-    research.setAttribute('aria-label', t('product-library.create-research-named', { name: display.product_name || '' }));
-    research.addEventListener('click', () => void createResearch(item, researchStatus, research));
     const favorite = create('button', item.is_favorite ? label('product-library.unfavorite', 'Remove favorite') : label('product-library.favorite', 'Add favorite'), 'button button-secondary');
     favorite.type = 'button'; favorite.setAttribute('aria-pressed', String(Boolean(item.is_favorite)));
     favorite.addEventListener('click', () => void patchIdea(item, { is_favorite: !item.is_favorite }));
@@ -438,7 +284,7 @@ export function initializeProductLibrary() {
         void removeIdea(item);
       }
     });
-    actions.append(research, favorite, compare, remove); card.append(actions, watchActions, followStatus, researchStatus);
+    actions.append(favorite, compare, remove); card.append(actions);
     return card;
   }
 
@@ -468,15 +314,6 @@ export function initializeProductLibrary() {
   async function load({ append = false } = {}) {
     const sequence = ++state.sequence;
     const offset = append ? state.nextOffset ?? 0 : 0;
-    const createdFrom = $('#product-library-created-from')?.value;
-    const createdTo = $('#product-library-created-to')?.value;
-    const updatedFrom = $('#product-library-updated-from')?.value;
-    const updatedTo = $('#product-library-updated-to')?.value;
-    if ((createdFrom && createdTo && createdFrom > createdTo)
-      || (updatedFrom && updatedTo && updatedFrom > updatedTo)) {
-      $('#product-library-status-message').textContent = label('product-library.invalid-date-range', 'The start date must be on or before the end date.');
-      return;
-    }
     if (!append) $('#product-library-status-message').textContent = label('product-library.loading', 'Loading saved ideas…');
     try {
       const result = await getJson(`/api/v1/ai/product-ideas?${requestParams(offset)}`, { locale: getLocale() });
@@ -506,23 +343,10 @@ export function initializeProductLibrary() {
   }
 
   $('#product-library-search')?.addEventListener('input', scheduleLoad);
-  $('#product-library-category')?.addEventListener('input', scheduleLoad);
-  $('#product-library-industry')?.addEventListener('input', scheduleLoad);
-  $('#product-library-collection')?.addEventListener('input', scheduleLoad);
-  $('#product-library-created-from')?.addEventListener('change', () => void load());
-  $('#product-library-created-to')?.addEventListener('change', () => void load());
-  $('#product-library-updated-from')?.addEventListener('change', () => void load());
-  $('#product-library-updated-to')?.addEventListener('change', () => void load());
-  $('#product-library-status')?.addEventListener('change', () => void load());
   $('#product-library-favorites')?.addEventListener('change', () => void load());
   $('#product-library-more')?.addEventListener('click', () => void load({ append: true }));
   document.addEventListener('trendscout:route', (event) => {
-    if (event.detail?.page === 'products') {
-      const industry = new URLSearchParams(window.location.search).get('industry');
-      const field = $('#product-library-industry');
-      if (industry && field) field.value = industry;
-      void load();
-    }
+    if (event.detail?.page === 'products') void load();
   });
   document.addEventListener('trendscout:product-idea-saved', () => void load());
   document.addEventListener('trendscout:locale', () => {

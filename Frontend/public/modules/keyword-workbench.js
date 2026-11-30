@@ -1,7 +1,6 @@
 import { getJson, requestJson } from './api.js';
 import { formatDate, formatNumber, formatTimestamp } from './format.js';
 import { getLocale, t } from './i18n.js';
-import { followEntity, watchlistLabel } from './watchlist-actions.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const make = (tag, value = '', className = '') => {
@@ -555,11 +554,7 @@ function build() {
       detail: { collectionId: state.collectionId },
     }));
   });
-  const researchLink = make('a', labels('research.create-from-collection', 'Start research from this Collection'), 'button button-secondary');
-  researchLink.id = 'workbench-research-collection';
-  researchLink.hidden = true;
-  researchLink.dataset.deepRoute = 'true';
-  contextActions.append(contextCount, productIdeas, researchLink);
+  contextActions.append(contextCount, productIdeas);
   context.append(contextTitle, contextActions); main.append(context);
   const filters = make('form', '', 'workbench-filters'); filters.addEventListener('submit', (event) => event.preventDefault());
   const query = make('input'); query.type = 'search'; query.maxLength = 100; query.placeholder = labels('keywords.search-placeholder', 'Search keywords'); query.setAttribute('aria-label', labels('keywords.search-label', 'Search keywords')); query.id = 'workbench-query';
@@ -694,7 +689,6 @@ function renderTree() {
   const contextTitle=$('#workbench-context-title');
   if(contextTitle) contextTitle.textContent=state.collectionId ? nameOf(state.items.find(item=>item.id===state.collectionId)||{name:labels('workbench.collections','Collections')}) : state.filterState==='unassigned' ? labels('workbench.unclassified','Not in a Collection') : labels('workbench.all-keywords','All keywords');
   const productIdeas=$('#workbench-product-ideas'); if(productIdeas) productIdeas.hidden=!state.collectionId;
-  const researchLink=$('#workbench-research-collection'); if(researchLink){researchLink.hidden=!state.collectionId;researchLink.href=state.collectionId?`/research?collection_id=${encodeURIComponent(state.collectionId)}`:'/research';}
   const sidebar=tree.closest('.workbench-sidebar');const scrollTop=sidebar?.scrollTop??0;const pageX=window.scrollX,pageY=window.scrollY;const renderSequence=++state.treeRenderSequence;
   const focused=document.activeElement;const focusedRow=focused?.closest?.('[data-collection-node]');const focusId=focusedRow?.dataset.collectionId;const focusClass=focused?.classList.contains('workbench-disclosure')?'workbench-disclosure':focused?.classList.contains('workbench-tree-item')?'workbench-tree-item':focused?.classList.contains('workbench-context-button')?'workbench-context-button':'';
   const search=$('input[type="search"]',tree.parentElement)?.value.trim().toLocaleLowerCase()||'';
@@ -1002,8 +996,7 @@ function renderCollectionMembershipLinks(detail) {
 }
 
 async function openDetail(id,trigger){const inspector=$('#workbench-detail');state.detailTrigger=trigger?.isConnected?trigger:null;state.detailId=id;updateRoute();const sequence=++state.detailSequence;inspector.replaceChildren();inspector.removeAttribute('aria-describedby');const head=make('div','','panel-heading');head.append(labelDialog(inspector,make('h2',labels('detail.loading','Loading keyword details'))));const close=button('×','text-button');close.setAttribute('aria-label',labels('collections.cancel','Close'));close.addEventListener('click',clearDetail);head.append(close);inspector.append(head);try{const detail=await getJson(`/api/v1/collections/keywords/${encodeURIComponent(id)}`,{locale:getLocale()});if(sequence!==state.detailSequence||!inspector.isConnected)return;inspector.replaceChildren();const title=make('div','','panel-heading');const titleHeading=labelDialog(inspector,make('h2',detail.keyword));titleHeading.tabIndex=-1;title.append(titleHeading);const done=button('×','text-button');done.setAttribute('aria-label',labels('collections.cancel','Close'));done.addEventListener('click',clearDetail);title.append(done);inspector.append(title);
-  const follow=button(watchlistLabel('watchlist.follow-keyword','Follow keyword'),'button button-secondary');const followStatus=make('p','','fine-print');followStatus.setAttribute('role','status');follow.addEventListener('click',async()=>{follow.disabled=true;try{await followEntity('KEYWORD',id,detail.keyword);followStatus.textContent=labels('watchlist.saved','Item added to the Watchlist.');}catch(error){follow.disabled=false;followStatus.textContent=error?.message||labels('watchlist.error','Could not update the Watchlist.');}});const researchLink=make('a',labels('research.create-from-keyword','Start research from this keyword'),'button button-secondary');researchLink.href=`/research?keyword_id=${encodeURIComponent(id)}`;researchLink.dataset.deepRoute='true';inspector.append(follow,followStatus,researchLink);
-  const index=state.rows.findIndex(item=>item.id===id);
+  const recommend=make('a',labels('ai.products.from-keyword','Get product ideas from this keyword'),'button button-secondary');recommend.href=`/products?keyword_id=${encodeURIComponent(id)}`;recommend.dataset.deepRoute='true';inspector.append(recommend);  const index=state.rows.findIndex(item=>item.id===id);
   if(index>=0){const navigation=make('nav','','workbench-detail-navigation');navigation.setAttribute('aria-label',labels('workbench.details','Keyword details'));const previous=button(labels('phoenix.previous-keyword','Previous keyword'),'button button-secondary');const next=button(labels('phoenix.next-keyword','Next keyword'),'button button-secondary');previous.disabled=index===0;next.disabled=index===state.rows.length-1;previous.addEventListener('click',()=>openDetail(state.rows[index-1].id,state.detailTrigger));next.addEventListener('click',()=>openDetail(state.rows[index+1].id,state.detailTrigger));navigation.append(previous,make('span',formatted('phoenix.keyword-position',{current:number(index+1),total:number(state.rows.length)},'{current} / {total} on this page')),next);inspector.append(navigation);}
   const fields=make('dl','','workbench-detail-grid');const add=(label,value)=>{const wrap=make('div');const dd=make('dd');wrap.append(make('dt',label));if(value&&typeof value==='object'&&value.nodeType)dd.append(value);else dd.textContent=value??labels('common.unavailable','Unavailable');wrap.append(dd);fields.append(wrap);};
   const evidenceData=detail.evidence&&typeof detail.evidence==='object'?detail.evidence:{};const evidenceRows=Array.isArray(evidenceData.evidence)?evidenceData.evidence:[];const metricRecord=evidenceRows.find(item=>item.views_ceil!=null||item.approximate_views!=null)||evidenceData;const metricValue=metricRecord.views_ceil??metricRecord.approximate_views;
@@ -1035,7 +1028,7 @@ function openManageDialog(item){
 
   const settings=make('section','','collection-manage-section');settings.append(make('h3',labels('workbench.manage-settings','Collection settings')));const settingsActions=make('div','','collection-manage-actions');
   const edit=button(labels('collections.edit','Edit'));edit.addEventListener('click',()=>{dialog.close();openCollectionDialog(item);});settingsActions.append(edit);
-  const follow=button(labels('watchlist.follow-collection','Follow Collection'),'button button-secondary');follow.addEventListener('click',async()=>{follow.disabled=true;try{await followEntity('COLLECTION',item.id,nameOf(item));status(labels('watchlist.saved','Item added to the Watchlist'));}catch(error){follow.disabled=false;status(error?.message||labels('watchlist.error','Could not update the Watchlist'),true);}});settingsActions.append(follow);
+
   const auto=button(labels(item.auto_match?'workbench.disable-auto':'workbench.enable-auto',item.auto_match?'Stop automatic keyword placement':'Allow automatic keyword placement'));auto.setAttribute('aria-pressed',String(item.auto_match));auto.addEventListener('click',async()=>{try{await requestJson(`/api/v1/collections/${encodeURIComponent(item.id)}`,{method:'PATCH',body:{auto_match:!item.auto_match},locale:getLocale()});dialog.close();await refresh();status(labels('collections.saved','Collection saved'));}catch(error){status(error.message||labels('collections.error','Could not update Collection'),true);}});settingsActions.append(auto);settings.append(settingsActions);panel.append(settings);
 
   const mergeSection=make('section','','collection-manage-section');mergeSection.append(make('h3',labels('workbench.manage-merge','Merge into another Collection')));

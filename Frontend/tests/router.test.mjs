@@ -6,20 +6,20 @@ test('clean routes resolve to a page and active navigation destination', () => {
   assert.deepEqual(resolveLocation({ pathname: '/' }), {
     page: 'overview', nav: 'overview', tab: 'overview', pathname: '/', search: '', replace: false,
   });
-  assert.equal(resolveLocation({ pathname: '/trends' }).tab, 'analysis');
+  assert.equal(resolveLocation({ pathname: '/trends' }).pathname, '/');
   assert.equal(resolveLocation({ pathname: '/keywords' }).focus, 'discover-results-heading');
   assert.equal(resolveLocation({ pathname: '/collections' }).mode, 'collections');
   assert.deepEqual(resolveLocation({ pathname: '/industries/entertainment.film' }), {
-    page: 'industries', nav: 'industries', pathname: '/industries/entertainment.film',
-    search: '', itemId: 'entertainment.film', replace: false,
+    page: 'overview', nav: 'keywords', tab: 'overview', focus: 'discover-results-heading',
+    pathname: '/keywords', search: '?topic_category_id=entertainment.film', replace: true, legacy: true,
   });
-  assert.equal(resolveLocation({ pathname: '/industries' }).page, 'industries');
-  assert.equal(resolveLocation({ pathname: '/watchlist' }).page, 'watchlist');
-  assert.equal(resolveLocation({ pathname: '/niches' }).nav, 'niches');
-  assert.deepEqual(resolveLocation({ pathname: '/social' }), {
-    page: 'social', nav: 'social', pathname: '/social', search: '', replace: false,
-  });
-  assert.equal(resolveLocation({ pathname: '/seasonal-calendar' }).page, 'calendar');
+  assert.equal(resolveLocation({ pathname: '/industries' }).pathname, '/keywords');
+  assert.equal(resolveLocation({ pathname: '/watchlist' }).pathname, '/keywords');
+  assert.equal(resolveLocation({ pathname: '/niches' }).pathname, '/products');
+  assert.equal(resolveLocation({ pathname: '/social' }).pathname, '/sources');
+  assert.equal(resolveLocation({ pathname: '/seasonal-calendar' }).pathname, '/');
+  assert.equal(resolveLocation({ pathname: '/quality' }).pathname, '/runs');
+  assert.equal(resolveLocation({ pathname: '/research' }).pathname, '/products');
   assert.equal(resolveLocation({ pathname: '/sources/google_web_serp' }).itemId, 'google_web_serp');
 });
 
@@ -28,8 +28,21 @@ test('legacy hashes migrate to clean paths while preserving query parameters', (
   assert.equal(route.pathname, '/keywords');
   assert.equal(route.search, '?q=coffee');
   assert.equal(route.replace, true);
-  assert.equal(resolveLocation({ pathname: '/', hash: '#analysis' }).pathname, '/trends');
+  assert.equal(resolveLocation({ pathname: '/', hash: '#analysis' }).pathname, '/');
   assert.equal(resolveLocation({ pathname: '/', hash: '#results' }).pathname, '/keywords');
+});
+
+test('Analysis uses the dashboard tab query and legacy Trends URLs preserve it', () => {
+  const route = resolveLocation({ pathname: '/', search: '?source=google_web_serp&tab=analysis' });
+  assert.equal(route.page, 'overview');
+  assert.equal(route.nav, 'overview');
+  assert.equal(route.tab, 'analysis');
+  assert.equal(resolveLocation({ pathname: '/trends' }).search, '?tab=analysis');
+  assert.equal(resolveLocation({ pathname: '/trends', search: '?from=2026-01-01' }).search,
+    '?from=2026-01-01&tab=analysis');
+  const hashRoute = resolveLocation({ pathname: '/', hash: '#analysis' });
+  assert.equal(hashRoute.tab, 'analysis');
+  assert.equal(hashRoute.search, '?tab=analysis');
 });
 
 test('unknown paths fall back to overview without dropping the query', () => {
@@ -40,7 +53,7 @@ test('unknown paths fall back to overview without dropping the query', () => {
 });
 
 test('route names have no dashboard prefix', () => {
-  for (const name of ['overview', 'keywords', 'industries', 'collections', 'niches', 'social', 'calendar', 'products', 'research', 'watchlist', 'trends', 'sources', 'algorithms', 'runs', 'quality', 'settings']) {
+  for (const name of ['overview', 'keywords', 'collections', 'products', 'sources', 'algorithms', 'runs', 'settings']) {
     assert.equal(pathForView(name).includes('dashboard'), false);
   }
 });

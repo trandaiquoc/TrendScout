@@ -18,7 +18,6 @@ let capabilitiesLoadedAt = 0;
 let capabilitySequence = 0;
 let searchSequence = 0;
 let selectionHydrationSequence = 0;
-let seasonalContextSequence = 0;
 let selectedKeywords = new Map();
 let requestKey = null;
 let activeRecommendationJob = null;
@@ -52,6 +51,12 @@ function renderCapabilityPanel() {
   root.replaceChildren();
   if (!capabilities) {
     root.append(make('div', label('ai.settings.unavailable', 'AI capability status is unavailable.')));
+    const badge = $('#settings-llm-state');
+    if (badge) {
+      badge.textContent = label('settings.llm-unknown', 'Status unavailable');
+      badge.classList.remove('pill--green');
+      badge.classList.add('pill--gray');
+    }
     return;
   }
   const models = capabilities.models || {};
@@ -105,34 +110,22 @@ async function loadCapabilities(force = false) {
   return capabilities;
 }
 
-function navigateToProducts(ids, { seasonalEventId = '', seasonalEventYear = null } = {}) {
+function navigateToProducts(ids) {
   const unique = [...new Set(ids)].filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 64);
-  const hasSeasonalContext = typeof seasonalEventId === 'string'
-    && /^[a-z0-9-]{1,64}$/.test(seasonalEventId)
-    && Number.isInteger(seasonalEventYear) && seasonalEventYear >= 2020 && seasonalEventYear <= 2100;
-  if ((!unique.length && !hasSeasonalContext) || unique.length > 20) {
+  if (!unique.length || unique.length > 20) {
     setStatus(t('ai.products.scope-limit', { max: 20 }), true);
     return;
   }
   const url = new URL('/products', window.location.origin);
   unique.forEach((id) => url.searchParams.append('keyword_id', id));
-  if (hasSeasonalContext) {
-    url.searchParams.set('seasonal_event_id', seasonalEventId);
-    url.searchParams.set('seasonal_event_year', String(seasonalEventYear));
-  }
   window.history.pushState(null, '', `${url.pathname}${url.search}`);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
-function navigateToCollectionProducts(collectionId, { seasonalEventId = '', seasonalEventYear = null } = {}) {
+function navigateToCollectionProducts(collectionId) {
   if (typeof collectionId !== 'string' || !collectionId || collectionId.length > 128) return;
   const url = new URL('/products', window.location.origin);
   url.searchParams.set('collection_id', collectionId);
-  if (typeof seasonalEventId === 'string' && /^[a-z0-9-]{1,64}$/.test(seasonalEventId)
-      && Number.isInteger(seasonalEventYear) && seasonalEventYear >= 2020 && seasonalEventYear <= 2100) {
-    url.searchParams.set('seasonal_event_id', seasonalEventId);
-    url.searchParams.set('seasonal_event_year', String(seasonalEventYear));
-  }
   window.history.pushState(null, '', `${url.pathname}${url.search}`);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
@@ -310,44 +303,6 @@ async function loadTopicFromRoute() {
   void searchKeywords();
 }
 
-async function loadSeasonalEventContextFromRoute() {
-  const context = $('#ai-product-seasonal-context');
-  if (!context) return;
-  const sequence = ++seasonalContextSequence;
-  const params = new URLSearchParams(window.location.search);
-  const eventId = params.get('seasonal_event_id') || '';
-  const year = Number(params.get('seasonal_event_year'));
-  if (!/^[a-z0-9-]{1,64}$/.test(eventId) || !Number.isInteger(year) || year < 2020 || year > 2100) {
-    context.hidden = true;
-    context.textContent = '';
-    return;
-  }
-  context.hidden = false;
-  context.textContent = label('common.loading', 'Loading…');
-  try {
-    const result = await getJson(`/api/v1/seasonal-calendar?year=${year}`, { locale: getLocale() });
-    if (sequence !== seasonalContextSequence) return;
-    const event = result.items?.find((item) => item.id === eventId);
-    if (!event) {
-      context.textContent = label('ai.products.seasonal-context-unavailable', 'This planning event is unavailable.');
-      return;
-    }
-    const dateValue = event.date || event.end_date;
-    const date = dateValue
-      ? new Intl.DateTimeFormat(getLocale() === 'vi' ? 'vi-VN' : 'en-US', {
-        dateStyle: 'long', timeZone: 'UTC',
-      }).format(new Date(`${dateValue}T00:00:00Z`))
-      : label('calendar.date-unannounced', 'Date not announced');
-    context.textContent = t('ai.products.seasonal-context', {
-      event: label(event.name_key, event.id), date,
-    });
-  } catch {
-    if (sequence === seasonalContextSequence) {
-      context.textContent = label('ai.products.seasonal-context-unavailable', 'This planning event is unavailable.');
-    }
-  }
-}
-
 async function loadSelectedIdsFromRoute() {
   const sequence = ++selectionHydrationSequence;
   const params = new URLSearchParams(window.location.search);
@@ -382,135 +337,6 @@ function appendSection(card, heading, values) {
     section.append(list);
   }
   card.append(section);
-}
-
-export function safeMarketplaceUrl(value) {
-  try {
-    const url = new URL(value);
-    const host = url.hostname.toLowerCase();
-    return url.protocol === 'https:' && !url.username && !url.password
-      && [
-        'amazon.com', 'www.amazon.com', 'etsy.com', 'www.etsy.com',
-        'walmart.com', 'www.walmart.com', 'aliexpress.com', 'www.aliexpress.com',
-        'alibaba.com', 'www.alibaba.com',
-      ].includes(host) ? url.href : null;
-  } catch { return null; }
-}
-
-function researchText(value) {
-  if (Array.isArray(value)) return value.filter((item) => typeof item === 'string').map((item) => item.trim()).filter(Boolean).join('\n');
-  return typeof value === 'string' ? value.trim() : '';
-}
-
-function boundedResearchText(value, limit) {
-  return researchText(value).slice(0, limit);
-}
-
-export function buildResearchPayload(recommendation, evidenceLines = [], keywords = selectedKeywords,
-  { productIdeaId = '', collectionIds = [] } = {}) {
-  if (!recommendation || typeof recommendation !== 'object') return null;
-  const subject = boundedResearchText(recommendation.product_name, 180);
-  const hypothesisParts = [
-    researchText(recommendation.why_this_product),
-    recommendation.seasonality ? `Seasonality: ${researchText(recommendation.seasonality)}` : '',
-    recommendation.possible_materials ? `Possible materials: ${researchText(recommendation.possible_materials)}` : '',
-    recommendation.manufacturing_considerations ? `Manufacturing considerations: ${researchText(recommendation.manufacturing_considerations)}` : '',
-    recommendation.export_considerations ? `Vietnam-to-US research considerations: ${researchText(recommendation.export_considerations)}` : '',
-    recommendation.target_market ? `Market framing: ${researchText(recommendation.target_market)}` : '',
-  ].filter(Boolean);
-  const hypothesis = boundedResearchText(hypothesisParts.join('\n\n'), 2000);
-  if (!subject || !hypothesis) return null;
-
-  const relatedIds = Array.isArray(recommendation.related_keyword_ids)
-    ? [...new Set(recommendation.related_keyword_ids.filter((id) =>
-      typeof id === 'string' && id.length > 0 && id.length <= 64 && keywords?.has?.(id)))]
-    : [];
-  const linkedKeywordId = relatedIds.length === 1 ? relatedIds[0] : null;
-  const keywordNames = relatedIds.map((id) => keywords?.get?.(id)?.name || id);
-  const evidence = [
-    keywordNames.length ? `Related saved keywords: ${keywordNames.join(', ')}` : '',
-    ...evidenceLines,
-  ].filter(Boolean).join('\n');
-  const competitionRisks = researchText(recommendation.competition_risks);
-  const ipRisks = researchText(recommendation.ip_risks);
-  const regulatoryRisks = researchText(recommendation.regulatory_risks);
-  const uncertainties = researchText(recommendation.uncertainty);
-  const researchSteps = researchText(recommendation.research_steps);
-  const findings = [
-    recommendation.possible_materials ? `Materials: ${researchText(recommendation.possible_materials)}` : '',
-    recommendation.manufacturing_considerations ? `Manufacturing considerations: ${researchText(recommendation.manufacturing_considerations)}` : '',
-    recommendation.export_considerations ? `Export considerations: ${researchText(recommendation.export_considerations)}` : '',
-    researchSteps ? `Research steps: ${researchSteps}` : '',
-  ].filter(Boolean).join('\n\n');
-  const payload = {
-    keyword_id: linkedKeywordId,
-    subject,
-    hypothesis,
-    product_category: boundedResearchText(recommendation.product_category, 160),
-    niche: boundedResearchText(recommendation.consumer_segment, 160),
-    competitor_notes: boundedResearchText(competitionRisks, 4000),
-    market_evidence: boundedResearchText(evidence, 4000),
-    ip_notes: boundedResearchText(ipRisks, 3000),
-    risk_notes: boundedResearchText([
-      uncertainties ? `Uncertainty: ${uncertainties}` : '',
-      regulatoryRisks ? `Regulatory risks: ${regulatoryRisks}` : '',
-    ].filter(Boolean).join('\n\n'), 3000),
-    findings: boundedResearchText(findings, 4000),
-    collection_ids: [...new Set((Array.isArray(collectionIds) ? collectionIds : [])
-      .filter((id) => typeof id === 'string' && /^[a-z0-9_-]{1,128}$/i.test(id)))].slice(0, 20),
-    status: 'DRAFT',
-  };
-  if (/^[a-f0-9]{32}$/i.test(productIdeaId)) payload.product_idea_id = productIdeaId;
-  return payload;
-}
-
-function addSaveToResearchAction(card, jobId, recommendationIndex, recommendation, evidenceLines) {
-  const actions = make('div', '', 'ai-product-card-actions');
-  const button = make('button', label('ai.products.save-research', 'Save to Product Research'), 'button button-secondary');
-  button.type = 'button';
-  const status = make('p', '', 'fine-print');
-  status.setAttribute('role', 'status');
-  status.setAttribute('aria-live', 'polite');
-  button.addEventListener('click', async () => {
-    const relatedCollections = (Array.isArray(recommendation.related_context) ? recommendation.related_context : [])
-      .flatMap((context) => Array.isArray(context?.collections) ? context.collections : [])
-      .map((collection) => collection?.id);
-    if (typeof jobId !== 'string' || !jobId || !Number.isInteger(recommendationIndex)) {
-      status.textContent = label('ai.products.save-research-error', 'Could not save this hypothesis to Product Research.');
-      return;
-    }
-    const draft = buildResearchPayload(recommendation, evidenceLines);
-    if (!draft) {
-      status.textContent = label('ai.products.save-research-invalid', 'This hypothesis needs a title and rationale before it can be saved.');
-      return;
-    }
-    button.disabled = true;
-    status.textContent = label('ai.products.saving-research', 'Saving the Product Opportunity and a Research draft…');
-    try {
-      const idea = await requestJson('/api/v1/ai/product-ideas', {
-        method: 'POST', body: { job_id: jobId, recommendation_index: recommendationIndex }, locale: getLocale(),
-      });
-      const payload = buildResearchPayload(recommendation, evidenceLines, selectedKeywords, {
-        productIdeaId: idea?.id, collectionIds: relatedCollections,
-      });
-      if (!/^[a-f0-9]{32}$/i.test(idea?.id || '') || !payload) {
-        throw new Error(label('ai.products.save-research-error', 'Could not save this hypothesis to Product Research.'));
-      }
-      await requestJson('/api/v1/research', { method: 'POST', body: payload, locale: getLocale() });
-      document.dispatchEvent(new CustomEvent('trendscout:product-idea-saved'));
-      button.textContent = label('ai.products.saved-research', 'Saved the Product Opportunity as a Product Research draft');
-      status.textContent = '';
-      const link = make('a', label('ai.products.open-research', 'Open Product Research'));
-      link.href = '/research';
-      link.dataset.route = 'research';
-      status.append(link);
-    } catch (error) {
-      button.disabled = false;
-      status.textContent = error?.message || label('ai.products.save-research-error', 'Could not save this hypothesis to Product Research.');
-    }
-  });
-  actions.append(button);
-  card.append(actions, status);
 }
 
 function addSaveToLibraryAction(card, jobId, recommendationIndex, recommendation) {
@@ -586,21 +412,6 @@ function renderRecommendations(result) {
     appendSection(card, label('ai.products.evidence', 'Supporting evidence'), evidenceLines.length ? evidenceLines : [...evidenceIds]);
     if (typeof result.job_id === 'string' && result.job_id) {
       addSaveToLibraryAction(card, result.job_id, recommendationIndex, recommendation);
-    }
-    addSaveToResearchAction(card, result.job_id, recommendationIndex, recommendation, evidenceLines);
-    const links = Array.isArray(recommendation.marketplace_research_links) ? recommendation.marketplace_research_links : [];
-    if (links.length) {
-      const section = make('section', '', 'ai-product-output-section');
-      section.append(make('h4', label('ai.products.marketplace-links', 'Marketplace research links')));
-      const list = make('ul');
-      for (const item of links) {
-        const href = safeMarketplaceUrl(item.url);
-        if (!href) continue;
-        const anchor = make('a', item.marketplace || href); anchor.href = href;
-        anchor.target = '_blank'; anchor.rel = 'noopener noreferrer';
-        const linkRow = make('li'); linkRow.append(anchor); list.append(linkRow);
-      }
-      if (list.childElementCount) { section.append(list, make('p', label('ai.products.links-not-visited', 'These are research links; TrendScout has not visited or verified marketplace listings.'), 'fine-print')); card.append(section); }
     }
     root.append(card);
   }
@@ -680,13 +491,10 @@ function initializeAiUi() {
   $('#ai-product-generate-form')?.addEventListener('submit', (event) => { event.preventDefault(); void submitRecommendation(); });
   $('#ai-product-regenerate')?.addEventListener('change', () => { requestKey = null; activeRecommendationJob = null; });
   document.addEventListener('trendscout:recommend-keywords', (event) => navigateToProducts(
-    event.detail?.keywordIds || [], event.detail || {},
+    event.detail?.keywordIds || [],
   ));
   document.addEventListener('trendscout:product-ideas-collection', (event) => navigateToCollectionProducts(
-    event.detail?.collectionId, event.detail || {},
-  ));
-  document.addEventListener('trendscout:seasonal-event-products', (event) => navigateToProducts(
-    [], event.detail || {},
+    event.detail?.collectionId,
   ));
   document.addEventListener('trendscout:route', (event) => {
     const page = event.detail?.page;
@@ -694,7 +502,6 @@ function initializeAiUi() {
       void loadSelectedIdsFromRoute();
       void loadCollectionFromRoute();
       void loadTopicFromRoute();
-      void loadSeasonalEventContextFromRoute();
     }
     if (page === 'products' || page === 'settings') void loadCapabilities();
   });

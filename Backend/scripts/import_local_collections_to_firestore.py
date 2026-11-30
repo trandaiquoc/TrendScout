@@ -33,6 +33,7 @@ EXCLUDED_TABLES = frozenset({"algorithm_results", "cache", "settings"})
 IMPORT_TABLES = frozenset({
     "algorithm_observations", "classification_results", "collections",
     "dataset_snapshots", "entity_context", "feedback", "fetch_jobs",
+    "keyword_first_saved",
     "keyword_decisions", "keywords", "membership_reconciliation_items",
     "membership_reconciliation_runs", "memberships", "proposals",
     "product_niches", "research_records", "seasonal_event_config", "suppression", "watchlist_entries",

@@ -1,16 +1,14 @@
 import { ApiError, getJson, requestJson } from './modules/api.js';
 import { readDashboardSummary, saveDashboardSummary } from './modules/dashboard-summary-cache.js';
 import { buildProviderGrowthSummary } from './modules/dashboard-growth.js';
-import { acceptsDiscovery, cacheOnlySourceIds, canStartCacheOnly, canStartFetch, capabilityRetryDelayMs, defaultFetchSourceIds, enabledFetchSourceIds, isLocalLiveDemo, isRetryableCapabilityCheckError, isVercelSharedLive, loadCapabilities, readLastKnownCapabilities, renderFetchDefaults, renderSourceCapabilities, saveLastKnownCapabilities } from './modules/capabilities.js';
+import { acceptsDiscovery, cacheOnlySourceIds, canStartCacheOnly, canStartFetch, capabilityRetryDelayMs, defaultFetchSourceIds, enabledFetchSourceIds, isLocalLiveDemo, isRetryableCapabilityCheckError, isVercelSharedLive, loadCapabilities, readLastKnownCapabilities, renderFetchDefaults, renderSourceCapabilities, saveLastKnownCapabilities, showSourceDetail } from './modules/capabilities.js';
 import { PublicFetchController, liveFetchMessageKey } from './modules/fetch.js';
 import { normalizeFetchProgress, normalizeYouTubeQuerySummary } from './modules/fetch-progress.js';
 import { formatDate, formatNumber, formatTimestamp } from './modules/format.js';
 import { applyLocale, getLocale, initializeLocale, t } from './modules/i18n.js';
 import { initializeTheme } from './modules/theme.js';
+import { initializeSettingsTabs, setSettingsScheduleAvailable } from './modules/settings-tabs.js';
 import { initializeAiUi } from './modules/ai-ui.js';
-import { initializeSourceLibrary } from './modules/source-library.js';
-import { initializeResearchWorkspace } from './modules/research-workspace.js';
-import { initializeWatchlist } from './modules/watchlist.js';
 import { initializeRunHistory } from './modules/run-history.js';
 import { pathForView, resolveLocation } from './modules/router.js';
 import { createSourceMark } from './modules/source-brand.js';
@@ -26,10 +24,6 @@ const activeStatuses = new Set(['QUEUED', 'FETCHING', 'NORMALIZING', 'ANALYZING'
 let keywordWorkbenchPromise = null;
 let productLibrary = null;
 let productLibraryPromise = null;
-let nicheWorkspace = null;
-let industryWorkspace = null;
-let seasonalCalendarWorkspace = null;
-let socialWorkspace = null;
 const state = {
   runId: null,
   dataRunId: null,
@@ -119,6 +113,11 @@ function number(value) {
 
 function date(value) {
   return formatDate(value, getLocale());
+}
+
+function setKeywordResultCount(value) {
+  $('#results-count').textContent = value;
+  $('#keyword-page-count').textContent = value;
 }
 
 function timestamp(value) {
@@ -271,7 +270,7 @@ function renderDashboardIndustryDistribution(rows) {
   for (const category of categories) {
     const item = element('li');
     const link = element('a', null, 'dashboard-source-link');
-    link.href = `/industries/${encodeURIComponent(category.category_id)}`;
+    link.href = `/keywords?topic_category_id=${encodeURIComponent(category.category_id)}`;
     link.dataset.deepRoute = 'true';
     const parent = category.parent_id ? t(`topic.${category.parent_id}`) : '';
     const name = t(`topic.${category.category_id}`);
@@ -440,29 +439,22 @@ function renderDashboardHighlight(id, rows, { emptyKey, getTitle, getMeta, getHr
 
 async function loadDashboardHighlights() {
   const sequence = ++dashboardHighlightsSequence;
-  const now = new Date();
-  const year = now.getUTCFullYear() + (now.getUTCMonth() >= 9 ? 1 : 0);
-  for (const id of ['dashboard-collections', 'dashboard-opportunities', 'dashboard-events']) {
+  for (const id of ['dashboard-collections', 'dashboard-opportunities']) {
     const root = $(`#${id}`);
     root?.replaceChildren(element('li', t('common.loading')));
   }
   const results = await Promise.allSettled([
     getJson('/api/v1/collections?view=highlights', { locale: getLocale() }),
     getJson('/api/v1/ai/product-ideas?limit=5&offset=0', { locale: getLocale() }),
-    getJson(`/api/v1/seasonal-calendar?year=${year}`, { locale: getLocale() }),
   ]);
   if (sequence !== dashboardHighlightsSequence || state.activeView !== 'overview') return;
-  const [collectionsResult, productsResult, eventsResult] = results;
+  const [collectionsResult, productsResult] = results;
   const collections = collectionsResult.status === 'fulfilled'
     ? (Array.isArray(collectionsResult.value.items) ? collectionsResult.value.items : []).filter((item) => typeof item.id === 'string')
       .sort((a, b) => (b.membership_count || 0) - (a.membership_count || 0)).slice(0, 5)
     : [];
   const products = productsResult.status === 'fulfilled'
     ? (Array.isArray(productsResult.value.items) ? productsResult.value.items : []).slice(0, 5)
-    : [];
-  const today = new Date().toISOString().slice(0, 10);
-  const events = eventsResult.status === 'fulfilled'
-    ? (Array.isArray(eventsResult.value.items) ? eventsResult.value.items : []).filter((item) => item.date && item.date >= today).slice(0, 5)
     : [];
   renderDashboardHighlight('dashboard-collections', collections, {
     emptyKey: collectionsResult.status === 'fulfilled' ? 'overview.collections-empty' : 'overview.summary-unavailable',
@@ -474,20 +466,9 @@ async function loadDashboardHighlights() {
   renderDashboardHighlight('dashboard-opportunities', products, {
     emptyKey: productsResult.status === 'fulfilled' ? 'overview.opportunities-empty' : 'overview.summary-unavailable',
     getTitle: (item) => item.display?.product_name || item.recommendation?.product_name || t('common.unavailable'),
-    getMeta: (item) => {
-      const status = String(item.status || '').toLowerCase();
-      const key = `product-library.status.${status}`;
-      return status ? (t(key) === key ? t('overview.saved') : t(key)) : '';
-    },
+    getMeta: () => '',
     getHref: (item) => `/products?idea_id=${encodeURIComponent(item.id)}`,
     getRoute: 'products',
-  });
-  renderDashboardHighlight('dashboard-events', events, {
-    emptyKey: eventsResult.status === 'fulfilled' ? 'overview.events-empty' : 'overview.summary-unavailable',
-    getTitle: (item) => item.name || item.title || (item.name_key ? t(item.name_key) : t('common.unavailable')),
-    getMeta: (item) => date(item.date),
-    getHref: () => '/seasonal-calendar',
-    getRoute: 'calendar',
   });
 }
 
@@ -504,8 +485,6 @@ async function loadAnalytics(preloadedData = null, { includeDetails = true } = {
     $('#metric-topics-found-note').textContent = t('analysis.classified-keywords');
     $('#metric-unclassified').textContent = number(totals.unclassified);
     $('#metric-unclassified-note').textContent = t('analysis.unclassified-breakdown',{ambiguous:number(totals.ambiguous),unknown:number(totals.unknown)});
-    const latest = data.latest_dataset;
-    if (includeDetails) renderQualitySnapshot(latest);
     renderDashboardSourceCoverage(data.source_volume);
     renderDashboardIndustryDistribution(data.industry_distribution);
     if (data.keywords) {
@@ -560,10 +539,6 @@ async function loadAnalytics(preloadedData = null, { includeDetails = true } = {
       (data.multi_source_coverage?.sources || []).map(row => [localizedSourceName(row.source), number(row.keywords), `${row.first_seen || '—'} – ${row.last_seen || '—'}`]),
       data.multi_source_coverage?.status === 'INSUFFICIENT_SOURCES' ? t('analysis.coverage-insufficient') : t('analysis.coverage-caveat'));
     renderFilteredAnalysisHistory(data);
-    renderDataTable($('#quality-observations'), [t('analysis.date'), t('analysis.source'), t('analysis.observed'), t('analysis.unavailable')],
-      (data.observations_over_time || []).map(row => [row.observation_date, localizedSourceName(row.source), number(row.observed), number(row.unavailable)]), t('phoenix.quality-observations-note'));
-    renderDataTable($('#quality-algorithms'), [t('analysis.evaluation'), t('analysis.reason')],
-      [[translatedAlgorithmCode('evaluation',effectivenessStatus), effectivenessStatus==='NOT_YET_EVALUATED' ? t('analysis.no-comparable-evaluation') : (data.algorithm_effectiveness?.reason || t('analysis.no-comparable-evaluation'))]], t('analysis.effectiveness-note'));
   } catch (error) {
     if (sequence !== analyticsSequence) return;
     for (const id of ['metric-records-stored','metric-topics-found','metric-unclassified','metric-last-fetch']) {
@@ -575,9 +550,7 @@ async function loadAnalytics(preloadedData = null, { includeDetails = true } = {
     renderDashboardIndustryDistribution(null);
     renderAnalysisHistoryFilters(null);
     renderFilteredAnalysisHistory(null);
-    const qualitySnapshot=$('#quality-snapshot');
-    if (qualitySnapshot) qualitySnapshot.replaceChildren(element('p',getErrorMessage(error,'analysis.error')));
-    for (const id of ['analysis-source-volume','analysis-source-roles','analysis-algorithms','analysis-effectiveness','analysis-source-operations','analysis-coverage','analysis-history','quality-observations','quality-algorithms']) {
+    for (const id of ['analysis-source-volume','analysis-source-roles','analysis-algorithms','analysis-effectiveness','analysis-source-operations','analysis-coverage','analysis-history']) {
       const root = $('#' + id); if (root) root.replaceChildren(element('p', getErrorMessage(error, 'analysis.error')));
     }
     for (const id of ['analysis-source-volume-chart','analysis-algorithm-chart','analysis-operations-chart','analysis-coverage-chart','analysis-history-chart']) {
@@ -621,10 +594,7 @@ async function loadDashboardBootstrap() {
     renderDashboardNewKeywords(data.new_keywords);
     renderDatasetFilterAvailability();
     if (data.item) renderPersistedDataset(data.item);
-    else {
-      $('#overview-context').textContent = t('overview.no-fetch-context');
-      renderAnalysisSourceVolume(null);
-    }
+    else renderAnalysisSourceVolume(null);
     if (state.activeRoute?.tab !== 'analysis') {
       await loadAnalytics(data.analytics, { includeDetails: false });
     }
@@ -648,60 +618,6 @@ function loadDashboardView() {
       void startupCapabilities?.then(() => recoverLatestVercelCollectionSnapshot());
     }
   });
-}
-
-function renderQualitySnapshot(snapshot) {
-  const root=$('#quality-snapshot');
-  if(!root)return;
-  root.replaceChildren();
-  if(!snapshot){root.append(element('p',t('phoenix.no-snapshot')));return;}
-  const sourceObservations=(Array.isArray(snapshot.source_manifest)?snapshot.source_manifest:[])
-    .map(source=>{
-      const coverage=source?.coverage && typeof source.coverage==='object' ? source.coverage : {};
-      return [coverage.source_fetched_at,coverage.fetched_at,coverage.provider_data_at,coverage.cache_fetched_at]
-        .find(value=>typeof value==='string'&&!Number.isNaN(Date.parse(value))) || null;
-    }).filter(Boolean).sort((a,b)=>Date.parse(b)-Date.parse(a));
-  const sourceObservationAt=sourceObservations[0] || null;
-  const fetchedAt=snapshot.created_at || snapshot.fetched_at || sourceObservationAt;
-  const fetchedLabel=snapshot.created_at || snapshot.fetched_at ? t('quality.fetched')
-    : sourceObservationAt ? t('quality.source-observation-time') : t('quality.fetched');
-  const qualityFlagKeys={
-    YOUTUBE_KEYWORD_EXTRACTION_DISABLED:'quality.flag.youtube-extraction-disabled',
-    youtube_video_search_PARTIAL:'quality.flag.youtube-partial',
-  };
-  const qualityNotes=Array.isArray(snapshot.quality_flags) ? snapshot.quality_flags.map(flag=>{
-    const key=qualityFlagKeys[flag];
-    return key ? t(key) : flag;
-  }) : [];
-  const fields=[
-    [t('runs.status'),localizedStatus('status.',snapshot.status)],
-    [t('runs.mode'),localizedRunMode(snapshot.data_mode)],
-    [fetchedLabel,fetchedAt ? timestamp(fetchedAt) : t('common.unavailable')],
-    [t('runs.received'),snapshot.received_record_count == null ? t('common.unavailable') : number(snapshot.received_record_count)],
-    [t('runs.retained'),snapshot.retained_keyword_count == null ? t('common.unavailable') : number(snapshot.retained_keyword_count)],
-    [t('runs.rejected'),snapshot.rejected_record_count == null ? t('common.unavailable') : number(snapshot.rejected_record_count)],
-    [t('phoenix.quality-notes'),qualityNotes.length
-      ? `${t('runs.outcome.quality-notes',{count:number(qualityNotes.length)})} · ${qualityNotes.join(' · ')}`
-      : t('runs.outcome.no-notes')],
-  ];
-  for(const [label,value] of fields){const row=element('div');row.append(element('dt',label),element('dd',value));root.append(row);}
-  const sources=Array.isArray(snapshot.source_manifest)?snapshot.source_manifest:[];
-  const sourceRow=element('div',null,'quality-sources');
-  const sourceValues=sources.map(source=>{
-    const status=String(source.status || 'UNKNOWN');
-    const key=`fetch.source-status.${status}`;
-    const translated=t(key);
-    const delivery=source.delivery_state==='FRESH'?t('phoenix.delivery-fresh'):source.delivery_state==='CACHED'?t('phoenix.delivery-cached'):null;
-    const coverage=source.coverage && typeof source.coverage==='object' ? source.coverage : {};
-    const sourceCount=Number.isSafeInteger(source.record_count)&&source.record_count>=0
-      ? `${number(source.record_count)} ${t('quality.source-record-count')}` : null;
-    const omitted=Number.isSafeInteger(coverage.records_omitted_storage_limit)
-      && coverage.records_omitted_storage_limit>0
-      ? `${number(coverage.records_omitted_storage_limit)} ${t('runs.source-omitted')}` : null;
-    return [localizedSourceName(source.source_id),translated===key?t('source.status-unknown'):translated,
-      sourceCount,omitted,delivery].filter(Boolean).join(' · ');
-  });
-  sourceRow.append(element('dt',t('phoenix.quality-sources')),element('dd',sourceValues.join(' · ') || t('phoenix.quality-source-unknown')));root.append(sourceRow);
 }
 
 function localizedAlgorithmName(id) {
@@ -1079,6 +995,7 @@ async function loadRuntimeStatus() {
   try {
     const data=await getJson('/api/v1/runtime',{locale:getLocale()});
     const e=data.embedding || {}; const l=data.llm || {}; const s=data.scheduler || {};
+    setSettingsScheduleAvailable(Boolean(s.enabled && s.worker_running));
     root.replaceChildren();
     const fields=[
       [t('settings.embedding-model'),e.model], [t('settings.embedding-version'),`${e.package || 'FastEmbed'} ${e.package_version || '—'} · ${e.model_version || '—'}`],
@@ -1113,7 +1030,10 @@ async function loadRuntimeStatus() {
     schedulerStatus.classList.toggle('pill--gray',!s.worker_running);
     $('#settings-scheduler-reason').textContent=t(s.worker_running?'settings.scheduler-running-help':s.enabled?'settings.scheduler-configured-help':'settings.scheduler-help');
     await loadSchedulerList();
-  } catch(error) { root.replaceChildren(element('div',getErrorMessage(error,'settings.runtime-error'))); }
+  } catch(error) {
+    setSettingsScheduleAvailable(false);
+    root.replaceChildren(element('div',getErrorMessage(error,'settings.runtime-error')));
+  }
 }
 
 async function loadSchedulerList() {
@@ -1949,7 +1869,6 @@ function applyPublicCapabilities(capabilities) {
   renderSourceCapabilities(capabilities, t);
   openSourceDetail(state.activeRoute);
   renderFetchDefaults(capabilities, t);
-  sourceLibrary.setCapabilities(capabilities);
   renderFetchPresentation();
 }
 
@@ -1977,7 +1896,6 @@ async function loadPublicCapabilities() {
       state.fetchBlockReason = null;
       renderSourceCapabilities(null, t);
       renderFetchDefaults(null, t);
-      sourceLibrary.setCapabilities(null);
     }
     const retryDelay = isRetryableCapabilityCheckError(error)
       ? capabilityRetryDelayMs(state.capabilityRetryAttempt)
@@ -2177,24 +2095,11 @@ function updateRun(run) {
       + (item.http_status ? ' (' + item.http_status + ')' : '')).join(' · ') || t('common.unavailable')
     : t('quality.not-measured');
   $('#runs-coverage').textContent = coverage;
-  $('#quality-coverage').textContent = coverage;
-  $('#quality-fetched').textContent = run.fetched_at ? timestamp(run.fetched_at) : t('common.unavailable');
 
   const mode = run.mode === 'live' ? 'LIVE'
     : run.mode === 'synthetic' ? 'SYNTHETIC'
       : run.mode === 'replay' ? 'REPLAY'
         : 'UNKNOWN';
-  const context = [];
-  context.push('US · ' + (run.access || 'all-access') + ' · ' + mode);
-  if (Array.isArray(run.coverage) && run.coverage.length) {
-    context.push(run.coverage.map((item) => item.date || '—').join(' · '));
-  }
-  context.push(run.algorithm_version || 'NOT_AVAILABLE');
-  context.push(run.fetched_at ? timestamp(run.fetched_at) : 'NOT_AVAILABLE');
-  $('#overview-context').replaceChildren(
-    element('span', '◉', 'meta-mark'),
-    element('span', context.join('  /  ')),
-  );
 
   const warnings = [];
   if (run.mode === 'synthetic' || run.mode === 'replay') {
@@ -2213,7 +2118,6 @@ function updateRun(run) {
   }
   const observationTime = Date.parse(String(run.data_date || '') + 'T00:00:00Z');
   const isStale = Number.isFinite(observationTime) && Date.now() - observationTime > 3 * 86400000;
-  $('#quality-staleness').textContent = !Number.isFinite(observationTime) ? t('quality.no-run') : isStale ? t('quality.stale') : t('quality.fresh');
   if (isStale) {
     warnings.push(t('quality.stale'));
   }
@@ -2576,7 +2480,6 @@ async function loadLatestDataset() {
       renderPersistedDataset(item);
       return item;
     }
-    $('#overview-context').textContent = t('overview.no-fetch-context');
     renderAnalysisSourceVolume(null);
     return null;
   } catch (error) {
@@ -2685,40 +2588,6 @@ async function recoverLatestVercelCollectionSnapshot(terminalFetch = null, { rep
 
 function renderPersistedDataset(item) {
   renderAnalysisSourceVolume(item);
-  const sourceNames = {
-    wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
-    youtube_video_search: 'source.name.youtube',
-    google_web_serp: 'source.name.google-trends',
-    bing_web_serp: 'source.name.bing',
-  };
-  const sources = (Array.isArray(item.sources) ? item.sources : [])
-    .map((source) => t(sourceNames[source] || 'source.status-unknown')).join(', ') || t('common.unavailable');
-  const status = item.status === 'LEGACY_CACHED'
-    ? t('dataset.legacy-cached') : t('dataset.snapshot-status', { status: localizedStatus('status.', item.status) });
-  const snapshotCoverage = item.snapshot_retained_keyword_count == null ? ''
-    : t('dataset.latest-batch', {
-      batch: number(item.snapshot_retained_keyword_count),
-      ledger: item.retained_keyword_count == null ? t('common.unavailable') : number(item.retained_keyword_count),
-    });
-  const ledgerCaveat = item.ledger_coverage_status === 'MIXED_OR_UNKNOWN'
-    || item.status === 'LEGACY_CACHED' ? t('dataset.ledger-coverage-unknown') : '';
-  const eligible = item.eligible_keyword_count == null ? t('common.unavailable') : number(item.eligible_keyword_count);
-  const unassigned = item.unassigned_keyword_count == null ? t('common.unavailable') : number(item.unassigned_keyword_count);
-  const collectionAt = item.created_at || item.fetched_at;
-  const fetchedAt = collectionAt ? timestamp(collectionAt) : t('common.unavailable');
-  const googleSource = (Array.isArray(item.source_manifest) ? item.source_manifest : [])
-    .find((source) => source?.source_id === 'google_web_serp');
-  const googleSummary = googleSource ? googleFetchSummary(googleSource) : '';
-  const observationWindow = item.observation_start || item.observation_end
-    ? t('dataset.observation-window', {
-      dates: [item.observation_start, item.observation_end].filter(Boolean).map(date).join(' – '),
-    }) : '';
-  $('#overview-context').textContent = [status, snapshotCoverage, ledgerCaveat, sources,
-    t('dataset.eligible-count', { count: eligible }),
-    t('dataset.unassigned-count', { count: unassigned }),
-    observationWindow,
-    googleSummary,
-    fetchedAt].filter(Boolean).join(' · ');
   const providerCountAvailable = item.status !== 'FAILED'
     && Number.isInteger(item.provider_record_count);
   $('#metric-records-returned').textContent = providerCountAvailable
@@ -2735,7 +2604,7 @@ function renderPersistedDataset(item) {
     ? t('metric.cached-snapshot-note') : t('metric.cached-time-unavailable');
   $('#keyword-count').textContent = item.retained_keyword_count == null ? t('common.unavailable') : number(item.retained_keyword_count);
   $('#scored-count').textContent = item.assigned_keyword_count == null ? t('common.unavailable') : number(item.assigned_keyword_count);
-  $('#results-count').textContent = eligible;
+  setKeywordResultCount(eligible);
 }
 
 function renderAnalysisSourceVolume(dataset) {
@@ -2811,7 +2680,7 @@ async function loadKeywords(preloadedResult = null) {
       state.next = result.next_offset;
       state.latestKeywordTotal = result.total;
       updateKeywordBulkUi();
-      $('#results-count').textContent = number(result.total);
+      setKeywordResultCount(number(result.total));
       $('#pagination-info').textContent = result.total ? t('table.range', {
         start: number(state.offset + 1), end: number(state.offset + rows.length), total: number(result.total),
       }) : t('table.zero-results');
@@ -2831,7 +2700,7 @@ async function loadKeywords(preloadedResult = null) {
   if (!state.dataRunId) {
     renderRows([]);
     showEmpty(t('keywords.empty-title'), t('keywords.no-run'));
-    $('#results-count').textContent = '—';
+    setKeywordResultCount('—');
     $('#pagination-info').textContent = t('keywords.no-results');
     $('#prev').disabled = true;
     $('#next').disabled = true;
@@ -2857,7 +2726,7 @@ async function loadKeywords(preloadedResult = null) {
     }
     renderRows(result.items);
     state.next = result.next_offset;
-    $('#results-count').textContent = number(result.total);
+    setKeywordResultCount(number(result.total));
     const shown = result.items.length;
     if (!result.total) {
       $('#pagination-info').textContent = t('table.zero-results');
@@ -3062,11 +2931,11 @@ function renderPersistedKeywordDetail(detail) {
       }));
     });
     content.append(explore);
-    const research = element('a', t('research.create-from-keyword'), 'button button-secondary');
-    research.href = `/research?keyword_id=${encodeURIComponent(detail.id)}`;
-    research.dataset.deepRoute = 'true';
-    research.addEventListener('click', () => $('#detail-dialog').close());
-    content.append(research);
+    const recommend = element('a', t('ai.products.from-keyword'), 'button button-secondary');
+    recommend.href = `/products?keyword_id=${encodeURIComponent(detail.id)}`;
+    recommend.dataset.deepRoute = 'true';
+    recommend.addEventListener('click', () => $('#detail-dialog').close());
+    content.append(recommend);
   }
   const algorithms = Array.isArray(detail.algorithm_results) ? detail.algorithm_results : [];
   if (algorithms.length) {
@@ -3187,11 +3056,15 @@ function showView(name, { refresh = true, loadDashboard = true, updateRoute = tr
     $('#main-content').focus();
     return;
   }
-  const view = name === 'analysis' ? 'trends' : name === 'results' ? 'keywords' : name;
+  const view = name === 'analysis' ? 'overview' : name === 'results' ? 'keywords' : name;
   const pathname = pathForView(view);
-  if (updateRoute && (window.location.pathname !== pathname || window.location.hash)) {
+  const params = new URLSearchParams(window.location.search);
+  if (name === 'analysis') params.set('tab', 'analysis');
+  else if (name === 'overview') params.delete('tab');
+  const search = params.toString() ? `?${params}` : '';
+  if (updateRoute && (window.location.pathname !== pathname || window.location.search !== search || window.location.hash)) {
     const method = replace ? 'replaceState' : 'pushState';
-    window.history[method](null, '', `${pathname}${window.location.search}`);
+    window.history[method](null, '', `${pathname}${search}`);
   }
   const route = resolveLocation({ pathname: window.location.pathname, search: window.location.search, hash: window.location.hash });
   if (route.replace || route.invalid) window.history.replaceState(null, '', `${route.pathname}${route.search}`);
@@ -3205,6 +3078,8 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
   document.documentElement.classList.toggle(
     'keyword-discovery-route', selected === 'overview' && route.nav === 'keywords',
   );
+  $('[data-view="overview"]')?.setAttribute('aria-labelledby',
+    route.nav === 'keywords' ? 'keyword-page-title' : 'overview-heading');
   state.activeView = selected;
   state.activeNav = route.nav;
   state.activeRoute = route;
@@ -3230,34 +3105,10 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
   } else state.sourceDetailPath = null;
   const shouldLoadView = viewChanged || refresh;
   if (shouldLoadView && selected === 'overview' && loadDashboard) loadDashboardView();
-  if (shouldLoadView && selected === 'quality') loadAnalytics();
   if (shouldLoadView && selected === 'collections') loadCollections();
-  if (shouldLoadView && selected === 'industries') void import('./modules/industry-workspace.js')
-    .then(({ initializeIndustryWorkspace }) => {
-      if (!industryWorkspace) industryWorkspace = initializeIndustryWorkspace();
-      return industryWorkspace.load(route.itemId || '');
-    });
   if (shouldLoadView && selected === 'algorithms') loadAlgorithmCatalog();
   if (shouldLoadView && selected === 'runs') runHistory.load();
-  if (shouldLoadView && selected === 'sources') sourceLibrary.load();
-  if (shouldLoadView && selected === 'watchlist') watchlistWorkspace.load();
-  if (shouldLoadView && selected === 'niches') void import('./modules/niche-workspace.js')
-    .then(({ initializeNicheWorkspace }) => {
-      if (!nicheWorkspace) nicheWorkspace = initializeNicheWorkspace({ announce });
-      return nicheWorkspace.load();
-    });
-  if (shouldLoadView && selected === 'social') void import('./modules/social-workspace.js')
-    .then(({ initializeSocialWorkspace }) => {
-      if (!socialWorkspace) socialWorkspace = initializeSocialWorkspace();
-      return socialWorkspace.load();
-    });
-  if (shouldLoadView && selected === 'calendar') void import('./modules/seasonal-calendar.js')
-    .then(({ initializeSeasonalCalendar }) => {
-      if (!seasonalCalendarWorkspace) seasonalCalendarWorkspace = initializeSeasonalCalendar({ announce });
-      return seasonalCalendarWorkspace.load();
-    });
   if (shouldLoadView && selected === 'settings') loadRuntimeStatus();
-  if (shouldLoadView && selected === 'research') researchWorkspace.load();
   if (route.focus) document.getElementById(route.focus)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   closeMobileNav();
 }
@@ -3266,13 +3117,10 @@ function openSourceDetail(route = state.activeRoute) {
   if (route?.page !== 'sources' || typeof route.itemId !== 'string') return false;
   const card = [...($('#source-registry-list')?.children || [])]
     .find((item) => item.dataset.sourceId === route.itemId);
-  const details = card?.querySelector('.source-capability-details');
-  if (!card || !details) return false;
-  details.open = true;
+  if (!card || !showSourceDetail(route.itemId, t)) return false;
   if (state.sourceDetailPath !== route.pathname) {
     state.sourceDetailPath = route.pathname;
-    card.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    details.querySelector('summary')?.focus({ preventScroll: true });
+    $('#source-center-detail')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   return true;
 }
@@ -3290,10 +3138,14 @@ function setDashboardTab(tab, updateRoute = true, focus = false) {
   });
   if (selected === 'analysis' && state.analytics?.view !== 'full') void loadAnalytics();
   if (updateRoute) {
-    const pathname = pathForView(selected === 'analysis' ? 'trends' : 'overview');
-    if (window.location.pathname !== pathname || window.location.hash) {
-      window.history.pushState(null, '', `${pathname}${window.location.search}`);
-      const route = resolveLocation({ pathname, search: window.location.search });
+    const pathname = pathForView('overview');
+    const params = new URLSearchParams(window.location.search);
+    if (selected === 'analysis') params.set('tab', 'analysis');
+    else params.delete('tab');
+    const search = params.toString() ? `?${params}` : '';
+    if (window.location.pathname !== pathname || window.location.search !== search || window.location.hash) {
+      window.history.pushState(null, '', `${pathname}${search}`);
+      const route = resolveLocation({ pathname, search });
       renderRoute(route, { refresh: false });
     }
   }
@@ -3882,9 +3734,6 @@ function bindEvents() {
     updateNavigationLabels();
     renderTopicCategoryOptions();
     if (state.activeView === 'overview') void loadDashboardHighlights();
-    if (!state.persistedDatasetAvailable && isLocalLiveDemo(state.capabilities)) {
-      $('#overview-context').textContent = t('overview.no-fetch-context');
-    }
     if (state.activeNav === 'algorithms') loadAlgorithmCatalog();
     if (state.dataRunId || state.persistedDatasetAvailable) {
       loadKeywords();
@@ -3902,10 +3751,7 @@ function bindEvents() {
     }
     runHistory.relocalize();
     renderYoutubePolicySettings();
-    if (state.activeNav === 'sources') sourceLibrary.load();
     if (state.activeNav === 'settings') loadRuntimeStatus();
-    if (state.activeNav === 'research') researchWorkspace.load();
-    if (state.activeNav === 'social') socialWorkspace?.relocalize();
     renderFetchPresentation();
     $('#breadcrumb-current').textContent = t(state.activeNav === 'overview' && state.activeView === 'overview'
       ? 'dashboard.overview' : 'nav.' + (state.activeNav || 'overview'));
@@ -3914,11 +3760,9 @@ function bindEvents() {
 
 initializeLocale();
 initializeTheme();
+initializeSettingsTabs();
 initializeScheduleForm();
 initializeAiUi();
-const sourceLibrary = initializeSourceLibrary();
-const researchWorkspace = initializeResearchWorkspace({ announce, localizedSourceName });
-const watchlistWorkspace = initializeWatchlist({ announce });
 const runHistory = initializeRunHistory({
   localizedRunType, localizedRunMode, localizedRunOutcome, localizedSourceName, localizedStatus,
   onResumeRecovery: resumeRecoveredFetch,

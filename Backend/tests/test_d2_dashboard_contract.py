@@ -41,30 +41,25 @@ class D2DashboardContractTests(unittest.TestCase):
         self.assertIn('data-theme="light"', html)
         self.assertIn("data-theme-toggle", html)
         self.assertIn("data-locale-toggle", html)
-        self.assertEqual(html.count("data-nav="), 15)
+        self.assertEqual(html.count("data-nav="), 8)
         self.assertIn('<nav id="workspace-nav"', html)
-        self.assertEqual(len(re.findall(r'<a class="nav-link[^>]*data-nav=', html.split('<details class="nav-advanced">')[0])), 12)
+        self.assertEqual(len(re.findall(r'<a class="nav-link[^>]*data-nav=', html.split('<details class="nav-advanced">')[0])), 6)
+        self.assertEqual(
+            re.findall(r'data-nav="([^"]+)"', html),
+            ["overview", "keywords", "collections", "products", "sources", "settings", "runs", "algorithms"],
+        )
         self.assertIn('<details class="nav-advanced">', html)
         self.assertIn('data-view="overview"', html)
         self.assertIn('role="tablist"', html)
         self.assertIn('data-dashboard-tab="analysis"', html)
         self.assertIn('id="rows"', html[: html.index('data-view="sources"')])
-        for view in (
-            "overview",
-            "collections",
-            "niches",
-            "calendar",
-            "products",
-            "sources",
-            "watchlist",
-            "runs",
-            "algorithms",
-            "quality",
-            "research",
-            "settings",
-        ):
+        for view in ("overview", "collections", "products", "sources", "runs", "algorithms", "settings"):
             with self.subTest(view=view):
                 self.assertIn(f'data-view="{view}"', html)
+        self.assertIn('data-route="keywords" data-nav="keywords"', html)
+        for removed_view in ("industries", "niches", "social", "calendar", "watchlist", "quality", "research"):
+            with self.subTest(removed_view=removed_view):
+                self.assertNotIn(f'data-view="{removed_view}"', html)
 
     def test_locale_catalogs_are_separate_and_all_primary_copy_is_keyed(self):
         html = (PUBLIC / "index.html").read_text(encoding="utf-8")
@@ -116,12 +111,16 @@ class D2DashboardContractTests(unittest.TestCase):
     def test_discover_summary_keeps_provider_and_analysis_counts_distinct(self):
         app = (PUBLIC / "app.js").read_text(encoding="utf-8")
         persisted = app[app.index("function renderPersistedDataset") : app.index("function renderAnalysisSourceVolume")]
-        self.assertIn("source_manifest", persisted)
-        self.assertIn("item.sources", persisted)
+        self.assertIn("provider_record_count", persisted)
+        self.assertIn("retained_keyword_count", persisted)
+        self.assertIn("assigned_keyword_count", persisted)
+        self.assertIn("renderAnalysisSourceVolume(item)", persisted)
+        source_volume = app[app.index("function renderAnalysisSourceVolume") : app.index("function showEmpty")]
+        self.assertIn("dataset.sources", source_volume)
+        self.assertIn("snapshot_retained_keyword_count", source_volume)
         self.assertIn("function renderDashboardSourceCoverage(rows)", app)
         self.assertIn("function renderDashboardIndustryDistribution(rows)", app)
         self.assertIn("data.industry_distribution", app)
-        self.assertIn("/industries/", app)
         self.assertIn("/keywords?source=", app)
         self.assertNotIn("function updatePublicDiscoverySummary", app)
         self.assertNotIn("function renderDiscoveryBundle", app)

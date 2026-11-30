@@ -6,7 +6,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 from fastapi.testclient import TestClient
@@ -28,6 +28,7 @@ from app.main import (
 from app.normal_wikimedia_live_policy import GOOGLE_STATE_KEY, normal_google_live_policy
 from app.orchestration.normal_google_live_composition import (
     _prepare_postgres_runtime,
+    _serpapi_account_evidence_status,
     _should_run_youtube_retention_cleanup,
     normal_google_live_composition,
 )
@@ -143,6 +144,36 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
             preserve_expired_data=False, uses_firestore=True,
             capability_metadata_request=False,
         ))
+
+    def test_capability_reads_skip_serpapi_account_evidence_preflight(self):
+        admission = SimpleNamespace(
+            serpapi_account_evidence_needed=Mock(
+                side_effect=AssertionError("capability reads must remain provider-free")
+            )
+        )
+
+        result = _serpapi_account_evidence_status(
+            admission, now=datetime.now(timezone.utc),
+            capability_metadata_request=True,
+        )
+
+        self.assertEqual(result, (False, False))
+        admission.serpapi_account_evidence_needed.assert_not_called()
+
+    def test_invalid_serpapi_account_evidence_does_not_abort_runtime_composition(self):
+        admission = SimpleNamespace(
+            serpapi_account_evidence_needed=Mock(
+                side_effect=AdmissionDenied("STATE_INVALID")
+            )
+        )
+
+        result = _serpapi_account_evidence_status(
+            admission, now=datetime.now(timezone.utc),
+            capability_metadata_request=False,
+        )
+
+        self.assertEqual(result, (False, True))
+        admission.serpapi_account_evidence_needed.assert_called_once()
 
     async def test_lightweight_read_composition_constructs_only_collection_store(self):
         store = object()

@@ -401,6 +401,16 @@ def _should_run_youtube_retention_cleanup(
     return not preserve_expired_data and not uses_firestore and not capability_metadata_request
 
 
+def _serpapi_account_evidence_status(admission, *, now, capability_metadata_request):
+    """Return whether provider evidence is needed without failing app startup."""
+    if capability_metadata_request:
+        return False, False
+    try:
+        return admission.serpapi_account_evidence_needed(now=now), False
+    except AdmissionDenied:
+        return False, True
+
+
 def _prepare_postgres_runtime(environment, schema, *, capability_metadata_request):
     """Validate runtime state without writing source metadata for a capability GET."""
     from app.storage.postgres_runtime import (
@@ -909,8 +919,20 @@ async def normal_google_live_composition(*, user_agent,
             else:
                 quota_state["status"] = "ACCOUNT_API_NOT_APPROVED"
 
-        if (uses_postgres and config.account_api_approved and budget is not None
-                and admission.serpapi_account_evidence_needed(now=utcnow())):
+        account_evidence_needed = False
+        if uses_postgres and config.account_api_approved and budget is not None:
+            (account_evidence_needed, account_evidence_invalid) = (
+                _serpapi_account_evidence_status(
+                    admission, now=utcnow(),
+                    capability_metadata_request=capability_metadata_request,
+                )
+            )
+            if account_evidence_invalid:
+                # An invalid ledger cannot authorize paid requests, but should
+                # not keep unrelated application routes from starting.
+                quota_state["status"] = "UNAVAILABLE"
+
+        if account_evidence_needed:
             # A free Account API read can establish the shared provider cycle
             # before LIVE admission. It never calls the SerpApi search endpoint.
             try:
@@ -918,6 +940,10 @@ async def normal_google_live_composition(*, user_agent,
             except SerpApiError as exc:
                 if exc.code != "QUOTA_BUDGET_EXHAUSTED":
                     quota_state["status"] = "UNAVAILABLE"
+            except AdmissionDenied:
+                # Invalid or stale quota evidence must keep paid sources fail-closed,
+                # but it must not prevent the application and read APIs from starting.
+                quota_state["status"] = "UNAVAILABLE"
 
         trends_gateway = None
         serp_gateway = None
@@ -1486,9 +1512,14 @@ async def normal_google_live_composition(*, user_agent,
                      YOUTUBE_REFRESH_STATE_KEY)
                 )
                 keys = (GOOGLE_STATE_KEY, *schedules)
+                # PostgreSQL capability reads capture their snapshot before the
+                # composition is built. Firestore reads do not; fetch all four
+                # documents together here instead of falling back to separate
+                # quota and schedule reads.
                 state_snapshot = (
                     capability_state_snapshot
                     if capability_metadata_request
+                    and capability_state_snapshot is not None
                     else read_many(list(keys))
                 )
                 if (not isinstance(state_snapshot, dict)

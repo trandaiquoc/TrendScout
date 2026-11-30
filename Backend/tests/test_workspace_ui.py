@@ -68,21 +68,21 @@ class WorkspaceStructureTests(unittest.TestCase):
             "sources",
             "runs",
             "algorithms",
-            "quality",
-            "research",
             "settings",
         ):
             with self.subTest(name=name):
                 self.assertIn('data-view="' + name + '"', html)
         # The runtime source registry now owns live/synthetic status labels;
         # the static shell must expose the corresponding source section.
-        self.assertIn('data-i18n="sources.active-title"', html)
+        self.assertIn('id="source-registry-list"', html)
+        self.assertIn('id="source-center-detail"', html)
         self.assertIn('role="tablist"', html)
         self.assertIn('data-dashboard-tab="analysis"', html)
-        self.assertIn('id="quality-coverage" data-i18n="quality.not-measured"', html)
-        self.assertIn('id="quality-fetched" data-i18n="common.unavailable"', html)
-        self.assertNotIn('id="quality-coverage">NOT_MEASURED', html)
-        self.assertNotIn('id="quality-fetched">NOT_AVAILABLE', html)
+        self.assertIn('data-route="keywords" data-nav="keywords"', html)
+        for removed_view in ("quality", "research", "industries", "niches", "social", "calendar", "watchlist"):
+            with self.subTest(removed_view=removed_view):
+                self.assertNotIn('data-view="' + removed_view + '"', html)
+        self.assertNotIn('id="quality-coverage"', html)
         self.assertNotIn('data-view="keywords"', html)
         self.assertIn('id="discover-results-heading"', html)
         self.assertIn("normalizeFetchProgress", (PUBLIC / "modules" / "fetch-progress.js").read_text(encoding="utf-8"))

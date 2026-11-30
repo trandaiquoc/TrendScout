@@ -20,7 +20,7 @@ from psycopg import sql
 from app.storage.postgres_migrations import _SCHEMA_NAME, verify_migrations
 
 TABLES = (
-    "collections", "keywords", "memberships", "feedback", "cache", "proposals",
+    "collections", "keywords", "keyword_first_saved", "memberships", "feedback", "cache", "proposals",
     "suppression", "settings", "fetch_jobs", "algorithm_observations", "algorithm_results",
     "dataset_snapshots", "keyword_decisions", "entity_context", "classification_results",
     "membership_reconciliation_runs", "membership_reconciliation_items", "research_records",
