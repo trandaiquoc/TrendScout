@@ -33,7 +33,6 @@ from app.api.research import router as research_router
 from app.api.runs import router as runs_router
 from app.api.scheduler import router as scheduler_router
 from app.api.seasonal_calendar import router as seasonal_calendar_router
-from app.api.social import router as social_router
 from app.api.watchlist import router as watchlist_router
 from app.collections.entity_context import WikimediaEntityContextResolver
 from app.composition import build_run_service, read_only_storage
@@ -72,7 +71,6 @@ _VERCEL_STATIC_API_TIMING_ROUTES = frozenset({
     "/api/v1/research",
     "/api/v1/runs/history",
     "/api/v1/runtime",
-    "/api/v1/social/bootstrap",
     "/api/v1/watchlist",
     "/api/v1/niches",
     "/api/v1/seasonal-calendar",
@@ -133,7 +131,6 @@ def _is_vercel_shared_live_request(settings, method, path, *, enabled):
             or path == "/api/v1/runtime"
             or path == "/api/v1/research"
             or path == "/api/v1/research/bootstrap"
-            or path == "/api/v1/social/bootstrap"
             or path == "/api/v1/watchlist"
             or path == "/api/v1/niches"
             or path.startswith("/api/v1/seasonal-calendar")
@@ -180,7 +177,6 @@ def _vercel_collection_snapshot_required(method, path):
             or path == "/api/v1/niches"
             or path.startswith("/api/v1/niches/")
             or path == "/api/v1/seasonal-calendar"
-            or path == "/api/v1/social/bootstrap"
             or path == "/api/v1/collections"
             or path.startswith("/api/v1/collections/")
             or path == "/api/v1/datasets/latest"
@@ -223,7 +219,6 @@ def _vercel_postgres_lightweight_read_request(method, path):
             "/api/v1/datasets/latest/keywords",
             "/api/v1/niches",
             "/api/v1/research",
-            "/api/v1/social/bootstrap",
             "/api/v1/seasonal-calendar",
             "/api/v1/watchlist",
         }
@@ -1497,7 +1492,6 @@ def create_app(
     application.include_router(research_router, prefix="/api/v1")
     application.include_router(watchlist_router, prefix="/api/v1")
     application.include_router(niches_router, prefix="/api/v1")
-    application.include_router(social_router, prefix="/api/v1")
     application.include_router(seasonal_calendar_router, prefix="/api/v1")
     application.include_router(scheduler_router, prefix="/api/v1")
     application.include_router(fetches_router, prefix="/api/v1")
