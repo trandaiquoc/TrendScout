@@ -91,7 +91,6 @@ window.fetch = (path, options = {}) => {
   else if (value === '/api/v1/analytics/overview') body = {keyword_totals:{unique:2},active_sources:[],
     source_volume:[],algorithm_distribution:[]};
   else if (value === '/api/v1/ai/product-ideas') body = {items:[]};
-  else if (value === '/api/v1/seasonal-calendar') body = {items:[]};
   return Promise.resolve(new Response(JSON.stringify(body),
     {status:200,headers:{'content-type':'application/json','cache-control':'no-store'}}));
 };

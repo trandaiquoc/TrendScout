@@ -31,8 +31,6 @@ from app.api.health import router as health_router
 from app.api.research import router as research_router
 from app.api.runs import router as runs_router
 from app.api.scheduler import router as scheduler_router
-from app.api.seasonal_calendar import router as seasonal_calendar_router
-from app.api.watchlist import router as watchlist_router
 from app.collections.entity_context import WikimediaEntityContextResolver
 from app.composition import build_run_service, read_only_storage
 from app.local_live_guard import LocalLiveGuard
@@ -70,8 +68,6 @@ _VERCEL_STATIC_API_TIMING_ROUTES = frozenset({
     "/api/v1/research",
     "/api/v1/runs/history",
     "/api/v1/runtime",
-    "/api/v1/watchlist",
-    "/api/v1/seasonal-calendar",
 })
 _SAFE_SNAPSHOT_FAILURE_REASONS = frozenset({
     "INVALID_SHARED_POINTER",
@@ -129,8 +125,6 @@ def _is_vercel_shared_live_request(settings, method, path, *, enabled):
             or path == "/api/v1/runtime"
             or path == "/api/v1/research"
             or path == "/api/v1/research/bootstrap"
-            or path == "/api/v1/watchlist"
-            or path.startswith("/api/v1/seasonal-calendar")
             # The Collections workbench reads keyword rows through these
             # legacy dataset routes. They must share its request-scoped
             # Firestore-backed CollectionService instead of the empty Vercel
@@ -147,9 +141,6 @@ def _is_vercel_shared_live_request(settings, method, path, *, enabled):
         and method in {"GET", "POST", "PATCH", "PUT", "DELETE"}
         or path == "/api/v1/research" and method == "POST"
         or path.startswith("/api/v1/research/") and method in {"PATCH", "DELETE"}
-        or path == "/api/v1/watchlist" and method in {"GET", "POST"}
-        or path.startswith("/api/v1/watchlist/") and method == "DELETE"
-        or path.startswith("/api/v1/seasonal-calendar") and method in {"GET", "PATCH"}
     )
 
 
@@ -167,9 +158,6 @@ def _vercel_collection_snapshot_required(method, path):
             or path == "/api/v1/algorithms/results"
             or path == "/api/v1/research"
             or path.startswith("/api/v1/research/")
-            or path == "/api/v1/watchlist"
-            or path.startswith("/api/v1/watchlist/")
-            or path == "/api/v1/seasonal-calendar"
             or path == "/api/v1/collections"
             or path.startswith("/api/v1/collections/")
             or path == "/api/v1/datasets/latest"
@@ -180,10 +168,6 @@ def _vercel_collection_snapshot_required(method, path):
         return (
             path == "/api/v1/collections"
             or path.startswith("/api/v1/collections/")
-            or path == "/api/v1/watchlist"
-            or path.startswith("/api/v1/watchlist/")
-            or path == "/api/v1/seasonal-calendar"
-            or path.startswith("/api/v1/seasonal-calendar/")
             or path == "/api/v1/research"
             or path.startswith("/api/v1/research/")
             or _is_vercel_fetch_collections_recovery(path)
@@ -209,13 +193,10 @@ def _vercel_postgres_lightweight_read_request(method, path):
             "/api/v1/datasets/latest",
             "/api/v1/datasets/latest/keywords",
             "/api/v1/research",
-            "/api/v1/seasonal-calendar",
-            "/api/v1/watchlist",
         }
         or path.startswith("/api/v1/collections/")
         or path.startswith("/api/v1/datasets/latest/keywords/")
         or path.startswith("/api/v1/research/")
-        or path.startswith("/api/v1/watchlist/")
         or path == "/api/v1/ai/product-ideas"
     )
 
@@ -500,9 +481,6 @@ def _persists_vercel_collections(method, path):
     ) or (
         path == "/api/v1/research" and method == "POST"
         or path.startswith("/api/v1/research/") and method in {"PATCH", "DELETE"}
-        or path == "/api/v1/watchlist" and method == "POST"
-        or path.startswith("/api/v1/watchlist/") and method == "DELETE"
-        or path.startswith("/api/v1/seasonal-calendar/") and method == "PATCH"
     )
 
 
@@ -1477,8 +1455,6 @@ def create_app(
     application.include_router(algorithms_router, prefix="/api/v1")
     application.include_router(analytics_router, prefix="/api/v1")
     application.include_router(research_router, prefix="/api/v1")
-    application.include_router(watchlist_router, prefix="/api/v1")
-    application.include_router(seasonal_calendar_router, prefix="/api/v1")
     application.include_router(scheduler_router, prefix="/api/v1")
     application.include_router(fetches_router, prefix="/api/v1")
     application.include_router(collections_router, prefix="/api/v1")

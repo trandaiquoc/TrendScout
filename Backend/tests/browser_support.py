@@ -13,10 +13,9 @@ import socket
 import struct
 import subprocess
 import sys
-import time
 import threading
+import time
 from contextlib import contextmanager
-from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -146,7 +145,7 @@ def serve_offline_frontend(public_directory, html):
     public_root = Path(public_directory).resolve()
     route_paths = {
         "/", "/keywords", "/collections", "/products", "/trends", "/sources",
-        "/research", "/watchlist", "/settings", "/runs", "/algorithms", "/quality",
+        "/settings", "/runs", "/algorithms",
     }
 
     class Handler(http.server.SimpleHTTPRequestHandler):

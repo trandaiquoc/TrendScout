@@ -638,101 +638,16 @@ class KeywordWorkbenchTests(unittest.TestCase):
         request.state.ai_service = None
         self.assertIs(_ai_service_for_request(request), fallback_service)
 
-    def test_watchlist_tracks_followed_keyword_changes_without_fabricating_niche_observations(self):
-        followed = self._request("POST", "/api/v1/watchlist", json={
-            "entity_type": "KEYWORD", "entity_id": "k-classified", "label": "Ignored client label",
-        })
-        self.assertEqual(followed.status_code, 201)
-        item = followed.json()
-        self.assertEqual(item["label"], "Recycled denim")
-        self.assertEqual(item["change_state"], "UNCHANGED")
-        self.assertEqual(item["baseline"]["metric"], 0)
-        with self.store.connect() as db:
-            db.execute("UPDATE keywords SET observed_at=?,evidence=? WHERE id=?", (
-                "2026-11-29", json.dumps({"views_ceil": 14, "provider_rank": 2}), "k-classified",
-            ))
-        changed = self._request("GET", "/api/v1/watchlist?limit=10").json()["items"][0]
-        self.assertEqual(changed["change_state"], "CHANGED")
-        self.assertEqual(changed["current"]["metric"], 14)
-        collection = self._request("POST", "/api/v1/watchlist", json={
-            "entity_type": "COLLECTION", "entity_id": self.root, "label": "ignored",
-        })
-        self.assertEqual(collection.status_code, 201)
-        self.assertEqual(collection.json()["label"], "Research topics")
-        product_id = "e" * 32
-        self.app.state.ai_service = type("WatchlistAIStub", (), {
-            "list_product_ideas": staticmethod(lambda **_kwargs: {"items": [{"id": product_id,
-                "display": {"product_name": "Saved product"}, "updated_at": "2026-11-29",
-                "status": "SAVED", "evidence_status": "CURRENT"}], "total": 1}),
-        })()
-        product = self._request("POST", "/api/v1/watchlist", json={
-            "entity_type": "PRODUCT_OPPORTUNITY", "entity_id": product_id, "label": "ignored",
-        })
-        self.assertEqual(product.status_code, 201)
-        self.assertEqual(product.json()["label"], "Saved product")
-        niche = self._request("POST", "/api/v1/watchlist", json={
-            "entity_type": "NICHE", "entity_id": "  handmade organizers  ", "label": "Handmade organizers",
-        })
-        self.assertEqual(niche.status_code, 201)
-        self.assertEqual(niche.json()["change_state"], "UNAVAILABLE")
-        self.assertEqual(niche.json()["baseline"]["observation_status"], "NOT_AVAILABLE")
-        duplicate = self._request("POST", "/api/v1/watchlist", json={
-            "entity_type": "KEYWORD", "entity_id": "k-classified", "label": "Another label",
-        })
-        self.assertEqual(duplicate.status_code, 201)
-        self.assertEqual(duplicate.json()["id"], item["id"])
-        deleted = self._request("DELETE", f"/api/v1/watchlist/{item['id']}")
-        self.assertEqual(deleted.status_code, 204)
-
-    def test_watchlist_rejects_missing_source_entities(self):
-        for entity_type, entity_id in (("KEYWORD", "missing"), ("COLLECTION", "missing"),
-                                       ("PRODUCT_OPPORTUNITY", "a" * 32)):
-            with self.subTest(entity_type=entity_type):
-                response = self._request("POST", "/api/v1/watchlist", json={
-                    "entity_type": entity_type, "entity_id": entity_id, "label": "Unavailable item",
-                })
-                self.assertEqual(response.status_code, 422)
-
     def test_legacy_niche_api_is_removed(self):
         self.assertEqual(self._request("GET", "/api/v1/niches").status_code, 404)
         self.assertEqual(self._request("POST", "/api/v1/niches", json={"name": "Legacy"}).status_code, 405)
 
-    def test_seasonal_calendar_dates_and_user_planning_config(self):
-        config_reads = []
-        get_configs = self.store.get_seasonal_event_configs
-        self.store.get_seasonal_event_configs = lambda identifiers: (
-            config_reads.append(list(identifiers)), get_configs(identifiers)
-        )[1]
-        calendar = self._request("GET", "/api/v1/seasonal-calendar?year=2027")
-        self.assertEqual(calendar.status_code, 200)
-        self.assertEqual(len(config_reads), 1)
-        self.assertEqual(len(config_reads[0]), len(calendar.json()["items"]))
-        items = {item["id"]: item for item in calendar.json()["items"]}
-        self.assertEqual(items["super-bowl"]["date"], "2027-02-14")
-        self.assertEqual(items["easter"]["date"], "2027-03-28")
-        self.assertEqual(items["thanksgiving"]["date"], "2027-11-25")
-        self.assertEqual(items["black-friday"]["date"], "2027-11-26")
-        self.assertEqual(items["cyber-monday"]["date"], "2027-11-29")
-        self.assertEqual(items["super-bowl"]["status"], "OFFICIAL")
-        self.assertEqual(items["back-to-school"]["type"], "WINDOW")
-        saved = self._request("PATCH", "/api/v1/seasonal-calendar/thanksgiving", json={
-            "production_lead_days": 60, "shipping_lead_days": 25,
-            "keyword_ids": ["k-classified", "k-classified"], "collection_ids": [self.child],
-            "product_idea_ids": [], "industry_labels": ["Home storage"],
-        })
-        self.assertEqual(saved.status_code, 200, saved.text)
-        self.assertEqual(saved.json()["keyword_ids"], ["k-classified"])
-        updated = {item["id"]: item for item in self._request(
-            "GET", "/api/v1/seasonal-calendar?year=2027").json()["items"]}["thanksgiving"]
-        self.assertEqual(updated["preparation_start"], "2027-09-01")
-        self.assertEqual(updated["production_lead_days"], 60)
-        self.assertEqual(updated["industry_labels"], ["Home storage"])
-        invalid = self._request("PATCH", "/api/v1/seasonal-calendar/thanksgiving", json={
-            "production_lead_days": 0, "shipping_lead_days": 0,
-            "keyword_ids": ["missing"], "collection_ids": [], "product_idea_ids": [],
-            "industry_labels": [],
-        })
-        self.assertEqual(invalid.status_code, 422)
+    def test_retired_watchlist_and_calendar_apis_are_removed(self):
+        for path in ("/api/v1/watchlist", "/api/v1/seasonal-calendar"):
+            with self.subTest(path=path):
+                self.assertEqual(self._request("GET", path).status_code, 404)
+        self.assertEqual(self._request("POST", "/api/v1/watchlist", json={}).status_code, 405)
+        self.assertEqual(self._request("PATCH", "/api/v1/seasonal-calendar/thanksgiving", json={}).status_code, 405)
 
     def test_collection_dashboard_highlights_skip_full_workbench_reads(self):
         self.store.suggestions = lambda: self.fail("dashboard highlights must not load suggestions")

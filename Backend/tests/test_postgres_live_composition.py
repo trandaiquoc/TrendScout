@@ -219,7 +219,6 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
             "/api/v1/collections",
             "/api/v1/collections/topic-123",
             "/api/v1/datasets/latest/keywords",
-            "/api/v1/seasonal-calendar",
             "/api/v1/ai/product-ideas",
             "/api/v1/collections/jobs/fetch-123",
         ):
