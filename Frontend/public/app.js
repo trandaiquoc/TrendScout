@@ -3117,6 +3117,10 @@ function renderPersistedKeywordDetail(detail) {
       }));
     });
     content.append(explore);
+    const research = element('a', t('research.create-from-keyword'), 'button button-secondary');
+    research.href = `/research?keyword_id=${encodeURIComponent(detail.id)}`;
+    research.dataset.deepRoute = 'true';
+    content.append(research);
   }
   const algorithms = Array.isArray(detail.algorithm_results) ? detail.algorithm_results : [];
   if (algorithms.length) {

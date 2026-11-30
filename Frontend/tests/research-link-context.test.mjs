@@ -3,14 +3,18 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 const htmlUrl = new URL('../public/index.html', import.meta.url);
+const appUrl = new URL('../public/app.js', import.meta.url);
 const keywordUrl = new URL('../public/modules/keyword-workbench.js', import.meta.url);
 const researchUrl = new URL('../public/modules/research-workspace.js', import.meta.url);
 
 test('saved keyword and Collection details link to Research with durable IDs', async () => {
-  const [keyword, html] = await Promise.all([
+  const [app, keyword, html] = await Promise.all([
+    readFile(appUrl, 'utf8'),
     readFile(keywordUrl, 'utf8'),
     readFile(htmlUrl, 'utf8'),
   ]);
+  assert.match(app, /research\.href = `\/research\?keyword_id=\$\{encodeURIComponent\(detail\.id\)\}`/);
+  assert.match(app, /research\.dataset\.deepRoute = 'true'/);
   assert.match(keyword, /`\/research\?keyword_id=\$\{encodeURIComponent\(id\)\}`/);
   assert.match(keyword, /`\/research\?collection_id=\$\{encodeURIComponent\(state\.collectionId\)\}`/);
   assert.match(keyword, /anchor\.href = `\/collections\/\$\{encodeURIComponent\(membership\.id\)\}`/);
