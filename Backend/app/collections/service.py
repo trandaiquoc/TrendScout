@@ -110,6 +110,17 @@ class CollectionService:
         self.fetch_model_inference_enabled = fetch_model_inference_enabled
         self.ai_engine = ai_engine
 
+    @staticmethod
+    def _ai_candidate_scope(records, ai_engine):
+        candidates = [record for record in records
+                     if record.get("classification_result", {}).get(
+                         "classification_status") != "INELIGIBLE"]
+        can_classify_item = getattr(ai_engine, "can_classify_item", None)
+        if not callable(can_classify_item):
+            return candidates, 0
+        allowed = [record for record in candidates if can_classify_item(record)]
+        return allowed, len(candidates) - len(allowed)
+
     def _model_unavailable_result(self, fetch_id, *, available, skipped,
                                   policy_excluded, eligible, unassigned,
                                   error_code, algorithms=None):
@@ -528,8 +539,22 @@ class CollectionService:
             self.store.add_taxonomy_memberships_if_allowed(taxonomy_assignments)
 
         mark_phase("taxonomy")
-        candidate_ids = [record["id"] for record in records
-                         if record.get("classification_result", {}).get("classification_status") != "INELIGIBLE"]
+        classifiable_records, policy_restricted_keyword_count = self._ai_candidate_scope(
+            records, self.ai_engine,
+        )
+        candidate_ids = [record["id"] for record in classifiable_records]
+        try:
+            persisted_policy_count = self.store.set_fetch_ai_policy_restricted_count(
+                fetch_id, policy_restricted_keyword_count,
+            )
+            if not persisted_policy_count:
+                raise RuntimeError("policy restriction count was not persisted")
+        except Exception:
+            return self._model_unavailable_result(
+                fetch_id, available=available, skipped=skipped,
+                policy_excluded=policy_excluded, eligible=eligible,
+                unassigned=len(records), error_code="AI_STORAGE_UNAVAILABLE", algorithms=analysis,
+            )
         if self.ai_engine is None:
             return self._model_unavailable_result(
                 fetch_id, available=available, skipped=skipped,
@@ -547,11 +572,9 @@ class CollectionService:
         self._update_job(fetch_id, stage="MATCHING_EXISTING_COLLECTIONS", eligible=eligible,
                          processed=len(records))
         begin_phase("ai_classification")
-        combined = {"assigned": [], "unassigned_keyword_ids": [], "proposal_ids": [],
-                    "job_ids": [], "reconciliation_ids": []}
         ai_work = []
-        for offset in range(0, len(candidate_ids), 200):
-            batch_ids = candidate_ids[offset:offset + 200]
+        for offset in range(0, len(candidate_ids), 40):
+            batch_ids = candidate_ids[offset:offset + 40]
             stable_job_id = "ai_" + uuid.uuid5(
                 uuid.NAMESPACE_URL, f"trendscout-fetch:{fetch_id}:{offset}").hex
             ai_work.append((stable_job_id, batch_ids))
@@ -572,52 +595,173 @@ class CollectionService:
                 )
                 unavailable["ai_job_ids"] = [job_id for job_id, _ in ai_work]
                 return unavailable
-        for stable_job_id, batch_ids in ai_work:
-            try:
-                result = self.ai_engine.classify_keyword_ids(
-                    self.store, batch_ids, job_id=stable_job_id, automatic=True,
-                )
-            except Exception:
-                result = {"job_id": stable_job_id, "status": "DEFERRED",
-                          "error_code": "AI_STORAGE_UNAVAILABLE"}
-            combined["job_ids"].append(result.get("job_id", stable_job_id))
-            if result.get("status") != "COMPLETED":
-                unavailable = self._model_unavailable_result(
-                    fetch_id, available=available, skipped=skipped,
-                    policy_excluded=policy_excluded, eligible=eligible,
-                    unassigned=len(records), error_code=result.get("error_code") or "AI_MODEL_UNAVAILABLE",
-                    algorithms=analysis,
-                )
-                unavailable["ai_job_ids"] = combined["job_ids"]
-                return unavailable
-            combined["assigned"].extend(result.get("assigned", []))
-            combined["unassigned_keyword_ids"].extend(result.get("unassigned_keyword_ids", []))
-            combined["proposal_ids"].extend(result.get("proposal_ids", []))
-            if result.get("membership_reconciliation_id"):
-                combined["reconciliation_ids"].append(result["membership_reconciliation_id"])
-
         mark_phase("ai_classification")
-        assigned = self.store.count_ai_assigned_keywords()
-        outcome = {"fetch_id": fetch_id, "status": "COMPLETED", "available": available,
-                   "processed": len(records), "assigned": assigned,
-                   "unassigned": self._unassigned_count(), "created_collections": 0,
-                   "suggestions": len(combined["proposal_ids"]), "skipped": skipped + policy_excluded,
-                   "eligible": eligible, "ai_job_ids": combined["job_ids"],
-                   "proposal_ids": combined["proposal_ids"],
-                   "membership_reconciliation_ids": combined["reconciliation_ids"],
-                   "algorithms": analysis}
-        self._update_job(fetch_id, stage="SAVING_RESULTS", assigned=assigned,
-                         created_collections=0, unassigned=outcome["unassigned"])
-        self._update_job(fetch_id, stage="COMPLETED", status="COMPLETED", available=available,
-            eligible=eligible, processed=outcome["processed"], assigned=assigned,
-            unassigned=outcome["unassigned"], created_collections=0,
-            suggestions=outcome["suggestions"], skipped=skipped + policy_excluded)
-        self.store.complete_fetch_dataset_snapshot(
-            fetch_id,
-            algorithm_processing_status=analysis.get("analysis_status", "UNKNOWN"),
-            ai_classification_status="COMPLETED",
+        return self.resume_fetch_ai_batch(fetch_id)
+
+    def resume_fetch_ai_batch(self, fetch_id):
+        """Run one persisted AI batch, then expose an explicit continuation checkpoint."""
+        if self.ai_engine is None:
+            return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
+                    "error_code": "AI_DISABLED"}
+        row, created = self.store.collection_job(fetch_id)
+        if row is None:
+            return {"fetch_id": fetch_id, "status": "FAILED",
+                    "error_code": "FETCH_COLLECTION_JOB_NOT_FOUND"}
+        job = dict(row)
+        entries = job.get("ai_jobs", [])
+        if isinstance(entries, str):
+            try:
+                entries = json.loads(entries)
+            except (TypeError, ValueError):
+                entries = []
+        if not isinstance(entries, list):
+            entries = []
+        bounded_entries = []
+        for item in entries:
+            if (not isinstance(item, dict) or not isinstance(item.get("job_id"), str)
+                    or not isinstance(item.get("keyword_ids"), list)
+                    or len(item["keyword_ids"]) <= 40):
+                bounded_entries.append(item)
+                continue
+            try:
+                state = self.ai_engine.get_job(item["job_id"])
+            except Exception:
+                state = None
+            if isinstance(state, dict):
+                bounded_entries.append(item)
+                continue
+            for offset in range(0, len(item["keyword_ids"]), 40):
+                part = item["keyword_ids"][offset:offset + 40]
+                job_id = (item["job_id"] if offset == 0 else "ai_" + uuid.uuid5(
+                    uuid.NAMESPACE_URL, f"{item['job_id']}:continuation:{offset // 40}"
+                ).hex)
+                bounded_entries.append({"job_id": job_id, "keyword_ids": part})
+        if bounded_entries != entries:
+            entries = bounded_entries
+            try:
+                self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+            except Exception:
+                return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
+                        "error_code": "AI_STORAGE_UNAVAILABLE"}
+        transfer_check = getattr(self.ai_engine, "can_classify_item", None)
+        restricted_count = job.get("policy_restricted_keyword_count", 0)
+        if callable(transfer_check) and restricted_count == 0 and entries:
+            try:
+                stored = self.store.load_keywords_for_fetch()
+                source_status = {item["id"]: bool(transfer_check(item))
+                                 for item in stored.get("records", [])
+                                 if isinstance(item, dict) and isinstance(item.get("id"), str)}
+                planned_ids = {identifier for entry in entries if isinstance(entry, dict)
+                               and isinstance(entry.get("keyword_ids"), list)
+                               for identifier in entry["keyword_ids"] if isinstance(identifier, str)}
+                restricted_ids = {identifier for identifier in planned_ids
+                                  if identifier in source_status and not source_status[identifier]}
+                if restricted_ids:
+                    entries = [entry for entry in entries if isinstance(entry, dict)
+                               and any(identifier not in source_status or source_status[identifier]
+                                       for identifier in entry.get("keyword_ids", []))]
+                    self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+                    if not self.store.set_fetch_ai_policy_restricted_count(
+                            fetch_id, len(restricted_ids)):
+                        raise RuntimeError("policy restriction count was not persisted")
+                    job["policy_restricted_keyword_count"] = len(restricted_ids)
+            except Exception:
+                return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
+                        "error_code": "AI_STORAGE_UNAVAILABLE"}
+        ids = [item["job_id"] for item in entries
+               if isinstance(item, dict) and isinstance(item.get("job_id"), str)]
+        engine = self.ai_engine
+        running = []
+        for item in entries:
+            if (not isinstance(item, dict) or not isinstance(item.get("job_id"), str)
+                    or not isinstance(item.get("keyword_ids"), list)):
+                continue
+            job_id = item["job_id"]
+            try:
+                state = engine.get_job(job_id)
+                if isinstance(state, dict) and state.get("status") == "COMPLETED":
+                    continue
+                if isinstance(state, dict) and state.get("status") == "RUNNING":
+                    running.append(job_id)
+                    break
+                result = (engine.resume_job(self.store, job_id) if isinstance(state, dict)
+                          else engine.classify_keyword_ids(
+                              self.store, item["keyword_ids"], job_id=job_id, automatic=True,
+                          ))
+            except Exception:
+                result = {"job_id": job_id, "status": "DEFERRED",
+                          "error_code": "AI_STORAGE_UNAVAILABLE"}
+            if result.get("status") == "COMPLETED":
+                # Persisted provider jobs are stable and idempotent. Process at most
+                # one unfinished job in this function invocation.
+                break
+            error_code = result.get("error_code") or "AI_MODEL_UNAVAILABLE"
+            if result.get("status") == "RUNNING" or result.get("retry_at"):
+                self._update_job(fetch_id, status="PROCESSING", stage="CLASSIFYING_AI_WAITING",
+                                 error_code=error_code)
+                return {"fetch_id": fetch_id, "status": "PROCESSING",
+                        "stage": "CLASSIFYING_AI_WAITING", "continuation_required": False,
+                        "ai_job_ids": ids, "error_code": error_code,
+                        "retry_at": result.get("retry_at")}
+            self._model_unavailable_result(
+                fetch_id, available=job.get("available", 0),
+                skipped=job.get("skipped", 0), policy_excluded=0,
+                eligible=job.get("eligible", 0), unassigned=self._unassigned_count(),
+                error_code=error_code,
+                algorithms={"analysis_status": job.get("algorithm_processing_status", "UNKNOWN")},
+            )
+            self._update_job(fetch_id, status="MODEL_UNAVAILABLE", stage="MODEL_UNAVAILABLE",
+                             error_code=error_code)
+            return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
+                    "stage": "MODEL_UNAVAILABLE", "error_code": error_code,
+                    "ai_job_ids": ids}
+
+        states = []
+        planned_job_count = sum(
+            1 for item in entries if isinstance(item, dict)
+            and isinstance(item.get("job_id"), str)
         )
-        return outcome
+        for item in entries:
+            if not isinstance(item, dict) or not isinstance(item.get("job_id"), str):
+                continue
+            try:
+                state = engine.get_job(item["job_id"])
+            except Exception:
+                state = None
+            if isinstance(state, dict):
+                states.append(state)
+        processed = sum(state.get("processed", 0) for state in states
+                        if type(state.get("processed")) is int)
+        if running:
+            self._update_job(fetch_id, status="PROCESSING", stage="CLASSIFYING_AI_WAITING",
+                             processed=processed)
+            return {"fetch_id": fetch_id, "status": "PROCESSING",
+                    "stage": "CLASSIFYING_AI_WAITING", "continuation_required": False,
+                    "processed": processed, "ai_job_ids": ids}
+        unfinished = [state for state in states if state.get("status") != "COMPLETED"]
+        if unfinished or len(states) < planned_job_count:
+            self._update_job(fetch_id, status="PROCESSING", stage="CLASSIFYING_AI_CONTINUATION",
+                             processed=processed, error_code=None)
+            return {"fetch_id": fetch_id, "status": "PROCESSING",
+                    "stage": "CLASSIFYING_AI_CONTINUATION", "continuation_required": True,
+                    "processed": processed, "ai_job_ids": ids}
+
+        assigned = self.store.count_ai_assigned_keywords()
+        unassigned = self._unassigned_count()
+        restricted = job.get("policy_restricted_keyword_count", 0)
+        restricted = restricted if type(restricted) is int and restricted >= 0 else 0
+        ai_status = "PARTIAL_POLICY_RESTRICTED" if restricted else "COMPLETED"
+        self.store.complete_fetch_dataset_snapshot(
+            fetch_id, algorithm_processing_status=job.get("algorithm_processing_status") or "UNKNOWN",
+            ai_classification_status=ai_status,
+            policy_restricted_keyword_count=restricted,
+        )
+        self._update_job(fetch_id, status="COMPLETED", stage="COMPLETED",
+                         processed=processed, assigned=assigned, unassigned=unassigned,
+                         created_collections=len(created), error_code=None)
+        return {"fetch_id": fetch_id, "status": "COMPLETED", "processed": processed,
+                "assigned": assigned, "unassigned": unassigned,
+                "policy_restricted_keyword_count": restricted, "ai_job_ids": ids}
 
     def _update_job(self, fetch_id, **values):
         allowed = {"status", "stage", "available", "eligible", "processed", "assigned", "unassigned",

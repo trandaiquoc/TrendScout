@@ -1379,12 +1379,15 @@ function renderFetchAiStatus(job, terminalFetch) {
   const aiJobs = Array.isArray(job.ai_jobs) ? job.ai_jobs : [];
   const processed = aiJobs.reduce((sum, item) => sum + (Number.isInteger(item?.processed) ? item.processed : 0), 0);
   const eligible = Number.isInteger(job.eligible) ? job.eligible : null;
-  const pending = eligible === null ? null : Math.max(0, eligible - processed);
+  const restrictedKeywords = Number.isInteger(job.policy_restricted_keyword_count)
+    ? job.policy_restricted_keyword_count : 0;
+  const pending = eligible === null ? null : Math.max(0, eligible - processed - restrictedKeywords);
   const countBy = (predicate) => aiJobs.filter(predicate).length;
   const deferred = countBy((item) => item?.status === 'DEFERRED')
     + (job.ai_classification_status === 'DEFERRED' && !aiJobs.length ? 1 : 0);
   const policyRestricted = countBy((item) => item?.error_code === 'AI_POLICY_DENIED')
-    + (job.ai_classification_status === 'POLICY_RESTRICTED' && !aiJobs.length ? 1 : 0);
+    + (restrictedKeywords || (job.ai_classification_status === 'POLICY_RESTRICTED'
+      && !aiJobs.length ? 1 : 0));
   const rateLimited = countBy((item) => item?.error_code === 'AI_RATE_LIMITED')
     + (job.ai_classification_status === 'RATE_LIMITED' && !aiJobs.length ? 1 : 0);
   const unavailable = countBy((item) => ['MODEL_UNAVAILABLE', 'AI_DISABLED', 'AI_STORAGE_UNAVAILABLE',

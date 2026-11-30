@@ -14,3 +14,12 @@ test('persisted run statuses have translated labels in both supported locales', 
   assert.equal(vi['status.SUCCESS'], 'Thành công');
   assert.equal(en['status.SUCCESS'], 'Success');
 });
+
+test('policy-limited AI completion is translated in both supported locales', () => {
+  assert.equal(typeof vi['ai.fetch.status.PARTIAL_POLICY_RESTRICTED'], 'string');
+  assert.notEqual(vi['ai.fetch.status.PARTIAL_POLICY_RESTRICTED'],
+    'ai.fetch.status.PARTIAL_POLICY_RESTRICTED');
+  assert.equal(typeof en['ai.fetch.status.PARTIAL_POLICY_RESTRICTED'], 'string');
+  assert.notEqual(en['ai.fetch.status.PARTIAL_POLICY_RESTRICTED'],
+    'ai.fetch.status.PARTIAL_POLICY_RESTRICTED');
+});

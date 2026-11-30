@@ -791,10 +791,23 @@ async def recover_fetch_collections(fetch_id: str, request: Request, response: R
         if (collection_job
                 and collection_job.get("status") == "PROCESSING"
                 and isinstance(stored_ai_jobs, list) and stored_ai_jobs):
-            return {"fetch_id": fetch_id, "status": "PROCESSING",
-                    "ai_job_ids": [item["job_id"] for item in stored_ai_jobs
-                                   if isinstance(item, dict)
-                                   and isinstance(item.get("job_id"), str)]}
+            if not fetch_job_recovery_available(collection_job):
+                return {"fetch_id": fetch_id, "status": "PROCESSING",
+                        "stage": collection_job.get("stage"),
+                        "recovery_available": False,
+                        "ai_job_ids": [item["job_id"] for item in stored_ai_jobs
+                                       if isinstance(item, dict)
+                                       and isinstance(item.get("job_id"), str)]}
+            recovered = await asyncio.to_thread(service.resume_fetch_ai_batch, fetch_id)
+            return {
+                "fetch_id": fetch_id,
+                "status": recovered.get("status", "FAILED"),
+                "stage": recovered.get("stage"),
+                "continuation_required": recovered.get("continuation_required") is True,
+                "processed": recovered.get("processed"),
+                "error_code": recovered.get("error_code"),
+                "retry_at": recovered.get("retry_at"),
+            }
         if collection_job and collection_job.get("status") == "PROCESSING":
             resume_processing = fetch_job_recovery_available(collection_job)
             if not resume_processing:

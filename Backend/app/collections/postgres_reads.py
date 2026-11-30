@@ -379,7 +379,7 @@ class PostgresCollectionReader:
         def read(db):
             row = db.execute(sql.SQL("""SELECT dataset_id,processing_status,
                 source_ingestion_status,materialization_status,algorithm_processing_status,
-                ai_classification_status,source_manifest
+                ai_classification_status,policy_restricted_keyword_count,source_manifest
                 FROM {} {} ORDER BY created_at DESC LIMIT 1""").format(
                     self._table("dataset_snapshots"), mode_filter), params).fetchone()
             if row is None:
@@ -1062,7 +1062,7 @@ class PostgresCollectionReader:
         def read(db):
             row = db.execute(sql.SQL("""SELECT dataset_id,status,data_mode,source_manifest,
                 fetched_at,processing_status,materialization_status,algorithm_processing_status,
-                ai_classification_status FROM {} WHERE dataset_id=%s""").format(
+                ai_classification_status,policy_restricted_keyword_count FROM {} WHERE dataset_id=%s""").format(
                     self._table("dataset_snapshots")) + scope, parameters).fetchone()
             if row is None:
                 return None
@@ -1374,10 +1374,12 @@ class PostgresCollectionReader:
             self._table("dataset_snapshots")) if self.data_mode_scope else sql.SQL(""))
         def read(db):
             if self.data_mode_scope:
-                query = sql.SQL("SELECT f.*,d.algorithm_processing_status,d.ai_classification_status "
+                query = sql.SQL("SELECT f.*,d.algorithm_processing_status,d.ai_classification_status,"
+                    "d.policy_restricted_keyword_count "
                     "FROM {} f ").format(self._table("fetch_jobs")) + dataset_join
             else:
-                query = sql.SQL("SELECT f.*,d.algorithm_processing_status,d.ai_classification_status "
+                query = sql.SQL("SELECT f.*,d.algorithm_processing_status,d.ai_classification_status,"
+                    "d.policy_restricted_keyword_count "
                     "FROM {} f LEFT JOIN {} d ON d.dataset_id=f.fetch_id ").format(
                         self._table("fetch_jobs"), self._table("dataset_snapshots"))
             row = db.execute(query + sql.SQL("WHERE f.fetch_id=%s"), params).fetchone()

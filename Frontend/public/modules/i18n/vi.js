@@ -1868,6 +1868,7 @@ export const vi = {
   "ai.fetch.rate-limited": "Bị giới hạn tần suất",
   "ai.fetch.retry-at": "Thời điểm thử lại",
   "ai.fetch.status.COMPLETED": "Đã hoàn tất",
+  "ai.fetch.status.PARTIAL_POLICY_RESTRICTED": "Hoàn tất một phần; có từ khóa bị giới hạn theo chính sách",
   "ai.fetch.status.PROCESSING": "Đang xử lý",
   "ai.fetch.status.PENDING": "Đang chờ",
   "ai.fetch.status.PARTIAL": "Một phần",

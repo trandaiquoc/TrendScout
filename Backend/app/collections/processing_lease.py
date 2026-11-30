@@ -6,13 +6,15 @@ from datetime import datetime, timedelta, timezone
 
 COLLECTION_PROCESSING_LEASE_SECONDS = 150
 COLLECTION_ANALYSIS_CONTINUATION_STAGE = "ANALYZING_SEMANTIC_MEANING_CONTINUATION"
+COLLECTION_AI_CONTINUATION_STAGE = "CLASSIFYING_AI_CONTINUATION"
 
 
 def fetch_job_recovery_available(job, *, now=None) -> bool:
-    """Return true only for an explicit algorithm continuation or an expired lease."""
+    """Return true for a persisted continuation checkpoint or an expired lease."""
     if not isinstance(job, dict) or job.get("status") != "PROCESSING":
         return False
-    if job.get("stage") == COLLECTION_ANALYSIS_CONTINUATION_STAGE:
+    if job.get("stage") in {
+            COLLECTION_ANALYSIS_CONTINUATION_STAGE, COLLECTION_AI_CONTINUATION_STAGE}:
         return True
     updated = job.get("updated_at")
     if isinstance(updated, str):

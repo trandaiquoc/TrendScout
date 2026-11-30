@@ -357,7 +357,8 @@ def validate_classification(value, *, keyword_ids, collection_ids, evidence_ids,
     return {"classifications": list(normalized.values()), "proposals": checked_proposals}
 
 
-def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_keyword=None):
+def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_keyword=None,
+                             keyword_text_by_id=None):
     if not isinstance(value, dict) or set(value) != {"recommendations"}:
         raise InvalidAIOutput("UNEXPECTED_OBJECT_FIELDS", field_path="$",
                               expected_constraint="recommendations_only")
@@ -426,6 +427,18 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                                   field_path=f"{base_path}.related_keyword_ids",
                                   expected_constraint="known_keyword_ids_only",
                                   reference_category="KEYWORD_ID", reference_status="UNKNOWN")
+        if isinstance(keyword_text_by_id, dict):
+            product_key = re.sub(r"[^\w]+", " ", row["product_name"].casefold()).strip()
+            related_keyword_keys = {
+                re.sub(r"[^\w]+", " ", keyword_text_by_id.get(keyword_id, "").casefold()).strip()
+                for keyword_id in related
+                if isinstance(keyword_text_by_id.get(keyword_id), str)
+            }
+            if product_key and product_key in related_keyword_keys:
+                raise InvalidAIOutput(
+                    "PRODUCT_ECHOES_KEYWORD", field_path=f"{base_path}.product_name",
+                    expected_constraint="concrete_physical_product_distinct_from_keyword",
+                )
         if not isinstance(refs, list) or not refs:
             raise InvalidAIOutput("MISSING_REFERENCE",
                                   field_path=f"{base_path}.supporting_evidence_ids",

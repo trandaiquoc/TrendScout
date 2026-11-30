@@ -373,6 +373,25 @@ class OutputContractTests(unittest.TestCase):
                              "recommendations[0].why_this_product")
             self.assertNotIn(narrative, repr(caught.exception.diagnostics))
 
+    def test_recommendation_cannot_repeat_the_related_keyword_as_a_product(self):
+        candidate = self.recommendation()
+        candidate["recommendations"][0]["product_name"] = "Black Friday (shopping)"
+        with self.assertRaises(InvalidAIOutput) as caught:
+            validate_recommendations(
+                candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+                keyword_text_by_id={"keyword-1": "Black Friday (shopping)"},
+            )
+        self.assertEqual(caught.exception.diagnostics["reason_code"], "PRODUCT_ECHOES_KEYWORD")
+        self.assertEqual(caught.exception.diagnostics["field_path"],
+                         "recommendations[0].product_name")
+
+    def test_recommendation_accepts_a_distinct_physical_product_hypothesis(self):
+        accepted = validate_recommendations(
+            self.recommendation(), keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+            keyword_text_by_id={"keyword-1": "Handmade bags"},
+        )
+        self.assertEqual(accepted["recommendations"][0]["product_name"], "Handwoven tote")
+
     def test_dynamic_json_schemas_match_id_and_cardinality_contracts(self):
         classification = classification_schema_for(
             keyword_ids={"keyword-a", "keyword-b"}, collection_ids={"collection-a"},
@@ -749,6 +768,19 @@ class AIServiceTests(unittest.TestCase):
         atomic = state or MemoryAtomicState()
         service = AIService(atomic, config=cfg or config(), provider=provider, utcnow=lambda: NOW)
         return service, provider, store, atomic
+
+    def test_public_live_transfer_gate_exposes_classifiable_sources_to_orchestrator(self):
+        service, _provider, _store, _atomic = self.build(cfg=public_data_config())
+
+        self.assertTrue(service.can_classify_item({
+            "source": WIKIMEDIA_SOURCE_ID, "data_mode": "LIVE",
+        }))
+        self.assertFalse(service.can_classify_item({
+            "source": "google_web_serp", "data_mode": "LIVE",
+        }))
+        self.assertFalse(service.can_classify_item({
+            "source": WIKIMEDIA_SOURCE_ID, "data_mode": "SYNTHETIC",
+        }))
 
     def test_batch_assignment_is_validated_and_cache_reused(self):
         provider = FakeProvider([classification_response])

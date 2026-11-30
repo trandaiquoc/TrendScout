@@ -56,6 +56,89 @@ class SmartCollectionsTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_ai_candidate_scope_keeps_allowed_keywords_and_counts_policy_restrictions(self):
+        class TransferPolicy:
+            @staticmethod
+            def can_classify_item(record):
+                return record.get("source") == WIKIMEDIA_SOURCE_ID and record.get("data_mode") == "LIVE"
+
+        records = [
+            {"id": "wiki", "source": WIKIMEDIA_SOURCE_ID, "data_mode": "LIVE"},
+            {"id": "google", "source": "google_web_serp", "data_mode": "LIVE"},
+            {"id": "youtube", "source": "youtube_video_search", "data_mode": "LIVE"},
+            {"id": "excluded", "source": "google_web_serp", "data_mode": "LIVE",
+             "classification_result": {"classification_status": "INELIGIBLE"}},
+        ]
+
+        candidates, restricted = CollectionService._ai_candidate_scope(records, TransferPolicy())
+
+        self.assertEqual([record["id"] for record in candidates], ["wiki"])
+        self.assertEqual(restricted, 2)
+
+    def test_policy_restriction_count_is_persisted_with_completed_dataset(self):
+        fetch_id = "policy-count-dataset"
+        stamp = datetime.now(timezone.utc).isoformat()
+        self.store.persist_dataset_snapshot(
+            fetch_id, status="SUCCESS", data_mode="LIVE", source_manifest=[],
+            provider_record_count=0, received_record_count=0, retained_keyword_count=0,
+            rejected_record_count=0, observation_start=None, observation_end=None,
+            fetched_at=stamp, quality_flags=[], processing_status="PROCESSING",
+            created_at=stamp,
+        )
+
+        self.store.complete_fetch_dataset_snapshot(
+            fetch_id, ai_classification_status="PARTIAL_POLICY_RESTRICTED",
+            policy_restricted_keyword_count=858,
+        )
+
+        snapshot = self.store.latest_dataset()
+        self.assertEqual(snapshot["dataset_id"], fetch_id)
+        self.assertEqual(snapshot["ai_classification_status"], "PARTIAL_POLICY_RESTRICTED")
+        self.assertEqual(snapshot["policy_restricted_keyword_count"], 858)
+
+    def test_ai_fetch_recovery_processes_one_persisted_batch_per_call(self):
+        class BatchAI:
+            def __init__(self):
+                self.states = {}
+                self.calls = []
+
+            def get_job(self, job_id):
+                return self.states.get(job_id)
+
+            def classify_keyword_ids(self, _store, keyword_ids, *, job_id, automatic):
+                self.calls.append((job_id, list(keyword_ids), automatic))
+                state = {"job_id": job_id, "status": "COMPLETED", "processed": len(keyword_ids)}
+                self.states[job_id] = state
+                return state
+
+        fetch_id = "ai-fetch-resume-batches"
+        stamp = datetime.now(timezone.utc).isoformat()
+        self.store.begin_fetch_processing(fetch_id, [])
+        self.store.persist_dataset_snapshot(
+            fetch_id, status="SUCCESS", data_mode="LIVE", source_manifest=[],
+            provider_record_count=0, received_record_count=0, retained_keyword_count=0,
+            rejected_record_count=0, observation_start=None, observation_end=None,
+            fetched_at=stamp, quality_flags=[], processing_status="PROCESSING",
+            created_at=stamp,
+        )
+        self.store.persist_fetch_ai_jobs(fetch_id, [
+            {"job_id": "ai_batch_first", "keyword_ids": ["keyword-a"]},
+            {"job_id": "ai_batch_second", "keyword_ids": ["keyword-b"]},
+        ])
+        engine = BatchAI()
+        service = CollectionService(self.store, ai_engine=engine)
+
+        first = service.resume_fetch_ai_batch(fetch_id)
+        self.assertEqual(first["status"], "PROCESSING")
+        self.assertTrue(first["continuation_required"])
+        self.assertEqual(len(engine.calls), 1)
+
+        second = service.resume_fetch_ai_batch(fetch_id)
+        self.assertEqual(second["status"], "COMPLETED")
+        self.assertEqual(len(engine.calls), 2)
+        job, _created = self.store.collection_job(fetch_id)
+        self.assertEqual(job["status"], "COMPLETED")
+
     def test_live_youtube_video_text_is_kept_out_of_keyword_and_collection_processing(self):
         live_store = CollectionStore(Path(self.temp.name) / "youtube-live-collections.sqlite",
                                      data_mode_scope="LIVE")

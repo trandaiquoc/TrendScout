@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS dataset_snapshots (
  materialization_status TEXT NOT NULL DEFAULT 'UNKNOWN',
  algorithm_processing_status TEXT NOT NULL DEFAULT 'UNKNOWN',
  ai_classification_status TEXT NOT NULL DEFAULT 'UNKNOWN',
+ policy_restricted_keyword_count INTEGER NOT NULL DEFAULT 0,
  created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS keyword_decisions (
@@ -222,6 +223,9 @@ class CollectionStore:
                 if name not in snapshot_columns:
                     db.execute(f"ALTER TABLE dataset_snapshots ADD COLUMN {name} "
                                "TEXT NOT NULL DEFAULT 'UNKNOWN'")
+            if "policy_restricted_keyword_count" not in snapshot_columns:
+                db.execute("ALTER TABLE dataset_snapshots ADD COLUMN "
+                           "policy_restricted_keyword_count INTEGER NOT NULL DEFAULT 0")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(suppression)")}
             if "label" not in columns:
                 db.execute("ALTER TABLE suppression ADD COLUMN label TEXT NOT NULL DEFAULT ''")
@@ -432,7 +436,8 @@ class CollectionStore:
         with self.connect() as db:
             row = db.execute("SELECT dataset_id,status,data_mode,source_manifest,fetched_at,"
                 "processing_status,materialization_status,algorithm_processing_status,"
-                "ai_classification_status FROM dataset_snapshots WHERE dataset_id=?" + scope,
+                "ai_classification_status,policy_restricted_keyword_count "
+                "FROM dataset_snapshots WHERE dataset_id=?" + scope,
                 parameters).fetchone()
         if row is None:
             return None
@@ -1731,12 +1736,14 @@ class CollectionStore:
         with self.connect() as db:
             if self.data_mode_scope:
                 row = db.execute("""SELECT f.*,d.materialization_status,
-                    d.algorithm_processing_status,d.ai_classification_status FROM fetch_jobs f JOIN dataset_snapshots d
+                    d.algorithm_processing_status,d.ai_classification_status,
+                    d.policy_restricted_keyword_count FROM fetch_jobs f JOIN dataset_snapshots d
                     ON d.dataset_id=f.fetch_id AND d.data_mode=? WHERE f.fetch_id=?""",
                     (self.data_mode_scope, fetch_id)).fetchone()
             else:
                 row = db.execute("""SELECT f.*,d.materialization_status,
-                    d.algorithm_processing_status,d.ai_classification_status FROM fetch_jobs f LEFT JOIN dataset_snapshots d
+                    d.algorithm_processing_status,d.ai_classification_status,
+                    d.policy_restricted_keyword_count FROM fetch_jobs f LEFT JOIN dataset_snapshots d
                     ON d.dataset_id=f.fetch_id WHERE f.fetch_id=?""", (fetch_id,)).fetchone()
             created = db.execute("SELECT name FROM collections WHERE created_by='AI' AND reason LIKE ? "
                                  "ORDER BY created_at", (f"%{fetch_id}%",)).fetchall()
@@ -1898,7 +1905,8 @@ class CollectionStore:
 
     def complete_fetch_dataset_snapshot(self, fetch_id, *,
                                         algorithm_processing_status="COMPLETED",
-                                        ai_classification_status="COMPLETED"):
+                                        ai_classification_status="COMPLETED",
+                                        policy_restricted_keyword_count=0):
         scope = " AND k.data_mode=?" if self.data_mode_scope else ""
         keyword_parameters = (self.data_mode_scope,) if self.data_mode_scope else ()
         membership_parameters = (self.data_mode_scope,) if self.data_mode_scope else ()
@@ -1917,8 +1925,10 @@ class CollectionStore:
                 keyword_parameters).fetchone()[0]
             db.execute("""UPDATE dataset_snapshots SET processing_status='COMPLETED',
                 algorithm_processing_status=?,ai_classification_status=?,
+                policy_restricted_keyword_count=?,
                 eligible_keyword_count=?,assigned_keyword_count=?,unassigned_keyword_count=?
                 WHERE dataset_id=?""", (algorithm_processing_status, ai_classification_status,
+                                         policy_restricted_keyword_count,
                                          eligible, assigned, unassigned, fetch_id))
         return {"eligible": eligible, "assigned": assigned, "unassigned": unassigned}
 
@@ -1957,6 +1967,15 @@ class CollectionStore:
             db.execute("UPDATE dataset_snapshots SET ai_classification_status='PROCESSING' WHERE dataset_id=?",
                        (fetch_id,))
         return True
+
+    def set_fetch_ai_policy_restricted_count(self, fetch_id, count):
+        if not isinstance(fetch_id, str) or type(count) is not int or count < 0:
+            raise ValueError("policy-restricted keyword count is invalid")
+        with self.connect() as db:
+            cursor = db.execute("UPDATE dataset_snapshots SET policy_restricted_keyword_count=?,"
+                "ai_classification_status='PROCESSING' WHERE dataset_id=?",
+                (count, fetch_id))
+        return cursor.rowcount == 1
 
     def mark_fetch_failed(self, fetch_id, error_code):
         stamp = now()

@@ -1047,7 +1047,8 @@ class PostgresCollectionStore(PostgresCollectionReader):
 
     def complete_fetch_dataset_snapshot(self, fetch_id, *,
                                         algorithm_processing_status="COMPLETED",
-                                        ai_classification_status="COMPLETED"):
+                                        ai_classification_status="COMPLETED",
+                                        policy_restricted_keyword_count=0):
         keyword_filter = sql.SQL("AND data_mode=%s") if self.data_mode_scope else sql.SQL("")
         membership_filter = sql.SQL("AND k.data_mode=%s") if self.data_mode_scope else sql.SQL("")
         keyword_parameters = (self.data_mode_scope,) if self.data_mode_scope else ()
@@ -1069,10 +1070,12 @@ class PostgresCollectionStore(PostgresCollectionReader):
                     membership_filter, self._table("memberships")), keyword_parameters).fetchone()["total"]
             db.execute(sql.SQL("UPDATE {} SET processing_status='COMPLETED',"
                 "algorithm_processing_status=%s,ai_classification_status=%s,"
+                "policy_restricted_keyword_count=%s,"
                 "eligible_keyword_count=%s,assigned_keyword_count=%s,unassigned_keyword_count=%s "
                 "WHERE dataset_id=%s")
                 .format(self._table("dataset_snapshots")),
                 (algorithm_processing_status, ai_classification_status,
+                 policy_restricted_keyword_count,
                  eligible, assigned, unassigned, fetch_id))
             return {"eligible": eligible, "assigned": assigned, "unassigned": unassigned}
 
@@ -1121,6 +1124,18 @@ class PostgresCollectionStore(PostgresCollectionReader):
                                "WHERE dataset_id=%s").format(self._table("dataset_snapshots")),
                        (fetch_id,))
             return True
+
+        return self._write(operation, serialize=False)
+
+    def set_fetch_ai_policy_restricted_count(self, fetch_id, count):
+        if not isinstance(fetch_id, str) or type(count) is not int or count < 0:
+            raise ValueError("policy-restricted keyword count is invalid")
+
+        def operation(db):
+            cursor = db.execute(sql.SQL("UPDATE {} SET policy_restricted_keyword_count=%s,"
+                "ai_classification_status='PROCESSING' WHERE dataset_id=%s").format(
+                    self._table("dataset_snapshots")), (count, fetch_id))
+            return cursor.rowcount == 1
 
         return self._write(operation, serialize=False)
 

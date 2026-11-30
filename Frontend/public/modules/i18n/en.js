@@ -1868,6 +1868,7 @@ export const en = {
   "ai.fetch.rate-limited": "Rate limited",
   "ai.fetch.retry-at": "Retry time",
   "ai.fetch.status.COMPLETED": "Completed",
+  "ai.fetch.status.PARTIAL_POLICY_RESTRICTED": "Partially completed; some keywords are restricted by policy",
   "ai.fetch.status.PROCESSING": "Processing",
   "ai.fetch.status.PENDING": "Pending",
   "ai.fetch.status.PARTIAL": "Partial",
