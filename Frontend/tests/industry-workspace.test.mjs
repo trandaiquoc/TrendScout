@@ -51,6 +51,19 @@ test('initial Collection deep links retain their ID when the lazy workbench init
   assert.match(workbench.slice(start, end), /\|\| pathCollectionId/);
 });
 
+test('saved keyword detail deep links keep the durable ID through reload and clear it on close', async () => {
+  const workbench = await readFile(new URL('../public/modules/keyword-workbench.js', import.meta.url), 'utf8');
+  const updateRoute = workbench.slice(workbench.indexOf('function updateRoute()'), workbench.indexOf('\nfunction changedFilters'));
+  const detailLifecycle = workbench.slice(workbench.indexOf('function clearDetail()'));
+  const loadRows = workbench.slice(workbench.indexOf('async function loadRows('), workbench.indexOf('\nfunction displayCount'));
+
+  assert.match(updateRoute, /'offset','keyword_id'\]\) url\.searchParams\.delete\(key\)/);
+  assert.match(updateRoute, /if\(state\.detailId\) url\.searchParams\.set\('keyword_id',state\.detailId\)/);
+  assert.match(detailLifecycle, /state\.detailId=null;state\.detailTrigger=null;updateRoute\(\)/);
+  assert.match(detailLifecycle, /async function openDetail\(id,trigger\)[\s\S]*?state\.detailId=id;updateRoute\(\)/);
+  assert.doesNotMatch(loadRows, /searchParams\.delete\('keyword_id'\)/);
+});
+
 test('deep Keyword links synchronize saved filters before reloading the dashboard view', async () => {
   const app = await readFile(appUrl, 'utf8');
   const start = app.indexOf('function syncKeywordRouteFilters(url)');

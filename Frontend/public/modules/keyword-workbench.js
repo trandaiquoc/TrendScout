@@ -655,7 +655,7 @@ function usesDefaultKeywordPage() {
     && state.limit === 25;
 }
 function updateRoute() {
-  const url=new URL(window.location.href); for(const key of ['q','state','classification','source','evidence','sort','from','to','collection_id','collection_ids','offset']) url.searchParams.delete(key);
+  const url=new URL(window.location.href); for(const key of ['q','state','classification','source','evidence','sort','from','to','collection_id','collection_ids','offset','keyword_id']) url.searchParams.delete(key);
   const collectionPath = url.pathname === '/collections' || url.pathname.startsWith('/collections/');
   if (collectionPath) {
     url.pathname = state.collectionId ? `/collections/${encodeURIComponent(state.collectionId)}` : '/collections';
@@ -663,6 +663,7 @@ function updateRoute() {
   if(state.query) url.searchParams.set('q',state.query); if(state.filterState!=='all') url.searchParams.set('state',state.filterState);
   if(state.classification!=='all') url.searchParams.set('classification',state.classification); if(state.source) url.searchParams.set('source',state.source);
   if(state.evidence!=='all') url.searchParams.set('evidence',state.evidence); if(state.sort!=='recent') url.searchParams.set('sort',state.sort);
+  if(state.detailId) url.searchParams.set('keyword_id',state.detailId);
   if(state.dateFrom) url.searchParams.set('from',state.dateFrom); if(state.dateTo) url.searchParams.set('to',state.dateTo); if(state.collectionId&&!collectionPath) url.searchParams.set('collection_id',state.collectionId); if(state.offset) url.searchParams.set('offset',String(state.offset));
   window.history.replaceState(null,'',url.pathname+url.search+url.hash);
 }
@@ -754,9 +755,6 @@ async function loadRows(preloadedResult = null) {
     const keywordId = state.pendingKeywordId;
     state.pendingKeywordId = '';
     if (/^[a-f0-9]{64}$/i.test(keywordId)) {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('keyword_id');
-      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
       void openDetail(keywordId, null);
     }
   } catch (error) {
@@ -982,7 +980,7 @@ async function runBulk(){const action=$('#workbench-action').value;if(!action||(
   try{const result=await requestJson('/api/v1/collections/bulk',{method:'POST',body,locale:getLocale()});state.selected.clear();state.allFiltered=false;status(formatted('collections.bulk-result',{updated:number(result.updated??0)},'{updated} updated'));await refresh();}catch(error){status(error.message||labels('collections.error','Could not apply action'),true);}}
 
 function renderInspectorEmpty(inspector){inspector.replaceChildren();const heading=make('div','','panel-heading');heading.append(labelDialog(inspector,make('h2',labels('workbench.inspector-title','Keyword evidence'))));const help=make('p',labels('workbench.inspector-help','Select a keyword to inspect its saved source, classification, Collection membership and analysis evidence.'),'workbench-inspector-help');help.id='workbench-inspector-help';inspector.setAttribute('aria-describedby',help.id);inspector.append(heading,help);}
-function clearDetail(){const inspector=$('#workbench-detail');const trigger=state.detailTrigger;state.detailSequence++;state.detailId=null;state.detailTrigger=null;renderInspectorEmpty(inspector);if(trigger?.isConnected)requestAnimationFrame(()=>trigger.focus({preventScroll:true}));}
+function clearDetail(){const inspector=$('#workbench-detail');const trigger=state.detailTrigger;state.detailSequence++;state.detailId=null;state.detailTrigger=null;updateRoute();renderInspectorEmpty(inspector);if(trigger?.isConnected)requestAnimationFrame(()=>trigger.focus({preventScroll:true}));}
 
 function renderCollectionMembershipLinks(detail) {
   const memberships = Array.isArray(detail.memberships) ? detail.memberships : [];
@@ -1003,7 +1001,7 @@ function renderCollectionMembershipLinks(detail) {
   return links.childElementCount ? links : labels('dataset.unassigned', 'Not in a Collection');
 }
 
-async function openDetail(id,trigger){const inspector=$('#workbench-detail');state.detailTrigger=trigger?.isConnected?trigger:null;state.detailId=id;const sequence=++state.detailSequence;inspector.replaceChildren();inspector.removeAttribute('aria-describedby');const head=make('div','','panel-heading');head.append(labelDialog(inspector,make('h2',labels('detail.loading','Loading keyword details'))));const close=button('×','text-button');close.setAttribute('aria-label',labels('collections.cancel','Close'));close.addEventListener('click',clearDetail);head.append(close);inspector.append(head);try{const detail=await getJson(`/api/v1/collections/keywords/${encodeURIComponent(id)}`,{locale:getLocale()});if(sequence!==state.detailSequence||!inspector.isConnected)return;inspector.replaceChildren();const title=make('div','','panel-heading');const titleHeading=labelDialog(inspector,make('h2',detail.keyword));titleHeading.tabIndex=-1;title.append(titleHeading);const done=button('×','text-button');done.setAttribute('aria-label',labels('collections.cancel','Close'));done.addEventListener('click',clearDetail);title.append(done);inspector.append(title);
+async function openDetail(id,trigger){const inspector=$('#workbench-detail');state.detailTrigger=trigger?.isConnected?trigger:null;state.detailId=id;updateRoute();const sequence=++state.detailSequence;inspector.replaceChildren();inspector.removeAttribute('aria-describedby');const head=make('div','','panel-heading');head.append(labelDialog(inspector,make('h2',labels('detail.loading','Loading keyword details'))));const close=button('×','text-button');close.setAttribute('aria-label',labels('collections.cancel','Close'));close.addEventListener('click',clearDetail);head.append(close);inspector.append(head);try{const detail=await getJson(`/api/v1/collections/keywords/${encodeURIComponent(id)}`,{locale:getLocale()});if(sequence!==state.detailSequence||!inspector.isConnected)return;inspector.replaceChildren();const title=make('div','','panel-heading');const titleHeading=labelDialog(inspector,make('h2',detail.keyword));titleHeading.tabIndex=-1;title.append(titleHeading);const done=button('×','text-button');done.setAttribute('aria-label',labels('collections.cancel','Close'));done.addEventListener('click',clearDetail);title.append(done);inspector.append(title);
   const follow=button(watchlistLabel('watchlist.follow-keyword','Follow keyword'),'button button-secondary');const followStatus=make('p','','fine-print');followStatus.setAttribute('role','status');follow.addEventListener('click',async()=>{follow.disabled=true;try{await followEntity('KEYWORD',id,detail.keyword);followStatus.textContent=labels('watchlist.saved','Item added to the Watchlist.');}catch(error){follow.disabled=false;followStatus.textContent=error?.message||labels('watchlist.error','Could not update the Watchlist.');}});const researchLink=make('a',labels('research.create-from-keyword','Start research from this keyword'),'button button-secondary');researchLink.href=`/research?keyword_id=${encodeURIComponent(id)}`;researchLink.dataset.deepRoute='true';inspector.append(follow,followStatus,researchLink);
   const index=state.rows.findIndex(item=>item.id===id);
   if(index>=0){const navigation=make('nav','','workbench-detail-navigation');navigation.setAttribute('aria-label',labels('workbench.details','Keyword details'));const previous=button(labels('phoenix.previous-keyword','Previous keyword'),'button button-secondary');const next=button(labels('phoenix.next-keyword','Next keyword'),'button button-secondary');previous.disabled=index===0;next.disabled=index===state.rows.length-1;previous.addEventListener('click',()=>openDetail(state.rows[index-1].id,state.detailTrigger));next.addEventListener('click',()=>openDetail(state.rows[index+1].id,state.detailTrigger));navigation.append(previous,make('span',formatted('phoenix.keyword-position',{current:number(index+1),total:number(state.rows.length)},'{current} / {total} on this page')),next);inspector.append(navigation);}
