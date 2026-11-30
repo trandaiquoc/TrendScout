@@ -308,12 +308,12 @@ test('uses validated cached terminal status in continuation without a status GET
 
 test('uses source-neutral LIVE messages for Google and mixed-source fetches', () => {
   assert.equal(liveFetchMessageKey('failed', 'latest', ['google_web_serp']),
-    'fetch.failed-local-live');
+    'fetch.live-failed');
   assert.equal(liveFetchMessageKey('partial', 'latest', [
     'google_web_serp', 'wikimedia_pageviews_top_per_country',
-  ]), 'fetch.partial-local-live');
+  ]), 'fetch.live-partial');
   assert.equal(liveFetchMessageKey('completed', 'latest', ['bing_web_serp']),
-    'fetch.completed-local-live');
+    'fetch.live-completed');
 });
 
 test('preserves Wikimedia-only and Wikimedia-history LIVE messages', () => {
@@ -324,19 +324,19 @@ test('preserves Wikimedia-only and Wikimedia-history LIVE messages', () => {
     'fetch.history-failed-live');
 });
 
-test('uses Vercel runtime wording for shared LIVE Fetches', () => {
+test('uses source-neutral LIVE messages for hosted Fetches', () => {
   assert.equal(liveFetchMessageKey('running', 'latest', [
     'google_web_serp', 'bing_web_serp',
-  ], 'VERCEL_SHARED_LIVE'), 'fetch.running-vercel-live');
+  ]), 'fetch.live-running');
   assert.equal(liveFetchMessageKey('auto-resuming', 'latest', [
     'google_web_serp', 'bing_web_serp',
-  ], 'VERCEL_SHARED_LIVE'), 'fetch.auto-resuming-vercel-live');
+  ]), 'fetch.live-auto-resuming');
   assert.equal(liveFetchMessageKey('running', 'latest', [
     'wikimedia_pageviews_top_per_country',
-  ], 'VERCEL_SHARED_LIVE'), 'fetch.running-vercel-live');
+  ]), 'fetch.running-live');
 });
 
-test('selects Vercel wording from the published runtime capability', () => {
+test('hosted LIVE capability uses source-neutral status copy', () => {
   const capabilities = {
     data_mode: 'LIVE', vercel_shared_live: true,
     environment_mode: 'vercel', read_only: false,
@@ -344,8 +344,7 @@ test('selects Vercel wording from the published runtime capability', () => {
   assert.equal(isVercelSharedLive(capabilities), true);
   assert.equal(liveFetchMessageKey('running', 'latest', [
     'google_web_serp', 'bing_web_serp', 'youtube_video_search',
-  ], isVercelSharedLive(capabilities) ? 'VERCEL_SHARED_LIVE' : 'LOCAL'),
-  'fetch.running-vercel-live');
+  ]), 'fetch.live-running');
   assert.equal(isVercelSharedLive({ ...capabilities, environment_mode: 'local' }), false);
 });
 

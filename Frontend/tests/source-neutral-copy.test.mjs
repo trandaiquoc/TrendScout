@@ -11,3 +11,20 @@ test('empty Keywords and Collection error copy works across enabled sources in b
     assert.doesNotMatch(catalog['collections.error'], /Wikimedia/i);
   }
 });
+
+test('general Fetch and research copy stays source and runtime neutral in both locales', () => {
+  const keys = [
+    'fetch.policy-mismatch', 'fetch.policy-sync-ready', 'fetch.sync-and-fetch',
+    'fetch.live-ready', 'fetch.live-label', 'fetch.cta', 'fetch.cache-only-cta',
+    'fetch.source-label', 'fetch.source-all', 'fetch.live-submitting', 'fetch.live-queued',
+    'fetch.live-running', 'fetch.live-partial', 'fetch.live-completed', 'fetch.live-failed',
+    'fetch.live-auto-resuming', 'fetch.live-retry-wait', 'research.evidence-boundary',
+    'settings.profile.vercel', 'source.status.approved_for_vercel_shared_runtime',
+  ];
+  for (const catalog of [en, vi]) {
+    for (const key of keys) {
+      assert.equal(typeof catalog[key], 'string', `${key} should be translated`);
+      assert.doesNotMatch(catalog[key], /Firestore|Vercel|Wikimedia|LOCAL\s*[·|]/i, key);
+    }
+  }
+});

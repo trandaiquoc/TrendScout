@@ -1,4 +1,4 @@
-# MVP progress — 59/100
+# MVP progress — 57/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
@@ -14,7 +14,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 - G10 remaining 3: Production end-to-end flow with reload/history and safe disposable records (2); final responsive/theme/locale/performance acceptance (1).
 
 - [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
-- [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (6 points verified).
+- [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (4 points currently verified; the 2-point Fetch presentation item regressed in Production).
 - [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (11 points verified).
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior (6 points verified).
 - [ ] G5 (15): Keyword, industry and Collection workflows and links (5 points verified).
@@ -166,3 +166,5 @@ Production verification for seasonal calendar: deployment `20a8abf` is READY for
 2026-11-30: Production deployment `b1b7795` is READY. In Owner Chrome on port 9223, saved keyword `winter storm warning` opened a localized “Khám phá cơ hội sản phẩm từ từ khóa này” action. Clicking it opened `/products?keyword_id=b1c4d4d6f6267f5bf7c5b9f29df3f9f99337a344a50a8c5360e9989544b81ab2`, and Products restored that exact saved keyword as the single selected signal. No recommendation was submitted or inferred. The seasonal-event path remains unverified because existing Production events have no linked saved signals; G7's fixed 3-point bundle remains open and the score stays 57/100. Owner Chrome is being restored to `/trends`.
 2026-11-30: Production deployment `9397fa6` is READY on `trend-scout-mu.vercel.app`. Owner Chrome Run History displays each saved source outcome separately from cached delivery, and separately displays Collections status and its backend-confirmed phase (“Phân tích ngữ nghĩa của từ khóa đã lưu”) for the stuck historical run. The run detail GET returned HTTP 200; UI showed zero provider requests and CACHED delivery for Wikimedia; status and phase contain no raw enum. No recovery action, Fetch, inference or mutation was performed. G4's fixed 2-point status/phase item is now verified (6/10); CACHE_ONLY model-call guard evidence, bounded recovery and post-run persisted refresh remain open. Total 59/100.
 2026-11-30: Read-only Production Run History confirms the 2026-11-29 YouTube source returned 50 records from retained cache with 0 provider requests; its scope was `health fitness wellness trends`, US, en-US, and the run was partial because pagination stopped at the configured page cap. Current source-lineage storage intentionally writes `source_evidence.payload = NULL`, so no video titles/content are available for a truthful Social feed or consumer observations. No Fetch or inference was used. G6 remains 4/10; implement/use only persisted permitted evidence, and keep the empty Social state honest until content exists.
+
+2026-11-30: Authenticated Chrome DevTools MCP on the Owner's existing port 9223 showed Production still rendering “CHIA SẺ · LIVE” and the Firestore/Wikimedia Fetch explanation, along with the old source-scope and saved-cache labels. A read-only `/api/v1/runtime` GET returned `POSTGRESQL` / `AVAILABLE` with 2,076 keyword records; `/api/v1/capabilities` returned LIVE with all four sources enabled and no policy reconciliation required. This contradicts the previously recorded G2 presentation cleanup PASS. Its fixed 2-point item is reopened; G2 is 4/10 and total progress is 57/100 until a corrected Production deployment is browser-verified. No LIVE Fetch, inference, or Production mutation was made.

@@ -1480,15 +1480,13 @@ function renderFetchPresentation() {
       && presentation.kind === 'disabled' ? 'fetch.sync-and-fetch'
       : canRetry ? 'fetch.check-status' : 'fetch.cta';
   button.querySelector('[data-i18n="fetch.cta"]').textContent = t(buttonKey);
-  const liveDemo = isLocalLiveDemo(state.capabilities);
-  const sharedLiveDemo = isVercelSharedLive(state.capabilities);
-  const liveFetch = liveDemo || sharedLiveDemo;
+  const liveFetch = isLocalLiveDemo(state.capabilities) || isVercelSharedLive(state.capabilities);
   if (cacheOnlyButton) {
     cacheOnlyButton.hidden = !liveFetch;
     cacheOnlyButton.disabled = !state.fetchReady || busy || presentation.kind === 'rate-limited'
       || youtubePolicyPending;
   }
-  historyButton.hidden = !liveDemo;
+  historyButton.hidden = !isLocalLiveDemo(state.capabilities);
   historyButton.disabled = !state.fetchReady || busy || presentation.kind === 'rate-limited';
   const historyStateKey = presentation.requestKind === 'history'
     ? ({
@@ -1504,8 +1502,8 @@ function renderFetchPresentation() {
   const policySyncRequired = state.capabilities?.shared_policy_reconciliation_required === true;
   badge.textContent = t(policySyncRequired ? 'fetch.policy-sync-label'
     : capabilityCheckPending || capabilityRetryPending ? 'fetch.checking'
-      : state.fetchReady ? (sharedLiveDemo ? 'fetch.shared-live-label'
-        : liveDemo ? 'fetch.live-label' : 'fetch.synthetic-label') : 'fetch.unavailable');
+      : state.fetchReady ? (liveFetch ? 'fetch.live-label' : 'fetch.synthetic-label')
+        : 'fetch.unavailable');
   badge.classList.toggle('pill--green', state.fetchReady && !policySyncRequired);
   badge.classList.toggle('pill--amber', !state.fetchReady || policySyncRequired);
   readiness.textContent = capabilityRetryPending ? t('fetch.capabilities-retrying')
@@ -1514,9 +1512,8 @@ function renderFetchPresentation() {
     : youtubePolicyPending ? t('fetch.youtube-policy-pending')
     : youtubeConsentMissing ? t('fetch.youtube-consent-required')
       : state.fetchReady ? t(policySyncRequired
-        ? 'fetch.shared-policy-sync-ready'
-        : sharedLiveDemo ? 'fetch.shared-live-ready'
-        : liveDemo ? 'fetch.live-ready' : 'fetch.ready') : t(blockKey);
+        ? 'fetch.policy-sync-ready'
+        : liveFetch ? 'fetch.live-ready' : 'fetch.ready') : t(blockKey);
   status.hidden = !isActionState;
   status.replaceChildren();
   if (isActionState) {
@@ -1762,8 +1759,7 @@ function liveFetchMessage(kind, requestKind = 'latest') {
     .map((source) => source.source_id)
     .filter((sourceId) => typeof sourceId === 'string');
   const sourceIds = selectedSource ? [selectedSource] : enabledSources;
-  return liveFetchMessageKey(kind, requestKind, sourceIds,
-    isVercelSharedLive(state.capabilities) ? 'VERCEL_SHARED_LIVE' : 'LOCAL');
+  return liveFetchMessageKey(kind, requestKind, sourceIds);
 }
 
 function effectiveFetchSourceIds() {

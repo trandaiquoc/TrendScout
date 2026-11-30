@@ -1,5 +1,21 @@
 # TrendScout backend — Bước 3
 
+## Current Vercel Production runtime (verified 2026-11-30)
+
+The Production `GET /api/v1/runtime` response reports `run_mode=live` and
+`storage.engine=POSTGRESQL` with `storage.status=AVAILABLE`. The capabilities
+endpoint reports LIVE mode and enabled source adapters; this describes runtime
+readiness and does not guarantee a provider response. In `main.py`, the
+PostgreSQL runtime selects `vercel_postgres_live_composition` and returns
+`POSTGRES_RUNTIME_UNAVAILABLE` if that composition cannot be created. It does
+not fall back to Firestore. The older Firestore composition and migration
+support remain in the repository but are not the active Production fallback.
+
+The authenticated browser and read-only runtime endpoint were checked on
+2026-11-30. At that time the runtime reported 2,076 persisted keyword records.
+This observation can change and is not a provider-coverage or data-freshness
+guarantee.
+
 `GET /api/v1/datasets/latest/keywords` includes detailed algorithm results by
 default. List consumers that do not display those results may pass
 `include_algorithm_results=false`; the `algorithm_results` field is then
@@ -91,7 +107,11 @@ Quota pool D4 chỉ process-local, không bảo vệ nhiều host/restart; khôn
 
 Quy tắc không cần Firebase/ADC ở trên áp dụng cho SQLite mặc định. Để chọn Shared LIVE bằng Firestore hiện có cho demo local, chạy `..\start.ps1 -FirestoreSharedLive`. Chế độ này chỉ chạy loopback, pin `trendscout-192e4/(default)` và chỉ chấp nhận ADC impersonate `trendscout-vercel-backend@trendscout-192e4.iam.gserviceaccount.com`; không chấp nhận service-account key. Quota, cache, checkpoint và snapshot dùng database chung; Fetch vẫn đi qua approval/quota guards hiện có. Bỏ switch để rollback về SQLite. Vercel Shared LIVE có feature flag riêng, mặc định tắt, mô tả bên dưới.
 
-### Vercel Shared LIVE — writable multi-source demo
+### Historical Firestore Shared LIVE composition — legacy
+
+This section describes the retained Firestore-backed composition, not the
+current Production runtime. Production uses the PostgreSQL composition above;
+the Firestore path is not selected as a fallback.
 
 **Continuation response contract:** A Vercel Shared LIVE `POST /api/v1/fetches` with the continuation header includes `continuation_ready: true` only when the completed worker slice returned the same durable job to the queue. The browser can then dispatch the next same-key slice directly. Deferred, concurrent, terminal, or uncertain work continues through the status endpoint.
 

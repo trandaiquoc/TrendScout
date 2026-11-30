@@ -21,25 +21,15 @@ const WIKIMEDIA_LIVE_MESSAGE_KEYS = {
   completed: 'fetch.completed-live',
   failed: 'fetch.failed-live',
 };
-const LOCAL_LIVE_MESSAGE_KEYS = {
-  submitting: 'fetch.submitting-local-live',
-  queued: 'fetch.queued-local-live',
-  running: 'fetch.running-local-live',
-  partial: 'fetch.partial-local-live',
-  completed: 'fetch.completed-local-live',
-  failed: 'fetch.failed-local-live',
-  'auto-resuming': 'fetch.auto-resuming-local-live',
-  'retry-wait': 'fetch.retry-wait-local-live',
-};
-const VERCEL_SHARED_LIVE_MESSAGE_KEYS = {
-  submitting: 'fetch.submitting-vercel-live',
-  queued: 'fetch.queued-vercel-live',
-  running: 'fetch.running-vercel-live',
-  partial: 'fetch.partial-vercel-live',
-  completed: 'fetch.completed-vercel-live',
-  failed: 'fetch.failed-vercel-live',
-  'auto-resuming': 'fetch.auto-resuming-vercel-live',
-  'retry-wait': 'fetch.retry-wait-vercel-live',
+const LIVE_SOURCE_MESSAGE_KEYS = {
+  submitting: 'fetch.live-submitting',
+  queued: 'fetch.live-queued',
+  running: 'fetch.live-running',
+  partial: 'fetch.live-partial',
+  completed: 'fetch.live-completed',
+  failed: 'fetch.live-failed',
+  'auto-resuming': 'fetch.live-auto-resuming',
+  'retry-wait': 'fetch.live-retry-wait',
 };
 const WIKIMEDIA_HISTORY_MESSAGE_KEYS = {
   submitting: 'fetch.history-submitting-live',
@@ -55,15 +45,13 @@ function isTransientStatusError(error) {
     && (error.status === null || [408, 425, 500, 502, 503, 504].includes(error.status));
 }
 
-export function liveFetchMessageKey(kind, requestKind = 'latest', sourceIds = [], runtimeScope = 'LOCAL') {
+export function liveFetchMessageKey(kind, requestKind = 'latest', sourceIds = []) {
   if (requestKind === 'history') {
     return WIKIMEDIA_HISTORY_MESSAGE_KEYS[kind] || null;
   }
   const wikimediaOnly = Array.isArray(sourceIds)
     && sourceIds.length === 1 && sourceIds[0] === WIKIMEDIA_SOURCE_ID;
-  const messages = runtimeScope === 'VERCEL_SHARED_LIVE'
-    ? VERCEL_SHARED_LIVE_MESSAGE_KEYS
-    : wikimediaOnly ? WIKIMEDIA_LIVE_MESSAGE_KEYS : LOCAL_LIVE_MESSAGE_KEYS;
+  const messages = wikimediaOnly ? WIKIMEDIA_LIVE_MESSAGE_KEYS : LIVE_SOURCE_MESSAGE_KEYS;
   return messages[kind] || null;
 }
 
