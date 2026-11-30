@@ -193,3 +193,41 @@ def test_vercel_app_rejects_invalid_postgres_schema_before_initializing_stores()
 
     initialize.assert_called_once_with(postgres_environment, schema="trendscout")
     analysis_store.assert_not_called()
+
+
+def test_vercel_app_stays_available_when_database_quota_blocks_startup():
+    from contextlib import asynccontextmanager
+
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from app.storage.postgres_connection import PostgresConnectionError
+
+    settings = Settings.from_environment({
+        "VERCEL": "1",
+        "TREND_SCOUT_RUN_MODE": "live",
+        "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED": "true",
+        "DATABASE_URL": "postgresql://fixture:fixture@localhost/trendscout",
+        "DATABASE_URL_UNPOOLED": "postgresql://fixture:fixture@localhost/trendscout",
+        "WIKIMEDIA_USER_AGENT": "TrendScoutTest/1.0 (https://example.invalid)",
+    })
+
+    @asynccontextmanager
+    async def unavailable_database(**_kwargs):
+        raise PostgresConnectionError("DATABASE_URL connection failed (PoolTimeout)")
+        yield None
+
+    with patch("app.storage.postgres_runtime.initialize_postgres_runtime_defaults",
+               side_effect=PostgresConnectionError("DATABASE_URL connection failed (PoolTimeout)")):
+        app = create_app(
+            settings=settings,
+            vercel_postgres_environment=_environment(),
+            vercel_postgres_context_factory=unavailable_database,
+        )
+
+    assert app.state.postgres_runtime_startup_status == "UNAVAILABLE"
+    with TestClient(app) as client:
+        assert client.get("/").status_code == 200
+        unavailable = client.get("/api/v1/collections")
+    assert unavailable.status_code == 503
+    assert unavailable.json()["detail"]["code"] == "POSTGRES_RUNTIME_UNAVAILABLE"

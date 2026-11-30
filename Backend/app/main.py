@@ -1124,10 +1124,12 @@ def create_app(
     resolved_postgres_schema = (
         postgres_schema if postgres_schema is not None else vercel_postgres_schema
     )
+    postgres_runtime_startup_status = "NOT_CONFIGURED"
     if postgres_schema is not None and vercel_postgres_schema is not None:
         if postgres_schema != vercel_postgres_schema:
             raise ValueError("PostgreSQL runtime accepts one schema")
     if settings.postgres_runtime_enabled:
+        postgres_runtime_startup_status = "READY"
         if resolved_postgres_schema is None:
             resolved_postgres_schema = os.environ.get("TREND_SCOUT_POSTGRES_SCHEMA", "trendscout")
         if resolved_postgres_environment is None:
@@ -1148,11 +1150,21 @@ def create_app(
               or vercel_live_context_factory is not None
               or vercel_postgres_context_factory is not None):
             raise ValueError("Local PostgreSQL runtime requires the guarded local LIVE app")
+        from app.storage.postgres_connection import PostgresConnectionError
         from app.storage.postgres_runtime import initialize_postgres_runtime_defaults
 
-        initialize_postgres_runtime_defaults(
-            resolved_postgres_environment, schema=resolved_postgres_schema
-        )
+        try:
+            initialize_postgres_runtime_defaults(
+                resolved_postgres_environment, schema=resolved_postgres_schema
+            )
+        except PostgresConnectionError as error:
+            if settings.environment_profile != "vercel":
+                raise
+            postgres_runtime_startup_status = "UNAVAILABLE"
+            _logger.error(
+                "PostgreSQL startup verification unavailable exception_class=%s",
+                _safe_exception_class(error),
+            )
     elif (resolved_postgres_environment is not None
           or resolved_postgres_schema is not None
           or vercel_postgres_context_factory is not None):
@@ -1361,6 +1373,7 @@ def create_app(
     )
     application.state.read_only = read_only
     application.state.settings = settings
+    application.state.postgres_runtime_startup_status = postgres_runtime_startup_status
     application.state.public_fetch_enabled = public_fetch_enabled
     application.state.public_fetch_block_reason = public_fetch_block_reason
     application.state.distributed_public_fetch = distributed_public_fetch
