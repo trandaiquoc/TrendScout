@@ -129,6 +129,7 @@ function timestamp(value) {
 function renderBackendConnection() {
   const connected = state.backendConnected === true;
   const disconnected = state.backendConnected === false;
+  const checkingWithStaleCapabilities = state.backendConnected === null && state.capabilitiesStale;
   const dot = $('#connection-dot');
   const text = $('#connection-text');
   if (dot && text) {
@@ -136,9 +137,12 @@ function renderBackendConnection() {
     text.textContent = t(connected ? 'connection.online' : disconnected ? 'connection.offline' : 'connection.checking');
   }
   const messageKey = state.backendFailureCode === 'POSTGRES_RUNTIME_UNAVAILABLE'
-    ? 'connection.database-unavailable-detail' : 'connection.offline-detail';
-  setNotice('#backend-status-banner', disconnected ? t(messageKey) : '',
-    state.backendFailureCode === 'POSTGRES_RUNTIME_UNAVAILABLE' ? 'error' : 'warning');
+    ? 'connection.database-unavailable-detail'
+    : disconnected ? 'connection.offline-detail' : 'connection.stale-checking-detail';
+  const message = disconnected || checkingWithStaleCapabilities ? t(messageKey) : '';
+  setNotice('#backend-status-banner', message,
+    state.backendFailureCode === 'POSTGRES_RUNTIME_UNAVAILABLE' ? 'error'
+      : disconnected ? 'warning' : 'info');
 }
 
 function recordBackendProbe(name, connected, code = null) {
@@ -3806,6 +3810,7 @@ bindEvents();
 setMobileNav(false);
 document.documentElement.classList.remove('js-pending');
 applyLastKnownCapabilities();
+renderBackendConnection();
 try { state.cachedDashboardSummary = readDashboardSummary(sessionStorage); } catch { /* Storage may be unavailable. */ }
 if (state.cachedDashboardSummary) {
   const cached = state.cachedDashboardSummary;
