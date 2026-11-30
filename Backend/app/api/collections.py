@@ -558,7 +558,9 @@ def get_job(fetch_id: str, request: Request):
             ai_jobs = []
     if not isinstance(ai_jobs, list):
         ai_jobs = []
-    engine = getattr(service, "ai_engine", None)
+    engine = (getattr(getattr(request, "state", None), "ai_service", None)
+              or getattr(request.app.state, "ai_service", None)
+              or getattr(service, "ai_engine", None))
     statuses = []
     for item in ai_jobs:
         if not isinstance(item, dict) or not isinstance(item.get("job_id"), str):
@@ -596,6 +598,10 @@ def resume_collection_ai_job(fetch_id: str, request: Request):
     """Resume only persisted AI batches; source Fetch and algorithms are not rerun."""
     _mutating(request)
     service = _service(request)
+    ai_service = (getattr(getattr(request, "state", None), "ai_service", None)
+                  or getattr(request.app.state, "ai_service", None))
+    if service.ai_engine is None and ai_service is not None:
+        service.ai_engine = ai_service
     result = service.resume_fetch_ai_batch(fetch_id)
     if result.get("error_code") == "FETCH_COLLECTION_JOB_NOT_FOUND":
         raise HTTPException(404, {"code": result["error_code"]})

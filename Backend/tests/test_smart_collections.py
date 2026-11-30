@@ -243,9 +243,26 @@ class SmartCollectionsTests(unittest.TestCase):
 
         prepare("ai-invalid-retry-available")
         retry_engine = InvalidOutputAI(attempt_count=2)
-        retry_service = CollectionService(self.store, ai_engine=retry_engine)
-        retried = retry_service.resume_fetch_ai_batch("ai-invalid-retry-available")
-        self.assertEqual(retried["status"], "COMPLETED")
+        from types import SimpleNamespace
+
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from app.api.collections import router as collections_router
+
+        api_app = FastAPI()
+        api_app.include_router(collections_router, prefix="/api/v1")
+        api_app.state.settings = SimpleNamespace(environment_profile="test")
+        api_app.state.collection_service = CollectionService(self.store)
+        api_app.state.ai_service = retry_engine
+        with TestClient(api_app) as client:
+            status = client.get("/api/v1/collections/jobs/ai-invalid-retry-available")
+            retried = client.post("/api/v1/collections/jobs/ai-invalid-retry-available/resume")
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.json()["ai_jobs"][0]["status"], "INVALID_OUTPUT")
+        self.assertTrue(status.json()["retry_available"])
+        self.assertEqual(retried.status_code, 200)
+        self.assertEqual(retried.json()["status"], "COMPLETED")
         self.assertEqual(retry_engine.resume_calls, ["ai_invalid_batch"])
 
         prepare("ai-invalid-retry-exhausted")
