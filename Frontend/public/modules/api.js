@@ -31,7 +31,8 @@ function pageReadCacheable(path) {
     || pathname === '/api/v1/algorithms/results'
     || pathname === '/api/v1/sources/library'
     || pathname === '/api/v1/research'
-    || pathname === '/api/v1/research/bootstrap';
+    || pathname === '/api/v1/research/bootstrap'
+    || pathname === '/api/v1/social/bootstrap';
 }
 
 function readRequestKey(path, locale, timeoutMs, headers) {
@@ -72,6 +73,7 @@ function requestTimeoutMs(path, requestedTimeoutMs) {
       || pathname === '/api/v1/algorithms/results'
       || path.startsWith('/api/v1/runs/history')
       || pathname === '/api/v1/research/bootstrap'
+      || pathname === '/api/v1/social/bootstrap'
       || path === '/api/health'
       || path === '/api/v1/capabilities') {
     return COLLECTIONS_TIMEOUT_MS;

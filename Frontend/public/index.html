@@ -42,6 +42,7 @@
         <a class="nav-link" href="/industries" data-route="industries" data-nav="industries"><span class="nav-icon" aria-hidden="true">▤</span><span data-i18n="nav.industries"></span></a>
         <a class="nav-link" href="/collections" data-route="collections" data-nav="collections"><span class="nav-icon" aria-hidden="true">C</span><span data-i18n="nav.collections"></span></a>
         <a class="nav-link" href="/niches" data-route="niches" data-nav="niches"><span class="nav-icon" aria-hidden="true">N</span><span data-i18n="nav.niches"></span></a>
+        <a class="nav-link" href="/social" data-route="social" data-nav="social"><span class="nav-icon" aria-hidden="true">▶</span><span data-i18n="nav.social"></span></a>
         <a class="nav-link" href="/seasonal-calendar" data-route="calendar" data-nav="calendar"><span class="nav-icon" aria-hidden="true">▦</span><span data-i18n="nav.calendar"></span></a>
         <a class="nav-link" href="/products" data-route="products" data-nav="products"><span class="nav-icon" aria-hidden="true">P</span><span data-i18n="nav.products"></span></a>
         <a class="nav-link" href="/trends" data-route="trends" data-nav="trends"><span class="nav-icon" aria-hidden="true">T</span><span data-i18n="nav.trends"></span></a>
@@ -239,6 +240,15 @@
               <fieldset><legend data-i18n="niches.collections"></legend><div id="niche-collection-options" class="niche-options"></div></fieldset>
               <div class="panel-actions"><button class="button button-primary" type="submit" data-i18n="niches.save"></button><button class="button button-secondary" id="niche-cancel" type="button" data-i18n="niches.cancel"></button></div>
             </form>
+          </div>
+        </section>
+        <section class="view-panel" data-view="social" hidden aria-labelledby="social-heading">
+          <div class="page-heading"><div><p class="section-kicker" data-i18n="social.kicker"></p><h1 id="social-heading" data-i18n="nav.social"></h1><p data-i18n="social.description"></p></div><span class="page-heading-mark" aria-hidden="true">▶</span></div>
+          <div class="notice notice--info"><span class="notice-icon" aria-hidden="true">i</span><p data-i18n="social.scope-note"></p></div>
+          <p id="social-status" class="fine-print" role="status" aria-live="polite" data-i18n="common.loading"></p>
+          <div class="analysis-grid">
+            <article class="panel analysis-card analysis-card--wide"><div class="panel-heading"><div><p class="section-kicker" data-i18n="social.videos-kicker"></p><h2 data-i18n="social.videos-title"></h2></div></div><div id="social-videos" class="social-video-list" aria-live="polite"></div><div id="social-video-pager" class="panel-actions" hidden><button id="social-video-prev" class="button button-secondary" type="button" data-i18n="social.previous"></button><span id="social-video-page" class="fine-print" aria-live="polite"></span><button id="social-video-next" class="button button-secondary" type="button" data-i18n="social.next"></button></div></article>
+            <article class="panel analysis-card analysis-card--wide"><div class="panel-heading"><div><p class="section-kicker" data-i18n="social.topics-kicker"></p><h2 data-i18n="social.topics-title"></h2></div></div><div id="social-topics" class="analysis-state" aria-live="polite"></div><p class="fine-print" data-i18n="social.topics-limit"></p></article>
           </div>
         </section>
         <section class="view-panel" data-view="sources" hidden aria-labelledby="sources-heading">

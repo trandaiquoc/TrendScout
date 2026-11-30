@@ -28,6 +28,7 @@ let productLibraryPromise = null;
 let nicheWorkspace = null;
 let industryWorkspace = null;
 let seasonalCalendarWorkspace = null;
+let socialWorkspace = null;
 const state = {
   runId: null,
   dataRunId: null,
@@ -3301,6 +3302,11 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
       if (!nicheWorkspace) nicheWorkspace = initializeNicheWorkspace({ announce });
       return nicheWorkspace.load();
     });
+  if (shouldLoadView && selected === 'social') void import('./modules/social-workspace.js')
+    .then(({ initializeSocialWorkspace }) => {
+      if (!socialWorkspace) socialWorkspace = initializeSocialWorkspace();
+      return socialWorkspace.load();
+    });
   if (shouldLoadView && selected === 'calendar') void import('./modules/seasonal-calendar.js')
     .then(({ initializeSeasonalCalendar }) => {
       if (!seasonalCalendarWorkspace) seasonalCalendarWorkspace = initializeSeasonalCalendar({ announce });
@@ -3953,6 +3959,7 @@ function bindEvents() {
     if (state.activeNav === 'sources') sourceLibrary.load();
     if (state.activeNav === 'settings') loadRuntimeStatus();
     if (state.activeNav === 'research') researchWorkspace.load();
+    if (state.activeNav === 'social') socialWorkspace?.relocalize();
     renderFetchPresentation();
     $('#breadcrumb-current').textContent = t(state.activeNav === 'overview' && state.activeView === 'overview'
       ? 'dashboard.overview' : 'nav.' + (state.activeNav || 'overview'));

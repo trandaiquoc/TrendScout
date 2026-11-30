@@ -732,6 +732,63 @@ class CollectionStore:
                 (fetch_id,)).fetchone()
         return dict(row) if row is not None else None
 
+    def social_workspace_bootstrap(self, *, limit=30, offset=0):
+        """Read source-separated LIVE topic counts; this store has no retained YouTube lineage."""
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("INVALID_SOCIAL_LIMIT")
+        if type(offset) is not int or not 0 <= offset <= 1000000:
+            raise ValueError("INVALID_SOCIAL_OFFSET")
+        source_ids = (
+            "wikimedia_pageviews_top_per_country", "google_web_serp", "bing_web_serp",
+        )
+        placeholders = ",".join("?" for _ in source_ids)
+        scope_sql = " AND k.data_mode=?" if self.data_mode_scope else ""
+        parameters = (*source_ids, self.data_mode_scope) if self.data_mode_scope else source_ids
+        with self.connect() as db:
+            rows = db.execute(f"""SELECT categories.value AS category_id,k.source,
+                    count(DISTINCT k.id) AS keyword_count
+                FROM classification_results cr JOIN keywords k ON k.id=cr.keyword_id
+                JOIN json_each(CASE WHEN json_valid(cr.topic_category_ids)
+                    AND json_type(cr.topic_category_ids)='array'
+                    THEN cr.topic_category_ids ELSE '[]' END) categories
+                WHERE cr.classification_status='CLASSIFIED' AND k.eligible=1
+                    AND k.data_mode='LIVE' AND k.source IN ({placeholders}){scope_sql}
+                    AND categories.value<>'unclassified'
+                    AND NOT EXISTS(SELECT 1 FROM keyword_decisions kd
+                        WHERE kd.keyword_id=k.id AND kd.decision='EXCLUDED')
+                GROUP BY categories.value,k.source
+                ORDER BY categories.value,k.source""", parameters).fetchall()
+
+        from app.taxonomy.registry import resolve
+
+        topic_by_id = {}
+        for row in rows:
+            try:
+                category = resolve(row["category_id"])
+            except (TypeError, ValueError):
+                continue
+            if category.id == "unclassified" or category.status != "active":
+                continue
+            topic = topic_by_id.setdefault(category.id, {
+                "category_id": category.id,
+                "category_name": category.display_name,
+                "sources": [],
+            })
+            topic["sources"].append({
+                "source_id": row["source"],
+                "keyword_count": int(row["keyword_count"] or 0),
+            })
+        return {
+            "videos": [],
+            "video_total": 0,
+            "video_limit": limit,
+            "video_offset": offset,
+            "video_retention_days": 30,
+            "consumer_topics": sorted(
+                topic_by_id.values(), key=lambda item: item["category_name"].casefold(),
+            ),
+        }
+
     def search_keywords(self, *, query="", state="all", collection_ids=(), source="",
                         sort="recent", limit=50, offset=0, ids_only=False,
                         classification="all", evidence="all", date_from="", date_to="",
