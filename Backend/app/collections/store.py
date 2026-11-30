@@ -8,7 +8,7 @@ import os
 import sqlite3
 import unicodedata
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.collections.analysis_storage import SQLiteAlgorithmAnalysisSession
@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS keywords (
  data_mode TEXT NOT NULL, evidence TEXT NOT NULL, context TEXT NOT NULL DEFAULT '',
  eligible INTEGER NOT NULL DEFAULT 1, rejection_reason TEXT
 );
+CREATE TABLE IF NOT EXISTS keyword_first_saved (
+ keyword_id TEXT PRIMARY KEY REFERENCES keywords(id) ON DELETE CASCADE,
+ first_saved_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS keyword_first_saved_recent ON keyword_first_saved(first_saved_at DESC,keyword_id);
 CREATE TABLE IF NOT EXISTS memberships (
  collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
  keyword_id TEXT NOT NULL REFERENCES keywords(id) ON DELETE RESTRICT,
@@ -513,6 +518,27 @@ class CollectionStore:
             item["unassigned_keyword_count"] = unassigned
             item["coverage_status"] = "PARTIAL" if item["status"] == "PARTIAL" else "RECORDED"
             return item
+
+    def dashboard_new_keywords(self, *, window_days=7, limit=5):
+        """Return newly catalogued eligible keywords; legacy rows stay untracked."""
+        if type(window_days) is not int or not 1 <= window_days <= 30:
+            raise ValueError("window_days must be between 1 and 30")
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("limit must be between 1 and 20")
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=window_days)).isoformat()
+        where = "f.first_saved_at>=? AND k.eligible=1"
+        parameters = [cutoff]
+        if self.data_mode_scope:
+            where += " AND k.data_mode=?"
+            parameters.append(self.data_mode_scope)
+        with self.connect() as db:
+            total = db.execute("SELECT count(*) FROM keyword_first_saved f "
+                "JOIN keywords k ON k.id=f.keyword_id WHERE " + where, parameters).fetchone()[0]
+            rows = db.execute("SELECT k.id,k.keyword,k.source,f.first_saved_at "
+                "FROM keyword_first_saved f JOIN keywords k ON k.id=f.keyword_id WHERE " + where
+                + " ORDER BY f.first_saved_at DESC,k.id LIMIT ?", (*parameters, limit)).fetchall()
+        return {"items": [dict(row) for row in rows], "total": total,
+                "window_days": window_days, "legacy_rows_excluded": True}
 
     def algorithm_results_overview(self, *, limit=100, offset=0, source="",
                                    algorithm_id="", status=""):
@@ -1258,6 +1284,18 @@ class CollectionStore:
                             f"{self.data_mode_scope}:{record['id']}".encode("utf-8")
                         ).hexdigest()
 
+            record_ids = list(dict.fromkeys(record["id"] for record in records))
+            existing_ids = set()
+            for offset in range(0, len(record_ids), 500):
+                batch = record_ids[offset:offset + 500]
+                if not batch:
+                    continue
+                placeholders = ",".join("?" for _ in batch)
+                existing_ids.update(row["id"] for row in db.execute(
+                    f"SELECT id FROM keywords WHERE id IN ({placeholders})", batch,
+                ).fetchall())
+            newly_saved_ids = [identifier for identifier in record_ids if identifier not in existing_ids]
+
             if rejected:
                 statement = "UPDATE keywords SET eligible=0,rejection_reason=? WHERE id=? "
                 if self.data_mode_scope:
@@ -1285,6 +1323,12 @@ class CollectionStore:
                         THEN 'USER_EXCLUDED' ELSE NULL END""",
                 [tuple(record[key] for key in ("id", "keyword", "normalized", "source", "project",
                     "observed_at", "data_mode", "evidence", "context")) for record in records])
+
+            if newly_saved_ids:
+                first_saved_at = now()
+                db.executemany("INSERT INTO keyword_first_saved(keyword_id,first_saved_at) VALUES(?,?) "
+                               "ON CONFLICT(keyword_id) DO NOTHING",
+                               [(identifier, first_saved_at) for identifier in newly_saved_ids])
 
             for update in bing_updates:
                 existing = db.execute(

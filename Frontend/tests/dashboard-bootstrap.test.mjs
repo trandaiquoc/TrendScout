@@ -66,6 +66,8 @@ test('initial dashboard uses one bootstrap read and does not preflight a separat
 test('Dashboard shows persisted cross-source observations instead of a Wikimedia-only chart', async () => {
   const [app, html] = await Promise.all([readFile(appUrl, 'utf8'), readFile(indexUrl, 'utf8')]);
   assert.match(html, /id="dashboard-recent-keywords"/);
+  assert.match(html, /id="dashboard-provider-growth"/);
+  assert.match(html, /id="dashboard-new-keywords"/);
   assert.doesNotMatch(html, /id="pageviews-chart"|id="overview-top-keywords"|id="main-source-status"/);
   assert.doesNotMatch(html, /data-i18n="brand\.demo"/);
   assert.match(html, /href="\/keywords" data-route="keywords"/);
@@ -73,13 +75,24 @@ test('Dashboard shows persisted cross-source observations instead of a Wikimedia
   assert.match(html, /href="\/keywords\?classification=UNKNOWN" data-deep-route="true"/);
   assert.match(html, /href="\/sources" data-route="sources"/);
   assert.match(app, /renderDashboardRecentKeywords\(data\.keywords\)/);
+  assert.match(app, /renderDashboardProviderGrowth\(data\.keywords\)/);
+  assert.match(app, /renderDashboardNewKeywords\(data\.new_keywords\)/);
   const analyticsStart = app.indexOf('async function loadAnalytics(');
   const analyticsEnd = app.indexOf('\nasync function loadDashboardBootstrap', analyticsStart);
   assert.notEqual(analyticsStart, -1);
   assert.notEqual(analyticsEnd, -1);
-  assert.match(app.slice(analyticsStart, analyticsEnd), /if \(data\.keywords\) renderDashboardRecentKeywords\(data\.keywords\)/);
+  assert.match(app.slice(analyticsStart, analyticsEnd), /if \(data\.keywords\)\s*\{\s*renderDashboardRecentKeywords\(data\.keywords\);\s*renderDashboardProviderGrowth\(data\.keywords\);\s*\}/);
   assert.match(app.slice(analyticsStart, analyticsEnd), /localizedStatus\('status\.', successful\.status \|\| 'UNKNOWN'\)/);
   assert.doesNotMatch(app, /renderObservedVolumeChart|top_observed_context/);
+});
+
+test('dashboard links a favicon that exists in the staged public assets', async () => {
+  const [html, favicon] = await Promise.all([
+    readFile(indexUrl, 'utf8'),
+    readFile(new URL('../public/favicon.svg', import.meta.url), 'utf8'),
+  ]);
+  assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg">/);
+  assert.match(favicon, /<svg[\s\S]*<path/);
 });
 
 test('dashboard recent observations use persisted keyword IDs and source-specific evidence', async () => {

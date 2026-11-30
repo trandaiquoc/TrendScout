@@ -1,9 +1,9 @@
-# MVP progress — 57/100
+# MVP progress — 59/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
 Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not reweight):
-- G2 remaining 6: persisted dashboard summaries for keywords/trends/industry/opportunities/events (4); remove duplicate/transient/raw technical presentation (2). Coverage/freshness/Collections (2) and KPI/chart drill-downs (2) are verified below.
+- G2 remaining 4: persisted dashboard summaries for new keywords, growth, industries, opportunities and seasonal events (4). Coverage/freshness/Collections (2), KPI/chart drill-downs (2), and removal of duplicate/transient/raw technical presentation (2) are verified below.
 - G3 remaining 14: cold/warm measurements and bottleneck evidence (4); fast shell/nonblocking snapshot (2); backend/query/cache improvements with before/after (5); cached navigation/details targets (3).
 - G4 remaining 8: CACHE_ONLY provider/AI/data/date/recompute invariants (4); bounded durable processing and recovery (2); persisted views refresh without raw duplicate lists (2). Truthful per-source outcome and backend-confirmed Collection phase UI (2) verified in Production.
 - G5 remaining 14: keyword search/filter/bulk/detail evidence (4); Industry and Collection drill-down/operations (5); durable links and contextual handoffs across workflows (5).
@@ -14,7 +14,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 - G10 remaining 3: Production end-to-end flow with reload/history and safe disposable records (2); final responsive/theme/locale/performance acceptance (1).
 
 - [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
-- [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (4 points currently verified; the 2-point Fetch presentation item regressed in Production).
+- [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (6 points verified; persisted keyword/new-growth summaries remain open).
 - [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (11 points verified).
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior (6 points verified).
 - [ ] G5 (15): Keyword, industry and Collection workflows and links (5 points verified).
@@ -29,7 +29,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 ## Verification checklist
 
 - G1: [x] route/history and filter state [x] responsive/keyboard [x] VI/EN and light/dark.
-- G2: [x] source coverage/freshness and top persisted Collections [x] KPI, source and industry chart drill-downs [x] active Production Dashboard has persisted rows only, no raw status/source IDs or duplicate links [ ] full keyword-new/growth/trend/opportunity summaries.
+- G2: [x] source coverage/freshness and top persisted Collections [x] KPI, source and industry chart drill-downs [x] active Production Dashboard has persisted rows only, no raw status/source IDs, duplicate links, or runtime-specific Fetch copy [ ] full keyword-new/growth/trend/opportunity summaries.
 - G3: [ ] controlled cold/warm timings [x] shell and lazy routes [x] persisted analytics query batching with Production before/after [x] remove capability-read write/duplicate state reads with Production before/after [ ] cached navigation and details.
 - G4: [x] cache-only provider/AI guard, unchanged results and original observation dates [x] Production Run History shows provider outcome/delivery separately from the backend-confirmed Collection processing phase [ ] bounded durable recovery [ ] persisted Dashboard/Keywords/Collections refresh after CACHE_ONLY without raw duplicate lists.
 - G5: [x] Keywords saved taxonomy Industry/topic filter [x] keyword search/filter/bulk/detail (focused tests and Production reads) [ ] industry and Collection links and operations.
@@ -168,3 +168,4 @@ Production verification for seasonal calendar: deployment `20a8abf` is READY for
 2026-11-30: Read-only Production Run History confirms the 2026-11-29 YouTube source returned 50 records from retained cache with 0 provider requests; its scope was `health fitness wellness trends`, US, en-US, and the run was partial because pagination stopped at the configured page cap. Current source-lineage storage intentionally writes `source_evidence.payload = NULL`, so no video titles/content are available for a truthful Social feed or consumer observations. No Fetch or inference was used. G6 remains 4/10; implement/use only persisted permitted evidence, and keep the empty Social state honest until content exists.
 
 2026-11-30: Authenticated Chrome DevTools MCP on the Owner's existing port 9223 showed Production still rendering “CHIA SẺ · LIVE” and the Firestore/Wikimedia Fetch explanation, along with the old source-scope and saved-cache labels. A read-only `/api/v1/runtime` GET returned `POSTGRESQL` / `AVAILABLE` with 2,076 keyword records; `/api/v1/capabilities` returned LIVE with all four sources enabled and no policy reconciliation required. This contradicts the previously recorded G2 presentation cleanup PASS. Its fixed 2-point item is reopened; G2 is 4/10 and total progress is 57/100 until a corrected Production deployment is browser-verified. No LIVE Fetch, inference, or Production mutation was made.
+2026-11-30: Production deployment `b7e610f` is READY on the primary alias. After a cache-bypassing reload in authenticated Owner Chrome, Dashboard and Fetch show source-neutral copy, four selectable sources, and the saved-data action; the legacy shared/Firestore/Wikimedia-only explanation and source-scope label are absent. Read-only runtime GET still reports PostgreSQL AVAILABLE with 2,076 saved keywords. This restores the fixed 2-point presentation cleanup item; G2 is 6/10 and total verified progress is 59/100. No Fetch, AI inference, or Production mutation was used.

@@ -534,6 +534,7 @@ class PostgresCollectionStore(PostgresCollectionReader):
                 "keyword_new_observation_rows": 0,
             }
             upsert_records = []
+            newly_saved_ids = []
             evidence_objects = {}
             for identifier, record in last_by_id.items():
                 evidence = record["evidence"]
@@ -549,6 +550,7 @@ class PostgresCollectionStore(PostgresCollectionReader):
                 existing = existing_by_id.get(identifier)
                 if existing is None:
                     keyword_stats["keyword_new_rows"] += 1
+                    newly_saved_ids.append(identifier)
                     upsert_records.append(record)
                     continue
                 if existing["observed_at"] != record["observed_at"]:
@@ -601,6 +603,13 @@ class PostgresCollectionStore(PostgresCollectionReader):
                                 self._table("keywords"),
                                 self._table("keywords"), self._table("keyword_decisions"),
                                 self._table("keywords"), self._table("keyword_decisions")), params)
+
+            if newly_saved_ids:
+                db.execute(sql.SQL("INSERT INTO {}(keyword_id,first_saved_at) "
+                    "SELECT id,clock_timestamp() FROM {} WHERE id=ANY(%s) "
+                    "ON CONFLICT(keyword_id) DO NOTHING").format(
+                        self._table("keyword_first_saved"), self._table("keywords")),
+                    (newly_saved_ids,))
 
             skipped_bing = 0
             original_candidate_ids = list(dict.fromkeys(

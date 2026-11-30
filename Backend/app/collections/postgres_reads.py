@@ -18,10 +18,12 @@ _logger = logging.getLogger(__name__)
 _TIMED_READS = frozenset({
     "analytics_overview_inputs", "latest_dataset", "search_keywords", "search_dashboard_keywords",
     "keyword_detail_metadata", "multi_source_trend_profile", "list_collections",
+    "dashboard_new_keywords",
 })
 _SLOW_ANALYTICS_QUERY_MS = 100
 _STATEMENT_TIMED_READS = frozenset({
     "analytics_overview_inputs", "list_collections", "search_dashboard_keywords",
+    "dashboard_new_keywords",
 })
 
 
@@ -336,6 +338,35 @@ class PostgresCollectionReader:
                 item[target_key] = counts[source_key]
             item["coverage_status"] = "PARTIAL" if item["status"] == "PARTIAL" else "RECORDED"
             return item
+        return self._read(read)
+
+    def dashboard_new_keywords(self, *, window_days=7, limit=5):
+        """Return newly catalogued eligible keywords; legacy rows stay untracked."""
+        if type(window_days) is not int or not 1 <= window_days <= 30:
+            raise ValueError("window_days must be between 1 and 30")
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("limit must be between 1 and 20")
+        parameters = (window_days, self.data_mode_scope) if self.data_mode_scope else (window_days,)
+
+        def read(db):
+            saved = self._table("keyword_first_saved")
+            keywords = self._table("keywords")
+            base = sql.SQL(" FROM {} f JOIN {} k ON k.id=f.keyword_id WHERE "
+                "f.first_saved_at >= statement_timestamp() - (%s * interval '1 day') "
+                "AND k.eligible=1").format(saved, keywords)
+            if self.data_mode_scope:
+                base += sql.SQL(" AND k.data_mode=%s")
+            rows = db.execute(sql.SQL(
+                "SELECT k.id,k.keyword,k.source,f.first_saved_at,count(*) OVER() AS total"
+            ) + base
+                + sql.SQL(" ORDER BY f.first_saved_at DESC,k.id COLLATE \"C\" LIMIT %s"),
+                (*parameters, limit)).fetchall()
+            total = rows[0]["total"] if rows else 0
+            item_fields = ("id", "keyword", "source", "first_saved_at")
+            return {"items": [_json_result({key: row[key] for key in item_fields}) for row in rows],
+                    "total": total,
+                    "window_days": window_days, "legacy_rows_excluded": True}
+
         return self._read(read)
 
     def latest_dataset_reuse_summary(self):

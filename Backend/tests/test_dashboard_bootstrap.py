@@ -268,6 +268,10 @@ class DashboardBootstrapTests(unittest.TestCase):
             "item": dataset["item"],
             "analytics": analytics,
             "keywords": dashboard.dashboard_keyword_projection(keywords),
+            "new_keywords": {
+                "items": [], "total": None, "window_days": 7,
+                "legacy_rows_excluded": True, "available": False,
+            },
         })
         read_dataset.assert_called_once_with(request)
         read_analytics.assert_called_once_with(request, summary_only=True)
@@ -311,6 +315,10 @@ class DashboardBootstrapTests(unittest.TestCase):
             "item": None,
             "analytics": {"view": "dashboard"},
             "keywords": {"items": []},
+            "new_keywords": {
+                "items": [], "total": None, "window_days": 7,
+                "legacy_rows_excluded": True, "available": False,
+            },
         })
 
     def test_bootstrap_uses_provider_free_collection_read_composition(self):
@@ -374,6 +382,10 @@ class DashboardBootstrapTests(unittest.TestCase):
             )
 
         self.assertEqual(result["item"], {"dataset_id": "dataset-1"})
+        self.assertEqual(result["new_keywords"], {
+            "items": [], "total": None, "window_days": 7,
+            "legacy_rows_excluded": True, "available": False,
+        })
         self.assertEqual(result["keywords"]["items"], keyword_rows[:20])
         self.assertEqual(result["keywords"]["limit"], 20)
         self.assertEqual(result["keywords"]["next_offset"], 20)
@@ -428,7 +440,27 @@ class DashboardBootstrapTests(unittest.TestCase):
             "analytics": analytics.dashboard_analytics_projection(projection["analytics"]),
             "item": {**projection["item"], "age_seconds": None},
             "keywords": dashboard.dashboard_keyword_projection(projection["keywords"]),
+            "new_keywords": {
+                "items": [], "total": None, "window_days": 7,
+                "legacy_rows_excluded": True, "available": False,
+            },
         })
+
+    def test_new_keyword_projection_drops_internal_fields_and_keeps_bounded_evidence(self):
+        payload = {
+            "items": [{
+                "id": "a" * 64, "keyword": "winter coats", "source": "google_web_serp",
+                "first_saved_at": "2026-11-30T00:00:00+00:00", "data_mode": "LIVE",
+            }],
+            "total": 1, "window_days": 7, "legacy_rows_excluded": False,
+        }
+        assert dashboard.dashboard_new_keyword_projection(payload) == {
+            "items": [{
+                "id": "a" * 64, "keyword": "winter coats", "source": "google_web_serp",
+                "first_saved_at": "2026-11-30T00:00:00+00:00",
+            }],
+            "total": 1, "window_days": 7, "legacy_rows_excluded": True, "available": True,
+        }
 
     def test_dashboard_keyword_projection_keeps_rendered_metrics_and_drops_detail_metadata(self):
         source_evidence = {

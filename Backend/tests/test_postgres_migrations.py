@@ -22,8 +22,9 @@ def test_bundled_versions_are_stable_and_consecutive():
     migrations = bundled_migrations()
     assert [item.version for item in migrations] == list(range(1, len(migrations) + 1))
     assert all(len(item.checksum) == 64 for item in migrations)
-    assert migrations[-1].version == 18
-    assert "CREATE TABLE seasonal_event_config" in migrations[-1].statement
+    assert migrations[-1].version == 19
+    assert "CREATE TABLE seasonal_event_config" in migrations[-2].statement
+    assert "CREATE TABLE keyword_first_saved" in migrations[-1].statement
 
 
 def test_rejects_unsafe_schema_before_using_connection():
@@ -79,7 +80,7 @@ def test_upgrade_from_version_twelve_verifies_0013_0014_checksum_and_compatibili
         pytest.skip("TRENDSCOUT_TEST_POSTGRES_URL is not configured")
     schema = "ts_test_db07_" + uuid.uuid4().hex
     migrations = bundled_migrations()
-    assert len(migrations) == 18
+    assert len(migrations) == 19
 
     with postgres_connection({"DATABASE_URL_UNPOOLED": url}, direct=True) as connection:
         connection.autocommit = True
@@ -99,7 +100,7 @@ def test_upgrade_from_version_twelve_verifies_0013_0014_checksum_and_compatibili
                 status,created_at,updated_at) VALUES
                 ('pre-ai08-proposal','Legacy proposal','Existing proposal',%s,'legacy','PENDING',now(),now())""")
                 .format(sql.Identifier(schema, "proposals")), (Jsonb(["old-keyword-1", "old-keyword-2"]),))
-            assert apply_migrations(connection, schema=schema) == (13, 14, 15, 16, 17, 18)
+            assert apply_migrations(connection, schema=schema) == (13, 14, 15, 16, 17, 18, 19)
             verify_migrations(connection, schema=schema)
             assert apply_migrations(connection, schema=schema) == ()
 

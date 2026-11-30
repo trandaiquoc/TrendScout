@@ -53,7 +53,7 @@ _SNAPSHOT_FAILURE_REASONS = frozenset({
 })
 _LATEST_DATASET_SUMMARY_VERSION = 1
 _MAX_LATEST_DATASET_SUMMARY_BYTES = 48_000
-_DASHBOARD_BOOTSTRAP_VERSION = 2
+_DASHBOARD_BOOTSTRAP_VERSION = 3
 _MAX_DASHBOARD_BOOTSTRAP_BYTES = 512_000
 _DASHBOARD_BOOTSTRAP_RETENTION = timedelta(days=30)
 _RUN_HISTORY_PROJECTION_LIMIT = 20
@@ -76,6 +76,34 @@ def _valid_keyword_page(value):
         and len(value["items"]) <= value["limit"]
         and type(value.get("offset")) is int
         and value["offset"] >= 0
+    )
+
+
+def _valid_new_keyword_projection(value):
+    required = {
+        "items", "total", "window_days", "legacy_rows_excluded", "available",
+    }
+    items = value.get("items") if isinstance(value, dict) else None
+    total = value.get("total") if isinstance(value, dict) else None
+    available = value.get("available") if isinstance(value, dict) else None
+    return (
+        isinstance(value, dict)
+        and set(value) == required
+        and isinstance(items, list)
+        and len(items) <= 20
+        and all(
+            isinstance(item, dict)
+            and set(item) == {"id", "keyword", "source", "first_saved_at"}
+            and all(isinstance(item[field], str) and item[field].strip()
+                    for field in ("id", "keyword", "source", "first_saved_at"))
+            for item in items
+        )
+        and ((available is True and type(total) is int and total >= len(items))
+             or (available is False and total is None and not items))
+        and type(value.get("window_days")) is int
+        and 1 <= value["window_days"] <= 30
+        and value.get("legacy_rows_excluded") is True
+        and type(available) is bool
     )
 
 
@@ -439,12 +467,14 @@ class FirestoreCollectionSnapshot:
                     or not {"item", "analytics", "keywords"} <= set(payload)
                     or not set(payload) <= {
                         "item", "analytics", "keywords", "collections", "algorithm_results",
-                        "run_history", "research",
+                        "run_history", "research", "new_keywords",
                     }
                     or (payload["item"] is not None and not isinstance(payload["item"], dict))
                     or not isinstance(payload["analytics"], dict)
                     or not isinstance(payload["keywords"], dict)
                     or not isinstance(payload["keywords"].get("items"), list)
+                    or "new_keywords" in payload
+                    and not _valid_new_keyword_projection(payload["new_keywords"])
                     or "collections" in payload
                     and not _valid_collections_bootstrap(payload["collections"])
                     or "algorithm_results" in payload
@@ -614,13 +644,14 @@ class FirestoreCollectionSnapshot:
                     or not {"item", "analytics", "keywords"} <= set(payload)
                     or not set(payload) <= {
                         "item", "analytics", "keywords", "collections", "algorithm_results",
-                        "run_history",
-                        "research",
+                        "run_history", "research", "new_keywords",
                     }
                     or (payload["item"] is not None and not isinstance(payload["item"], dict))
                     or not isinstance(payload["analytics"], dict)
                     or not isinstance(payload["keywords"], dict)
                     or not isinstance(payload["keywords"].get("items"), list)
+                    or "new_keywords" in payload
+                    and not _valid_new_keyword_projection(payload["new_keywords"])
                     or "collections" in payload
                     and not _valid_collections_bootstrap(payload["collections"])
                     or "algorithm_results" in payload

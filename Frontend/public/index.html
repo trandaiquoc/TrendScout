@@ -21,6 +21,7 @@
       } catch (_) {}
     })();
   </script>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/phoenix.css">
   <script type="module" src="/app.js"></script>
@@ -132,6 +133,17 @@
               <a class="text-link" href="/sources" data-route="sources" data-goto="sources"><span data-i18n="overview.source-details"></span><span aria-hidden="true">→</span></a>
             </article>
           </div>
+          <section class="panel dashboard-source-coverage" aria-labelledby="dashboard-provider-growth-title">
+            <div class="panel-heading"><div><p class="section-kicker" data-i18n="overview.growth-kicker"></p><h2 id="dashboard-provider-growth-title" data-i18n="overview.growth-title"></h2></div></div>
+            <p class="panel-subtitle" data-i18n="overview.growth-help"></p>
+            <ol id="dashboard-provider-growth" class="dashboard-recent-keywords" aria-live="polite"></ol>
+          </section>
+          <section class="panel dashboard-source-coverage" aria-labelledby="dashboard-new-keywords-title">
+            <div class="panel-heading"><div><p class="section-kicker" data-i18n="overview.new-keywords-kicker"></p><h2 id="dashboard-new-keywords-title" data-i18n="overview.new-keywords-title"></h2></div></div>
+            <p id="dashboard-new-keywords-count" class="panel-subtitle" role="status" aria-live="polite"></p>
+            <p class="panel-subtitle" data-i18n="overview.new-keywords-help"></p>
+            <ol id="dashboard-new-keywords" class="dashboard-recent-keywords" aria-live="polite"></ol>
+          </section>
           <section class="panel dashboard-source-coverage" aria-labelledby="dashboard-source-coverage-title">
             <div class="panel-heading"><div><p class="section-kicker" data-i18n="overview.coverage-kicker"></p><h2 id="dashboard-source-coverage-title" data-i18n="overview.coverage-title"></h2></div></div>
             <p class="panel-subtitle" data-i18n="overview.coverage-help"></p>

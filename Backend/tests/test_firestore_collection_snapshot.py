@@ -422,6 +422,14 @@ class FirestoreCollectionSnapshotTests(unittest.TestCase):
             "item": None,
             "analytics": {"keyword_totals": {"unique": 0}},
             "keywords": {"items": [], "total": 0},
+            "new_keywords": {
+                "items": [{
+                    "id": "a" * 64, "keyword": "winter coats", "source": "google_web_serp",
+                    "first_saved_at": "2026-11-30T00:00:00+00:00",
+                }],
+                "total": 1, "window_days": 7,
+                "legacy_rows_excluded": True, "available": True,
+            },
         }
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "collections.sqlite"

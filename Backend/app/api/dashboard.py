@@ -29,6 +29,7 @@ _LATEST_SUMMARY_NOT_PROVIDED = object()
 _DASHBOARD_KEYWORD_FIELDS = frozenset({
     "id", "keyword", "source", "project", "observed_at", "data_mode", "eligible",
 })
+_DASHBOARD_NEW_KEYWORD_FIELDS = frozenset({"id", "keyword", "source", "first_saved_at"})
 _DASHBOARD_METRIC_FIELDS = frozenset({
     "data_source", "views_ceil", "approximate_views", "provider_rank",
     "search_volume_display", "search_volume", "search_volume_semantics",
@@ -73,6 +74,26 @@ def dashboard_keyword_projection(payload):
         for row in items if isinstance(row, dict)
     ] if isinstance(items, list) else []
     return result
+
+
+def dashboard_new_keyword_projection(payload):
+    """Keep the first-saved keyword summary bounded and free of internal fields."""
+    if not isinstance(payload, dict):
+        return {"items": [], "total": None, "window_days": 7,
+                "legacy_rows_excluded": True, "available": False}
+    items = payload.get("items")
+    return {
+        "items": [
+            {key: row[key] for key in _DASHBOARD_NEW_KEYWORD_FIELDS if key in row}
+            for row in items if isinstance(row, dict)
+        ][:20] if isinstance(items, list) else [],
+        "total": payload.get("total") if type(payload.get("total")) is int
+        and payload.get("total") >= 0 else None,
+        "window_days": payload.get("window_days") if type(payload.get("window_days")) is int
+        and 1 <= payload.get("window_days") <= 30 else 7,
+        "legacy_rows_excluded": True,
+        "available": payload.get("available", True) is True,
+    }
 
 
 def dashboard_dataset_projection(analytics):
@@ -157,10 +178,13 @@ def build_default_dashboard_bootstrap(
         "offset": 0,
         "next_offset": 25 if keyword_page.get("total", 0) > 25 else None,
     }
+    new_keyword_reader = getattr(service.store, "dashboard_new_keywords", None)
+    new_keywords = new_keyword_reader(window_days=7, limit=5) if callable(new_keyword_reader) else None
     return {
         "item": latest_dataset(request).get("item"),
         "analytics": analytics_overview(request),
         "keywords": dashboard_keywords,
+        "new_keywords": dashboard_new_keyword_projection(new_keywords),
         "collections": collection_workbench_for_service(
             service, keyword_page=collection_keyword_page,
         ),
@@ -174,12 +198,12 @@ def build_default_dashboard_bootstrap(
 
 def _refresh_projection_ages(payload):
     # The cached read model also carries full Collections, Algorithm and
-    # Research projections. The Dashboard returns only these three keys, so
+    # Research projections. The Dashboard returns only these four keys, so
     # copying unrelated nested rows here adds latency without protecting data
     # that this projection never mutates.
     value = {
         key: payload[key]
-        for key in ("item", "analytics", "keywords")
+        for key in ("item", "analytics", "keywords", "new_keywords")
         if isinstance(payload, dict) and key in payload
     }
     now = datetime.now(timezone.utc)
@@ -237,6 +261,7 @@ async def dashboard_bootstrap(
         result = {key: projection[key] for key in ("item", "analytics", "keywords")}
         result["analytics"] = dashboard_analytics_projection(result["analytics"])
         result["keywords"] = dashboard_keyword_projection(result["keywords"])
+        result["new_keywords"] = dashboard_new_keyword_projection(projection.get("new_keywords"))
         return result
 
     request_state = getattr(request, "state", None)
@@ -288,8 +313,12 @@ async def dashboard_bootstrap(
             item = dataset.get("item")
     else:
         item = dataset.get("item")
+    new_keyword_reader = getattr(getattr(service, "store", None), "dashboard_new_keywords", None)
+    new_keywords = (await asyncio.to_thread(new_keyword_reader, window_days=7, limit=5)
+                    if callable(new_keyword_reader) else None)
     return {
         "item": item,
         "analytics": analytics,
         "keywords": dashboard_keyword_projection(keywords),
+        "new_keywords": dashboard_new_keyword_projection(new_keywords),
     }

@@ -1,5 +1,6 @@
 import { ApiError, getJson, requestJson } from './modules/api.js';
 import { readDashboardSummary, saveDashboardSummary } from './modules/dashboard-summary-cache.js';
+import { buildProviderGrowthSummary } from './modules/dashboard-growth.js';
 import { acceptsDiscovery, canStartFetch, capabilityRetryDelayMs, defaultFetchSourceIds, isLocalLiveDemo, isRetryableCapabilityCheckError, isVercelSharedLive, loadCapabilities, readLastKnownCapabilities, renderFetchDefaults, renderSourceCapabilities, saveLastKnownCapabilities } from './modules/capabilities.js';
 import { PublicFetchController, liveFetchMessageKey } from './modules/fetch.js';
 import { normalizeFetchProgress } from './modules/fetch-progress.js';
@@ -334,6 +335,60 @@ function renderDashboardRecentKeywords(result) {
   }
 }
 
+function renderDashboardProviderGrowth(result) {
+  const root = $('#dashboard-provider-growth');
+  if (!root) return;
+  const rows = buildProviderGrowthSummary(result?.items);
+  root.replaceChildren();
+  if (!rows.length) {
+    root.append(element('li', t('overview.growth-empty'), 'analysis-state--empty'));
+    return;
+  }
+  for (const row of rows) {
+    const item = element('li', null, 'dashboard-recent-keyword');
+    const link = element('a', row.keyword);
+    link.href = `/keywords?keyword_id=${encodeURIComponent(row.id)}&q=${encodeURIComponent(row.keyword)}`;
+    link.dataset.deepRoute = 'true';
+    const increase = t('overview.provider-increase-evidence', {
+      value: `${row.increase_percentage > 0 ? '+' : ''}${number(row.increase_percentage)}`,
+    });
+    item.append(link, element('span', `${t('source.name.google-trends')} · ${observationDateLabel(row.observed_at)} · ${increase}`));
+    root.append(item);
+  }
+}
+
+function renderDashboardNewKeywords(summary) {
+  const count = $('#dashboard-new-keywords-count');
+  const root = $('#dashboard-new-keywords');
+  if (!count || !root) return;
+  root.replaceChildren();
+  if (!summary?.available || !Number.isInteger(summary.total) || summary.total < 0) {
+    count.textContent = t('overview.new-keywords-unavailable');
+    root.append(element('li', t('analysis.no-data'), 'analysis-state--empty'));
+    return;
+  }
+  count.textContent = t('overview.new-keywords-count', {
+    count: number(summary.total), days: number(summary.window_days || 7),
+  });
+  const rows = Array.isArray(summary.items) ? summary.items : [];
+  const validRows = rows.filter(row => row && typeof row.id === 'string'
+    && /^[a-f0-9]{64}$/i.test(row.id) && typeof row.keyword === 'string'
+    && row.keyword.trim() && typeof row.first_saved_at === 'string');
+  if (!validRows.length) {
+    root.append(element('li', t('overview.new-keywords-empty'), 'analysis-state--empty'));
+    return;
+  }
+  for (const row of validRows.slice(0, 5)) {
+    const item = element('li', null, 'dashboard-recent-keyword');
+    const link = element('a', row.keyword.trim());
+    link.href = `/keywords?keyword_id=${encodeURIComponent(row.id)}&q=${encodeURIComponent(row.keyword.trim())}`;
+    link.dataset.deepRoute = 'true';
+    const source = localizedSourceName(row.source);
+    item.append(link, element('span', `${source} · ${observationDateLabel(row.first_saved_at)}`));
+    root.append(item);
+  }
+}
+
 function evidenceSourceKey(source, evidence) {
   if (evidence?.data_source === 'GOOGLE_TRENDS') return 'source.name.google-trends';
   return ({
@@ -451,7 +506,10 @@ async function loadAnalytics(preloadedData = null) {
     renderQualitySnapshot(latest);
     renderDashboardSourceCoverage(data.source_volume);
     renderDashboardIndustryDistribution(data.industry_distribution);
-    if (data.keywords) renderDashboardRecentKeywords(data.keywords);
+    if (data.keywords) {
+      renderDashboardRecentKeywords(data.keywords);
+      renderDashboardProviderGrowth(data.keywords);
+    }
     const successful = data.last_successful_fetch;
     const lastFetchAt = successful?.created_at || successful?.fetched_at;
     if (lastFetchAt) {
@@ -551,7 +609,11 @@ async function loadDashboardBootstrap() {
     if (!data?.analytics || !data?.keywords) throw new Error(t('analysis.error'));
     state.persistedDataset = data.item || null;
     state.persistedDatasetAvailable = Boolean(data.item);
-    if (data.keywords) renderDashboardRecentKeywords(data.keywords);
+    if (data.keywords) {
+      renderDashboardRecentKeywords(data.keywords);
+      renderDashboardProviderGrowth(data.keywords);
+    }
+    renderDashboardNewKeywords(data.new_keywords);
     renderDatasetFilterAvailability();
     if (data.item) renderPersistedDataset(data.item);
     else {
