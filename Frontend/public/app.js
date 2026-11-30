@@ -1723,7 +1723,12 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
       if (job.status === 'NOT_PROCESSED' && isVercelSharedLive(state.capabilities)
           && terminalFetch?.fetch_id === fetchId) {
         const recovered = await recoverLatestVercelCollectionSnapshot(terminalFetch);
-        if (recovered === 'REUSED') return;
+        if (recovered === 'REUSED') {
+          if (terminalFetch?.fetch_mode === 'CACHE_ONLY') {
+            await Promise.all([loadDashboardBootstrap(), loadCollections()]);
+          }
+          return;
+        }
         if (recovered === 'CONTINUE') {
           window.setTimeout(() => refreshCollectionJob(fetchId, terminalFetch), 250);
           return;
@@ -1763,10 +1768,12 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
         return;
       }
       state.collectionJobStatus = job;
+      if (state.activeView === 'collections' || terminalFetch?.fetch_mode === 'CACHE_ONLY') {
+        await loadCollections();
+      }
       if (job.status === 'MODEL_UNAVAILABLE') {
         $('#workbench-status').textContent = t('collections.model-unavailable');
       } else if (job.status === 'COMPLETED') {
-        if (state.activeView === 'collections') await loadCollections();
         const summary = $('#workbench-status');
         summary.replaceChildren(element('span', t('collections.completed', {
           assigned: number(job.assigned), collections: state.collections.filter((item) => item.membership_count > 0).length,
@@ -1778,7 +1785,6 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
       if (!viewsAlreadyRefreshed) {
         if (state.activeView !== 'collections') await loadDashboardBootstrap();
       }
-      if (state.activeView === 'collections' && job.status !== 'COMPLETED') loadCollections();
     } catch {
       renderCollectionRecoveryState('unavailable');
     }
@@ -2068,6 +2074,8 @@ function handleFetchState(presentation) {
 }
 
 function handleFetchTerminal(runId, fetchStatus) {
+    const cacheOnlySharedLive = fetchStatus?.fetch_mode === 'CACHE_ONLY'
+      && isVercelSharedLive(state.capabilities);
     let dashboardRefreshHandled = false;
     if (runId) {
       loadRun(runId);
@@ -2108,6 +2116,12 @@ function handleFetchTerminal(runId, fetchStatus) {
       showView('overview', { loadDashboard: false });
       dashboardRefreshHandled = true;
       void loadDashboardBootstrap();
+    }
+    if (cacheOnlySharedLive) {
+      if (!dashboardRefreshHandled) void loadDashboardBootstrap();
+      if (runId || fetchStatus?.collection_input_unchanged === true || !fetchStatus?.fetch_id) {
+        void loadCollections();
+      }
     }
     if (!dashboardRefreshHandled && (!isVercelSharedLive(state.capabilities)
         || state.capabilities.deployment_environment !== 'production')) void loadAnalytics();
