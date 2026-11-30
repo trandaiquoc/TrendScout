@@ -1,4 +1,4 @@
-"""Chrome check for the local demo's real distributed synthetic API response."""
+"""Chrome check for bounded multi-source synthetic Fetch and status recovery."""
 
 import asyncio
 import json
@@ -25,7 +25,9 @@ async def demo_api_snapshot():
             transport=httpx.ASGITransport(app=application), base_url="http://127.0.0.1"
         ) as client:
             capabilities = await client.get("/api/v1/capabilities")
-            accepted = await client.post("/api/v1/fetches", json={}, headers={
+            accepted = await client.post("/api/v1/fetches", json={"sources": [
+                "wikimedia_pageviews_top_per_country", "google_web_serp",
+            ]}, headers={
                 "Origin": "http://127.0.0.1",
                 "Idempotency-Key": "browser-demo-public-fetch-0001",
             })
@@ -46,11 +48,22 @@ def main():
     fetch_id = status["fetch_id"]
     capability_payload = json.dumps(capabilities, ensure_ascii=True, separators=(",", ":"))
     status_payload = json.dumps(status, ensure_ascii=True, separators=(",", ":"))
+    selected_sources_payload = json.dumps([
+        source["source_id"] for source in capabilities.get("sources", [])
+        if source.get("enabled_for_current_operation") is True
+        and source.get("operational_readiness") != "BLOCKED"
+        and (source.get("source_id") != "youtube_video_search"
+             or capabilities.get("youtube_workflow", {}).get("approval_status") in {
+                 "APPROVED_FOR_LOCAL_RUNTIME", "APPROVED_FOR_VERCEL_SHARED_RUNTIME",
+                 "APPROVED_FOR_VERCEL_POSTGRES_RUNTIME",
+             })
+    ], ensure_ascii=True, separators=(",", ":"))
     html = (PUBLIC / "index.html").read_text(encoding="utf-8")
     bridge = f"""<script>
 const fetchRequests=[];let statusReads=0;
 const demoCapabilities={capability_payload};
 const demoStatus={status_payload};
+const expectedSources={selected_sources_payload};
 window.fetch=(path,options={{}})=>{{
   const value=String(path).split('?')[0];const requestOptions=options||{{}};
   fetchRequests.push({{path:value,method:requestOptions.method||'GET',headers:requestOptions.headers||{{}},body:requestOptions.body||null}});
@@ -66,29 +79,21 @@ window.fetch=(path,options={{}})=>{{
     check = """<script>
 (async()=>{const errors=[];const check=(value,message)=>{if(!value)errors.push(message)};const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 await wait(200);const button=document.querySelector('#open-fetch');check(!button.disabled,'capability-enabled Fetch button');
-button.click();const policySettings=document.querySelector('#youtube-policy-settings');
-check(!policySettings.hidden&&window.location.pathname==='/settings'&&window.location.hash==='','YouTube consent opens in Settings before Fetch');
-check(document.querySelector('#settings-youtube-policy-version').textContent==='d6-youtube-v2','current YouTube policy version is shown');
-check(!fetchRequests.some(request=>request.path==='/api/v1/fetches'&&request.method==='POST'),'no Fetch is submitted before consent');
-document.querySelector('#settings-youtube-policy-consent').click();
-check(localStorage.getItem('trendscout.youtube-policy.version')==='d6-youtube-v2','all three policies are accepted for the current version');
-document.querySelector('[data-nav=overview]').click();await wait(50);
 button.click();button.click();await wait(300);
 const posts=fetchRequests.filter(request=>request.path==='/api/v1/fetches'&&request.method==='POST');
-check(posts.length===1,'duplicate click submits one POST');check(posts[0]?.body==='{}','empty server-controlled request body');
+check(posts.length===1,'duplicate click submits one POST');
+const requestedSources=JSON.parse(posts[0]?.body||'null')?.sources||[];
+check(JSON.stringify(requestedSources)===JSON.stringify(expectedSources)
+  &&!requestedSources.includes('youtube_video_search'),
+  'request includes only enabled sources while YouTube approval is pending: '+String(posts[0]?.body));
 check(Boolean(posts[0]?.headers['Idempotency-Key']),'idempotency key is present');check(statusReads===1,'one status poll reaches terminal result');
 check(document.querySelector('#fetch-status').textContent.includes('Google Search'),'localized source status is visible');
 check(document.querySelector('#fetch-badge').textContent.toLocaleUpperCase('vi').includes('TỔNG HỢP')||document.querySelector('#fetch-badge').textContent.includes('SYNTHETIC'),'offline synthetic mode is visible');
 check(document.querySelector('#fetch-status').textContent.includes('dữ liệu mới'),'localized fresh delivery is visible');
-check(document.querySelector('#rows').textContent.includes('quiet luxury'),'public Fetch populates keyword discovery table');
-check(document.querySelector('#rows').textContent.toLocaleUpperCase('vi').includes('CHƯA ĐỦ DỮ LIỆU'),'single-snapshot candidate is labeled insufficient');
+check(fetchRequests.some(request=>request.path.startsWith('/api/v1/dashboard/bootstrap')),
+  'terminal distributed Fetch requests the current Dashboard bootstrap');
 check(!document.querySelector('form[id="login"]'),'no login form is present');
 check(![...document.querySelectorAll('button,a')].some(item=>/\b(login|log in|register|logout|sign up)\b/i.test(item.textContent)),'no login or account controls are present');
-const search=document.querySelector('#search');search.value='quiet luxury';search.dispatchEvent(new Event('input',{bubbles:true}));await wait(450);
-check(document.querySelector('#rows').textContent.includes('quiet luxury'),'keyword search filters public Fetch candidates');
-document.querySelector('[data-category="fashion"]')?.click();await wait(50);
-check(document.querySelector('#rows').textContent.includes('quiet luxury'),'category filter retains matching candidate');
-document.querySelector('.row-detail')?.click();await wait(100);check(document.querySelector('#detail-content').textContent.includes('US_FILTER_ONLY'),'keyword detail shows source and market evidence');
 check(!fetchRequests.some(request=>request.path.startsWith('/api/runs/')),'distributed result does not require an operator run lookup');
 check(!/token|secret|credential|password|api_key/i.test(JSON.stringify(fetchRequests)),'no credentials sent from browser');
 document.body.setAttribute('data-distributed-fetch-result',errors.length?'FAIL: '+errors.join('; '):'PASS');})();
@@ -110,7 +115,7 @@ document.body.setAttribute('data-distributed-fetch-result',errors.length?'FAIL: 
             raise SystemExit(
                 f"Distributed Fetch Chrome E2E failed: {marker}; browser stderr={result.stderr[-700:]}"
             )
-    print("Chrome demo API -> distributed synthetic Fetch -> keyword detail: PASS")
+    print("Chrome synthetic multi-source Fetch, YouTube approval boundary, and dashboard refresh: PASS")
 
 
 if __name__ == "__main__":

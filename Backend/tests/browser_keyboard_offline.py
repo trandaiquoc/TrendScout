@@ -330,13 +330,14 @@ def main():
                 time.sleep(0.02)
             else:
                 raise RuntimeError("keyboard disclosure check could not navigate to Source Center")
-            evaluate("document.querySelector('#source-library-disclosure summary').focus()")
+            evaluate("document.querySelector('#source-locked-list .source-list-item[data-source-id=fixture_registry_source]').focus()")
             press(" ", "Space", 32, " ")
-            if not evaluate("document.querySelector('#source-library-disclosure').open"):
-                raise RuntimeError("Space did not open the Source Center research disclosure")
-            press(" ", "Space", 32, " ")
-            if not evaluate("!document.querySelector('#source-library-disclosure').open"):
-                raise RuntimeError("Space did not close the Source Center research disclosure")
+            if not evaluate("document.querySelector('#source-locked-list .source-list-item[data-source-id=fixture_registry_source]').getAttribute('aria-pressed')==='true'&&document.querySelector('#source-center-detail h2')?.textContent.includes('Fixture registry source')"):
+                raise RuntimeError("Space did not select the focused Source Center item")
+            evaluate("document.querySelector('#source-locked-list .source-list-item[data-source-id=youtube_video_search]').focus()")
+            press("Enter", "Enter", 13, "\r")
+            if not evaluate("document.querySelector('#source-locked-list .source-list-item[data-source-id=fixture_registry_source]').getAttribute('aria-pressed')==='false'&&document.querySelector('#source-locked-list .source-list-item[data-source-id=youtube_video_search]').getAttribute('aria-pressed')==='true'&&document.querySelector('#source-center-detail h2')?.textContent.includes('youtube_video_search')"):
+                raise RuntimeError("Enter did not move the selected Source Center details to the focused item")
 
             evaluate("location.hash='#algorithms';window.dispatchEvent(new Event('hashchange'))")
             for _ in range(60):
