@@ -15,6 +15,7 @@ test('saved keyword and Collection details link to Research with durable IDs', a
   ]);
   assert.match(app, /research\.href = `\/research\?keyword_id=\$\{encodeURIComponent\(detail\.id\)\}`/);
   assert.match(app, /research\.dataset\.deepRoute = 'true'/);
+  assert.match(app, /research\.addEventListener\('click', \(\) => \$\('#detail-dialog'\)\.close\(\)\)/);
   assert.match(keyword, /`\/research\?keyword_id=\$\{encodeURIComponent\(id\)\}`/);
   assert.match(keyword, /`\/research\?collection_id=\$\{encodeURIComponent\(state\.collectionId\)\}`/);
   assert.match(keyword, /anchor\.href = `\/collections\/\$\{encodeURIComponent\(membership\.id\)\}`/);

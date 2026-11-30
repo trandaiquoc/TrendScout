@@ -3120,6 +3120,7 @@ function renderPersistedKeywordDetail(detail) {
     const research = element('a', t('research.create-from-keyword'), 'button button-secondary');
     research.href = `/research?keyword_id=${encodeURIComponent(detail.id)}`;
     research.dataset.deepRoute = 'true';
+    research.addEventListener('click', () => $('#detail-dialog').close());
     content.append(research);
   }
   const algorithms = Array.isArray(detail.algorithm_results) ? detail.algorithm_results : [];
