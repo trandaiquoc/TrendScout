@@ -1319,6 +1319,7 @@ export const vi = {
   'settings.taxonomy-version': 'Taxonomy chủ đề',
   'settings.llm-state': 'LLM tạo sinh',
   'settings.llm-unconfigured': 'Chưa cấu hình LLM',
+  'settings.llm-checking': 'Đang kiểm tra',
   'settings.llm-unknown': 'Chưa xác định trạng thái AI',
   'settings.ai-usage': 'Đo lường mức dùng AI',
   'settings.measured': 'Đã đo',

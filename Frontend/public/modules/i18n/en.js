@@ -1319,6 +1319,7 @@ export const en = {
   'settings.taxonomy-version': 'Topic taxonomy',
   'settings.llm-state': 'Generative LLM',
   'settings.llm-unconfigured': 'No LLM configured',
+  'settings.llm-checking': 'Checking',
   'settings.llm-unknown': 'AI status unavailable',
   'settings.ai-usage': 'AI usage measurement',
   'settings.measured': 'Measured',
