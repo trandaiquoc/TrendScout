@@ -273,6 +273,55 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(exhausted["error_code"], "AI_INVALID_OUTPUT")
         self.assertEqual(exhausted_engine.resume_calls, [])
 
+    def test_collection_job_status_reads_only_the_first_incomplete_ai_state(self):
+        from types import SimpleNamespace
+
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from app.api.collections import router as collections_router
+
+        fetch_id = "ai-job-status-bounded-read"
+        stamp = datetime.now(timezone.utc).isoformat()
+        self.store.begin_fetch_processing(fetch_id, [])
+        self.store.persist_dataset_snapshot(
+            fetch_id, status="SUCCESS", data_mode="LIVE", source_manifest=[],
+            provider_record_count=0, received_record_count=0, retained_keyword_count=0,
+            rejected_record_count=0, observation_start=None, observation_end=None,
+            fetched_at=stamp, quality_flags=[], processing_status="PROCESSING",
+            created_at=stamp,
+        )
+        entries = [
+            {"job_id": f"ai_status_{index}", "keyword_ids": [f"keyword-{index}"]}
+            for index in range(38)
+        ]
+        self.store.persist_fetch_ai_jobs(fetch_id, entries)
+
+        class AIStateReader:
+            def __init__(self):
+                self.calls = []
+
+            def get_job(self, job_id):
+                self.calls.append(job_id)
+                return {"job_id": job_id, "status": "DEFERRED", "processed": 2,
+                        "attempt_count": 1, "error_code": "AI_RATE_LIMITED",
+                        "retry_at": "2026-11-30T19:17:10+00:00"}
+
+        reader = AIStateReader()
+        app = FastAPI()
+        app.include_router(collections_router, prefix="/api/v1")
+        app.state.settings = SimpleNamespace(environment_profile="test")
+        app.state.collection_service = CollectionService(self.store)
+        app.state.ai_service = reader
+        with TestClient(app) as client:
+            response = client.get(f"/api/v1/collections/jobs/{fetch_id}")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()["ai_jobs"]), 38)
+        self.assertEqual(reader.calls, ["ai_status_0"])
+        self.assertEqual(response.json()["ai_jobs"][0]["status"], "DEFERRED")
+        self.assertTrue(response.json()["retry_available"] is False)
+
     def test_live_youtube_video_text_is_kept_out_of_keyword_and_collection_processing(self):
         live_store = CollectionStore(Path(self.temp.name) / "youtube-live-collections.sqlite",
                                      data_mode_scope="LIVE")

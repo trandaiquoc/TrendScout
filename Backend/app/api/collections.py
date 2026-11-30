@@ -562,22 +562,27 @@ def get_job(fetch_id: str, request: Request):
               or getattr(request.app.state, "ai_service", None)
               or getattr(service, "ai_engine", None))
     statuses = []
+    live_state_read = False
     for item in ai_jobs:
         if not isinstance(item, dict) or not isinstance(item.get("job_id"), str):
             continue
         state = None
-        if engine is not None:
+        stored_status = item.get("status")
+        if engine is not None and not live_state_read and stored_status != "COMPLETED":
             try:
                 state = engine.get_job(item["job_id"])
             except AIExecutionError:
                 state = None
+            live_state_read = True
         statuses.append({
             "job_id": item["job_id"],
-            "status": state.get("status") if isinstance(state, dict) else "PENDING",
-            "processed": state.get("processed", 0) if isinstance(state, dict) else 0,
+            "status": state.get("status") if isinstance(state, dict) else stored_status or "PENDING",
+            "processed": (state.get("processed", 0) if isinstance(state, dict)
+                          else item.get("processed", 0)),
             "attempt_count": state.get("attempt_count", 0) if isinstance(state, dict) else 0,
             "retry_at": state.get("retry_at") if isinstance(state, dict) else None,
-            "error_code": state.get("error_code") if isinstance(state, dict) else None,
+            "error_code": (state.get("error_code") if isinstance(state, dict)
+                           else item.get("error_code")),
         })
     result["ai_jobs"] = statuses
     result["ai_job_ids"] = [item["job_id"] for item in statuses]
