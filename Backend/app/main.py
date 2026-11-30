@@ -62,6 +62,7 @@ from app.sources.catalog import (
 
 _logger = logging.getLogger(__name__)
 _SAFE_EXCEPTION_CLASS = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+_SAFE_EXCEPTION_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _VERCEL_STATIC_API_TIMING_ROUTES = frozenset({
     "/api/v1/algorithms/results",
     "/api/v1/capabilities",
@@ -373,6 +374,11 @@ def _is_vercel_fetch_collection_action(method, path):
 def _safe_exception_class(error):
     value = type(error).__name__
     return value if _SAFE_EXCEPTION_CLASS.fullmatch(value) else "UnknownError"
+
+
+def _safe_exception_code(error):
+    value = getattr(error, "code", None)
+    return value if isinstance(value, str) and _SAFE_EXCEPTION_CODE.fullmatch(value) else "NONE"
 
 
 def _elapsed_milliseconds(started_at, finished_at):
@@ -937,8 +943,9 @@ class VercelSharedLiveMiddleware:
             composition_ready_at = perf_counter()
         except Exception as error:
             _logger.error(
-                "Vercel PostgreSQL composition failed exception_class=%s",
+                "Vercel PostgreSQL composition failed exception_class=%s error_code=%s",
                 _safe_exception_class(error),
+                _safe_exception_code(error),
             )
             if context_entered:
                 try:
