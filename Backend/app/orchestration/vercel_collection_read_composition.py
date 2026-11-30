@@ -23,7 +23,6 @@ async def vercel_collection_read_composition(
     analytics_overview_only: bool = False,
     collection_workbench_only: bool = False,
     algorithm_results_only: bool = False,
-    research_bootstrap_only: bool = False,
 ):
     """Restore persisted Collection data without constructing LIVE source workers.
 
@@ -39,11 +38,9 @@ async def vercel_collection_read_composition(
             or type(analytics_overview_only) is not bool
             or type(collection_workbench_only) is not bool
             or type(algorithm_results_only) is not bool
-            or type(research_bootstrap_only) is not bool
             or sum((latest_dataset_summary_only, dashboard_bootstrap_only,
                     analytics_overview_only,
-                    collection_workbench_only, algorithm_results_only,
-                    research_bootstrap_only)) > 1):
+                    collection_workbench_only, algorithm_results_only)) > 1):
         raise ValueError("Vercel Collection reads require the deployed runtime and snapshot")
 
     from app.api.dashboard import build_default_dashboard_bootstrap
@@ -70,8 +67,7 @@ async def vercel_collection_read_composition(
         })
         projection_needs_refresh = False
         if (dashboard_bootstrap_only or analytics_overview_only
-                or collection_workbench_only or algorithm_results_only
-                or research_bootstrap_only):
+                or collection_workbench_only or algorithm_results_only):
             available, bootstrap = snapshot.read_dashboard_bootstrap()
             collection_page = (
                 bootstrap.get("collections", {}).get("keyword_page")
@@ -95,16 +91,6 @@ async def vercel_collection_read_composition(
                 and isinstance(algorithm_results.get("items"), list)
                 and algorithm_results.get("limit") == 100
             )
-            research_bootstrap = (
-                bootstrap.get("research") if isinstance(bootstrap, dict) else None
-            )
-            research_bootstrap_available = (
-                available and isinstance(research_bootstrap, dict)
-                and isinstance(research_bootstrap.get("keywords"), dict)
-                and isinstance(research_bootstrap.get("research"), dict)
-                and isinstance(research_bootstrap["keywords"].get("items"), list)
-                and isinstance(research_bootstrap["research"].get("items"), list)
-            )
             analytics_overview_available = (
                 available and isinstance(bootstrap, dict)
                 and isinstance(bootstrap.get("analytics"), dict)
@@ -114,7 +100,6 @@ async def vercel_collection_read_composition(
                     (analytics_overview_only and not analytics_overview_available)
                     or (collection_workbench_only and not collection_available)
                     or (algorithm_results_only and not algorithm_results_available)
-                    or (research_bootstrap_only and not research_bootstrap_available)
                 )
             )
             if available and (
@@ -122,7 +107,6 @@ async def vercel_collection_read_composition(
                 or (analytics_overview_only and analytics_overview_available)
                 or (collection_workbench_only and collection_available)
                 or (algorithm_results_only and algorithm_results_available)
-                or (research_bootstrap_only and research_bootstrap_available)
             ):
                 yield SimpleNamespace(
                     collection_service=None,
@@ -149,13 +133,6 @@ async def vercel_collection_read_composition(
                     algorithm_results=(
                         algorithm_results if algorithm_results_available else None
                     ),
-                    research_bootstrap_available=(
-                        research_bootstrap_only and research_bootstrap_available
-                    ),
-                    research_bootstrap=(
-                        research_bootstrap
-                        if research_bootstrap_available else None
-                    ),
                     available_sources=available_sources,
                 )
                 return
@@ -175,8 +152,7 @@ async def vercel_collection_read_composition(
         service = CollectionService(store, fetch_model_inference_enabled=False)
         bootstrap = None
         if (dashboard_bootstrap_only or analytics_overview_only
-                or collection_workbench_only or algorithm_results_only
-                or research_bootstrap_only):
+                or collection_workbench_only or algorithm_results_only):
             bootstrap = await asyncio.to_thread(
                 build_default_dashboard_bootstrap,
                 service,
@@ -216,14 +192,6 @@ async def vercel_collection_read_composition(
             algorithm_results=(
                 bootstrap.get("algorithm_results")
                 if algorithm_results_only and isinstance(bootstrap, dict) else None
-            ),
-            research_bootstrap_available=(
-                research_bootstrap_only and isinstance(bootstrap, dict)
-                and isinstance(bootstrap.get("research"), dict)
-            ),
-            research_bootstrap=(
-                bootstrap.get("research")
-                if research_bootstrap_only and isinstance(bootstrap, dict) else None
             ),
             available_sources=available_sources,
         )

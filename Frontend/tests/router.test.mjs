@@ -19,7 +19,7 @@ test('clean routes resolve to a page and active navigation destination', () => {
   assert.equal(resolveLocation({ pathname: '/social' }).pathname, '/sources');
   assert.equal(resolveLocation({ pathname: '/seasonal-calendar' }).pathname, '/');
   assert.equal(resolveLocation({ pathname: '/quality' }).pathname, '/runs');
-  assert.equal(resolveLocation({ pathname: '/research' }).pathname, '/products');
+  assert.equal(resolveLocation({ pathname: '/research' }).invalid, true);
   assert.equal(resolveLocation({ pathname: '/sources/google_web_serp' }).itemId, 'google_web_serp');
 });
 

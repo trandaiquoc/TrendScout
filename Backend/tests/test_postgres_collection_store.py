@@ -1685,64 +1685,6 @@ def test_postgres_fetch_ai_work_is_durable_and_resumes_without_rerunning_algorit
             connection.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
 
 
-def test_research_repository_preserves_scope_filters_and_crud():
-    url = os.environ.get("TRENDSCOUT_TEST_POSTGRES_URL")
-    if not url:
-        pytest.skip("TRENDSCOUT_TEST_POSTGRES_URL is not configured")
-    environment = {"DATABASE_URL": url, "DATABASE_URL_UNPOOLED": url}
-    schema = "ts_test_" + uuid.uuid4().hex
-    with postgres_connection(environment, direct=True) as connection:
-        connection.autocommit = True
-        assert not connection.execute(
-            "SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname=%s)", (schema,)
-        ).fetchone()[0]
-        try:
-            apply_migrations(connection, schema=schema)
-            store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
-            keyword_id = "research-keyword-" + uuid.uuid4().hex
-            store.persist_cleaned_keywords([{
-                "id": keyword_id, "keyword": "Solar generator", "normalized": "solar generator",
-                "source": "wikimedia_pageviews_top_per_country", "project": "en.wikipedia",
-                "observed_at": "2026-11-25T00:00:00+00:00", "data_mode": "LIVE",
-                "evidence": "{}", "context": "",
-            }])
-            processing_records = store.load_keywords_for_collection_processing()
-            assert [item["id"] for item in processing_records] == [keyword_id]
-            assert isinstance(processing_records[0]["evidence"], str)
-            record = {
-                "id": "research-" + uuid.uuid4().hex,
-                "keyword_id": keyword_id,
-                "subject": "Solar generator hypothesis",
-                "hypothesis": "Test demand among off-grid households.",
-                "product_category": "Energy", "niche": "Off-grid homes",
-                "competitor_notes": "Pending", "market_evidence": "Not measured",
-                "ip_notes": "Pending", "risk_notes": "Pending", "findings": "",
-                "status": "DRAFT", "created_at": "2026-11-25T12:00:00+00:00",
-                "updated_at": "2026-11-25T12:00:00+00:00",
-            }
-            created = store.create_research(record)
-            assert created == {key: record[key] for key in ("id", "status", "created_at", "updated_at")}
-            listed = store.list_research(q=" OFF-GRID ", status="DRAFT")
-            assert listed["total"] == 1 and listed["next_offset"] is None
-            assert listed["items"][0]["keyword"] == "Solar generator"
-            assert listed["items"][0]["data_mode"] == "LIVE"
-            updated = store.update_research(record["id"], {"status": "RESEARCHING"},
-                                            "2026-11-25T13:00:00+00:00")
-            assert updated == {"id": record["id"], "status": "RESEARCHING",
-                               "updated_at": "2026-11-25T13:00:00+00:00"}
-            assert store.list_research(status="DRAFT")["total"] == 0
-            assert store.update_research("missing", {"status": "ARCHIVED"},
-                                         "2026-11-25T13:00:00+00:00") is None
-            assert store.delete_research(record["id"]) is True
-            assert store.delete_research(record["id"]) is False
-            assert store.list_research()["total"] == 0
-            with pytest.raises(ValueError, match="RESEARCH_KEYWORD_NOT_FOUND"):
-                store.create_research({**record, "id": "research-missing-keyword",
-                                       "keyword_id": "missing"})
-        finally:
-            connection.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
-
-
 def test_entity_context_repository_round_trips_json_and_cache_version():
     url = os.environ.get("TRENDSCOUT_TEST_POSTGRES_URL")
     if not url:

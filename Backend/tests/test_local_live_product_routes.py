@@ -16,8 +16,6 @@ class LocalLiveProductRouteTests(unittest.IsolatedAsyncioTestCase):
         @app.get("/api/v1/analytics/overview")
         @app.get("/api/v1/dashboard/bootstrap")
         @app.get("/api/v1/sources/library")
-        @app.get("/api/v1/research")
-        @app.get("/api/v1/research/bootstrap")
         @app.get("/api/v1/scheduler")
         @app.get("/api/v1/runs/history")
         @app.get("/api/v1/runs/history/{item_id}")
@@ -28,8 +26,6 @@ class LocalLiveProductRouteTests(unittest.IsolatedAsyncioTestCase):
         async def read_collection_job(fetch_id):
             return {"fetch_id": fetch_id}
 
-        @app.post("/api/v1/research")
-        @app.patch("/api/v1/research/{item_id}")
         @app.post("/api/v1/scheduler")
         @app.patch("/api/v1/scheduler/{item_id}")
         async def write_route(item_id=None):
@@ -40,7 +36,7 @@ class LocalLiveProductRouteTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
             for path in (
                 "/api/v1/runtime", "/api/v1/analytics/overview", "/api/v1/dashboard/bootstrap",
-                "/api/v1/sources/library", "/api/v1/research", "/api/v1/research/bootstrap",
+                "/api/v1/sources/library",
                 "/api/v1/scheduler", "/api/v1/runs/history",
                 "/api/v1/runs/history/" + "a" * 32,
                 "/api/v1/runs/history/context-classification-preview",
@@ -53,8 +49,6 @@ class LocalLiveProductRouteTests(unittest.IsolatedAsyncioTestCase):
 
             origin = {"Origin": "http://127.0.0.1"}
             for method, path in (
-                ("POST", "/api/v1/research"),
-                ("PATCH", "/api/v1/research/" + "b" * 32),
                 ("POST", "/api/v1/scheduler"),
                 ("PATCH", "/api/v1/scheduler/" + "c" * 32),
             ):

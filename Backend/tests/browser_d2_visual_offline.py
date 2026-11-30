@@ -69,7 +69,6 @@ window.fetch=(path,options={})=>{
     {id:'fixture-sibling',name:'Seasonal Ideas',parent_id:null,membership_count:0,direct_membership_count:0,subtree_unique_keyword_count:0,created_by:'USER',auto_match:false}
   ],suggestions:[],mode:'SUGGEST_ONLY',summary:{eligible_keywords:3,assigned_keywords:2,unclassified_keywords:1,excluded_keywords:0,classified_keywords:2,ambiguous_keywords:0,unknown_keywords:1,ineligible_topic_keywords:0,ai_assigned_keywords:2,manually_managed_keywords:0,ai_created_collections:2}}),{status:200}));
   if(value==='/api/v1/collections/inbox')return Promise.resolve(new Response(JSON.stringify({items:[],total:0}),{status:200}));
-  if(value==='/api/v1/research')return Promise.resolve(new Response(JSON.stringify({items:[],total:0}),{status:200}));
   if(value==='/api/v1/runs/history')return Promise.resolve(new Response(JSON.stringify({items:[{fetch_id:'e'.repeat(32),run_at:'2026-11-11T03:00:00Z',run_type:'FETCH',sources:['wikimedia_pageviews_top_per_country'],status:'PARTIAL',received_record_count:4,retained_keyword_count:3,rejected_record_count:1,mode:'SYNTHETIC',error_code:'SOURCE_PARTIAL',stage:'DONE',quality_flags:['SYNTHETIC_FIXTURE']}],total:1,next_offset:null}),{status:200}));
   if(value==='/api/v1/datasets/latest/keywords'){
     const keywords=[
@@ -308,7 +307,7 @@ window.waitFor=async function(p){for(let n=0;n<100;n++){if(p())return true;await
             capture("mobile-dark-en-overview.webp", 375)
 
             set_preferences("light", "vi")
-            for view in ("keywords", "analysis", "collections", "products", "sources", "runs", "algorithms", "quality", "research", "settings"):
+            for view in ("keywords", "analysis", "collections", "products", "sources", "runs", "algorithms", "settings"):
                 for width in (320, 390, 768, 1024, 1440, 1920):
                     set_viewport(width, 900 if width > 500 else 820)
                     go(view)
@@ -323,8 +322,8 @@ window.waitFor=async function(p){for(let n=0;n<100;n++){if(p())return true;await
                         raise RuntimeError("Run History exposed raw diagnostic codes instead of a localized partial-data explanation")
                     if view == "analysis" and width <= 390 and not evaluate("Boolean(document.querySelector('#analysis-source-volume tbody td[data-label]'))"):
                         raise RuntimeError("mobile Analysis rows are missing their column labels")
-                    if view == "sources" and not evaluate("!document.querySelector('#source-library-disclosure')?.open && document.querySelector('#source-library-audit')?.textContent.includes('81')"):
-                        raise RuntimeError("locked research inventory was not collapsed with its candidate count visible")
+                    if view == "sources" and not evaluate("Boolean(document.querySelector('#source-ready-list') && document.querySelector('#source-locked-list') && document.querySelector('#source-center-detail'))"):
+                        raise RuntimeError("Source Center list and adjacent detail region did not render")
                     if view == "collections" and width <= 390:
                         if not evaluate("waitFor(()=>Boolean(document.querySelector('#workbench-filter-toggle')))", await_promise=True):
                             raise RuntimeError("mobile Collection filter toggle was not mounted")
@@ -347,7 +346,7 @@ window.waitFor=async function(p){for(let n=0;n<100;n++){if(p())return true;await
 
             for locale, theme in (("vi", "dark"), ("en", "light"), ("en", "dark")):
                 set_preferences(theme, locale)
-                for view in ("keywords", "analysis", "collections", "products", "sources", "runs", "algorithms", "quality", "research", "settings"):
+                for view in ("keywords", "analysis", "collections", "products", "sources", "runs", "algorithms", "settings"):
                     for width in (320, 390, 768, 1024, 1440, 1920):
                         set_viewport(width, 900 if width > 500 else 820)
                         go(view)

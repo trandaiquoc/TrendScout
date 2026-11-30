@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 
 from app.collections.analysis_storage import analysis_state_digest
 from app.collections.identity import fingerprint
-from app.collections.postgres_reads import PostgresCollectionReader, _json_result
+from app.collections.postgres_reads import PostgresCollectionReader
 from app.collections.processing_lease import fetch_job_recovery_available
 from app.collections.source_lineage import (
     build_source_evidence,
@@ -306,52 +306,6 @@ class PostgresCollectionStore(PostgresCollectionReader):
             self._persist_source_evidence(db, None, lineage["rows"])
 
         return self._write(write)
-
-    def create_research(self, record):
-        def operation(db):
-            if record.get("keyword_id"):
-                scope = sql.SQL("AND data_mode=%s") if self.data_mode_scope else sql.SQL("")
-                parameters = ((record["keyword_id"], self.data_mode_scope) if self.data_mode_scope
-                              else (record["keyword_id"],))
-                keyword = db.execute(sql.SQL("SELECT 1 FROM {} WHERE id=%s ").format(
-                    self._table("keywords")) + scope, parameters).fetchone()
-                if keyword is None:
-                    raise ValueError("RESEARCH_KEYWORD_NOT_FOUND")
-            columns = ("id", "keyword_id", "product_idea_id", "collection_ids", "subject", "hypothesis",
-                       "product_category", "niche", "competitor_notes", "market_evidence", "ip_notes",
-                       "risk_notes", "findings", "status", "created_at", "updated_at")
-            values = tuple(Jsonb(record.get(key, [])) if key == "collection_ids" else record.get(key)
-                           for key in columns)
-            db.execute(sql.SQL("INSERT INTO {}({}) VALUES ({})").format(
-                self._table("research_records"),
-                sql.SQL(",").join(map(sql.Identifier, columns)),
-                sql.SQL(",").join(sql.Placeholder() for _ in columns)),
-                values)
-            return {key: record[key] for key in ("id", "status", "created_at", "updated_at")}
-        return self._write(operation)
-
-    def update_research(self, identifier, updates, updated_at):
-        allowed = {"subject", "hypothesis", "product_category", "niche", "competitor_notes",
-                   "market_evidence", "ip_notes", "risk_notes", "findings", "status", "product_idea_id", "collection_ids"}
-        values = {key: value for key, value in updates.items() if key in allowed}
-        if "collection_ids" in values:
-            values["collection_ids"] = Jsonb(values["collection_ids"])
-        if not values:
-            return None
-
-        def operation(db):
-            assignments = sql.SQL(",").join(
-                sql.SQL("{}=%s").format(sql.Identifier(key)) for key in values
-            )
-            row = db.execute(sql.SQL("UPDATE {} SET {},updated_at=%s WHERE id=%s "
-                "RETURNING id,status,updated_at").format(self._table("research_records"), assignments),
-                (*values.values(), updated_at, identifier)).fetchone()
-            return _json_result(row) if row else None
-        return self._write(operation)
-
-    def delete_research(self, identifier):
-        return self._write(lambda db: db.execute(sql.SQL("DELETE FROM {} WHERE id=%s")
-            .format(self._table("research_records")), (identifier,)).rowcount > 0)
 
     def run_algorithm_analysis(self, operation):
         """Run algorithm reads and writes inside one serialized transaction."""

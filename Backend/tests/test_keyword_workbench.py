@@ -547,96 +547,9 @@ class KeywordWorkbenchTests(unittest.TestCase):
         second = self._request("GET", "/api/v1/runs/history", params={"limit": 2, "cursor": first["next_cursor"]}).json()
         self.assertEqual([item["fetch_id"] for item in second["items"]], [f"{2:032x}", f"{4:032x}"])
 
-    def test_product_research_is_persisted_and_status_changes_are_auditable(self):
-        created = self._request("POST", "/api/v1/research", json={
-            "keyword_id": "k-classified", "subject": "Recycled denim",
-            "hypothesis": "Investigate a repair and resale kit for denim owners.",
-            "product_category": "Apparel care", "niche": "Repair kits",
-            "competitor_notes": "Manual comparison pending", "market_evidence": "No commercial source entered yet",
-            "ip_notes": "Trademark review not completed", "risk_notes": "Demand not measured",
-            "findings": "Interview target users", "status": "DRAFT",
-        })
-        self.assertEqual(created.status_code, 201)
-        identifier = created.json()["id"]
-        self.assertEqual(self._request("GET", "/api/v1/research").json()["total"], 1)
-        row = self._request("GET", "/api/v1/research").json()["items"][0]
-        self.assertEqual(row["keyword"], "Recycled denim")
-        self.assertEqual(row["source"], "wikimedia_pageviews_top_per_country")
-        updated = self._request("PATCH", f"/api/v1/research/{identifier}", json={"status": "NEEDS_REVIEW"})
-        self.assertEqual(updated.status_code, 200)
-        self.assertEqual(updated.json()["status"], "NEEDS_REVIEW")
-        edited = self._request("PATCH", f"/api/v1/research/{identifier}", json={
-            "subject": "  Denim repair subscriptions  ",
-            "hypothesis": "  Test whether owners prefer recurring repair supplies.  ",
-            "product_category": " Circular apparel ", "niche": " Subscription kits ",
-            "competitor_notes": " Compare repair clubs ", "market_evidence": " Search data pending ",
-            "ip_notes": " Trademark review pending ", "risk_notes": " Retention unknown ",
-            "findings": " Interview plan updated ",
-        })
-        self.assertEqual(edited.status_code, 200)
-        self.assertEqual(edited.json()["status"], "NEEDS_REVIEW")
-        persisted = self._request("GET", "/api/v1/research").json()["items"][0]
-        self.assertEqual(persisted["subject"], "Denim repair subscriptions")
-        self.assertEqual(persisted["hypothesis"], "Test whether owners prefer recurring repair supplies.")
-        self.assertEqual(persisted["product_category"], "Circular apparel")
-        blank = self._request("PATCH", f"/api/v1/research/{identifier}", json={"subject": "   "})
-        self.assertEqual(blank.status_code, 422)
-        null_value = self._request("PATCH", f"/api/v1/research/{identifier}", json={"findings": None})
-        self.assertEqual(null_value.status_code, 422)
-        deleted = self._request("DELETE", f"/api/v1/research/{identifier}")
-        self.assertEqual(deleted.status_code, 204)
-        self.assertEqual(self._request("GET", "/api/v1/research").json()["total"], 0)
-        missing = self._request("DELETE", f"/api/v1/research/{identifier}")
-        self.assertEqual(missing.status_code, 404)
-
-    def test_research_cannot_link_a_nonexistent_keyword(self):
-        response = self._request("POST", "/api/v1/research", json={
-            "keyword_id": "missing", "subject": "Idea", "hypothesis": "Test this idea",
-        })
-        self.assertEqual(response.status_code, 422)
-
-    def test_research_links_saved_product_opportunity_and_collections(self):
-        product_id = "a" * 32
-        self.app.state.ai_service = type("AIServiceStub", (), {
-            "product_idea_exists": staticmethod(lambda value: value == product_id),
-        })()
-        created = self._request("POST", "/api/v1/research", json={
-            "keyword_id": "k-classified", "product_idea_id": product_id,
-            "collection_ids": [self.root, self.child], "subject": "Research-linked product",
-            "hypothesis": "Test a product opportunity with measured keyword context.",
-        })
-        self.assertEqual(created.status_code, 201)
-        row = self._request("GET", "/api/v1/research").json()["items"][0]
-        self.assertEqual(row["product_idea_id"], product_id)
-        self.assertEqual(row["collection_ids"], [self.root, self.child])
-        updated = self._request("PATCH", f"/api/v1/research/{created.json()['id']}", json={
-            "collection_ids": [self.target],
-        })
-        self.assertEqual(updated.status_code, 200)
-        self.assertEqual(self._request("GET", "/api/v1/research").json()["items"][0]["collection_ids"], [self.target])
-        missing = self._request("POST", "/api/v1/research", json={
-            "collection_ids": ["missing"], "subject": "Invalid relationship", "hypothesis": "Must stay rejected.",
-        })
-        self.assertEqual(missing.status_code, 422)
-        missing_product = self._request("POST", "/api/v1/research", json={
-            "product_idea_id": "b" * 32, "subject": "Invalid product relation", "hypothesis": "Must stay rejected.",
-        })
-        self.assertEqual(missing_product.status_code, 422)
-
-    def test_research_uses_request_scoped_ai_service_before_process_fallback(self):
-        from types import SimpleNamespace
-
-        from app.api.research import _ai_service_for_request
-
-        request_service = object()
-        fallback_service = object()
-        request = SimpleNamespace(
-            state=SimpleNamespace(ai_service=request_service),
-            app=SimpleNamespace(state=SimpleNamespace(ai_service=fallback_service)),
-        )
-        self.assertIs(_ai_service_for_request(request), request_service)
-        request.state.ai_service = None
-        self.assertIs(_ai_service_for_request(request), fallback_service)
+    def test_product_research_api_is_removed(self):
+        self.assertEqual(self._request("GET", "/api/v1/research").status_code, 404)
+        self.assertEqual(self._request("POST", "/api/v1/research", json={}).status_code, 405)
 
     def test_legacy_niche_api_is_removed(self):
         self.assertEqual(self._request("GET", "/api/v1/niches").status_code, 404)

@@ -1280,36 +1280,6 @@ class PostgresCollectionReader:
                 self._table("fetch_jobs"), self._table("dataset_snapshots")), (fetch_id,)).fetchone())
         return dict(row) if row is not None else None
 
-    def list_research(self, *, q="", status=None, limit=50, offset=0):
-        query = " ".join(q.casefold().split())
-        conditions, parameters = [], []
-        if self.data_mode_scope:
-            conditions.append(sql.SQL("(r.keyword_id IS NULL OR k.data_mode=%s)"))
-            parameters.append(self.data_mode_scope)
-        if status:
-            conditions.append(sql.SQL("r.status=%s"))
-            parameters.append(status)
-        if query:
-            conditions.append(sql.SQL("""translate((r.subject || ' ' || r.hypothesis || ' ' ||
-                r.product_category || ' ' || r.niche),
-                'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') LIKE %s"""))
-            parameters.append("%" + query + "%")
-        where = sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions) if conditions else sql.SQL("")
-
-        def read(db):
-            total = db.execute(sql.SQL("SELECT count(*) FROM {} r LEFT JOIN {} k ON k.id=r.keyword_id")
-                .format(self._table("research_records"), self._table("keywords")) + where,
-                parameters).fetchone()["count"]
-            rows = db.execute(sql.SQL("""SELECT r.*,k.keyword,k.source,k.project,k.observed_at,k.data_mode
-                FROM {} r LEFT JOIN {} k ON k.id=r.keyword_id""").format(
-                    self._table("research_records"), self._table("keywords")) + where
-                + sql.SQL(" ORDER BY r.updated_at DESC,r.id COLLATE \"C\" LIMIT %s OFFSET %s"),
-                (*parameters, limit, offset)).fetchall()
-            return {"items": [_json_result(row) for row in rows], "total": total, "limit": limit,
-                    "offset": offset,
-                    "next_offset": offset + limit if offset + limit < total else None}
-        return self._read(read)
-
     def collection_exists(self, identifier, *, active=True):
         condition = " AND status='ACTIVE'" if active else ""
         row = self._read(lambda db: db.execute(sql.SQL("SELECT 1 FROM {} WHERE id=%s" + condition)

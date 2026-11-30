@@ -22,7 +22,6 @@ from app.jobs.public_admission import AdmissionDenied
 from app.main import (
     VercelSharedLiveMiddleware,
     _is_vercel_shared_live_request,
-    _persists_vercel_collections,
     _vercel_collection_read_composition_required,
     _vercel_collection_snapshot_required,
     _vercel_fetch_collection_recovery_read_context_required,
@@ -89,13 +88,11 @@ class VercelCollectionSnapshotPolicyTests(unittest.TestCase):
             ("GET", "/api/v1/runtime"),
             ("GET", "/api/v1/analytics/overview"),
             ("GET", "/api/v1/algorithms/results"),
-            ("GET", "/api/v1/research"),
             ("GET", "/api/v1/collections"),
             ("GET", "/api/v1/collections/inbox"),
             ("GET", "/api/v1/datasets/latest"),
             ("GET", "/api/v1/datasets/latest/keywords"),
             ("POST", "/api/v1/collections"),
-            ("PATCH", "/api/v1/research/record-1"),
             ("POST", f"/api/v1/fetches/{_JOB_ID}/collections"),
         ):
             with self.subTest(method=method, path=path):
@@ -106,7 +103,6 @@ class VercelCollectionSnapshotPolicyTests(unittest.TestCase):
             "/api/v1/runtime",
             "/api/v1/analytics/overview",
             "/api/v1/algorithms/results",
-            "/api/v1/research",
             "/api/v1/collections",
             "/api/v1/collections/jobs/" + _JOB_ID,
             "/api/v1/datasets/latest",
@@ -416,112 +412,6 @@ class VercelCollectionReadCompositionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(context.collection_service)
                 self.assertTrue(context.algorithm_results_available)
                 self.assertEqual(context.algorithm_results, results)
-
-    async def test_research_projection_skips_sqlite_restore(self):
-        from app.orchestration.vercel_collection_read_composition import (
-            vercel_collection_read_composition,
-        )
-
-        research = {
-            "keywords": {"items": [{"id": "kw-1"}], "total": 1,
-                          "limit": 100, "offset": 0},
-            "research": {"items": [{"id": "research-1"}], "total": 1,
-                           "limit": 50, "offset": 0, "next_offset": None},
-        }
-
-        class Snapshot:
-            def __init__(self, *_args, **_kwargs):
-                pass
-
-            def read_dashboard_bootstrap(self):
-                return True, {
-                    "item": None, "analytics": {}, "keywords": {"items": []},
-                    "research": research,
-                }
-
-            def load(self):
-                raise AssertionError("current Research projection must avoid SQLite restore")
-
-        with patch.dict("os.environ", {"VERCEL": "1"}), patch(
-            "app.orchestration.firestore_shared_live_composition._client_project_id",
-            return_value="test-project",
-        ), patch(
-            "app.collections.firestore_snapshot.FirestoreCollectionSnapshot", Snapshot,
-        ):
-            async with vercel_collection_read_composition(
-                object(), user_agent="TrendScoutTest/0.1",
-                research_bootstrap_only=True,
-            ) as context:
-                self.assertIsNone(context.collection_service)
-                self.assertTrue(context.research_bootstrap_available)
-                self.assertEqual(context.research_bootstrap, research)
-
-    async def test_missing_research_projection_falls_back_when_collections_model_exists(self):
-        from app.orchestration.vercel_collection_read_composition import (
-            vercel_collection_read_composition,
-        )
-
-        events = []
-        collection_model = {
-            "items": [], "suggestions": [], "mode": "AUTO_CREATE", "summary": {},
-            "keyword_page": {"items": [], "total": 0, "limit": 25, "offset": 0},
-        }
-        rebuilt = {
-            "item": None, "analytics": {}, "keywords": {"items": []},
-            "collections": collection_model,
-            "research": {
-                "keywords": {"items": [], "total": 0, "limit": 100, "offset": 0},
-                "research": {
-                    "items": [], "total": 0, "limit": 50, "offset": 0,
-                    "next_offset": None,
-                },
-            },
-        }
-
-        class Snapshot:
-            def __init__(self, *_args, **_kwargs):
-                pass
-
-            def read_dashboard_bootstrap(self):
-                return True, {
-                    "item": None, "analytics": {}, "keywords": {"items": []},
-                    "collections": collection_model,
-                }
-
-            def load(self):
-                events.append("snapshot_loaded")
-
-            def backfill_dashboard_bootstrap(self, _value, *, replace_existing=False):
-                events.append(("backfilled", replace_existing))
-
-        class Store:
-            def __init__(self, *_args, **_kwargs):
-                pass
-
-        class Service:
-            def __init__(self, store, *, fetch_model_inference_enabled):
-                self.store = store
-                self.fetch_model_inference_enabled = fetch_model_inference_enabled
-
-        with patch.dict("os.environ", {"VERCEL": "1"}), patch(
-            "app.orchestration.firestore_shared_live_composition._client_project_id",
-            return_value="test-project",
-        ), patch(
-            "app.collections.firestore_snapshot.FirestoreCollectionSnapshot", Snapshot,
-        ), patch("app.collections.store.CollectionStore", Store), patch(
-            "app.collections.service.CollectionService", Service,
-        ), patch(
-            "app.api.dashboard.build_default_dashboard_bootstrap", return_value=rebuilt,
-        ):
-            async with vercel_collection_read_composition(
-                object(), user_agent="TrendScoutTest/0.1",
-                research_bootstrap_only=True,
-            ) as context:
-                self.assertIsInstance(context.collection_service, Service)
-                self.assertTrue(context.research_bootstrap_available)
-                self.assertEqual(context.research_bootstrap, rebuilt["research"])
-
-        self.assertEqual(events, ["snapshot_loaded", ("backfilled", True)])
 
     async def test_missing_dashboard_model_restores_once_then_backfills(self):
         from app.orchestration.vercel_collection_read_composition import (
@@ -948,8 +838,7 @@ class VercelSharedLiveTimingTests(unittest.IsolatedAsyncioTestCase):
         async def read_context(_client, *, user_agent, defer_collection_snapshot,
                                latest_dataset_summary_only, dashboard_bootstrap_only,
                                analytics_overview_only, collection_workbench_only,
-                               algorithm_results_only,
-                               research_bootstrap_only):
+                               algorithm_results_only):
             self.assertEqual(user_agent, settings.wikimedia_user_agent)
             self.assertFalse(defer_collection_snapshot)
             self.assertTrue(latest_dataset_summary_only)
@@ -957,7 +846,6 @@ class VercelSharedLiveTimingTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(analytics_overview_only)
             self.assertFalse(collection_workbench_only)
             self.assertFalse(algorithm_results_only)
-            self.assertFalse(research_bootstrap_only)
             events.append("read_context")
             yield SimpleNamespace(collection_service=service, available_sources=sources)
 
@@ -1575,34 +1463,6 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
             settings, "POST", "/api/v1/fetches/not-a-fetch-id/collections", enabled=True,
         ))
 
-    def test_research_routes_use_shared_live_middleware(self):
-        settings = self.settings(enabled=True)
-        for method, path in (
-            ("GET", "/api/v1/research"),
-            ("GET", "/api/v1/research/bootstrap"),
-            ("POST", "/api/v1/research"),
-            ("PATCH", "/api/v1/research/research-id"),
-            ("DELETE", "/api/v1/research/research-id"),
-        ):
-            with self.subTest(method=method, path=path):
-                self.assertTrue(_is_vercel_shared_live_request(
-                    settings, method, path, enabled=True,
-                ))
-                self.assertTrue(_vercel_collection_snapshot_required(method, path))
-        self.assertTrue(_persists_vercel_collections("POST", "/api/v1/research"))
-        self.assertTrue(_vercel_collection_snapshot_required(
-            "GET", "/api/v1/research/bootstrap",
-        ))
-        self.assertTrue(_vercel_collection_read_composition_required(
-            "GET", "/api/v1/research/bootstrap",
-        ))
-        self.assertTrue(_persists_vercel_collections(
-            "PATCH", "/api/v1/research/research-id",
-        ))
-        self.assertTrue(_persists_vercel_collections(
-            "DELETE", "/api/v1/research/research-id",
-        ))
-
     async def test_runtime_route_uses_request_scoped_collection_service(self):
         app, events, _client, facade, _client_factory = self.app(enabled=True)
         with TemporaryDirectory() as directory:
@@ -1626,44 +1486,6 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()["embedding"]["model_load_status"], "LEGACY_CACHE_ONLY")
         self.assertIn("context_entered", events)
         self.assertIn("context_exited", events)
-
-    async def test_research_reads_and_mutations_use_and_persist_request_store(self):
-        app, events, _client, facade, _client_factory = self.app(enabled=True)
-        with TemporaryDirectory() as directory:
-            facade.collection_service = CollectionService(CollectionStore(
-                Path(directory) / "collections.sqlite", data_mode_scope="LIVE",
-            ))
-            async with app.router.lifespan_context(app):
-                async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app),
-                    base_url="https://trend-scout.example",
-                ) as browser:
-                    headers = {"x-vercel-oidc-token": "synthetic-test-token"}
-                    before = await browser.get("/api/v1/research", headers=headers)
-                    created = await browser.post(
-                        "/api/v1/research",
-                        headers={**headers, "Origin": "https://trend-scout.example"},
-                        json={"subject": "Fixture", "hypothesis": "A testable idea."},
-                    )
-                    updated = await browser.patch(
-                        f"/api/v1/research/{created.json()['id']}",
-                        headers={**headers, "Origin": "https://trend-scout.example"},
-                        json={"status": "RESEARCHING"},
-                    )
-                    after = await browser.get("/api/v1/research", headers=headers)
-                    bootstrap = await browser.get(
-                        "/api/v1/research/bootstrap", headers=headers,
-                    )
-
-        self.assertEqual(before.status_code, 200, before.text)
-        self.assertEqual(created.status_code, 201, created.text)
-        self.assertEqual(updated.status_code, 200, updated.text)
-        self.assertEqual(after.status_code, 200, after.text)
-        self.assertEqual(after.json()["total"], 1)
-        self.assertEqual(after.json()["items"][0]["status"], "RESEARCHING")
-        self.assertEqual(bootstrap.status_code, 200, bootstrap.text)
-        self.assertEqual(bootstrap.json()["research"]["total"], 1)
-        self.assertEqual(events.count("snapshot_saved"), 2)
 
     async def test_bing_only_request_never_adds_google_discovery(self):
         app, _events, _client, facade, _client_factory = self.app(enabled=True)

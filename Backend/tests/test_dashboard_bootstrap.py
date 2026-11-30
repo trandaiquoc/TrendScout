@@ -10,12 +10,11 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.api import analytics, collections, dashboard, datasets, research
+from app.api import analytics, collections, dashboard, datasets
 from app.collections.store import CollectionStore
 from app.main import (
     _algorithm_results_projection_request,
     _default_dashboard_bootstrap_request,
-    _default_research_bootstrap_request,
     _default_run_history_projection_request,
     _is_vercel_shared_live_request,
     _vercel_collection_read_composition_required,
@@ -118,7 +117,6 @@ class DashboardBootstrapTests(unittest.TestCase):
             "keywords": keywords,
             "collections": Uncopiable(),
             "algorithm_results": Uncopiable(),
-            "research": Uncopiable(),
         }
 
         result = dashboard._refresh_projection_ages(payload)
@@ -416,9 +414,6 @@ class DashboardBootstrapTests(unittest.TestCase):
             patch.object(dashboard, "build_local_run_history_projection", return_value={
                 "items": [], "has_more": False, "limit": 20,
             }) as read_runs,
-            patch.object(dashboard, "research_bootstrap_for_service", return_value={
-                "keywords": {"items": keyword_rows}, "research": {"items": []},
-            }) as read_research,
             patch("app.api.algorithms.algorithm_results_for_service", return_value={
                 "summary": [], "items": [], "limit": 100,
             }) as read_algorithms,
@@ -437,7 +432,6 @@ class DashboardBootstrapTests(unittest.TestCase):
         self.assertEqual(result["keywords"]["next_offset"], 20)
         self.assertEqual(result["algorithm_results"]["limit"], 100)
         read_algorithms.assert_called_once_with(service, limit=100)
-        read_research.assert_called_once_with(service, keyword_page=keyword_page)
         read_keywords.assert_called_once_with(
             service, limit=100, offset=0, include_algorithm_results=False,
         )
@@ -582,43 +576,6 @@ class DashboardBootstrapTests(unittest.TestCase):
         self.assertGreaterEqual(result["last_successful_fetch"]["age_seconds"], 120)
         self.assertEqual(projection["last_successful_fetch"]["age_seconds"], 0)
 
-    def test_research_bootstrap_preserves_list_filters_in_one_read(self):
-        service = object()
-        request = SimpleNamespace(state=SimpleNamespace())
-        keywords = {"items": [{"id": "keyword-1"}], "total": 1}
-        records = {"items": [{"id": "research-1"}], "total": 1}
-        with (
-            patch.object(research, "_service", return_value=service),
-            patch("app.api.datasets.latest_keywords_for_service", return_value=keywords) as read_keywords,
-            patch.object(research, "list_research_for_service", return_value=records) as read_records,
-        ):
-            result = research.research_bootstrap(request, q="solar", status="DRAFT")
-
-        self.assertEqual(result, {"keywords": keywords, "research": records})
-        read_keywords.assert_called_once_with(
-            service, limit=100, offset=0, include_algorithm_results=False,
-        )
-        read_records.assert_called_once_with(
-            service, q="solar", status="DRAFT", limit=50, offset=0,
-        )
-
-    def test_research_bootstrap_uses_saved_default_projection_without_sqlite(self):
-        projection = {
-            "keywords": {"items": [{"id": "keyword-1", "keyword": "Solar"}]},
-            "research": {"items": [{"id": "research-1"}], "total": 1},
-        }
-        request = SimpleNamespace(state=SimpleNamespace(
-            research_bootstrap_available=True,
-            research_bootstrap=projection,
-        ), app=SimpleNamespace(state=SimpleNamespace(
-            settings=SimpleNamespace(environment_profile="test"),
-        )))
-        with patch.object(research, "_service", side_effect=AssertionError), patch.object(
-            research, "validate_public_request_origin",
-        ) as validate:
-            self.assertEqual(research.research_bootstrap(request, q="", status=None), projection)
-        validate.assert_called_once_with(request, "test")
-
     def test_fast_dashboard_composition_only_accepts_the_unfiltered_default_page(self):
         base = {
             "q": "", "state": "all", "sort": "recent", "limit": "20",
@@ -673,20 +630,6 @@ class DashboardBootstrapTests(unittest.TestCase):
         self.assertFalse(_default_run_history_projection_request({
             "path": "/api/v1/runs/history",
             "query_string": b"limit=20&offset=20",
-        }))
-
-    def test_research_projection_only_serves_the_unfiltered_initial_page(self):
-        self.assertTrue(_default_research_bootstrap_request({
-            "path": "/api/v1/research/bootstrap", "query_string": b"",
-        }))
-        self.assertTrue(_default_research_bootstrap_request({
-            "path": "/api/v1/research/bootstrap", "query_string": b"q=&status=",
-        }))
-        self.assertFalse(_default_research_bootstrap_request({
-            "path": "/api/v1/research/bootstrap", "query_string": b"q=solar",
-        }))
-        self.assertFalse(_default_research_bootstrap_request({
-            "path": "/api/v1/research/bootstrap", "query_string": b"status=DRAFT",
         }))
 
     def test_collections_landing_page_uses_versioned_workbench_projection(self):

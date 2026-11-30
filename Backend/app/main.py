@@ -28,7 +28,6 @@ from app.api.dashboard import router as dashboard_router
 from app.api.datasets import router as datasets_router
 from app.api.fetches import router as fetches_router
 from app.api.health import router as health_router
-from app.api.research import router as research_router
 from app.api.runs import router as runs_router
 from app.api.scheduler import router as scheduler_router
 from app.collections.entity_context import WikimediaEntityContextResolver
@@ -65,7 +64,6 @@ _VERCEL_STATIC_API_TIMING_ROUTES = frozenset({
     "/api/v1/dashboard/bootstrap",
     "/api/v1/datasets/latest",
     "/api/v1/datasets/latest/keywords",
-    "/api/v1/research",
     "/api/v1/runs/history",
     "/api/v1/runtime",
 })
@@ -123,8 +121,6 @@ def _is_vercel_shared_live_request(settings, method, path, *, enabled):
             or path == "/api/v1/capabilities"
             or path.startswith("/api/v1/ai/")
             or path == "/api/v1/runtime"
-            or path == "/api/v1/research"
-            or path == "/api/v1/research/bootstrap"
             # The Collections workbench reads keyword rows through these
             # legacy dataset routes. They must share its request-scoped
             # Firestore-backed CollectionService instead of the empty Vercel
@@ -139,8 +135,6 @@ def _is_vercel_shared_live_request(settings, method, path, *, enabled):
         or path == "/api/v1/collections" and method in {"GET", "POST"}
         or path.startswith("/api/v1/collections/")
         and method in {"GET", "POST", "PATCH", "PUT", "DELETE"}
-        or path == "/api/v1/research" and method == "POST"
-        or path.startswith("/api/v1/research/") and method in {"PATCH", "DELETE"}
     )
 
 
@@ -156,8 +150,6 @@ def _vercel_collection_snapshot_required(method, path):
             path == "/api/v1/runtime"
             or path.startswith("/api/v1/analytics/")
             or path == "/api/v1/algorithms/results"
-            or path == "/api/v1/research"
-            or path.startswith("/api/v1/research/")
             or path == "/api/v1/collections"
             or path.startswith("/api/v1/collections/")
             or path == "/api/v1/datasets/latest"
@@ -168,8 +160,6 @@ def _vercel_collection_snapshot_required(method, path):
         return (
             path == "/api/v1/collections"
             or path.startswith("/api/v1/collections/")
-            or path == "/api/v1/research"
-            or path.startswith("/api/v1/research/")
             or _is_vercel_fetch_collections_recovery(path)
         )
     return False
@@ -192,11 +182,9 @@ def _vercel_postgres_lightweight_read_request(method, path):
             "/api/v1/dashboard/bootstrap",
             "/api/v1/datasets/latest",
             "/api/v1/datasets/latest/keywords",
-            "/api/v1/research",
         }
         or path.startswith("/api/v1/collections/")
         or path.startswith("/api/v1/datasets/latest/keywords/")
-        or path.startswith("/api/v1/research/")
         or path == "/api/v1/ai/product-ideas"
     )
 
@@ -270,26 +258,6 @@ def _default_run_history_projection_request(scope):
             "q": "", "status": "", "mode": "", "limit": "20", "offset": "0",
         }.items())
     )
-
-
-def _default_research_bootstrap_request(scope):
-    """Use the saved first Research page only when it has no filters."""
-    if scope.get("path") != "/api/v1/research/bootstrap":
-        return False
-    try:
-        pairs = parse_qsl(
-            scope.get("query_string", b"").decode("ascii"),
-            keep_blank_values=True,
-            strict_parsing=True,
-        )
-    except (UnicodeDecodeError, ValueError):
-        return False
-    values = {}
-    for key, value in pairs:
-        if key not in {"q", "status"} or key in values:
-            return False
-        values[key] = value
-    return all(values.get(key, "") == "" for key in ("q", "status"))
 
 
 def _vercel_fetch_read_composition_required(method, path):
@@ -478,9 +446,6 @@ def _persists_vercel_collections(method, path):
     return (
         (path == "/api/v1/collections" or path.startswith("/api/v1/collections/"))
         and method in {"POST", "PATCH", "PUT", "DELETE"}
-    ) or (
-        path == "/api/v1/research" and method == "POST"
-        or path.startswith("/api/v1/research/") and method in {"PATCH", "DELETE"}
     )
 
 
@@ -668,10 +633,6 @@ class VercelSharedLiveMiddleware:
                         request_method.upper() == "GET"
                         and _algorithm_results_projection_request(scope)
                     )
-                    context_options["research_bootstrap_only"] = (
-                        request_method.upper() == "GET"
-                        and _default_research_bootstrap_request(scope)
-                    )
                 else:
                     context_options["capability_metadata_request"] = (
                         request_method.upper() == "GET"
@@ -731,12 +692,6 @@ class VercelSharedLiveMiddleware:
         )
         state["algorithm_results"] = getattr(
             distributed, "algorithm_results", None
-        )
-        state["research_bootstrap_available"] = getattr(
-            distributed, "research_bootstrap_available", False
-        )
-        state["research_bootstrap"] = getattr(
-            distributed, "research_bootstrap", None
         )
         state["run_history_projection_available"] = getattr(
             distributed, "run_history_projection_available", False
@@ -1454,7 +1409,6 @@ def create_app(
     application.include_router(ai_router, prefix="/api/v1")
     application.include_router(algorithms_router, prefix="/api/v1")
     application.include_router(analytics_router, prefix="/api/v1")
-    application.include_router(research_router, prefix="/api/v1")
     application.include_router(scheduler_router, prefix="/api/v1")
     application.include_router(fetches_router, prefix="/api/v1")
     application.include_router(collections_router, prefix="/api/v1")
@@ -1512,7 +1466,7 @@ def create_app(
 
         for route in (
             "/keywords", "/industries", "/collections", "/products", "/trends", "/sources",
-            "/research", "/social", "/settings", "/runs", "/algorithms", "/quality",
+            "/social", "/settings", "/runs", "/algorithms", "/quality",
         ):
             application.add_api_route(route, serve_frontend_index, methods=["GET"], include_in_schema=False)
         for route in ("/collections/{item_id}", "/sources/{item_id}", "/industries/{item_id}"):

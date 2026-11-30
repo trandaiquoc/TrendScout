@@ -31,11 +31,12 @@ class FrontendTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await client.get('/styles.css')).status_code, 200)
                     self.assertEqual((await client.get('/modules/api.js')).status_code, 200)
                     self.assertEqual((await client.get('/modules/i18n/en.js')).status_code, 200)
-                    for route in ('/keywords', '/collections', '/products', '/trends', '/sources', '/research', '/settings', '/runs', '/algorithms', '/quality'):
+                    for route in ('/keywords', '/collections', '/products', '/trends', '/sources', '/settings', '/runs', '/algorithms', '/quality'):
                         with self.subTest(route=route):
                             response = await client.get(route)
                             self.assertEqual(response.status_code, 200)
                             self.assertIn('id="app-shell"', response.text)
+                    self.assertEqual((await client.get('/research')).status_code, 404)
                     for route in ('/collections/collection-a', '/sources/google_web_serp'):
                         with self.subTest(route=route):
                             response = await client.get(route)

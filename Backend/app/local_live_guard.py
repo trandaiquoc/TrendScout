@@ -54,7 +54,7 @@ class LocalLiveGuard:
         }
         product_read = method == "GET" and path in {
             "/api/v1/runtime", "/api/v1/analytics/overview", "/api/v1/dashboard/bootstrap",
-            "/api/v1/sources/library", "/api/v1/research", "/api/v1/research/bootstrap",
+            "/api/v1/sources/library",
             "/api/v1/scheduler", "/api/v1/runs/history",
         }
         ai_read = method == "GET" and (
@@ -72,10 +72,6 @@ class LocalLiveGuard:
         ))
         run_history_detail = method == "GET" and re.fullmatch(
             r"/api/v1/runs/history/[A-Za-z0-9_-]{1,64}", path
-        )
-        research_write = (
-            (method == "POST" and path == "/api/v1/research")
-            or (method == "PATCH" and re.fullmatch(r"/api/v1/research/[a-f0-9]{32}", path))
         )
         scheduler_write = (
             (method == "POST" and path == "/api/v1/scheduler")
@@ -96,7 +92,7 @@ class LocalLiveGuard:
         ))
         frontend_page = method == "GET" and path.rstrip("/") in {
             "", "/keywords", "/collections", "/products", "/trends", "/sources",
-            "/research", "/settings", "/runs", "/algorithms", "/quality",
+            "/settings", "/runs", "/algorithms", "/quality",
             "/privacy", "/terms", "/privacy.html", "/terms.html", "/policy.css",
         }
         frontend_asset = method == "GET" and (
@@ -117,13 +113,13 @@ class LocalLiveGuard:
             or (method == "POST" and path == "/api/v1/fetches/history")
             or (method == "GET" and path.startswith("/api/v1/fetches/"))
             or collection_read or collection_write or algorithm_read or dataset_read
-            or product_read or run_history_detail or research_write or scheduler_write
+            or product_read or run_history_detail or scheduler_write
             or ai_read or ai_write
         )
         if not allowed:
             status = 405 if path in {
                 "/", "/dashboard", "/dashboard/", "/keywords", "/collections", "/products",
-                "/trends", "/sources", "/research", "/settings", "/runs", "/algorithms",
+                "/trends", "/sources", "/settings", "/runs", "/algorithms",
                 "/quality", "/privacy", "/terms", "/privacy.html", "/terms.html",
                 "/app.js", "/styles.css", "/phoenix.css", "/policy.css", "/api/v1/capabilities",
                 "/api/health", "/api/v1/fetches", "/api/v1/fetches/history",

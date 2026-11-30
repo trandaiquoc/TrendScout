@@ -18,11 +18,11 @@ test('saved keyword and Collection contexts enter the single Product recommendat
   assert.doesNotMatch(app + keyword + html, /\/research\?keyword_id|\/research\?collection_id|id="research-link-context"/);
 });
 
-test('legacy Research route redirects into Product recommendations', async () => {
+test('Product Research page and compatibility route are removed', async () => {
   const [router, html] = await Promise.all([
     readFile(new URL('../public/modules/router.js', import.meta.url), 'utf8'), readFile(htmlUrl, 'utf8'),
   ]);
-  assert.match(router, /\['\/research', '\/products'\]/);
+  assert.doesNotMatch(router, /\/research/);
   assert.match(html, /data-view="products"/);
   assert.doesNotMatch(html, /data-view="research"/);
 });

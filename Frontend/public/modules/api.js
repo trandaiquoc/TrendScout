@@ -30,9 +30,7 @@ function pageReadCacheable(path) {
     || pathname === '/api/v1/analytics/overview'
     || pathname === '/api/v1/algorithms'
     || pathname === '/api/v1/algorithms/results'
-    || pathname === '/api/v1/sources/library'
-    || pathname === '/api/v1/research'
-    || pathname === '/api/v1/research/bootstrap';
+    || pathname === '/api/v1/sources/library';
 }
 
 function readRequestKey(path, locale, timeoutMs, headers) {
@@ -72,7 +70,6 @@ function requestTimeoutMs(path, requestedTimeoutMs) {
       || path === '/api/v1/analytics/overview'
       || pathname === '/api/v1/algorithms/results'
       || path.startsWith('/api/v1/runs/history')
-      || pathname === '/api/v1/research/bootstrap'
       || pathname === '/api/v1/ai/capabilities'
       || pathname === '/api/v1/runtime'
       || path === '/api/health'

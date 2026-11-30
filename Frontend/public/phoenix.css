@@ -1,4 +1,4 @@
-/* Phoenix: a shared research-workspace surface, independent of provider data. */
+/* Phoenix: shared application surfaces, independent of provider data. */
 :root, :root[data-theme="light"] {
   --canvas:#f2f4f8; --surface:#fff; --surface-raised:#fff; --surface-soft:#f5f7fb;
   --surface-accent:#edf1ff; --ink:#30384b; --ink-strong:#151c30; --muted:#667188;
@@ -325,9 +325,6 @@ body { font-size:14px; letter-spacing:-.01em; }
 .workbench-sidebar input,.workbench-organization { font-size:12px; }
 @media (max-width:600px) { .workbench-table td::before { font-size:11px; } .workbench-detail { position:static; width:auto; max-width:none; max-height:none; margin:12px 0 0; border-radius:12px; } .workbench-detail .workbench-detail-grid { grid-template-columns:1fr; } }
 .quality-sources dd { font-size:12px; font-weight:600; line-height:1.6; }
-.research-section { display:grid; gap:12px; min-width:0; margin:0; padding:15px; border:1px solid var(--line); border-radius:10px; }
-.research-section legend { padding:0 6px; color:var(--ink-strong); font-size:12px; font-weight:750; }
-@media (max-width:600px) { .research-section { padding:12px; } }
 .source-registry-state { margin:0 0 12px; padding:15px; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--muted); font-size:13px; }
 #source-capabilities-retry { margin:0 0 15px; }
 .workbench-detail h2:focus-visible { outline:2px solid var(--focus); outline-offset:4px; border-radius:3px; }

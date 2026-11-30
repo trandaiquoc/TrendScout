@@ -22,7 +22,6 @@ from app.api.datasets import (
     latest_keywords_for_service,
 )
 from app.api.fetches import validate_public_request_origin
-from app.api.research import research_bootstrap_for_service
 
 router = APIRouter()
 _LATEST_SUMMARY_NOT_PROVIDED = object()
@@ -190,15 +189,12 @@ def build_default_dashboard_bootstrap(
         ),
         "algorithm_results": algorithm_results_for_service(service, limit=100),
         "run_history": build_local_run_history_projection(service, limit=20),
-        "research": research_bootstrap_for_service(
-            service, keyword_page=keyword_page,
-        ),
     }
 
 
 def _refresh_projection_ages(payload):
-    # The cached read model also carries full Collections, Algorithm and
-    # Research projections. The Dashboard returns only these four keys, so
+    # The cached read model also carries full Collections and Algorithm
+    # projections. The Dashboard returns only these four keys, so
     # copying unrelated nested rows here adds latency without protecting data
     # that this projection never mutates.
     value = {
