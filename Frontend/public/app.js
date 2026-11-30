@@ -1626,6 +1626,19 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
         }
         return;
       }
+      const dueAiRetry = Array.isArray(job.ai_jobs) && job.ai_jobs.some((item) =>
+        item?.status === 'DEFERRED' && typeof item.retry_at === 'string'
+          && Number.isFinite(Date.parse(item.retry_at))
+          && Date.parse(item.retry_at) <= Date.now());
+      if (job.status === 'PROCESSING' && dueAiRetry) {
+        const result = await requestJson(
+          `/api/v1/collections/jobs/${encodeURIComponent(fetchId)}/resume`,
+          { method: 'POST', locale: getLocale() },
+        );
+        window.setTimeout(() => poll(attempt + 1, true),
+          result?.continuation_required === true ? 250 : 1000);
+        return;
+      }
       if (job.status === 'PROCESSING' && job.recovery_available === true
           && terminalFetch?.fetch_id === fetchId) {
         const recovered = await recoverLatestVercelCollectionSnapshot(terminalFetch);
