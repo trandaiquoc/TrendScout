@@ -13,6 +13,11 @@ class WorkspaceStructureTests(unittest.TestCase):
         self.assertIn('"/industries",', source)
         self.assertIn('"/industries/{item_id}"', source)
 
+    def test_social_route_is_served_as_a_spa_deep_link(self):
+        backend = Path(__file__).resolve().parents[1] / "app" / "main.py"
+        source = backend.read_text(encoding="utf-8")
+        self.assertIn('"/social",', source)
+
     def test_dashboard_cached_detail_disabled_explanation_is_localized(self):
         app = (PUBLIC / "app.js").read_text(encoding="utf-8")
         english = (PUBLIC / "modules" / "i18n" / "en.js").read_text(encoding="utf-8")
