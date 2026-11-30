@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -15,7 +16,10 @@ from browser_support import (
 
 ROOT = Path(__file__).resolve().parents[2]
 PUBLIC = ROOT / "Frontend" / "public"
-OUTPUT = ROOT / "Documents" / "Reports" / "windows-evidence" / "ui-overhaul"
+OUTPUT = Path(os.environ.get(
+    "TREND_SCOUT_D2_OUTPUT",
+    str(ROOT / "Documents" / "Reports" / "windows-evidence" / "ui-overhaul"),
+))
 RUN_ID = "a" * 32
 KEYWORD_ID = "c" * 64
 
@@ -56,7 +60,7 @@ window.fetch=(path,options={})=>{
     {source_id:'google_web_serp',display_name:'Google Search',icon:'G',category:'search_engines',adapter_status:'IMPLEMENTED_OFFLINE_VERIFIED',approval_status:'PENDING_APPROVAL',configuration_status:'NOT_CONFIGURED',local_live_verification_status:'NOT_VERIFIED',production_readiness:'NOT_APPROVED',enabled_for_current_operation:false,metric:{name:'result_rank',unit:'ordinal result position',meaning:'Position in sampled web search results'},market_scope:'US localization filter',documentation_url:'https://serpapi.com/search-api'},
     {source_id:'bing_web_serp',display_name:'Bing Search',icon:'B',category:'search_engines',adapter_status:'IMPLEMENTED_OFFLINE_VERIFIED',approval_status:'PENDING_APPROVAL',configuration_status:'NOT_CONFIGURED',local_live_verification_status:'NOT_VERIFIED',production_readiness:'NOT_APPROVED',enabled_for_current_operation:false,metric:{name:'result_rank',unit:'ordinal result position',meaning:'Position in sampled web search results'},market_scope:'US localization filter',documentation_url:'https://serpapi.com/search-api'}
   ]}),{status:200}));
-  if(value==='/api/v1/analytics/overview')return Promise.resolve(new Response(JSON.stringify({keyword_totals:{unique:3,eligible:3,excluded:0,classified:2,ambiguous:0,unknown:1,ineligible:0,unclassified:1},active_sources:[],source_volume:[{source:'wikimedia_pageviews_top_per_country',keywords:3,first_seen:'2026-11-10',last_seen:'2026-11-10'}],algorithm_distribution:[{algorithm_id:'observed-volume-rank',version:'v4',status:'COMPLETED',count:3},{algorithm_id:'observed-volume-rank',version:'v4',status:'SKIPPED',count:1}],algorithm_effectiveness:{status:'NOT_YET_EVALUATED',reason:'No comparable labeled historical evaluation is stored.'},source_operations:[{fetched_at:'2026-11-11T03:00:00Z',status:'PARTIAL',source_manifest:[{source_id:'wikimedia_pageviews_top_per_country',status:'PARTIAL',accepted_records:3,record_count:4}]}],multi_source_coverage:{status:'INSUFFICIENT_SOURCES',sources:[{source:'wikimedia_pageviews_top_per_country',keywords:3,first_seen:'2026-11-10',last_seen:'2026-11-10'}]},observations_over_time:[{source:'wikimedia_pageviews_top_per_country',observation_date:'2026-11-10',observed:0,unavailable:null}],top_observed:[{rank:1,keyword:'Example topic',metric:'views_ceil',unit:'approx_pageviews_upper_bound',observed_value:8400}],top_observed_context:{source:'wikimedia_pageviews_top_per_country',project:'en.wikipedia',observation_date:'2026-11-10',cohort_size:3,scope:['wikimedia_pageviews_top_per_country','US','all-access','en.wikipedia','views_ceil','approx_pageviews_upper_bound'],quality_flags:['CENSORED_TOP_LIST','SYNTHETIC_FIXTURE']},last_successful_fetch:{fetched_at:'2026-11-11T03:00:00Z',status:'PARTIAL',age_seconds:3600}}),{status:200}));
+  if(value==='/api/v1/analytics/overview')return Promise.resolve(new Response(JSON.stringify({keyword_totals:{unique:3,eligible:3,excluded:0,classified:2,ambiguous:0,unknown:1,ineligible:0,unclassified:1},active_sources:[],source_volume:[{source:'wikimedia_pageviews_top_per_country',keywords:3,first_seen:'2026-11-09',last_seen:'2026-11-10'},{source:'google_web_serp',keywords:2,first_seen:'2026-11-10',last_seen:'2026-11-10'}],algorithm_distribution:[{algorithm_id:'observed-volume-rank',version:'v4',status:'COMPLETED',count:3},{algorithm_id:'observed-volume-rank',version:'v4',status:'SKIPPED',count:1}],algorithm_effectiveness:{status:'NOT_YET_EVALUATED',reason:'No comparable labeled historical evaluation is stored.'},source_operations:[{fetched_at:'2026-11-11T03:00:00Z',status:'PARTIAL',source_manifest:[{source_id:'wikimedia_pageviews_top_per_country',status:'PARTIAL',accepted_records:3,record_count:4}]}],multi_source_coverage:{status:'SOURCE_LEDGER_ONLY',sources:[{source:'wikimedia_pageviews_top_per_country',keywords:3,first_seen:'2026-11-09',last_seen:'2026-11-10'},{source:'google_web_serp',keywords:2,first_seen:'2026-11-10',last_seen:'2026-11-10'}]},observations_over_time:[{source:'wikimedia_pageviews_top_per_country',observation_date:'2026-11-09',observed:1,unavailable:0},{source:'wikimedia_pageviews_top_per_country',observation_date:'2026-11-10',observed:0,unavailable:null},{source:'google_web_serp',observation_date:'2026-11-10',observed:2,unavailable:0}],top_observed:[{rank:1,keyword:'Example topic',metric:'views_ceil',unit:'approx_pageviews_upper_bound',observed_value:8400}],top_observed_context:{source:'wikimedia_pageviews_top_per_country',project:'en.wikipedia',observation_date:'2026-11-10',cohort_size:3,scope:['wikimedia_pageviews_top_per_country','US','all-access','en.wikipedia','views_ceil','approx_pageviews_upper_bound'],quality_flags:['CENSORED_TOP_LIST','SYNTHETIC_FIXTURE']},last_successful_fetch:{fetched_at:'2026-11-11T03:00:00Z',status:'PARTIAL',age_seconds:3600}}),{status:200}));
   if(value==='/api/v1/sources/library')return Promise.resolve(new Response(JSON.stringify({audit_date:'2026-11-13',items:Array.from({length:81},(_,i)=>({source_id:'candidate_'+String(i+1).padStart(2,'0'),display_name:'Research candidate '+(i+1),category:'Research library'}))}),{status:200}));
   if(value==='/api/v1/runtime')return Promise.resolve(new Response(JSON.stringify({embedding:{package:'fastembed',package_version:'0.9.1',model:'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2',model_version:'fastembed-0.9.1',inference_device:'CPU',cache_vectors:3,vector_dimensions:'384',classification_policy_version:'contextual-classifier-v1.4',taxonomy_version:'topics-v1.5'},llm:{status:'NOT_CONFIGURED',usage_instrumented:false},scheduler:{status:'DISABLED',implemented:true,enabled:false,worker_running:false,reason:'Disabled in backend configuration.'},system:{status:'AVAILABLE',environment_profile:'local',run_mode:'synthetic',read_only:true,configured_sources:1},storage:{status:'AVAILABLE',engine:'SQLITE',integrity:'OK',keyword_records:124,database_size_bytes:153600,read_only:true}}),{status:200}));
   if(value==='/api/v1/scheduler')return Promise.resolve(new Response(JSON.stringify({items:[],implemented:true,enabled:false,worker_running:false}),{status:200}));
@@ -161,15 +165,15 @@ def main():
 window.waitFor=async function(p){for(let n=0;n<100;n++){if(p())return true;await new Promise(r=>setTimeout(r,20));}return false;};
 """
             evaluate(async_def_js)
-            if not evaluate("window.waitFor(()=>document.querySelectorAll('#pageviews-chart .chart-row').length===1)", await_promise=True):
-                raise RuntimeError("persisted comparable Top 5 did not render in the overview chart")
-            if not evaluate("window.waitFor(()=>document.querySelector('#overview-context').textContent.length>0&&document.querySelector('#metric-topics-found').textContent==='2'&&document.querySelector('#metric-unclassified').textContent==='1')", await_promise=True):
-                raise RuntimeError("saved dataset counts overwrote the distinct classification totals")
+            if not evaluate("window.waitFor(()=>document.querySelectorAll('#dashboard-recent-keywords .dashboard-recent-keyword').length===3&&document.querySelector('#dashboard-recent-keywords').textContent.includes('Kitchen organizer'))", await_promise=True):
+                raise RuntimeError("persisted recent keywords did not render in the current overview")
+            if not evaluate("window.waitFor(()=>document.querySelector('#metric-topics-found').textContent==='2'&&document.querySelector('#metric-unclassified').textContent==='1')", await_promise=True):
+                raise RuntimeError("current overview classification totals were not rendered: " + str(evaluate("JSON.stringify({classified:document.querySelector('#metric-topics-found').textContent,unclassified:document.querySelector('#metric-unclassified').textContent,notice:document.querySelector('#keyword-notice').textContent,requests:window.fetchRequests})")))
             evaluate("document.querySelector('#dashboard-analysis-tab').click()")
             if not evaluate("window.waitFor(()=>document.querySelector('#analysis-algorithms').textContent.includes('Xếp hạng theo lượng ghi nhận'))", await_promise=True):
                 raise RuntimeError("algorithm analysis table exposed a technical identifier instead of the localized registry name")
             if not evaluate("document.querySelectorAll('#analysis-history-chart .chart-row').length===2 && Boolean(document.querySelector('#analysis-history-chart').getAttribute('aria-label'))"):
-                raise RuntimeError("daily observation coverage chart did not render with an accessible label")
+                raise RuntimeError("daily observation coverage chart did not render with an accessible label: " + str(evaluate("JSON.stringify({rows:document.querySelectorAll('#analysis-history-chart .chart-row').length,label:document.querySelector('#analysis-history-chart').getAttribute('aria-label'),state:document.querySelector('#analysis-history').textContent})")))
             if not evaluate("document.querySelectorAll('#analysis-source-volume-chart .chart-row').length===2 && document.querySelector('#analysis-source-volume-chart').getAttribute('aria-label').length>0"):
                 raise RuntimeError("source volume chart did not render from persisted fixture data")
             if not evaluate("document.querySelectorAll('#analysis-algorithm-chart .chart-row').length===1 && document.querySelector('#analysis-algorithm-chart .chart-row').getAttribute('aria-label').includes('Bỏ qua')"):
@@ -248,11 +252,15 @@ window.waitFor=async function(p){for(let n=0;n<100;n++){if(p())return true;await
                     raise RuntimeError("theme or locale did not update")
 
             def go(view):
-                route = "/" if view == "overview" else "/trends" if view == "analysis" else "/" + view
+                route = "/" if view in ("overview", "analysis") else "/" + view
                 evaluate("history.pushState(null,''," + json.dumps(route) + ");window.dispatchEvent(new PopStateEvent('popstate',{state:null}))")
                 time.sleep(0.08)
                 if evaluate("location.pathname") != route or evaluate("location.hash"):
                     raise RuntimeError("clean path navigation failed for " + view)
+                if view == "analysis":
+                    evaluate("document.querySelector('#dashboard-analysis-tab').click()")
+                    if not evaluate("document.querySelector('#dashboard-analysis-tab').getAttribute('aria-selected')==='true'"):
+                        raise RuntimeError("Dashboard Analysis tab did not activate")
 
             def capture(name, width, full_page=True, configure=True):
                 if configure:
@@ -360,14 +368,14 @@ window.waitFor=async function(p){for(let n=0;n<100;n++){if(p())return true;await
             source_url = app_url + "sources/google_web_serp"
             call("Page.navigate", {"url": source_url}, session)
             for _ in range(200):
-                if evaluate("location.pathname==='/sources/google_web_serp'&&Boolean(document.querySelector('#source-registry-list .source-card[data-source-id=google_web_serp] details')?.open)"):
+                if evaluate("location.pathname==='/sources/google_web_serp'&&document.querySelector('#source-center-detail h2')?.textContent.includes('Google Search')&&document.querySelectorAll('#source-center-detail .detail-list > div').length>0"):
                     break
                 time.sleep(0.025)
             else:
                 raise RuntimeError("direct source deep link did not render expanded source details")
             call("Page.reload", {"ignoreCache": True}, session)
             for _ in range(200):
-                if evaluate("location.pathname==='/sources/google_web_serp'&&Boolean(document.querySelector('#source-registry-list .source-card[data-source-id=google_web_serp] details')?.open)"):
+                if evaluate("location.pathname==='/sources/google_web_serp'&&document.querySelector('#source-center-detail h2')?.textContent.includes('Google Search')&&document.querySelectorAll('#source-center-detail .detail-list > div').length>0"):
                     break
                 time.sleep(0.025)
             else:

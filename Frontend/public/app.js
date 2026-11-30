@@ -2638,6 +2638,7 @@ async function recoverLatestVercelCollectionSnapshot(terminalFetch = null, { rep
 
 function renderPersistedDataset(item) {
   renderAnalysisSourceVolume(item);
+  const collectionAt = item.fetched_at || item.created_at || null;
   const providerCountAvailable = item.status !== 'FAILED'
     && Number.isInteger(item.provider_record_count);
   $('#metric-records-returned').textContent = providerCountAvailable
@@ -2654,7 +2655,8 @@ function renderPersistedDataset(item) {
     ? t('metric.cached-snapshot-note') : t('metric.cached-time-unavailable');
   $('#keyword-count').textContent = item.retained_keyword_count == null ? t('common.unavailable') : number(item.retained_keyword_count);
   $('#scored-count').textContent = item.assigned_keyword_count == null ? t('common.unavailable') : number(item.assigned_keyword_count);
-  setKeywordResultCount(eligible);
+  setKeywordResultCount(item.eligible_keyword_count == null
+    ? t('common.unavailable') : number(item.eligible_keyword_count));
 }
 
 function renderAnalysisSourceVolume(dataset) {
