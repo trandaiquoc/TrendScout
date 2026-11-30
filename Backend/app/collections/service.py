@@ -671,19 +671,34 @@ class CollectionService:
         ids = [item["job_id"] for item in entries
                if isinstance(item, dict) and isinstance(item.get("job_id"), str)]
         engine = self.ai_engine
-        running = []
+        processed = 0
         for item in entries:
             if (not isinstance(item, dict) or not isinstance(item.get("job_id"), str)
                     or not isinstance(item.get("keyword_ids"), list)):
+                continue
+            if item.get("status") == "COMPLETED":
+                count = item.get("processed", 0)
+                processed += count if type(count) is int and count >= 0 else 0
                 continue
             job_id = item["job_id"]
             try:
                 state = engine.get_job(job_id)
                 if isinstance(state, dict) and state.get("status") == "COMPLETED":
+                    item["status"] = "COMPLETED"
+                    item["processed"] = max(0, state.get("processed", 0))
+                    self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+                    processed += item["processed"]
                     continue
                 if isinstance(state, dict) and state.get("status") == "RUNNING":
-                    running.append(job_id)
-                    break
+                    item["status"] = "RUNNING"
+                    item["processed"] = max(0, state.get("processed", 0))
+                    self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+                    processed += item["processed"]
+                    self._update_job(fetch_id, status="PROCESSING", stage="CLASSIFYING_AI_WAITING",
+                                     processed=processed)
+                    return {"fetch_id": fetch_id, "status": "PROCESSING",
+                            "stage": "CLASSIFYING_AI_WAITING", "continuation_required": False,
+                            "processed": processed, "ai_job_ids": ids}
                 result = (engine.resume_job(self.store, job_id) if isinstance(state, dict)
                           else engine.classify_keyword_ids(
                               self.store, item["keyword_ids"], job_id=job_id, automatic=True,
@@ -692,16 +707,36 @@ class CollectionService:
                 result = {"job_id": job_id, "status": "DEFERRED",
                           "error_code": "AI_STORAGE_UNAVAILABLE"}
             if result.get("status") == "COMPLETED":
-                # Persisted provider jobs are stable and idempotent. Process at most
-                # one unfinished job in this function invocation.
-                break
+                # Keep the cursor in PostgreSQL so later requests never need to
+                # re-read every completed provider job to find the next batch.
+                item["status"] = "COMPLETED"
+                item["processed"] = max(0, result.get("processed", 0))
+                self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+                processed += item["processed"]
+                remaining = any(
+                    isinstance(candidate, dict)
+                    and isinstance(candidate.get("job_id"), str)
+                    and candidate.get("status") != "COMPLETED"
+                    for candidate in entries
+                )
+                if remaining:
+                    self._update_job(fetch_id, status="PROCESSING", stage="CLASSIFYING_AI_CONTINUATION",
+                                     processed=processed, error_code=None)
+                    return {"fetch_id": fetch_id, "status": "PROCESSING",
+                            "stage": "CLASSIFYING_AI_CONTINUATION", "continuation_required": True,
+                            "processed": processed, "ai_job_ids": ids}
+                continue
             error_code = result.get("error_code") or "AI_MODEL_UNAVAILABLE"
             if result.get("status") == "RUNNING" or result.get("retry_at"):
+                item["status"] = "RUNNING"
+                item["processed"] = max(0, result.get("processed", 0))
+                self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+                processed += item["processed"]
                 self._update_job(fetch_id, status="PROCESSING", stage="CLASSIFYING_AI_WAITING",
-                                 error_code=error_code)
+                                 processed=processed, error_code=error_code)
                 return {"fetch_id": fetch_id, "status": "PROCESSING",
                         "stage": "CLASSIFYING_AI_WAITING", "continuation_required": False,
-                        "ai_job_ids": ids, "error_code": error_code,
+                        "processed": processed, "ai_job_ids": ids, "error_code": error_code,
                         "retry_at": result.get("retry_at")}
             self._model_unavailable_result(
                 fetch_id, available=job.get("available", 0),
@@ -716,30 +751,8 @@ class CollectionService:
                     "stage": "MODEL_UNAVAILABLE", "error_code": error_code,
                     "ai_job_ids": ids}
 
-        states = []
-        planned_job_count = sum(
-            1 for item in entries if isinstance(item, dict)
-            and isinstance(item.get("job_id"), str)
-        )
-        for item in entries:
-            if not isinstance(item, dict) or not isinstance(item.get("job_id"), str):
-                continue
-            try:
-                state = engine.get_job(item["job_id"])
-            except Exception:
-                state = None
-            if isinstance(state, dict):
-                states.append(state)
-        processed = sum(state.get("processed", 0) for state in states
-                        if type(state.get("processed")) is int)
-        if running:
-            self._update_job(fetch_id, status="PROCESSING", stage="CLASSIFYING_AI_WAITING",
-                             processed=processed)
-            return {"fetch_id": fetch_id, "status": "PROCESSING",
-                    "stage": "CLASSIFYING_AI_WAITING", "continuation_required": False,
-                    "processed": processed, "ai_job_ids": ids}
-        unfinished = [state for state in states if state.get("status") != "COMPLETED"]
-        if unfinished or len(states) < planned_job_count:
+        if any(isinstance(item, dict) and isinstance(item.get("job_id"), str)
+               and item.get("status") != "COMPLETED" for item in entries):
             self._update_job(fetch_id, status="PROCESSING", stage="CLASSIFYING_AI_CONTINUATION",
                              processed=processed, error_code=None)
             return {"fetch_id": fetch_id, "status": "PROCESSING",

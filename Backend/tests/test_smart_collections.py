@@ -139,6 +139,43 @@ class SmartCollectionsTests(unittest.TestCase):
         job, _created = self.store.collection_job(fetch_id)
         self.assertEqual(job["status"], "COMPLETED")
 
+    def test_ai_fetch_recovery_checks_only_the_first_running_batch(self):
+        class RunningAI:
+            def __init__(self):
+                self.get_calls = []
+
+            def get_job(self, job_id):
+                self.get_calls.append(job_id)
+                return {"job_id": job_id, "status": "RUNNING", "processed": 0}
+
+        fetch_id = "ai-fetch-running-batch"
+        stamp = datetime.now(timezone.utc).isoformat()
+        self.store.begin_fetch_processing(fetch_id, [])
+        self.store.persist_dataset_snapshot(
+            fetch_id, status="SUCCESS", data_mode="LIVE", source_manifest=[],
+            provider_record_count=0, received_record_count=0, retained_keyword_count=0,
+            rejected_record_count=0, observation_start=None, observation_end=None,
+            fetched_at=stamp, quality_flags=[], processing_status="PROCESSING",
+            created_at=stamp,
+        )
+        plans = [
+            {"job_id": f"ai_batch_{index}", "keyword_ids": [f"keyword-{index}"]}
+            for index in range(38)
+        ]
+        self.store.persist_fetch_ai_jobs(fetch_id, plans)
+        engine = RunningAI()
+        service = CollectionService(self.store, ai_engine=engine)
+
+        result = service.resume_fetch_ai_batch(fetch_id)
+
+        self.assertEqual(result["stage"], "CLASSIFYING_AI_WAITING")
+        self.assertEqual(engine.get_calls, ["ai_batch_0"])
+        job, _created = self.store.collection_job(fetch_id)
+        entries = job["ai_jobs"]
+        entries = json.loads(entries) if isinstance(entries, str) else entries
+        self.assertEqual(entries[0]["status"], "RUNNING")
+        self.assertTrue(all("status" not in item for item in entries[1:]))
+
     def test_live_youtube_video_text_is_kept_out_of_keyword_and_collection_processing(self):
         live_store = CollectionStore(Path(self.temp.name) / "youtube-live-collections.sqlite",
                                      data_mode_scope="LIVE")
