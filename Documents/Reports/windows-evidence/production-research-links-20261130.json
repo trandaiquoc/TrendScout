@@ -1,0 +1,46 @@
+{
+  "verified_at_utc": "2026-11-30T04:02:08Z",
+  "environment": "Production",
+  "alias": "https://trend-scout-mu.vercel.app",
+  "deployment_id": "dpl_71CRo9bf6hNrdqDCSGpX5iEjs8AS",
+  "commit": "bd4a207336a7c599f3381132033d47cdc2bbeddf",
+  "checks": [
+    {
+      "flow": "saved keyword detail to Research",
+      "keyword_id": "b1c4d4d6f6267f5bf7c5b9f29df3f9f99337a344a50a8c5360e9989544b81ab2",
+      "research_route_preserved_id": true,
+      "keyword_selected": true,
+      "subject_prefilled_from_saved_keyword": true,
+      "localized_link_context_visible": true,
+      "keyword_detail_dialog_closed": true,
+      "research_bootstrap_http_status": 200
+    },
+    {
+      "flow": "Collection detail to Research",
+      "collection_id": "topic-2ff5c8989ee188b626e77fc6d40ba319",
+      "collection_name": "Movies",
+      "research_route_preserved_id": true,
+      "localized_link_context_visible": true,
+      "research_bootstrap_http_status": 200,
+      "collection_keyword_query_http_status": 200
+    },
+    {
+      "flow": "keyword detail back to its Collection",
+      "keyword": "Madden (film)",
+      "keyword_id": "08d317e439fd740bb4bf473f317f5c58ded27e6ba51a646243535fbda0eff5f6",
+      "collection_link_preserved_id": true,
+      "collection_id": "topic-2ff5c8989ee188b626e77fc6d40ba319",
+      "keyword_detail_http_status": 200
+    }
+  ],
+  "read_only": {
+    "requests_observed": "GET only",
+    "research_record_submitted": false,
+    "production_data_changed": false,
+    "console_errors_or_warnings": 0
+  },
+  "limitations": [
+    "The Production Research form was not submitted.",
+    "Production Product Library has no saved opportunities, so its card-to-Research handoff was not exercised with a persisted Production record."
+  ]
+}
