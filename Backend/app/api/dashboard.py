@@ -276,7 +276,12 @@ async def dashboard_bootstrap(
         and not topic_category_id and not collection_ids and source == ""
         and date_from is None and date_to is None
     )
-    dataset, analytics, keywords = await asyncio.gather(
+    new_keyword_reader = getattr(getattr(service, "store", None), "dashboard_new_keywords", None)
+    new_keywords_read = (
+        asyncio.to_thread(new_keyword_reader, window_days=7, limit=5)
+        if callable(new_keyword_reader) else asyncio.sleep(0, result=None)
+    )
+    dataset, analytics, keywords, new_keywords = await asyncio.gather(
         (asyncio.sleep(0, result=None) if postgres_dashboard
          else asyncio.to_thread(latest_dataset, request)),
         asyncio.to_thread(analytics_overview, request, summary_only=True),
@@ -298,6 +303,7 @@ async def dashboard_bootstrap(
             include_algorithm_results=include_algorithm_results,
             dashboard_unfiltered=dashboard_unfiltered,
         ),
+        new_keywords_read,
     )
     if postgres_dashboard:
         if dashboard_unfiltered:
@@ -313,9 +319,6 @@ async def dashboard_bootstrap(
             item = dataset.get("item")
     else:
         item = dataset.get("item")
-    new_keyword_reader = getattr(getattr(service, "store", None), "dashboard_new_keywords", None)
-    new_keywords = (await asyncio.to_thread(new_keyword_reader, window_days=7, limit=5)
-                    if callable(new_keyword_reader) else None)
     return {
         "item": item,
         "analytics": analytics,

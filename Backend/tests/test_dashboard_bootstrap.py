@@ -321,6 +321,52 @@ class DashboardBootstrapTests(unittest.TestCase):
             },
         })
 
+    def test_bootstrap_reads_new_keywords_concurrently_with_dashboard_projections(self):
+        barrier = threading.Barrier(3)
+        analytics_payload = {
+            "latest_dataset": {
+                "dataset_id": "dataset-1", "status": "SUCCESS",
+                "source_manifest": [], "retained_keyword_count": 2,
+                "quality_flags": [], "created_at": "2026-11-30T00:00:00+00:00",
+            },
+            "keyword_totals": {"unique": 2},
+        }
+
+        def concurrent_result(value):
+            barrier.wait(timeout=2)
+            return value
+
+        service = SimpleNamespace(store=SimpleNamespace(
+            search_dashboard_keywords=lambda **_filters: {},
+            dashboard_new_keywords=lambda **_filters: concurrent_result({
+                "items": [{"id": "new-1", "keyword": "new keyword", "source": "fixture",
+                           "first_saved_at": "2026-11-30T00:00:00+00:00"}],
+                "total": 1,
+            }),
+        ))
+        request = SimpleNamespace(state=SimpleNamespace(collection_service=service))
+
+        with (
+            patch.object(dashboard, "analytics_overview",
+                         side_effect=lambda *_args, **_kwargs: concurrent_result(analytics_payload)),
+            patch.object(dashboard, "latest_dashboard_keywords",
+                         side_effect=lambda *_args, **_kwargs: concurrent_result({
+                             "items": [], "total": None, "limit": 20, "offset": 0,
+                             "next_offset": None,
+                         })),
+        ):
+            result = asyncio.run(dashboard.dashboard_bootstrap(
+                request, q="", state="all", classification="all", evidence="all",
+                topic_category_id="", collection_ids=[], source="", sort="recent",
+                date_from=None, date_to=None, limit=20, offset=0,
+                include_algorithm_results=False,
+            ))
+
+        self.assertEqual(result["item"]["dataset_id"], "dataset-1")
+        self.assertEqual(result["keywords"]["total"], 2)
+        self.assertEqual(result["new_keywords"]["total"], 1)
+        self.assertEqual(result["new_keywords"]["items"][0]["keyword"], "new keyword")
+
     def test_bootstrap_uses_provider_free_collection_read_composition(self):
         settings = SimpleNamespace(
             environment_profile="vercel",
