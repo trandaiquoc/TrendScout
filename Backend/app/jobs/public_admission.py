@@ -22,7 +22,6 @@ from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
 
@@ -31,14 +30,7 @@ SOURCE_POOLS = {
     GOOGLE_SOURCE_ID: "serpapi",
     BING_SOURCE_ID: "serpapi",
     YOUTUBE_SOURCE_ID: "youtube",
-    YOUTUBE_SEARCH_TRENDS_SOURCE_ID: "dataforseo_youtube_trends",
 }
-# Keep the one-time original MVP owner acceptance scoped to its four approved
-# sources. Optional discovery sources may be enabled independently without
-# changing the original acceptance receipt or quota exemption.
-OWNER_FRESH_ACCEPTANCE_SOURCES = frozenset({
-    WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
-})
 SOURCE_ALLOCATION_POOLS = {
     GOOGLE_SOURCE_ID: "serpapi_google",
     BING_SOURCE_ID: "serpapi_bing",
@@ -1737,7 +1729,7 @@ class PublicAdmission:
                 metadata["cache_only"] = True
         if "owner_fresh_acceptance" in value:
             if (value.get("owner_fresh_acceptance") != OWNER_FRESH_ACCEPTANCE_MARKER
-                    or set(metadata["sources"]) != OWNER_FRESH_ACCEPTANCE_SOURCES):
+                    or set(metadata["sources"]) != set(SOURCE_POOLS)):
                 raise ValueError("invalid owner fresh acceptance metadata")
             metadata["owner_fresh_acceptance"] = OWNER_FRESH_ACCEPTANCE_MARKER
         if "manual_source_refresh" in value:
@@ -1869,8 +1861,7 @@ class PublicAdmission:
                 stored_metadata = dict(request_metadata)
                 owner_fresh_acceptance = False
                 acceptance_sources = set(request_metadata.get("sources", []))
-                if (owner_fresh_acceptance_once
-                        and acceptance_sources == OWNER_FRESH_ACCEPTANCE_SOURCES):
+                if owner_fresh_acceptance_once and acceptance_sources == set(SOURCE_POOLS):
                     acceptance_state = state.get("d6_owner_fresh_acceptance")
                     if acceptance_state is None:
                         owner_fresh_acceptance = True

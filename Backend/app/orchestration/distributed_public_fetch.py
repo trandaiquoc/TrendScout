@@ -207,7 +207,6 @@ class DistributedPublicFetch:
                 BING_SOURCE_ID,
                 GOOGLE_SOURCE_ID,
                 WIKIMEDIA_SOURCE_ID,
-                YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
                 YOUTUBE_SOURCE_ID,
             )
             from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
@@ -227,17 +226,12 @@ class DistributedPublicFetch:
                     bing_enabled=bing_enabled,
                     bing_daily_budget=(bing_pool.daily_requests if bing_pool else 3),
                     youtube_enabled=True,
-                    youtube_search_trends_enabled=(
-                        YOUTUBE_SEARCH_TRENDS_SOURCE_ID in admission.policy.enabled_sources
-                    ),
                 )
             except (KeyError, TypeError, ValueError):
                 expected = None
             expected_sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, YOUTUBE_SOURCE_ID}
             if bing_enabled:
                 expected_sources.add(BING_SOURCE_ID)
-            if YOUTUBE_SEARCH_TRENDS_SOURCE_ID in admission.policy.enabled_sources:
-                expected_sources.add(YOUTUBE_SEARCH_TRENDS_SOURCE_ID)
             local_state = type(admission.store) is LocalSQLiteAtomicStateStore
             postgres_state = type(admission.store) is PostgresAtomicStateStore
             self.postgres_live = postgres_state

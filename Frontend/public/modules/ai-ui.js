@@ -41,7 +41,6 @@ function localeSource(sourceId) {
     google_web_serp: 'source.name.google',
     bing_web_serp: 'source.name.bing',
     youtube_video_search: 'source.name.youtube',
-    youtube_search_trends: 'source.name.youtube-search-trends',
     wikimedia_entity_context: 'source.name.wikimedia-content',
   })[sourceId];
   return key && t(key) !== key ? t(key) : sourceId || label('common.unavailable', 'Unavailable');

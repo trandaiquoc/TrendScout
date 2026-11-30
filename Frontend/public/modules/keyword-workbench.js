@@ -31,7 +31,7 @@ function option(select, value, key, fallback = key) {
   const node = make('option', labels(key, fallback)); node.value = value; select.append(node); return node;
 }
 function safeEvidenceUrl(value) { try { const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password&&/^(?:[a-z0-9-]+\.)*(?:wikipedia|wikimedia|wiktionary|wikiquote|wikibooks|wikinews|wikisource|wikiversity|wikivoyage|wikidata|mediawiki|wikifunctions)\.org$/i.test(url.hostname)?url.href:null; } catch { return null; } }
-function sourceName(value) { const keys={wikimedia_pageviews_top_per_country:'source.name.wikimedia',youtube_video_search:'source.name.youtube',youtube_search_trends:'source.name.youtube-search-trends',google_web_serp:'source.name.google',bing_web_serp:'source.name.bing'};return keys[value]?labels(keys[value],value):value||labels('common.unavailable','—'); }
+function sourceName(value) { const keys={wikimedia_pageviews_top_per_country:'source.name.wikimedia',youtube_video_search:'source.name.youtube',google_web_serp:'source.name.google',bing_web_serp:'source.name.bing'};return keys[value]?labels(keys[value],value):value||labels('common.unavailable','—'); }
 function safeGoogleTrendsUrl(value) { try { const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password&&url.hostname==='trends.google.com'?url.href:null; } catch { return null; } }
 function safeSerpResultUrl(value) { try { const url=new URL(value);const host=url.hostname.toLowerCase();return url.protocol==='https:'&&!url.username&&!url.password&&!url.port&&host.includes('.')&&!host.endsWith('.localhost')&&host!=='localhost'&&!/^\d+(?:\.\d+){3}$/.test(host)?url.href:null; } catch { return null; } }
 function googleTimestamp(value) { return value ? formatTimestamp(value, getLocale()) : labels('common.unavailable', 'â€”'); }
@@ -203,41 +203,6 @@ function appendGoogleTrendDetails(inspector, evidence, detail) {
     panel.append(verificationPanel);
   }
   inspector.append(panel);
-}
-
-function appendYouTubeSearchTrendDetails(inspector, evidence) {
-  if (evidence.data_source !== 'GOOGLE_TRENDS_YOUTUBE_SEARCH'
-      || evidence.property !== 'youtube') return;
-  const details = make('details', '', 'google-trend-evidence');
-  details.open = true;
-  details.append(make('summary', labels(
-    'workbench.youtube-search-trends-details', 'YouTube Search interest evidence',
-  )));
-  const grid = make('dl', '', 'workbench-detail-grid');
-  const rows = [
-    ['workbench.provider', evidence.provider_id],
-    ['workbench.market-scope', evidence.country || evidence.market_evidence],
-    ['workbench.property', evidence.property],
-    ['workbench.observed-at', evidence.observed_at],
-    ['workbench.collected-at', evidence.fetched_at],
-    ['workbench.seed-query', evidence.seed],
-    ['workbench.seed-id', evidence.seed_keyword_id],
-    ['workbench.seed-source', evidence.seed_source_id],
-    ['workbench.discovery-method', evidence.discovery_method],
-    ['workbench.relative-interest', evidence.relative_interest_0_to_100],
-    ['workbench.provider-rising-value', evidence.provider_rising_percentage],
-  ];
-  for (const [key, value] of rows) {
-    const item = make('div');
-    item.append(make('dt', labels(key, key)), make('dd', value ?? labels('common.unavailable', 'Unavailable')));
-    grid.append(item);
-  }
-  details.append(grid);
-  details.append(make('p', labels(
-    'workbench.youtube-trends-limitations',
-    'Relative interest is not search volume. Rising values come from the provider. Results were discovered from this saved seed.',
-  ), 'fine-print'));
-  inspector.append(details);
 }
 function labelled(select, key, options, fallback = key) {
   const label = make('label', labels(key, fallback), 'workbench-filter'); label.append(select); return label;
@@ -1050,7 +1015,7 @@ async function openDetail(id,trigger){const inspector=$('#workbench-detail');sta
   const classificationDetails=make('details');classificationDetails.append(make('summary',labels('workbench.classification-evidence','Why this result')));const explanation=make('dl','','workbench-detail-grid');const addExplanation=(label,value)=>{const wrap=make('div');wrap.append(make('dt',label),make('dd',value??labels('common.unavailable','Unavailable')));explanation.append(wrap);};const status=detail.classification_status||'UNKNOWN';const evidenceText=(detail.classification_rule_evidence||[]).map(entry=>entry.matched_text||entry.description).filter(Boolean).join(' · ');const fallbackKey={CLASSIFIED:'workbench.explanation-classified',AMBIGUOUS:'workbench.explanation-ambiguous',UNKNOWN:'workbench.explanation-unknown',INELIGIBLE:'workbench.explanation-ineligible'}[status]||'workbench.explanation-unknown';addExplanation(labels('workbench.reason','Why this result'),evidenceText||labels(fallbackKey,'Saved evidence does not identify a topic. This keyword remains unassigned.'));const entityDescription=detail.classified_entity_description||detail.entity_description;const entityType=detail.classified_entity_type||detail.entity_type;addExplanation(labels('workbench.entity','About this subject'),[entityDescription,entityType&&entityType!=='unknown'?entityType:null].filter(Boolean).join(' · ')||labels('workbench.entity-context-missing','No entity details are available in the saved evidence.'));classificationDetails.append(explanation);
   if(detail.classification_reason)add(labels('workbench.classification','Classification reason'),labels(`classification-reason.${detail.classification_reason}`,detail.classification_reason));
   const sourceUrl=detail.source==='google_web_serp'?safeGoogleTrendsUrl(detail.evidence?.source_url):safeEvidenceUrl(detail.evidence?.source_url||detail.entity_source_url);if(sourceUrl){const link=make('a',labels('workbench.open-source','Open source evidence'));link.href=sourceUrl;link.target='_blank';link.rel='noopener noreferrer';inspector.append(link);}
-  appendGoogleTrendDetails(inspector,evidenceData,detail);appendYouTubeSearchTrendDetails(inspector,evidenceData);
+  appendGoogleTrendDetails(inspector,evidenceData,detail);
   const evidence=make('details');evidence.append(make('summary',labels('workbench.raw-evidence','Source evidence')));const pre=make('pre');pre.textContent=JSON.stringify(detail.evidence||{},null,2);evidence.append(pre);inspector.append(fields,classificationDetails,evidence);
   const algorithm=make('details');algorithm.append(make('summary',labels('workbench.algorithm-evidence','Algorithm results')));const algorithmPre=make('pre');algorithmPre.textContent=JSON.stringify(detail.algorithm_results||[],null,2);algorithm.append(algorithmPre);inspector.append(algorithm);
   const note=make('p',labels('workbench.detail-limit','Classification and algorithm outputs describe stored evidence; they are not validated trend probabilities.'));note.className='detail-limit';const limits=make('details');limits.append(make('summary',labels('workbench.data-limitations','Data coverage limitations')));limits.append(make('p',labels('workbench.metric-limit','Approximate Wikimedia pageviews are not search volume, sales volume, or purchase intent. A single top-list observation does not prove growth. Missing observation days are unavailable, not zero.')));inspector.append(note,limits);titleHeading.focus({preventScroll:true});

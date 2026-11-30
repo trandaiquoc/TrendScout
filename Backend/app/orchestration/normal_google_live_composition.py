@@ -11,8 +11,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import httpx
-
 from app.discovery.contracts import ProcessingGrant
 from app.google_live_settings import GoogleLiveSettings
 from app.jobs.distributed_worker import DistributedFetchWorker
@@ -37,7 +35,6 @@ from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
 from app.sources.google_trends.budget import SerpApiAccountBudget
@@ -85,11 +82,6 @@ from app.sources.youtube.retention import (
     purge_expired_youtube_checkpoints,
 )
 from app.sources.youtube.storage_budget import MAX_YOUTUBE_BATCH_BYTES
-from app.sources.youtube_search_trends import (
-    DataForSEOYouTubeTrendsClient,
-    YouTubeTrendsRequest,
-)
-from app.sources.youtube_search_trends.handler import DataForSEOYouTubeTrendsHandler
 from app.storage.local_file_security import secure_private_directory
 from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
 from app.storage.local_sqlite_snapshot_blobs import LocalSQLiteSnapshotBlobs
@@ -502,26 +494,6 @@ async def normal_google_live_composition(*, user_agent,
                 or runtime_host.casefold() != config.youtube_live_host.casefold()):
             raise ValueError("owner manual YouTube LIVE requires an approved local owner host")
 
-    dataforseo_username = dataforseo_password = None
-    dataforseo_credential_status = "NOT_ENABLED"
-    if config.youtube_search_trends_approved:
-        try:
-            dataforseo_username = credential_provider.resolve("DATAFORSEO_LOGIN")
-            dataforseo_password = credential_provider.resolve("DATAFORSEO_PASSWORD")
-            if (not isinstance(dataforseo_username, str) or not dataforseo_username.strip()
-                    or not isinstance(dataforseo_password, str) or not dataforseo_password):
-                dataforseo_username = dataforseo_password = None
-                dataforseo_credential_status = "MISSING"
-            else:
-                dataforseo_credential_status = "PRESENT"
-        except Exception:
-            dataforseo_username = dataforseo_password = None
-            dataforseo_credential_status = "INVALID_CONFIG"
-    youtube_search_trends_enabled = (
-        config.youtube_search_trends_approved
-        and dataforseo_username is not None and dataforseo_password is not None
-    )
-
     uses_firestore = shared_firestore_client is not None
     retention_store = None
     if uses_firestore:
@@ -577,7 +549,6 @@ async def normal_google_live_composition(*, user_agent,
         bing_enabled=config.paid_bing_approved,
         bing_daily_budget=config.bing_daily_budget,
         youtube_enabled=True,
-        youtube_search_trends_enabled=youtube_search_trends_enabled,
     )
     admission = PublicAdmission(
         store, policy, state_key=GOOGLE_STATE_KEY,
@@ -830,8 +801,7 @@ async def normal_google_live_composition(*, user_agent,
 
         def resolve_cache_grant(source_id, now):
             if source_id not in {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID,
-                                 BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
-                                 YOUTUBE_SEARCH_TRENDS_SOURCE_ID}:
+                                 BING_SOURCE_ID, YOUTUBE_SOURCE_ID}:
                 return None
             if source_id == YOUTUBE_SOURCE_ID:
                 return youtube_cache_grant_at(now)
@@ -851,8 +821,7 @@ async def normal_google_live_composition(*, user_agent,
 
         def resolve_checkpoint(source_id, now):
             if source_id not in {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID,
-                                 BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
-                                 YOUTUBE_SEARCH_TRENDS_SOURCE_ID}:
+                                 BING_SOURCE_ID, YOUTUBE_SOURCE_ID}:
                 return None
             return CheckpointGrant(
                 source_id, "LIVE", GOOGLE_POLICY_VERSION,
@@ -863,8 +832,6 @@ async def normal_google_live_composition(*, user_agent,
             processed_sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
             if BING_SOURCE_ID in policy.enabled_sources:
                 processed_sources.add(BING_SOURCE_ID)
-            if YOUTUBE_SEARCH_TRENDS_SOURCE_ID in policy.enabled_sources:
-                processed_sources.add(YOUTUBE_SEARCH_TRENDS_SOURCE_ID)
             return tuple(ProcessingGrant(
                 source_id, True, False, now + timedelta(minutes=15), GOOGLE_POLICY_VERSION
             ) for source_id in sorted(processed_sources))
@@ -1262,56 +1229,6 @@ async def normal_google_live_composition(*, user_agent,
         google_bing_deadline_seconds = 75 if vercel_shared_live else 60
         youtube_deadline_seconds = 45 if vercel_shared_live else 60
 
-        youtube_search_trends_handler = None
-        if YOUTUBE_SEARCH_TRENDS_SOURCE_ID in policy.enabled_sources:
-            provider_http = httpx.AsyncClient(
-                timeout=httpx.Timeout(60.0, connect=5.0),
-                follow_redirects=False,
-            )
-            resources.append(provider_http)
-            provider_client = DataForSEOYouTubeTrendsClient(
-                client=provider_http,
-                username=dataforseo_username,
-                password=dataforseo_password,
-            )
-
-            def saved_keyword_seeds(context):
-                reader = getattr(collection_store, "load_keywords_for_fetch", None)
-                if not callable(reader):
-                    return []
-                saved = reader()
-                rows = saved.get("records") if isinstance(saved, dict) else None
-                if not isinstance(rows, list):
-                    return []
-                candidates = [row for row in rows if (
-                    isinstance(row, dict)
-                    and isinstance(row.get("id"), str) and row.get("id")
-                    and isinstance(row.get("keyword"), str) and row.get("keyword").strip()
-                    and row.get("source") != YOUTUBE_SEARCH_TRENDS_SOURCE_ID
-                )]
-                if not candidates:
-                    return []
-                candidates.sort(key=lambda row: (
-                    str(row.get("observed_at") or ""),
-                    str(row.get("id") or ""),
-                ))
-                selection = int(hashlib.sha256(
-                    context.job_id.encode("utf-8")
-                ).hexdigest()[:16], 16) % len(candidates)
-                row = candidates[selection]
-                return [YouTubeTrendsRequest(
-                    seed=row["keyword"], seed_keyword_id=row["id"],
-                    seed_source_id=row.get("source"),
-                    seed_origin="SAVED_KEYWORD",
-                )]
-
-            youtube_search_trends_handler = DataForSEOYouTubeTrendsHandler(
-                client=provider_client,
-                seed_provider=saved_keyword_seeds,
-                utcnow=utcnow,
-                max_seeds=1,
-            )
-
         source_handlers = D5SourceHandlers(
             query_collectors={
                 "google_web_serp": None,
@@ -1321,7 +1238,6 @@ async def normal_google_live_composition(*, user_agent,
             wikimedia=wiki,
             google_trends_handler=google_handler,
             bing_search_handler=bing_handler,
-            youtube_search_trends_handler=youtube_search_trends_handler,
             plan=DEFAULT_QUERY_PLAN,
             limits=CollectionLimits(
                 max_queries=1, max_pages_per_query=1, max_requests=3,
@@ -1360,7 +1276,6 @@ async def normal_google_live_composition(*, user_agent,
             snapshot_blobs=snapshot_blobs,
             source_order=tuple(source for source in (
                 GOOGLE_SOURCE_ID, BING_SOURCE_ID, WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID,
-                YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
             ) if source in policy.enabled_sources),
         )
         facade = DistributedPublicFetch(
@@ -1407,12 +1322,6 @@ async def normal_google_live_composition(*, user_agent,
             "rss_discovery": "LIVE_CONFIGURED" if rss_gateway else "NOT_CONFIGURED",
             "serp_verification": "LIVE_CONFIGURED" if serp_gateway else "NOT_CONFIGURED",
             "bing_serp_verification": "LIVE_CONFIGURED" if bing_gateway else "NOT_APPROVED",
-            "youtube_search_trends": (
-                "LIVE_CONFIGURED" if youtube_search_trends_handler else
-                "MISSING_CREDENTIALS" if config.youtube_search_trends_approved
-                and dataforseo_credential_status != "PRESENT" else "NOT_ENABLED"
-            ),
-            "dataforseo_credential_status": dataforseo_credential_status,
             "account_api": quota_state["status"],
             "credential_status": credential_status,
             "local_serpapi_daily_budget": config.serpapi_daily_budget,
@@ -1500,11 +1409,10 @@ async def normal_google_live_composition(*, user_agent,
                 }
             pool_names = tuple(name for name in (
                 "serpapi", "google_rss", "serpapi_google", "serpapi_bing",
-                "youtube", "youtube_other", "dataforseo_youtube_trends",
+                "youtube", "youtube_other",
             ) if name in policy.pools)
-            source_ids = tuple(source for source in (
-                YOUTUBE_SOURCE_ID, YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
-            ) if source in policy.enabled_sources)
+            source_ids = ((YOUTUBE_SOURCE_ID,)
+                          if YOUTUBE_SOURCE_ID in policy.enabled_sources else ())
             try:
                 runtime = admission.quota_runtime_snapshot(
                     pool_names, source_ids=source_ids, now=utcnow(),
@@ -1550,23 +1458,12 @@ async def normal_google_live_composition(*, user_agent,
                     youtube["last_provider_request_at"] = runtime[
                         "last_provider_request_at"
                     ][YOUTUBE_SOURCE_ID]
-                dataforseo = {"provider_quota": {"status": "UNKNOWN", "requests": None}}
-                if "dataforseo_youtube_trends" in pools:
-                    dataforseo["internal"] = pools["dataforseo_youtube_trends"]
-                if YOUTUBE_SEARCH_TRENDS_SOURCE_ID in source_ids:
-                    dataforseo["last_attempt_reserved_at"] = runtime[
-                        "last_attempt_reserved_at"
-                    ][YOUTUBE_SEARCH_TRENDS_SOURCE_ID]
-                    dataforseo["last_provider_request_at"] = runtime[
-                        "last_provider_request_at"
-                    ][YOUTUBE_SEARCH_TRENDS_SOURCE_ID]
                 return {
                     "admission_status": "AVAILABLE",
                     "operational_enabled": runtime["operational_enabled"],
                     "quota_unknown_pools": list(unknown_quota_pools),
                     "google": google,
                     "youtube": youtube,
-                    "dataforseo": dataforseo,
                 }
             except Exception:
                 return {

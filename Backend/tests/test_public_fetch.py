@@ -29,7 +29,6 @@ from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
 from app.sources.guarded_collector import CollectionLimits, GuardedQueryCollector
@@ -219,8 +218,7 @@ class PublicFetchApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(value["query_plan"]["id"], "demo-us-en")
         self.assertEqual(
             {source["source_id"] for source in value["sources"]},
-            {WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID,
-             YOUTUBE_SEARCH_TRENDS_SOURCE_ID},
+            {WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID},
         )
         sources = {source["source_id"]: source for source in value["sources"]}
         self.assertEqual(sources[WIKIMEDIA_SOURCE_ID]["adapter_status"], "IMPLEMENTED")

@@ -396,7 +396,6 @@ function evidenceSourceKey(source, evidence) {
   return ({
       wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
       youtube_video_search: 'source.name.youtube',
-      youtube_search_trends: 'source.name.youtube-search-trends',
       google_web_serp: 'source.name.google',
       google_trends: 'source.name.google-trends',
       bing_web_serp: 'source.name.bing',
@@ -743,7 +742,6 @@ function localizedSourceName(id) {
   const keys = {
     wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
     youtube_video_search: 'source.name.youtube',
-    youtube_search_trends: 'source.name.youtube-search-trends',
     google_web_serp: 'source.name.google',
     bing_web_serp: 'source.name.bing',
   };
@@ -2690,7 +2688,6 @@ function renderPersistedDataset(item) {
   const sourceNames = {
     wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
     youtube_video_search: 'source.name.youtube',
-    youtube_search_trends: 'source.name.youtube-search-trends',
     google_web_serp: 'source.name.google-trends',
     bing_web_serp: 'source.name.bing',
   };
@@ -2760,7 +2757,6 @@ function renderAnalysisSourceVolume(dataset) {
   const sourceNames = {
     wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
     youtube_video_search: 'source.name.youtube',
-    youtube_search_trends: 'source.name.youtube-search-trends',
     google_web_serp: 'source.name.google-trends',
     bing_web_serp: 'source.name.bing',
   };

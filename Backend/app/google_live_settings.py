@@ -47,7 +47,6 @@ class GoogleLiveSettings:
     youtube_live_approved: bool = False
     youtube_policy_approved: bool = YOUTUBE_POLICY_APPROVED
     youtube_live_host: str | None = None
-    youtube_search_trends_approved: bool = False
 
     @classmethod
     def from_environment(cls, environ: Mapping[str, str] | None = None):
@@ -88,9 +87,6 @@ class GoogleLiveSettings:
             youtube_policy_approved=YOUTUBE_POLICY_APPROVED,
             youtube_live_host=(environment.get("TREND_SCOUT_YOUTUBE_LIVE_HOST", "")
                                .strip() or None),
-            youtube_search_trends_approved=_flag(
-                environment, "TREND_SCOUT_SOURCE_YOUTUBE_SEARCH_TRENDS_ENABLED"
-            ),
         )
 
     @property

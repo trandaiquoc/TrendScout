@@ -16,7 +16,6 @@ const caps = {
     { source_id: 'google_web_serp', enabled_for_current_operation: true },
     { source_id: 'bing_web_serp', enabled_for_current_operation: false },
     { source_id: 'youtube_video_search', enabled_for_current_operation: true },
-    { source_id: 'youtube_search_trends', enabled_for_current_operation: false },
   ],
 };
 
@@ -34,7 +33,7 @@ test('no saved preference leaves server enabled-source defaults in control', () 
   withStorage(null, () => assert.equal(defaultFetchSourceIds(caps), null));
 });
 
-test('Vercel Shared LIVE settings initially select all approved sources', () => {
+test('Vercel Shared LIVE settings initially select all four approved sources', () => {
   const vercelCaps = {
     ...caps,
     sources: caps.sources.map((source) => ({ ...source, enabled_for_current_operation: true })),
@@ -45,7 +44,6 @@ test('Vercel Shared LIVE settings initially select all approved sources', () => 
     'google_web_serp',
     'bing_web_serp',
     'youtube_video_search',
-    'youtube_search_trends',
   ]);
 });
 
@@ -60,7 +58,6 @@ test('Vercel PostgreSQL approval includes YouTube in initial Fetch defaults', ()
     'google_web_serp',
     'bing_web_serp',
     'youtube_video_search',
-    'youtube_search_trends',
   ]);
 });
 
@@ -68,20 +65,6 @@ test('unapproved YouTube stays out of initial Fetch defaults', () => {
   assert.deepEqual(initialFetchDefaultSourceIds(caps), [
     'wikimedia_pageviews_top_per_country',
     'google_web_serp',
-  ]);
-});
-
-test('YouTube Search Trends is independently selectable without YouTube Data API consent', () => {
-  const configured = {
-    ...caps,
-    sources: caps.sources.map((source) => source.source_id === 'youtube_search_trends'
-      ? { ...source, enabled_for_current_operation: true }
-      : source),
-  };
-  assert.deepEqual(initialFetchDefaultSourceIds(configured), [
-    'wikimedia_pageviews_top_per_country',
-    'google_web_serp',
-    'youtube_search_trends',
   ]);
 });
 

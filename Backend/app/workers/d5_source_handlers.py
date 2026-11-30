@@ -25,7 +25,6 @@ from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
     source_capability,
 )
@@ -95,7 +94,6 @@ class D5SourceHandlers:
                  limits: CollectionLimits,
                  google_trends_handler: Callable | None = None,
                  bing_search_handler: Callable | None = None,
-                 youtube_search_trends_handler: Callable | None = None,
                  observation_date: Callable[[], date] | None = None,
                  shared_cache: SharedCache | None = None,
                  resolve_cache_grant: Callable[[str, datetime], CacheGrant | None] | None = None,
@@ -123,10 +121,6 @@ class D5SourceHandlers:
                 or (bing_search_handler is not None and (
                     not callable(bing_search_handler)
                     or not callable(getattr(bing_search_handler, "__call_mode__", None))
-                ))
-                or (youtube_search_trends_handler is not None and (
-                    not callable(youtube_search_trends_handler)
-                    or not callable(getattr(youtube_search_trends_handler, "__call_mode__", None))
                 ))
                 or not isinstance(plan, QueryPlan) or not isinstance(limits, CollectionLimits)
                 or (observation_date is not None and not callable(observation_date))
@@ -157,7 +151,6 @@ class D5SourceHandlers:
         self.wikimedia = wikimedia
         self.google_trends_handler = google_trends_handler
         self.bing_search_handler = bing_search_handler
-        self.youtube_search_trends_handler = youtube_search_trends_handler
         self.plan = plan
         self.limits = limits
         self.observation_date = observation_date or (lambda: datetime.now(timezone.utc).date())
@@ -195,14 +188,6 @@ class D5SourceHandlers:
                     handlers[source] = self._youtube_cache_only_handler()
                 else:
                     handlers[source] = self._unavailable_handler()
-        if self.youtube_search_trends_handler is not None:
-            async def collect_youtube_search_trends(
-                    context, handler=self.youtube_search_trends_handler):
-                return await handler(context)
-
-            setattr(collect_youtube_search_trends, "__trendscout_data_mode__",
-                    self.youtube_search_trends_handler.__call_mode__())
-            handlers[YOUTUBE_SEARCH_TRENDS_SOURCE_ID] = collect_youtube_search_trends
         async def collect_wikimedia(context):
             observation_date = self.observation_date()
             history_days = context.request_metadata.get("history_days")
@@ -215,9 +200,7 @@ class D5SourceHandlers:
         else:
             setattr(collect_wikimedia, "__trendscout_data_mode__", self.wikimedia.data_mode)
             handlers[WIKIMEDIA_SOURCE_ID] = collect_wikimedia
-        expected_sources = (_ALL_SOURCES | {YOUTUBE_SEARCH_TRENDS_SOURCE_ID}
-                            if self.youtube_search_trends_handler is not None else _ALL_SOURCES)
-        if set(handlers) != expected_sources:
+        if set(handlers) != _ALL_SOURCES:
             raise ValueError("incomplete guarded source registry")
         return handlers
 
@@ -226,21 +209,6 @@ class D5SourceHandlers:
         live_handlers = self.build()
         handlers = {}
         for source_id, live_handler in live_handlers.items():
-            if source_id == YOUTUBE_SEARCH_TRENDS_SOURCE_ID:
-                async def no_youtube_search_trends_provider(context):
-                    context.heartbeat()
-                    return {
-                        "status": "UNAVAILABLE", "data_mode": "LIVE",
-                        "record_count": 0, "records": [],
-                        "error_code": "CACHE_ONLY_MISS",
-                        "delivery_state": "UNAVAILABLE",
-                        "provider_request_count": 0,
-                        "coverage": {"cache_only": True, "provider_request_count": 0},
-                    }
-
-                setattr(no_youtube_search_trends_provider, "__trendscout_data_mode__", "LIVE")
-                handlers[source_id] = no_youtube_search_trends_provider
-                continue
             if source_id == WIKIMEDIA_SOURCE_ID:
                 async def replay_wikimedia_cache(context):
                     context.heartbeat()
@@ -293,9 +261,7 @@ class D5SourceHandlers:
 
     def read_cached_source_result(self, source_id, *, observation_date=None):
         """Replay a retained source cache entry without starting provider work."""
-        allowed_sources = (_ALL_SOURCES | {YOUTUBE_SEARCH_TRENDS_SOURCE_ID}
-                           if self.youtube_search_trends_handler is not None else _ALL_SOURCES)
-        if (source_id not in allowed_sources or self.shared_cache is None
+        if (source_id not in _ALL_SOURCES or self.shared_cache is None
                 or self.resolve_cache_grant is None):
             return None
         now = self.utcnow()

@@ -56,7 +56,6 @@ from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SEARCH_TRENDS_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
 
@@ -1079,8 +1078,6 @@ def create_app(
             expected_sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, YOUTUBE_SOURCE_ID}
             if getattr(distributed_public_fetch, "normal_bing_live", False):
                 expected_sources.add(BING_SOURCE_ID)
-            if YOUTUBE_SEARCH_TRENDS_SOURCE_ID in distributed_public_fetch.admission.policy.enabled_sources:
-                expected_sources.add(YOUTUBE_SEARCH_TRENDS_SOURCE_ID)
         elif getattr(distributed_public_fetch, "firestore_shared_live", False):
             expected_sources = set(getattr(
                 distributed_public_fetch, "normal_google_live_sources", ()
