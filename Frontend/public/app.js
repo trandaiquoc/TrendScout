@@ -1863,7 +1863,9 @@ function hasCurrentYoutubeConsent(sourceIds) {
 }
 
 function activateFetchWithPolicyConsent(controller) {
-  if (!state.fetchReady) return;
+  const cacheOnlyReady = controller?.fetchMode === 'CACHE_ONLY'
+    && canStartCacheOnly(state.capabilities);
+  if (!state.fetchReady && !cacheOnlyReady) return;
   if (!hasCurrentYoutubeConsent(controllerFetchSourceIds(controller))) return;
   void controller.activate();
 }
