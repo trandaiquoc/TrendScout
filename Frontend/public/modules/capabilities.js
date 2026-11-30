@@ -88,6 +88,29 @@ const STATUS_FIELDS = [
 ];
 const FETCH_DEFAULTS_KEY = 'trendscout.fetch-default-sources.v1';
 let sourceDescriptors = new Map();
+let sourceCapabilitiesStale = false;
+
+export function sourceCapabilityDisplay(enabled, stale) {
+  if (stale) {
+    return {
+      groupKey: enabled ? 'sources.last-known-ready' : 'sources.last-known-locked',
+      statusKey: enabled ? 'sources.status-last-known-ready' : 'sources.status-last-known-locked',
+      badgeKey: enabled ? 'source.last-known-enabled' : 'source.last-known-disabled',
+      active: false,
+    };
+  }
+  return {
+    groupKey: enabled ? 'sources.ready' : 'sources.locked',
+    statusKey: enabled ? 'sources.status-ready' : 'sources.status-locked',
+    badgeKey: enabled ? 'source.enabled' : 'source.disabled',
+    active: enabled,
+  };
+}
+
+function currentOrLastKnownStatus(status, stale, translate) {
+  const value = localizedStatus(status, translate);
+  return stale ? translate('sources.last-known-state', { status: value }) : value;
+}
 
 function enabledSourceIds(capabilities) {
   return (Array.isArray(capabilities?.sources) ? capabilities.sources : [])
@@ -436,7 +459,8 @@ function scheduleTimestamp(value, timezone) {
     : null;
 }
 
-export function renderSourceCapabilities(capabilities, translate) {
+export function renderSourceCapabilities(capabilities, translate, { stale = false } = {}) {
+  sourceCapabilitiesStale = stale === true;
   renderSerpApiProviderBudget(capabilities, translate);
   renderYouTubeBudget(capabilities, translate);
   const descriptors = new Map((Array.isArray(capabilities?.sources) ? capabilities.sources : []).map(source => [source.source_id, source]));
@@ -444,6 +468,10 @@ export function renderSourceCapabilities(capabilities, translate) {
   const grid = document.querySelector('#source-registry-list');
   const readyList = document.querySelector('#source-ready-list');
   const lockedList = document.querySelector('#source-locked-list');
+  const readyHeading = document.querySelector('#source-ready-title');
+  const lockedHeading = document.querySelector('#source-locked-title');
+  if (readyHeading) readyHeading.textContent = translate(sourceCapabilityDisplay(true, stale).groupKey);
+  if (lockedHeading) lockedHeading.textContent = translate(sourceCapabilityDisplay(false, stale).groupKey);
   const state = document.querySelector('#source-registry-state');
   if (state) {
     state.hidden = Boolean(capabilities && Array.isArray(capabilities.sources) && descriptors.size);
@@ -465,7 +493,10 @@ export function renderSourceCapabilities(capabilities, translate) {
       const adapterBadge=document.createElement('span'); adapterBadge.className='source-adapter-badge';
       const statusBadge = descriptor.local_live_verification_status === 'LOCAL_LIVE_VERIFIED'
         ? descriptor.local_live_verification_status : descriptor.adapter_status;
-      adapterBadge.textContent=localizedStatus(statusBadge,translate);
+      const localizedAdapterStatus = localizedStatus(statusBadge,translate);
+      adapterBadge.textContent = stale
+        ? translate('sources.last-known-state', { status: localizedAdapterStatus })
+        : localizedAdapterStatus;
       badges.append(adapterBadge,badge); head.append(icon,badges); card.append(head);
       const title=document.createElement('h2');
       const titleLink=document.createElement('a');
@@ -480,7 +511,10 @@ export function renderSourceCapabilities(capabilities, translate) {
       const list=document.createElement('dl'); list.className='detail-list';
       for (const [labelKey,field] of STATUS_FIELDS) {
         const label=document.createElement('dt'); label.textContent=translate(labelKey);
-        const value=document.createElement('dd'); value.textContent=field===null ? savedFetchSummary(descriptor.last_saved_fetch,translate) : localizedStatus(descriptor[field],translate);
+        const value=document.createElement('dd');
+        const status = field === null ? null : currentOrLastKnownStatus(descriptor[field], stale, translate);
+        value.textContent = field === null ? savedFetchSummary(descriptor.last_saved_fetch,translate)
+          : status;
         const row=document.createElement('div'); row.append(label,value); list.append(row);
       }
       if (descriptor.source_id === 'google_web_serp') {
@@ -595,8 +629,12 @@ export function renderSourceCapabilities(capabilities, translate) {
         if(url.protocol==='https:'&&!url.username&&!url.password){const link=document.createElement('a');link.textContent=translate('sources.official-docs');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';details.append(link);}
       } catch { /* An absent or invalid provider link is not shown. */ }
       card.append(details);
-      const enabled=descriptor.enabled_for_current_operation===true; card.classList.toggle('source-card--active',enabled);
-      badge.textContent=translate(enabled?'source.enabled':'source.disabled'); badge.classList.toggle('pill--green',enabled);
+      const enabled=descriptor.enabled_for_current_operation===true;
+      const display = sourceCapabilityDisplay(enabled, stale);
+      card.classList.toggle('source-card--active',display.active);
+      badge.textContent = translate(display.badgeKey);
+      badge.classList.toggle('pill--green',display.active);
+      badge.classList.toggle('pill--gray',!display.active);
       grid.append(card);
       const sourceButton = document.createElement('button');
       sourceButton.type = 'button';
@@ -610,7 +648,7 @@ export function renderSourceCapabilities(capabilities, translate) {
       const sourceName = document.createElement('strong');
       sourceName.textContent = descriptor.display_name || descriptor.source_id;
       const sourceStatus = document.createElement('small');
-      sourceStatus.textContent = translate(enabled ? 'sources.status-ready' : 'sources.status-locked');
+      sourceStatus.textContent = translate(display.statusKey);
       sourceCopy.append(sourceName, sourceStatus);
       sourceButton.append(sourceIcon, sourceCopy);
       sourceButton.addEventListener('click', () => showSourceDetail(descriptor.source_id, translate));
@@ -629,9 +667,11 @@ export function renderSourceCapabilities(capabilities, translate) {
     const count = Array.isArray(capabilities?.sources)
       ? capabilities.sources.filter((source) => source.enabled_for_current_operation === true).length
       : null;
-    activeCount.textContent = count == null ? '—'
+    activeCount.textContent = count == null || stale ? '—'
       : new Intl.NumberFormat(document.documentElement.lang || 'vi').format(count);
-    if (activeNote) activeNote.textContent = translate('metric.active-sources-help');
+    if (activeNote) activeNote.textContent = stale
+      ? translate('metric.active-sources-last-known', { count: count == null ? '—' : new Intl.NumberFormat(document.documentElement.lang || 'vi').format(count) })
+      : translate('metric.active-sources-help');
   }
   const sidebarStatus = document.querySelector('#sidebar-source-status');
   const sidebarDot = document.querySelector('#sidebar-source-dot');
@@ -639,18 +679,22 @@ export function renderSourceCapabilities(capabilities, translate) {
   const sourceList = Array.isArray(capabilities?.sources) ? capabilities.sources : null;
   const enabledSourceCount = sourceList?.filter((source) => source.enabled_for_current_operation === true).length;
   if (sidebarStatus) {
-    sidebarStatus.textContent = sourceList
+    sidebarStatus.textContent = sourceList && stale
+      ? translate('source.sidebar-last-known-summary', { enabled: enabledSourceCount, total: sourceList.length })
+      : sourceList
       ? translate('source.sidebar-summary', { enabled: enabledSourceCount, total: sourceList.length })
       : translate('common.unavailable');
   }
   if (mainStatus) {
-    mainStatus.textContent = sourceList
+    mainStatus.textContent = sourceList && stale
+      ? translate('source.sidebar-last-known-summary', { enabled: enabledSourceCount, total: sourceList.length })
+      : sourceList
       ? translate('source.sidebar-summary', { enabled: enabledSourceCount, total: sourceList.length })
       : translate('common.unavailable');
-    mainStatus.classList.toggle('pill--green', enabledSourceCount > 0);
-    mainStatus.classList.toggle('pill--gray', !(enabledSourceCount > 0));
+    mainStatus.classList.toggle('pill--green', !stale && enabledSourceCount > 0);
+    mainStatus.classList.toggle('pill--gray', stale || !(enabledSourceCount > 0));
   }
-  if (sidebarDot) sidebarDot.className = `status-dot ${enabledSourceCount > 0 ? 'status-dot--green' : 'status-dot--muted'}`;
+  if (sidebarDot) sidebarDot.className = `status-dot ${!stale && enabledSourceCount > 0 ? 'status-dot--green' : 'status-dot--muted'}`;
 }
 
 export function showSourceDetail(sourceId, translate = (key) => key) {
@@ -682,7 +726,8 @@ export function showSourceDetail(sourceId, translate = (key) => key) {
   const readiness = descriptor?.operational_readiness || descriptor?.configuration_status
     || descriptor?.adapter_status;
   capabilityRow(rows, translate('sources.connection-status'), readiness
-    ? localizedStatus(readiness, translate) : translate('common.unavailable'));
+    ? currentOrLastKnownStatus(readiness, sourceCapabilitiesStale, translate)
+    : translate('common.unavailable'));
   capabilityRow(rows, translate('sources.latest-fetch'), savedFetchSummary(saved, translate));
   const recordCount = Number.isInteger(saved.record_count) && saved.record_count >= 0
     ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(saved.record_count)

@@ -1905,7 +1905,7 @@ function applyPublicCapabilities(capabilities) {
       || state.fetchPresentation.kind === 'policy-consent-required') {
     state.fetchPresentation = { kind: 'disabled', busy: false };
   }
-  renderSourceCapabilities(capabilities, t);
+  renderSourceCapabilities(capabilities, t, { stale: state.capabilitiesStale });
   openSourceDetail(state.activeRoute);
   renderFetchDefaults(capabilities, t);
   renderFetchPresentation();
@@ -3781,7 +3781,7 @@ function bindEvents() {
       renderDetail(state.detail);
     }
     if (state.capabilities) {
-      renderSourceCapabilities(state.capabilities, t);
+      renderSourceCapabilities(state.capabilities, t, { stale: state.capabilitiesStale });
     }
     if (state.persistedDataset) renderPersistedDataset(state.persistedDataset);
     if (state.run) updateRun(state.run);
