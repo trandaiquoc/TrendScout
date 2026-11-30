@@ -273,6 +273,39 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(exhausted["error_code"], "AI_INVALID_OUTPUT")
         self.assertEqual(exhausted_engine.resume_calls, [])
 
+    def test_ai_failure_persists_partial_processed_count_on_parent_fetch(self):
+        class ExhaustedAI:
+            @staticmethod
+            def get_job(job_id):
+                return {"job_id": job_id, "status": "INVALID_OUTPUT",
+                        "error_code": "AI_INVALID_OUTPUT", "attempt_count": 4,
+                        "processed": 12}
+
+        fetch_id = "ai-fetch-partial-progress-on-failure"
+        stamp = datetime.now(timezone.utc).isoformat()
+        self.store.begin_fetch_processing(fetch_id, [])
+        self.store.persist_dataset_snapshot(
+            fetch_id, status="SUCCESS", data_mode="LIVE", source_manifest=[],
+            provider_record_count=1, received_record_count=1, retained_keyword_count=1,
+            rejected_record_count=0, observation_start=None, observation_end=None,
+            fetched_at=stamp, quality_flags=[], processing_status="PROCESSING",
+            created_at=stamp,
+        )
+        self.store.persist_fetch_ai_jobs(fetch_id, [
+            {"job_id": "ai_partial_failure", "keyword_ids": [f"keyword-{i}" for i in range(40)]},
+        ])
+        service = CollectionService(self.store, ai_engine=ExhaustedAI())
+
+        result = service.resume_fetch_ai_batch(fetch_id)
+
+        self.assertEqual(result["status"], "MODEL_UNAVAILABLE")
+        self.assertEqual(result["processed"], 12)
+        job, _created = self.store.collection_job(fetch_id)
+        self.assertEqual(job["processed"], 12)
+        entries = json.loads(job["ai_jobs"]) if isinstance(job["ai_jobs"], str) else job["ai_jobs"]
+        self.assertEqual(entries[0]["processed"], 12)
+        self.assertEqual(entries[0]["error_code"], "AI_INVALID_OUTPUT")
+
     def test_collection_job_status_reads_only_the_first_incomplete_ai_state(self):
         from types import SimpleNamespace
 

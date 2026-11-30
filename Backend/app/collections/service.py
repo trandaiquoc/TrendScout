@@ -752,6 +752,13 @@ class CollectionService:
                         "stage": "CLASSIFYING_AI_WAITING", "continuation_required": False,
                         "processed": processed, "ai_job_ids": ids, "error_code": error_code,
                         "retry_at": result.get("retry_at")}
+            # Keep the parent Fetch cursor aligned with durable partial progress
+            # even when a later AI batch fails validation or becomes unavailable.
+            item["status"] = result.get("status") or "INVALID_OUTPUT"
+            item["processed"] = max(0, result.get("processed", 0))
+            item["error_code"] = error_code
+            self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+            processed += item["processed"]
             self._model_unavailable_result(
                 fetch_id, available=job.get("available", 0),
                 skipped=job.get("skipped", 0), policy_excluded=0,
@@ -760,9 +767,10 @@ class CollectionService:
                 algorithms={"analysis_status": job.get("algorithm_processing_status", "UNKNOWN")},
             )
             self._update_job(fetch_id, status="MODEL_UNAVAILABLE", stage="MODEL_UNAVAILABLE",
-                             error_code=error_code)
+                             processed=processed, error_code=error_code)
             return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
                     "stage": "MODEL_UNAVAILABLE", "error_code": error_code,
+                    "processed": processed,
                     "ai_job_ids": ids}
 
         if any(isinstance(item, dict) and isinstance(item.get("job_id"), str)
