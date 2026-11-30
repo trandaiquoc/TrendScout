@@ -13,13 +13,58 @@ const element = (tag, text = null, className = '') => {
 const getErrorMessage = (error, fallback) => error && typeof error.message === 'string' ? error.message : t(fallback);
 
 export function initializeResearchWorkspace({ announce, localizedSourceName }) {
-  const state = { researchKeywords: [], researchEditId: null, researchRecords: [], researchNext: null, researchSequence: 0 };
+  const state = { researchKeywords: [], researchEditId: null, researchRecords: [], researchNext: null, researchSequence: 0,
+    prefillKeywordId: '', prefillCollectionIds: [] };
   let listTimer, keywordTimer;
   let keywordSequence = 0;
+function applyResearchLinkContext() {
+  const params = new URLSearchParams(window.location.search);
+  const keywordId = params.get('keyword_id') || '';
+  const collectionId = params.get('collection_id') || '';
+  state.prefillKeywordId = /^[a-f0-9]{64}$/i.test(keywordId) ? keywordId : '';
+  state.prefillCollectionIds = collectionId && collectionId.length <= 128
+    && /^[A-Za-z0-9._:-]+$/.test(collectionId) ? [collectionId] : [];
+  const hint = $('#research-link-context');
+  if (hint) {
+    const messages = [];
+    if (state.prefillKeywordId) messages.push(t('research.keyword-prefill-context'));
+    if (state.prefillCollectionIds.length) messages.push(t('research.collection-prefill-context'));
+    hint.hidden = !messages.length;
+    hint.textContent = messages.join(' ');
+  }
+}
+
+function prefillResearchSubject(item) {
+  if (item?.keyword && !$('#research-subject')?.value.trim()) {
+    $('#research-subject').value = item.keyword;
+  }
+}
+
+async function loadContextKeyword(keywordId, sequence) {
+  try {
+    const item = await getJson(`/api/v1/collections/keywords/${encodeURIComponent(keywordId)}`, {
+      locale: getLocale(),
+    });
+    const resolvedId = item?.keyword_id || item?.id;
+    if (sequence !== keywordSequence || resolvedId !== keywordId || typeof item.keyword !== 'string') return;
+    const option = new Option(`${item.keyword} · ${item.source || '—'} · ${item.observed_at || item.observation_date || '—'}`, keywordId);
+    const select = $('#research-keyword');
+    if (![...select.options].some((candidate) => candidate.value === keywordId)) select.add(option);
+    state.researchKeywords = [item, ...state.researchKeywords.filter((candidate) => (candidate.keyword_id || candidate.id) !== keywordId)];
+    select.value = keywordId;
+    prefillResearchSubject(item);
+  } catch (error) {
+    if (sequence === keywordSequence) {
+      $('#research-form-status').textContent = getErrorMessage(error, 'research.keyword-context-load-error');
+    }
+  }
+}
+
 async function loadResearchWorkspace() {
+  applyResearchLinkContext();
   const keywordSeq = ++keywordSequence;
   const recordSeq = ++state.researchSequence;
-  const priorKeyword = $('#research-keyword')?.value || '';
+  const priorKeyword = $('#research-keyword')?.value || state.prefillKeywordId;
   const params = new URLSearchParams();
   const query = $('#research-list-search')?.value.trim() || '';
   const status = $('#research-list-status')?.value || '';
@@ -32,6 +77,15 @@ async function loadResearchWorkspace() {
     });
     if (keywordSeq === keywordSequence && bootstrap?.keywords) {
       renderResearchKeywords(bootstrap.keywords, priorKeyword);
+      if (state.prefillKeywordId) {
+        const item = state.researchKeywords.find((candidate) => (candidate.keyword_id || candidate.id) === state.prefillKeywordId);
+        if (item) {
+          $('#research-keyword').value = state.prefillKeywordId;
+          prefillResearchSubject(item);
+        } else {
+          await loadContextKeyword(state.prefillKeywordId, keywordSeq);
+        }
+      }
     }
     if (recordSeq === state.researchSequence && bootstrap?.research) {
       renderResearchPage(bootstrap.research);
@@ -213,6 +267,7 @@ async function saveResearchRecord(event) {
   const status=$('#research-form-status');
   const editId=state.researchEditId;
   if(editId)delete payload.keyword_id;
+  else if(state.prefillCollectionIds.length)payload.collection_ids=[...state.prefillCollectionIds];
   try { await requestJson(editId?'/api/v1/research/'+encodeURIComponent(editId):'/api/v1/research',{method:editId?'PATCH':'POST',body:payload,locale:getLocale()});
     cancelResearchEdit();
     status.textContent=t(editId?'research.updated':'research.saved');
