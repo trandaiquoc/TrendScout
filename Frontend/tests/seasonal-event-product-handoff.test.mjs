@@ -23,6 +23,7 @@ test('seasonal events preserve linked keyword or Collection IDs and date context
   assert.match(calendar, /sourceLabel\(item\.source\)/);
   assert.match(calendar, /link\.href = `\/collections\?keyword_id=/);
   assert.match(calendar, /link\.dataset\.deepRoute = 'true'/);
+  assert.match(calendar, /link\.href = `\/products\?idea_id=.*?link\.dataset\.deepRoute = 'true'/);
 
   assert.match(aiUi, /function navigateToProducts\(ids, \{ seasonalEventId = '', seasonalEventYear = null \} = \{\}\)/);
   assert.match(aiUi, /url\.searchParams\.append\('keyword_id', id\)/);

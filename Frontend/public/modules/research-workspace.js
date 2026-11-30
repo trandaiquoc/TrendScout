@@ -201,10 +201,10 @@ function renderResearchRecords(items) {
     card.append(element('p',sourceMeta,'fine-print'));
     const relations=element('div',null,'research-record-links');
     if(item.product_idea_id && /^[a-f0-9]{32}$/i.test(item.product_idea_id)){
-      const product=element('a',t('research.link-product'));product.href='/products?idea_id='+encodeURIComponent(item.product_idea_id);product.dataset.route='products';relations.append(product);
+      const product=element('a',t('research.link-product'));product.href='/products?idea_id='+encodeURIComponent(item.product_idea_id);product.dataset.route='products';product.dataset.deepRoute='true';relations.append(product);
     }
     if(item.keyword_id){
-      const keyword=element('a',item.keyword || t('research.open-keyword'));keyword.href='/keywords?keyword_id='+encodeURIComponent(item.keyword_id);keyword.dataset.route='keywords';relations.append(keyword);
+      const keyword=element('a',item.keyword || t('research.open-keyword'));keyword.href='/keywords?keyword_id='+encodeURIComponent(item.keyword_id);keyword.dataset.route='keywords';keyword.dataset.deepRoute='true';relations.append(keyword);
     }
     for(const id of Array.isArray(item.collection_ids)?item.collection_ids:[]){
       if(typeof id!=='string'||!id||id.length>128)continue;

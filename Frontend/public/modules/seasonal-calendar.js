@@ -119,7 +119,7 @@ export function initializeSeasonalCalendar({ announce = () => {} } = {}) {
     }));
     evidence.append(node('h3', `${label('calendar.products', 'Product opportunities')} (${event.product_idea_ids.length})`));
     evidence.append(linkedLabels(event.product_idea_ids, products, (item) => {
-      const link = node('a', item.display?.product_name || item.id); link.href = `/products?idea_id=${encodeURIComponent(item.id)}`; link.dataset.route = 'products'; return link;
+      const link = node('a', item.display?.product_name || item.id); link.href = `/products?idea_id=${encodeURIComponent(item.id)}`; link.dataset.route = 'products'; link.dataset.deepRoute = 'true'; return link;
     }));
     card.append(evidence);
 

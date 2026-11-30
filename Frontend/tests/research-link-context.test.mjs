@@ -42,6 +42,12 @@ test('Research resolves a linked saved keyword and carries Collection context on
   assert.match(save, /requestJson\(editId\?/);
 });
 
+test('saved Research reverse links preserve Product and Keyword identifiers', async () => {
+  const research = await readFile(researchUrl, 'utf8');
+  assert.match(research, /product\.href=.*?idea_id=.*?product\.dataset\.deepRoute='true'/);
+  assert.match(research, /keyword\.href=.*?keyword_id=.*?keyword\.dataset\.deepRoute='true'/);
+});
+
 test('saved Research can be deleted after explicit confirmation', async () => {
   const research = await readFile(researchUrl, 'utf8');
   assert.match(research, /window\.confirm\(t\('research\.delete-confirm'/);
