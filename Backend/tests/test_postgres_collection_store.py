@@ -1733,6 +1733,9 @@ def test_research_repository_preserves_scope_filters_and_crud():
             assert store.list_research(status="DRAFT")["total"] == 0
             assert store.update_research("missing", {"status": "ARCHIVED"},
                                          "2026-11-25T13:00:00+00:00") is None
+            assert store.delete_research(record["id"]) is True
+            assert store.delete_research(record["id"]) is False
+            assert store.list_research()["total"] == 0
             with pytest.raises(ValueError, match="RESEARCH_KEYWORD_NOT_FOUND"):
                 store.create_research({**record, "id": "research-missing-keyword",
                                        "keyword_id": "missing"})

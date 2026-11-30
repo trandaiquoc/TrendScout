@@ -41,3 +41,9 @@ test('Research resolves a linked saved keyword and carries Collection context on
   assert.doesNotMatch(research.slice(loadStart, loadEnd), /requestJson\(/);
   assert.match(save, /requestJson\(editId\?/);
 });
+
+test('saved Research can be deleted after explicit confirmation', async () => {
+  const research = await readFile(researchUrl, 'utf8');
+  assert.match(research, /window\.confirm\(t\('research\.delete-confirm'/);
+  assert.match(research, /requestJson\('\/api\/v1\/research\/'.*method:'DELETE'/);
+});

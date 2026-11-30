@@ -2342,6 +2342,11 @@ class CollectionStore:
                              (identifier,)).fetchone()
         return dict(row)
 
+    def delete_research(self, identifier):
+        with self.connect() as db:
+            cursor = db.execute("DELETE FROM research_records WHERE id=?", (identifier,))
+        return cursor.rowcount > 0
+
     def suggestions(self):
         with self.connect() as db:
             return [_proposal_view(row) for row in db.execute("SELECT * FROM proposals p WHERE p.status='PENDING' "

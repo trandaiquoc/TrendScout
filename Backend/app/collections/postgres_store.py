@@ -451,6 +451,10 @@ class PostgresCollectionStore(PostgresCollectionReader):
             return _json_result(row) if row else None
         return self._write(operation)
 
+    def delete_research(self, identifier):
+        return self._write(lambda db: db.execute(sql.SQL("DELETE FROM {} WHERE id=%s")
+            .format(self._table("research_records")), (identifier,)).rowcount > 0)
+
     def run_algorithm_analysis(self, operation):
         """Run algorithm reads and writes inside one serialized transaction."""
         # The cohort pass is CPU-bound while holding this transaction and can exceed 30s.

@@ -141,13 +141,17 @@ async function sendRequestJson(path, {
       redirect: 'error',
     });
     let body;
-    try {
-      body = await response.json();
-    } catch {
-      const message = controller.signal.aborted
-        ? (locale === 'en' ? 'The request timed out.' : 'Yêu cầu đã quá thời gian chờ.')
-        : (locale === 'en' ? 'The backend returned an invalid response.' : 'Backend trả về dữ liệu không hợp lệ.');
-      throw new ApiError(message, response.status);
+    if (response.status === 204) {
+      body = null;
+    } else {
+      try {
+        body = await response.json();
+      } catch {
+        const message = controller.signal.aborted
+          ? (locale === 'en' ? 'The request timed out.' : 'Yêu cầu đã quá thời gian chờ.')
+          : (locale === 'en' ? 'The backend returned an invalid response.' : 'Backend trả về dữ liệu không hợp lệ.');
+        throw new ApiError(message, response.status);
+      }
     }
     if (!response.ok) {
       const code = body?.detail?.code || body?.code;

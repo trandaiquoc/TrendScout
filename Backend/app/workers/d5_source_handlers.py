@@ -209,6 +209,31 @@ class D5SourceHandlers:
         live_handlers = self.build()
         handlers = {}
         for source_id, live_handler in live_handlers.items():
+            if source_id == WIKIMEDIA_SOURCE_ID:
+                async def replay_wikimedia_cache(context):
+                    context.heartbeat()
+                    result = self.read_cached_source_result(WIKIMEDIA_SOURCE_ID)
+                    context.heartbeat()
+                    if result is None:
+                        return {
+                            "status": "UNAVAILABLE", "data_mode": "LIVE",
+                            "record_count": 0, "records": [],
+                            "error_code": "CACHE_ONLY_MISS",
+                            "delivery_state": "UNAVAILABLE",
+                            "provider_request_count": 0,
+                            "coverage": {"cache_only": True,
+                                         "provider_request_count": 0},
+                        }
+                    coverage = result.get("coverage")
+                    coverage = dict(coverage) if isinstance(coverage, dict) else {}
+                    coverage["cache_only"] = True
+                    result["coverage"] = coverage
+                    return result
+
+                handlers[source_id] = replay_wikimedia_cache
+                setattr(replay_wikimedia_cache, "__trendscout_data_mode__", "LIVE")
+                continue
+
             async def cache_only(context, handler=live_handler):
                 metadata = dict(context.request_metadata)
                 metadata["cache_only"] = True

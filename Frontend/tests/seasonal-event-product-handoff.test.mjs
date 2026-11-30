@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+
+const publicUrl = new URL('../public/', import.meta.url);
+
+test('seasonal events preserve linked keyword or Collection IDs and date context on Product handoff', async () => {
+  const [calendar, aiUi, html, english, vietnamese] = await Promise.all([
+    readFile(new URL('modules/seasonal-calendar.js', publicUrl), 'utf8'),
+    readFile(new URL('modules/ai-ui.js', publicUrl), 'utf8'),
+    readFile(new URL('index.html', publicUrl), 'utf8'),
+    readFile(new URL('modules/i18n/en.js', publicUrl), 'utf8'),
+    readFile(new URL('modules/i18n/vi.js', publicUrl), 'utf8'),
+  ]);
+
+  assert.match(calendar, /const context = \{ seasonalEventId: event\.id, seasonalEventYear: Number\(yearSelect\.value\) \}/);
+  assert.match(calendar, /keywordIds: event\.keyword_ids, \.\.\.context/);
+  assert.match(calendar, /collectionId: event\.collection_ids\[0\], \.\.\.context/);
+  assert.match(calendar, /trendscout:seasonal-event-products/);
+  assert.doesNotMatch(calendar, /if \(event\.keyword_ids\.length \|\| event\.collection_ids\.length\)/);
+
+  assert.match(aiUi, /function navigateToProducts\(ids, \{ seasonalEventId = '', seasonalEventYear = null \} = \{\}\)/);
+  assert.match(aiUi, /url\.searchParams\.append\('keyword_id', id\)/);
+  assert.match(aiUi, /url\.searchParams\.set\('seasonal_event_id', seasonalEventId\)/);
+  assert.match(aiUi, /url\.searchParams\.set\('seasonal_event_year', String\(seasonalEventYear\)\)/);
+  assert.match(aiUi, /seasonal-calendar\?year=\$\{year\}/);
+  assert.match(aiUi, /loadSeasonalEventContextFromRoute\(\)/);
+  assert.match(aiUi, /ai-product-seasonal-context/);
+  assert.match(aiUi, /trendscout:seasonal-event-products/);
+  assert.doesNotMatch(aiUi.slice(aiUi.indexOf('function loadSeasonalEventContextFromRoute'), aiUi.indexOf('async function loadSelectedIdsFromRoute')),
+    /submitRecommendation|requestJson/);
+
+  assert.match(html, /id="ai-product-seasonal-context"[^>]*hidden/);
+  assert.match(english, /"ai\.products\.seasonal-context":/);
+  assert.match(vietnamese, /"ai\.products\.seasonal-context":/);
+});

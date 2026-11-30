@@ -13,7 +13,7 @@ test('initial dashboard uses one bootstrap read and does not preflight a separat
   assert.notEqual(bootstrapEnd, -1);
   const bootstrap = app.slice(bootstrapStart, bootstrapEnd);
   assert.match(bootstrap, /getJson\('\/api\/v1\/dashboard\/bootstrap\?' \+ query/);
-  assert.match(bootstrap, /loadAnalytics\(data\.analytics\)/);
+  assert.match(bootstrap, /loadAnalytics\(data\.analytics, \{ includeDetails: false \}\)/);
   assert.match(bootstrap, /state\.activeRoute\?\.tab !== 'analysis'/);
   assert.match(bootstrap, /loadKeywords\(data\.keywords\)/);
 
@@ -84,6 +84,22 @@ test('Dashboard shows persisted cross-source observations instead of a Wikimedia
   assert.match(app.slice(analyticsStart, analyticsEnd), /if \(data\.keywords\)\s*\{\s*renderDashboardRecentKeywords\(data\.keywords\);\s*renderDashboardProviderGrowth\(data\.keywords\);\s*\}/);
   assert.match(app.slice(analyticsStart, analyticsEnd), /localizedStatus\('status\.', successful\.status \|\| 'UNKNOWN'\)/);
   assert.doesNotMatch(app, /renderObservedVolumeChart|top_observed_context/);
+});
+
+test('Dashboard defers analysis-only DOM until the Analysis tab is opened', async () => {
+  const app = await readFile(appUrl, 'utf8');
+  const analyticsStart = app.indexOf('async function loadAnalytics(');
+  const analyticsEnd = app.indexOf('\nasync function loadDashboardBootstrap', analyticsStart);
+  assert.notEqual(analyticsStart, -1);
+  assert.notEqual(analyticsEnd, -1);
+  const analytics = app.slice(analyticsStart, analyticsEnd);
+  assert.match(analytics, /async function loadAnalytics\(preloadedData = null, \{ includeDetails = true \} = \{\}\)/);
+  assert.match(analytics, /if \(includeDetails\) renderQualitySnapshot\(latest\)/);
+  assert.match(analytics, /if \(!includeDetails\) return;[\s\S]*?renderDataTable\(\$\('#analysis-source-volume'\)/);
+  const tabStart = app.indexOf('function setDashboardTab(');
+  const tabEnd = app.indexOf('\nfunction updateNavigationLabels', tabStart);
+  assert.match(app.slice(tabStart, tabEnd), /selected === 'analysis' && state\.analytics\?\.view !== 'full'\) void loadAnalytics\(\)/);
+  assert.match(app, /void loadAnalytics\(state\.analytics, \{ includeDetails: state\.analytics\.view === 'full' \}\)/);
 });
 
 test('dashboard links a favicon that exists in the staged public assets', async () => {

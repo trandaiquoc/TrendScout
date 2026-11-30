@@ -2131,6 +2131,79 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(youtube["provider_request_count"], 0)
         self.assertEqual(youtube["coverage"]["cached_provider_request_count"], 1)
 
+    async def test_wikimedia_cache_only_replays_retained_observation_without_date_rejection(self):
+        cache = SharedCache(SqliteTestStore(self.path))
+        cache_scope_date = NOW.date() - timedelta(days=2)
+        actual_observation_date = cache_scope_date - timedelta(days=1)
+
+        def cache_grant(source_id, now):
+            return CacheGrant(
+                source_id, "wikimedia-cache-only-v1", now + timedelta(days=14),
+                max_fresh_seconds=24 * 3600, max_stale_seconds=7 * 24 * 3600,
+                max_retention_seconds=14 * 24 * 3600, allowed=True,
+            )
+
+        capability = source_capability(WIKIMEDIA_SOURCE_ID)
+        scope = CacheScope(
+            source_id=WIKIMEDIA_SOURCE_ID,
+            provider_id=capability.provider_id,
+            query=f"{DEFAULT_QUERY_PLAN.fingerprint}:{cache_scope_date.isoformat()}",
+            plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
+            market=DEFAULT_QUERY_PLAN.market,
+            language=DEFAULT_QUERY_PLAN.language or "all",
+            window=DEFAULT_QUERY_PLAN.time_filter_rule,
+            parser_version=f"source-v{capability.capability_version}",
+            policy_version="wikimedia-cache-only-v1",
+        )
+        cached_record = {
+            "source_id": WIKIMEDIA_SOURCE_ID,
+            "observation_date": actual_observation_date.isoformat(),
+            "page_title": "Saved Wikimedia evidence",
+        }
+        fetched_at = NOW - timedelta(days=2)
+        cache.put(
+            scope, grant=cache_grant(WIKIMEDIA_SOURCE_ID, fetched_at), origin="LIVE",
+            payload={
+                "status": "SUCCESS", "data_mode": "LIVE", "records": [cached_record],
+                "record_count": 1, "provider_request_count": 1,
+                "coverage": {"provider_request_count": 1,
+                             "observation_date": actual_observation_date.isoformat()},
+            },
+            fetched_at=fetched_at, now=fetched_at,
+        )
+
+        handlers = D5SourceHandlers(
+            query_collectors={GOOGLE_SOURCE_ID: None, BING_SOURCE_ID: None,
+                              YOUTUBE_SOURCE_ID: None},
+            wikimedia=None, plan=DEFAULT_QUERY_PLAN,
+            limits=CollectionLimits(max_queries=1, max_pages_per_query=1, max_requests=1),
+            observation_date=lambda: NOW.date(), shared_cache=cache,
+            resolve_cache_grant=cache_grant, max_wikimedia_date_attempts=3,
+            unavailable_mode="LIVE", utcnow=self.clock,
+        )
+        heartbeats = []
+        context = SourceWorkContext(
+            job_id="wikimedia-cache-only-test", owner="test", fence=1,
+            source_id=WIKIMEDIA_SOURCE_ID,
+            plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
+            job_expires_at=NOW + timedelta(minutes=5), resume_snapshot=None,
+            checkpoint=lambda _snapshot: 1, heartbeat=lambda: heartbeats.append(True) or "ok",
+            request_metadata={"cache_only": True},
+        )
+
+        result = await handlers.build_cache_only()[WIKIMEDIA_SOURCE_ID](context)
+
+        self.assertEqual(result["status"], "SUCCESS")
+        self.assertEqual(result["delivery_state"], "STALE_CACHE")
+        self.assertEqual(result["records"], [cached_record])
+        self.assertEqual(result["coverage"]["observation_date"],
+                         actual_observation_date.isoformat())
+        self.assertTrue(result["coverage"]["cache_only"])
+        self.assertEqual(result["provider_request_count"], 0)
+        self.assertEqual(result["coverage"]["provider_request_count"], 0)
+        self.assertEqual(result["coverage"]["cached_provider_request_count"], 1)
+        self.assertEqual(len(heartbeats), 2)
+
     async def test_d6_acceptance_refreshes_youtube_once_without_bypassing_provider_gate(self):
         cache = SharedCache(SqliteTestStore(self.path))
         current = [NOW]

@@ -69,6 +69,21 @@ test('ordinary API calls keep the standard timeout and callers may override it',
   assert.equal(await requestedTimeout('/api/v1/collections', { timeoutMs: 7_000 }), 7_000);
 });
 
+test('successful 204 mutation responses are accepted without a JSON body', async () => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (_path, options) => {
+    assert.equal(options.method, 'DELETE');
+    return new Response(null, { status: 204 });
+  };
+  try {
+    assert.equal(await requestJson(`/api/v1/research/${'a'.repeat(32)}`, {
+      method: 'DELETE',
+    }), null);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test('identical concurrent page reads share one same-origin request', async () => {
   const previousFetch = globalThis.fetch;
   let fetchCount = 0;

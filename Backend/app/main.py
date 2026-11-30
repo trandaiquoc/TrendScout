@@ -151,7 +151,7 @@ def _is_vercel_shared_live_request(settings, method, path, *, enabled):
         or path.startswith("/api/v1/collections/")
         and method in {"GET", "POST", "PATCH", "PUT", "DELETE"}
         or path == "/api/v1/research" and method == "POST"
-        or path.startswith("/api/v1/research/") and method == "PATCH"
+        or path.startswith("/api/v1/research/") and method in {"PATCH", "DELETE"}
         or path == "/api/v1/watchlist" and method in {"GET", "POST"}
         or path.startswith("/api/v1/watchlist/") and method == "DELETE"
         or path == "/api/v1/niches" and method in {"GET", "POST"}
@@ -509,7 +509,7 @@ def _persists_vercel_collections(method, path):
         and method in {"POST", "PATCH", "PUT", "DELETE"}
     ) or (
         path == "/api/v1/research" and method == "POST"
-        or path.startswith("/api/v1/research/") and method == "PATCH"
+        or path.startswith("/api/v1/research/") and method in {"PATCH", "DELETE"}
         or path == "/api/v1/watchlist" and method == "POST"
         or path.startswith("/api/v1/watchlist/") and method == "DELETE"
         or path == "/api/v1/niches" and method == "POST"

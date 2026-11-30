@@ -172,6 +172,21 @@ function renderResearchRecords(items) {
     heading.append(element('h3',item.subject));
     const edit=element('button',t('research.edit'),'button button-secondary');edit.type='button';edit.addEventListener('click',()=>beginResearchEdit(item));
     heading.append(edit);
+    const remove=element('button',t('research.delete'),'button button-secondary');
+    remove.type='button';
+    remove.setAttribute('aria-label',t('research.delete-named',{subject:item.subject}));
+    remove.addEventListener('click',async()=>{
+      if(!window.confirm(t('research.delete-confirm',{subject:item.subject})))return;
+      remove.disabled=true;
+      try {
+        await requestJson('/api/v1/research/'+encodeURIComponent(item.id),{method:'DELETE',locale:getLocale()});
+        announce(t('research.deleted'));
+        await loadResearchRecords();
+      } catch(error) {
+        announce(getErrorMessage(error,'research.delete-error'),true);
+      } finally { remove.disabled=false; }
+    });
+    heading.append(remove);
     const status=element('select'); status.setAttribute('aria-label',t('research.status-for',{subject:item.subject}));
     for(const value of ['DRAFT','RESEARCHING','NEEDS_REVIEW','VALIDATED','ARCHIVED'])status.add(new Option(t(['research','status',value.toLowerCase()].join('.')),value));
     status.value=item.status; status.addEventListener('change',async()=>{

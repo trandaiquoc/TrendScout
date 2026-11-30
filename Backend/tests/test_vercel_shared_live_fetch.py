@@ -1597,11 +1597,13 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
             ("GET", "/api/v1/research/bootstrap"),
             ("POST", "/api/v1/research"),
             ("PATCH", "/api/v1/research/research-id"),
+            ("DELETE", "/api/v1/research/research-id"),
         ):
             with self.subTest(method=method, path=path):
                 self.assertTrue(_is_vercel_shared_live_request(
                     settings, method, path, enabled=True,
                 ))
+                self.assertTrue(_vercel_collection_snapshot_required(method, path))
         self.assertTrue(_persists_vercel_collections("POST", "/api/v1/research"))
         self.assertTrue(_vercel_collection_snapshot_required(
             "GET", "/api/v1/research/bootstrap",
@@ -1611,6 +1613,9 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.assertTrue(_persists_vercel_collections(
             "PATCH", "/api/v1/research/research-id",
+        ))
+        self.assertTrue(_persists_vercel_collections(
+            "DELETE", "/api/v1/research/research-id",
         ))
 
     def test_watchlist_routes_use_snapshot_and_persist_mutations(self):

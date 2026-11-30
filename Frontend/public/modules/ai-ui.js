@@ -18,6 +18,7 @@ let capabilitiesLoadedAt = 0;
 let capabilitySequence = 0;
 let searchSequence = 0;
 let selectionHydrationSequence = 0;
+let seasonalContextSequence = 0;
 let selectedKeywords = new Map();
 let requestKey = null;
 let activeRecommendationJob = null;
@@ -104,22 +105,34 @@ async function loadCapabilities(force = false) {
   return capabilities;
 }
 
-function navigateToProducts(ids) {
+function navigateToProducts(ids, { seasonalEventId = '', seasonalEventYear = null } = {}) {
   const unique = [...new Set(ids)].filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 64);
-  if (!unique.length || unique.length > 20) {
+  const hasSeasonalContext = typeof seasonalEventId === 'string'
+    && /^[a-z0-9-]{1,64}$/.test(seasonalEventId)
+    && Number.isInteger(seasonalEventYear) && seasonalEventYear >= 2020 && seasonalEventYear <= 2100;
+  if ((!unique.length && !hasSeasonalContext) || unique.length > 20) {
     setStatus(t('ai.products.scope-limit', { max: 20 }), true);
     return;
   }
   const url = new URL('/products', window.location.origin);
   unique.forEach((id) => url.searchParams.append('keyword_id', id));
+  if (hasSeasonalContext) {
+    url.searchParams.set('seasonal_event_id', seasonalEventId);
+    url.searchParams.set('seasonal_event_year', String(seasonalEventYear));
+  }
   window.history.pushState(null, '', `${url.pathname}${url.search}`);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
-function navigateToCollectionProducts(collectionId) {
+function navigateToCollectionProducts(collectionId, { seasonalEventId = '', seasonalEventYear = null } = {}) {
   if (typeof collectionId !== 'string' || !collectionId || collectionId.length > 128) return;
   const url = new URL('/products', window.location.origin);
   url.searchParams.set('collection_id', collectionId);
+  if (typeof seasonalEventId === 'string' && /^[a-z0-9-]{1,64}$/.test(seasonalEventId)
+      && Number.isInteger(seasonalEventYear) && seasonalEventYear >= 2020 && seasonalEventYear <= 2100) {
+    url.searchParams.set('seasonal_event_id', seasonalEventId);
+    url.searchParams.set('seasonal_event_year', String(seasonalEventYear));
+  }
   window.history.pushState(null, '', `${url.pathname}${url.search}`);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
@@ -295,6 +308,44 @@ async function loadTopicFromRoute() {
     }
   }
   void searchKeywords();
+}
+
+async function loadSeasonalEventContextFromRoute() {
+  const context = $('#ai-product-seasonal-context');
+  if (!context) return;
+  const sequence = ++seasonalContextSequence;
+  const params = new URLSearchParams(window.location.search);
+  const eventId = params.get('seasonal_event_id') || '';
+  const year = Number(params.get('seasonal_event_year'));
+  if (!/^[a-z0-9-]{1,64}$/.test(eventId) || !Number.isInteger(year) || year < 2020 || year > 2100) {
+    context.hidden = true;
+    context.textContent = '';
+    return;
+  }
+  context.hidden = false;
+  context.textContent = label('common.loading', 'Loading…');
+  try {
+    const result = await getJson(`/api/v1/seasonal-calendar?year=${year}`, { locale: getLocale() });
+    if (sequence !== seasonalContextSequence) return;
+    const event = result.items?.find((item) => item.id === eventId);
+    if (!event) {
+      context.textContent = label('ai.products.seasonal-context-unavailable', 'This planning event is unavailable.');
+      return;
+    }
+    const dateValue = event.date || event.end_date;
+    const date = dateValue
+      ? new Intl.DateTimeFormat(getLocale() === 'vi' ? 'vi-VN' : 'en-US', {
+        dateStyle: 'long', timeZone: 'UTC',
+      }).format(new Date(`${dateValue}T00:00:00Z`))
+      : label('calendar.date-unannounced', 'Date not announced');
+    context.textContent = t('ai.products.seasonal-context', {
+      event: label(event.name_key, event.id), date,
+    });
+  } catch {
+    if (sequence === seasonalContextSequence) {
+      context.textContent = label('ai.products.seasonal-context-unavailable', 'This planning event is unavailable.');
+    }
+  }
 }
 
 async function loadSelectedIdsFromRoute() {
@@ -628,14 +679,22 @@ function initializeAiUi() {
   $('#ai-product-topic-scope')?.addEventListener('pointerdown', () => void loadProductTopics());
   $('#ai-product-generate-form')?.addEventListener('submit', (event) => { event.preventDefault(); void submitRecommendation(); });
   $('#ai-product-regenerate')?.addEventListener('change', () => { requestKey = null; activeRecommendationJob = null; });
-  document.addEventListener('trendscout:recommend-keywords', (event) => navigateToProducts(event.detail?.keywordIds || []));
-  document.addEventListener('trendscout:product-ideas-collection', (event) => navigateToCollectionProducts(event.detail?.collectionId));
+  document.addEventListener('trendscout:recommend-keywords', (event) => navigateToProducts(
+    event.detail?.keywordIds || [], event.detail || {},
+  ));
+  document.addEventListener('trendscout:product-ideas-collection', (event) => navigateToCollectionProducts(
+    event.detail?.collectionId, event.detail || {},
+  ));
+  document.addEventListener('trendscout:seasonal-event-products', (event) => navigateToProducts(
+    [], event.detail || {},
+  ));
   document.addEventListener('trendscout:route', (event) => {
     const page = event.detail?.page;
     if (page === 'products') {
       void loadSelectedIdsFromRoute();
       void loadCollectionFromRoute();
       void loadTopicFromRoute();
+      void loadSeasonalEventContextFromRoute();
     }
     if (page === 'products' || page === 'settings') void loadCapabilities();
   });

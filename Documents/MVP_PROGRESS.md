@@ -2,16 +2,15 @@
 
 Only verified acceptance earns points. Work in progress earns none.
 
-Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not reweight):
-- G2 remaining 4: persisted dashboard summaries for new keywords, growth, industries, opportunities and seasonal events (4). Coverage/freshness/Collections (2), KPI/chart drill-downs (2), and removal of duplicate/transient/raw technical presentation (2) are verified below.
-- G3 remaining 14: cold/warm measurements and bottleneck evidence (4); fast shell/nonblocking snapshot (2); backend/query/cache improvements with before/after (5); cached navigation/details targets (3).
-- G4 remaining 8: CACHE_ONLY provider/AI/data/date/recompute invariants (4); bounded durable processing and recovery (2); persisted views refresh without raw duplicate lists (2). Truthful per-source outcome and backend-confirmed Collection phase UI (2) verified in Production.
-- G5 remaining 14: keyword search/filter/bulk/detail evidence (4); Industry and Collection drill-down/operations (5); durable links and contextual handoffs across workflows (5).
-- G6 remaining 0: retained YouTube video metadata with original evidence links and freshness (3) verified from the existing Production Fetch; no new Fetch or AI inference was used.
-- G7 remaining 3: recommendation entry points from Keyword, Industry, Collection, Niche and seasonal event, reopening saved work without inference (3).
+Fixed remaining acceptance points (28 total; preserve the existing gate weights):
+- G3 remaining 1: controlled cold/warm measurements and remaining bottleneck attribution.
+- G4 remaining 4: bounded durable recovery (2); persisted Dashboard/Keywords/Collections refresh after CACHE_ONLY without duplicate lists (2).
+- G5 remaining 10: Industry and Collection operations (5); durable links and contextual handoffs across workflows (5).
+- G7 remaining 3: recommendation entry from seasonal events and reopening saved work without inference.
 - G8 remaining 6: Production marketplace-reference persistence/comparison (3); Production Research prefill/save/reopen/reverse links (3).
-- G9 remaining 1: history drill-down for remaining taxonomy/Collection/Niche/event views, preserving missing dates (1).
+- G9 remaining 1: history drill-down for remaining taxonomy/Collection/Niche/event views, preserving missing dates.
 - G10 remaining 3: Production end-to-end flow with reload/history and safe disposable records (2); final responsive/theme/locale/performance acceptance (1).
+- G2 and G6 have no remaining points. G6's retained YouTube metadata acceptance used the existing Production Fetch; no new Fetch or AI inference was used.
 
 - [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
 - [x] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (all 10 points verified).
@@ -183,4 +182,4 @@ Production verification for seasonal calendar: deployment `20a8abf` is READY for
 
 2026-11-30: UI-only follow-up commit `884cf2072792b95d0eb9aa514562f04582543fc5` deployed READY as `dpl_8WDxhqTqHDvMFMYURgrvH7UAnZyJ` on the primary alias. The Owner's existing Production tab loaded the new `app.js`/`phoenix.css`; the served bundle places the exact YouTube query and counts before a collapsed evidence disclosure. No Fetch was repeated. VI/light and EN/dark toggles worked; 390×844 mobile emulation in both themes had no horizontal overflow. Dashboard and Source Center GETs returned 200; Console had no errors/warnings; tab restored to `/trends`, VI/light, desktop. YouTube keyword analysis is deferred per Owner. Bing's single acceptance request remains `UPSTREAM_TIMEOUT`; no retry. Overall score stays 69/100. Details: `Documents/Reports/BING_YOUTUBE_PRODUCTION_FETCH_REPAIR_20261130.md`.
 
-2026-11-30: Read-only Production verification of the existing YouTube Fetch found 50 unique retained video records in PostgreSQL-backed `/api/v1/social/bootstrap`: 30 on page 1 and 20 on page 2. The Social Workspace showed the same total, original YouTube links, channel/title/published metadata, the 2026-11-30T06:18:46.629Z collection time and retention expiry; no YouTube Fetch, keyword extraction or AI call was made. One page-2 GET returned 503, followed by a successful 200; reloading Social and paging again rendered all 20 remaining cards. This verifies the remaining 3 G6 points; total is now 72/100. A follow-up display fix for escaped HTML entities in provider titles is pending Production deploy. Bing remains separately unresolved: capability metadata shows 2 internal daily slots but provider-account quota UNKNOWN, so no extra LIVE call was made.
+2026-11-30: Read-only Production verification of the existing YouTube Fetch found 50 unique retained video records in PostgreSQL-backed `/api/v1/social/bootstrap`: 30 on page 1 and 20 on page 2. The Social Workspace showed the same total, original YouTube links, channel/title/published metadata, collection time and retention expiry; no YouTube Fetch, keyword extraction or AI call was made. On READY deployment `dpl_GmRpAZuDHsYo2ZeBY9RNdB9XZPTZ` (`c3d06f2`), authenticated Chrome verified `/social`, 30 cards on page 1 and 20 on page 2; `Creed Food & Drink Trends 2027` renders without the literal `&amp;`. The served `social-workspace.js` includes the entity decoder and continues to render via `textContent`; Console has no errors or warnings. The total remains 72/100. Bing is separately unresolved: capability metadata shows 2 internal daily slots but provider-account quota UNKNOWN, so no extra LIVE call was made.

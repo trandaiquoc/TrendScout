@@ -583,6 +583,11 @@ class KeywordWorkbenchTests(unittest.TestCase):
         self.assertEqual(blank.status_code, 422)
         null_value = self._request("PATCH", f"/api/v1/research/{identifier}", json={"findings": None})
         self.assertEqual(null_value.status_code, 422)
+        deleted = self._request("DELETE", f"/api/v1/research/{identifier}")
+        self.assertEqual(deleted.status_code, 204)
+        self.assertEqual(self._request("GET", "/api/v1/research").json()["total"], 0)
+        missing = self._request("DELETE", f"/api/v1/research/{identifier}")
+        self.assertEqual(missing.status_code, 404)
 
     def test_research_cannot_link_a_nonexistent_keyword(self):
         response = self._request("POST", "/api/v1/research", json={

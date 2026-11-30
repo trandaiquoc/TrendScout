@@ -490,7 +490,7 @@ async function loadDashboardHighlights() {
   });
 }
 
-async function loadAnalytics(preloadedData = null) {
+async function loadAnalytics(preloadedData = null, { includeDetails = true } = {}) {
   const sequence = ++analyticsSequence;
   try {
     const data = preloadedData ?? await getJson('/api/v1/analytics/overview', { locale: getLocale() });
@@ -504,7 +504,7 @@ async function loadAnalytics(preloadedData = null) {
     $('#metric-unclassified').textContent = number(totals.unclassified);
     $('#metric-unclassified-note').textContent = t('analysis.unclassified-breakdown',{ambiguous:number(totals.ambiguous),unknown:number(totals.unknown)});
     const latest = data.latest_dataset;
-    renderQualitySnapshot(latest);
+    if (includeDetails) renderQualitySnapshot(latest);
     renderDashboardSourceCoverage(data.source_volume);
     renderDashboardIndustryDistribution(data.industry_distribution);
     if (data.keywords) {
@@ -520,6 +520,9 @@ async function loadAnalytics(preloadedData = null) {
       })
         + ' · ' + t('analysis.fetch-age',{age:formatAge(successful.age_seconds)});
     }
+    // The Overview tab already has its persisted summary. Defer the larger
+    // analysis tables and charts until the user opens the Analysis tab.
+    if (!includeDetails) return;
     renderDataTable($('#analysis-source-volume'), [t('analysis.source'), t('analysis.keyword-count'), t('analysis.period')],
       (data.source_volume || []).map(row => [localizedSourceName(row.source), number(row.keywords), `${row.first_seen || '—'} – ${row.last_seen || '—'}`]), t('analysis.source-volume-note'));
     renderCountChart($('#analysis-source-volume-chart'), data.source_volume || [], 'source', 'keywords', 'analysis.source-volume-title');
@@ -621,7 +624,9 @@ async function loadDashboardBootstrap() {
       $('#overview-context').textContent = t('overview.no-fetch-context');
       renderAnalysisSourceVolume(null);
     }
-    if (state.activeRoute?.tab !== 'analysis') await loadAnalytics(data.analytics);
+    if (state.activeRoute?.tab !== 'analysis') {
+      await loadAnalytics(data.analytics, { includeDetails: false });
+    }
     try { saveDashboardSummary(sessionStorage, data.analytics); } catch { /* Storage may be unavailable. */ }
     state.cachedDashboardSummary = null;
     $('#dashboard-cache-state').hidden = true;
@@ -3943,7 +3948,9 @@ function bindEvents() {
     }
     if (state.persistedDataset) renderPersistedDataset(state.persistedDataset);
     if (state.run) updateRun(state.run);
-    if (state.analytics) loadAnalytics();
+    if (state.analytics) {
+      void loadAnalytics(state.analytics, { includeDetails: state.analytics.view === 'full' });
+    }
     runHistory.relocalize();
     renderYoutubePolicySettings();
     if (state.activeNav === 'sources') sourceLibrary.load();

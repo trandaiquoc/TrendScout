@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.collections import _mutating, _service
@@ -166,3 +166,11 @@ def update_research(research_id: str, value: ResearchPatch, request: Request):
     if updated is None:
         raise HTTPException(404, {"code": "RESEARCH_NOT_FOUND"})
     return updated
+
+
+@router.delete("/research/{research_id}", status_code=204)
+def delete_research(research_id: str, request: Request):
+    _mutating(request)
+    if not _service(request).store.delete_research(research_id):
+        raise HTTPException(404, {"code": "RESEARCH_NOT_FOUND"})
+    return Response(status_code=204)
