@@ -689,7 +689,8 @@ class CollectionService:
                     self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
                     processed += item["processed"]
                     continue
-                if isinstance(state, dict) and state.get("status") == "RUNNING":
+                if (isinstance(state, dict) and state.get("status") == "RUNNING"
+                        and state.get("can_resume") is not True):
                     item["status"] = "RUNNING"
                     item["processed"] = max(0, state.get("processed", 0))
                     self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})

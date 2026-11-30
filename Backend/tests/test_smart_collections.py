@@ -176,6 +176,42 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(entries[0]["status"], "RUNNING")
         self.assertTrue(all("status" not in item for item in entries[1:]))
 
+    def test_ai_fetch_recovery_resumes_a_running_job_after_its_lease_expires(self):
+        class ExpiredLeaseAI:
+            def __init__(self):
+                self.resume_calls = []
+
+            @staticmethod
+            def get_job(job_id):
+                return {"job_id": job_id, "status": "RUNNING", "processed": 0,
+                        "can_resume": True}
+
+            def resume_job(self, _store, job_id):
+                self.resume_calls.append(job_id)
+                return {"job_id": job_id, "status": "COMPLETED", "processed": 1}
+
+        fetch_id = "ai-fetch-expired-lease"
+        stamp = datetime.now(timezone.utc).isoformat()
+        self.store.begin_fetch_processing(fetch_id, [])
+        self.store.persist_dataset_snapshot(
+            fetch_id, status="SUCCESS", data_mode="LIVE", source_manifest=[],
+            provider_record_count=0, received_record_count=0, retained_keyword_count=0,
+            rejected_record_count=0, observation_start=None, observation_end=None,
+            fetched_at=stamp, quality_flags=[], processing_status="PROCESSING",
+            created_at=stamp,
+        )
+        self.store.persist_fetch_ai_jobs(fetch_id, [
+            {"job_id": "ai_expired_lease", "keyword_ids": ["keyword-a"]},
+            {"job_id": "ai_next_batch", "keyword_ids": ["keyword-b"]},
+        ])
+        engine = ExpiredLeaseAI()
+        service = CollectionService(self.store, ai_engine=engine)
+
+        result = service.resume_fetch_ai_batch(fetch_id)
+
+        self.assertTrue(result["continuation_required"])
+        self.assertEqual(engine.resume_calls, ["ai_expired_lease"])
+
     def test_live_youtube_video_text_is_kept_out_of_keyword_and_collection_processing(self):
         live_store = CollectionStore(Path(self.temp.name) / "youtube-live-collections.sqlite",
                                      data_mode_scope="LIVE")
