@@ -1,5 +1,6 @@
 """Offline safety checks for the prepared one-time SQLite merge utility."""
 
+import json
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -108,20 +109,29 @@ class LocalCollectionsImportTests(unittest.TestCase):
             self.assertEqual(database.execute("SELECT count(*) FROM keywords").fetchone()[0], 0)
 
     def test_import_carries_user_authored_seasonal_planning_configuration(self):
-        self.source.save_seasonal_event_config({
-            "id": "thanksgiving", "production_lead_days": 42, "shipping_lead_days": 18,
-            "keyword_ids": ["local-keyword"], "collection_ids": ["local-topic"],
-            "product_idea_ids": ["a" * 32], "industry_labels": ["Home storage"],
-            "updated_at": "2026-11-29T00:00:00+00:00",
-        })
+        with self.source.connect() as database:
+            database.execute(
+                """INSERT INTO seasonal_event_config
+                   (id,production_lead_days,shipping_lead_days,keyword_ids,collection_ids,
+                    product_idea_ids,industry_labels,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                ("thanksgiving", 42, 18, json.dumps(["local-keyword"]),
+                 json.dumps(["local-topic"]), json.dumps(["a" * 32]),
+                 json.dumps(["Home storage"]), "2026-11-29T00:00:00+00:00"),
+            )
 
         result = merge_local_database(self.source_path, self.target_path)
 
         self.assertEqual(result["seasonal_event_config"], 1)
-        self.assertEqual(self.target.get_seasonal_event_config("thanksgiving"), {
+        with self.target.connect() as database:
+            row = database.execute(
+                "SELECT * FROM seasonal_event_config WHERE id=?", ("thanksgiving",),
+            ).fetchone()
+        self.assertEqual(dict(row), {
             "id": "thanksgiving", "production_lead_days": 42, "shipping_lead_days": 18,
-            "keyword_ids": ["local-keyword"], "collection_ids": ["local-topic"],
-            "product_idea_ids": ["a" * 32], "industry_labels": ["Home storage"],
+            "keyword_ids": '["local-keyword"]', "collection_ids": '["local-topic"]',
+            "product_idea_ids": '["' + "a" * 32 + '"]',
+            "industry_labels": '["Home storage"]',
             "updated_at": "2026-11-29T00:00:00+00:00",
         })
 
