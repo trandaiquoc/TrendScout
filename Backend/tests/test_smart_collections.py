@@ -212,6 +212,50 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertTrue(result["continuation_required"])
         self.assertEqual(engine.resume_calls, ["ai_expired_lease"])
 
+    def test_ai_invalid_output_retry_is_bounded_per_persisted_batch(self):
+        class InvalidOutputAI:
+            def __init__(self, attempt_count):
+                self.attempt_count = attempt_count
+                self.resume_calls = []
+
+            def get_job(self, job_id):
+                return {"job_id": job_id, "status": "INVALID_OUTPUT",
+                        "error_code": "AI_INVALID_OUTPUT", "attempt_count": self.attempt_count,
+                        "processed": 1}
+
+            def resume_job(self, _store, job_id):
+                self.resume_calls.append(job_id)
+                return {"job_id": job_id, "status": "COMPLETED", "processed": 1}
+
+        def prepare(fetch_id):
+            stamp = datetime.now(timezone.utc).isoformat()
+            self.store.begin_fetch_processing(fetch_id, [])
+            self.store.persist_dataset_snapshot(
+                fetch_id, status="SUCCESS", data_mode="LIVE", source_manifest=[],
+                provider_record_count=1, received_record_count=1, retained_keyword_count=1,
+                rejected_record_count=0, observation_start=None, observation_end=None,
+                fetched_at=stamp, quality_flags=[], processing_status="PROCESSING",
+                created_at=stamp,
+            )
+            self.store.persist_fetch_ai_jobs(fetch_id, [
+                {"job_id": "ai_invalid_batch", "keyword_ids": ["keyword-a"]},
+            ])
+
+        prepare("ai-invalid-retry-available")
+        retry_engine = InvalidOutputAI(attempt_count=2)
+        retry_service = CollectionService(self.store, ai_engine=retry_engine)
+        retried = retry_service.resume_fetch_ai_batch("ai-invalid-retry-available")
+        self.assertEqual(retried["status"], "COMPLETED")
+        self.assertEqual(retry_engine.resume_calls, ["ai_invalid_batch"])
+
+        prepare("ai-invalid-retry-exhausted")
+        exhausted_engine = InvalidOutputAI(attempt_count=4)
+        exhausted_service = CollectionService(self.store, ai_engine=exhausted_engine)
+        exhausted = exhausted_service.resume_fetch_ai_batch("ai-invalid-retry-exhausted")
+        self.assertEqual(exhausted["status"], "MODEL_UNAVAILABLE")
+        self.assertEqual(exhausted["error_code"], "AI_INVALID_OUTPUT")
+        self.assertEqual(exhausted_engine.resume_calls, [])
+
     def test_live_youtube_video_text_is_kept_out_of_keyword_and_collection_processing(self):
         live_store = CollectionStore(Path(self.temp.name) / "youtube-live-collections.sqlite",
                                      data_mode_scope="LIVE")

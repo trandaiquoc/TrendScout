@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.ai.runtime import AIExecutionError
 from app.api.fetches import validate_public_request_origin
 from app.collections.processing_lease import fetch_job_recovery_available
+from app.collections.service import MAX_INVALID_OUTPUT_ATTEMPTS
 from app.collections.store import saved_source_record
 
 router = APIRouter()
@@ -572,11 +573,19 @@ def get_job(fetch_id: str, request: Request):
             "job_id": item["job_id"],
             "status": state.get("status") if isinstance(state, dict) else "PENDING",
             "processed": state.get("processed", 0) if isinstance(state, dict) else 0,
+            "attempt_count": state.get("attempt_count", 0) if isinstance(state, dict) else 0,
             "retry_at": state.get("retry_at") if isinstance(state, dict) else None,
             "error_code": state.get("error_code") if isinstance(state, dict) else None,
         })
     result["ai_jobs"] = statuses
     result["ai_job_ids"] = [item["job_id"] for item in statuses]
+    result["retry_available"] = any(
+        item.get("status") == "INVALID_OUTPUT"
+        and item.get("error_code") == "AI_INVALID_OUTPUT"
+        and type(item.get("attempt_count")) is int
+        and item["attempt_count"] < MAX_INVALID_OUTPUT_ATTEMPTS
+        for item in statuses
+    )
     result["created_collection_names"] = [item["name"] for item in created]
     result["recovery_available"] = fetch_job_recovery_available(result)
     return result

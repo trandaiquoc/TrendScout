@@ -1614,6 +1614,18 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
         }
         return;
       }
+      if (job.status === 'MODEL_UNAVAILABLE' && job.retry_available === true) {
+        const result = await requestJson(
+          `/api/v1/collections/jobs/${encodeURIComponent(fetchId)}/resume`,
+          { method: 'POST', locale: getLocale() },
+        );
+        if (result?.continuation_required === true || result?.status === 'PROCESSING') {
+          window.setTimeout(() => poll(attempt + 1, true), 250);
+        } else {
+          window.setTimeout(() => poll(attempt + 1, true), 1000);
+        }
+        return;
+      }
       if (job.status === 'PROCESSING' && job.recovery_available === true
           && terminalFetch?.fetch_id === fetchId) {
         const recovered = await recoverLatestVercelCollectionSnapshot(terminalFetch);

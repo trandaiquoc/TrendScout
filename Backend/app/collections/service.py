@@ -42,6 +42,14 @@ from app.taxonomy.registry import resolve as resolve_category
 INITIAL_TOPIC_ROOTS = ("fashion", "home_living", "technology", "entertainment", "sports", "gaming")
 _logger = logging.getLogger(__name__)
 _ALGORITHM_ANALYSIS_CACHE_KEY = "algorithm_analysis_state_cache_v1"
+MAX_INVALID_OUTPUT_ATTEMPTS = 4
+
+
+def _invalid_output_retry_exhausted(state):
+    return (isinstance(state, dict) and state.get("status") == "INVALID_OUTPUT"
+            and state.get("error_code") == "AI_INVALID_OUTPUT"
+            and type(state.get("attempt_count")) is int
+            and state["attempt_count"] >= MAX_INVALID_OUTPUT_ATTEMPTS)
 
 _COHORT_MARKER = {"__trendscout_cohort_payload__": True}
 _COHORT_MARKER_JSON = b'{"__trendscout_cohort_payload__":true}'
@@ -683,13 +691,17 @@ class CollectionService:
             job_id = item["job_id"]
             try:
                 state = engine.get_job(job_id)
-                if isinstance(state, dict) and state.get("status") == "COMPLETED":
+                if _invalid_output_retry_exhausted(state):
+                    result = {"job_id": job_id, "status": "INVALID_OUTPUT",
+                              "error_code": "AI_INVALID_OUTPUT",
+                              "processed": max(0, state.get("processed", 0))}
+                elif isinstance(state, dict) and state.get("status") == "COMPLETED":
                     item["status"] = "COMPLETED"
                     item["processed"] = max(0, state.get("processed", 0))
                     self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
                     processed += item["processed"]
                     continue
-                if (isinstance(state, dict) and state.get("status") == "RUNNING"
+                elif (isinstance(state, dict) and state.get("status") == "RUNNING"
                         and state.get("can_resume") is not True):
                     item["status"] = "RUNNING"
                     item["processed"] = max(0, state.get("processed", 0))
@@ -700,10 +712,11 @@ class CollectionService:
                     return {"fetch_id": fetch_id, "status": "PROCESSING",
                             "stage": "CLASSIFYING_AI_WAITING", "continuation_required": False,
                             "processed": processed, "ai_job_ids": ids}
-                result = (engine.resume_job(self.store, job_id) if isinstance(state, dict)
-                          else engine.classify_keyword_ids(
-                              self.store, item["keyword_ids"], job_id=job_id, automatic=True,
-                          ))
+                elif not _invalid_output_retry_exhausted(state):
+                    result = (engine.resume_job(self.store, job_id) if isinstance(state, dict)
+                              else engine.classify_keyword_ids(
+                                  self.store, item["keyword_ids"], job_id=job_id, automatic=True,
+                              ))
             except Exception:
                 result = {"job_id": job_id, "status": "DEFERRED",
                           "error_code": "AI_STORAGE_UNAVAILABLE"}
