@@ -774,7 +774,8 @@ class PostgresCollectionReader:
 
         return self._read(read)
 
-    def load_keywords_for_collection_processing(self, *, include_invalid_google=False):
+    def load_keywords_for_collection_processing(self, *, include_invalid_google=False,
+                                                unassigned_only=False):
         conditions, parameters = [], []
         if include_invalid_google:
             conditions.append(sql.SQL("(eligible=1 OR (source='google_web_serp' AND "
@@ -782,6 +783,17 @@ class PostgresCollectionReader:
         if self.data_mode_scope:
             conditions.append(sql.SQL("data_mode=%s"))
             parameters.append(self.data_mode_scope)
+        if unassigned_only:
+            conditions.extend((
+                sql.SQL("eligible=1"),
+                sql.SQL("COALESCE((SELECT cr.classification_status FROM {} cr "
+                        "WHERE cr.keyword_id=keywords.id),'')<>'INELIGIBLE'").format(
+                            self._table("classification_results")),
+                sql.SQL("NOT EXISTS (SELECT 1 FROM {} m WHERE m.keyword_id=keywords.id)").format(
+                    self._table("memberships")),
+                sql.SQL("NOT EXISTS (SELECT 1 FROM {} kd WHERE kd.keyword_id=keywords.id "
+                        "AND kd.decision='EXCLUDED')").format(self._table("keyword_decisions")),
+            ))
         where = sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions) if conditions else sql.SQL("")
 
         def read(db):
@@ -1338,24 +1350,45 @@ class PostgresCollectionReader:
         return self._read(read)
 
     def collection_job(self, fetch_id):
-        params = ((self.data_mode_scope, fetch_id) if self.data_mode_scope else (fetch_id,))
-        dataset_join = (sql.SQL("JOIN {} d ON d.dataset_id=f.fetch_id AND d.data_mode=%s ").format(
-            self._table("dataset_snapshots")) if self.data_mode_scope else sql.SQL(""))
         def read(db):
             if self.data_mode_scope:
                 query = sql.SQL("SELECT f.*,d.algorithm_processing_status,d.ai_classification_status,"
-                    "d.policy_restricted_keyword_count "
-                    "FROM {} f ").format(self._table("fetch_jobs")) + dataset_join
+                    "d.policy_restricted_keyword_count AS dataset_policy_restricted_keyword_count "
+                    "FROM {} f LEFT JOIN {} d "
+                    "ON d.dataset_id=f.fetch_id WHERE f.fetch_id=%s "
+                    "AND (d.data_mode=%s OR f.fetch_id LIKE 'organize-LIVE-%')").format(
+                        self._table("fetch_jobs"), self._table("dataset_snapshots"))
+                params = (fetch_id, self.data_mode_scope)
             else:
                 query = sql.SQL("SELECT f.*,d.algorithm_processing_status,d.ai_classification_status,"
-                    "d.policy_restricted_keyword_count "
-                    "FROM {} f LEFT JOIN {} d ON d.dataset_id=f.fetch_id ").format(
+                    "d.policy_restricted_keyword_count AS dataset_policy_restricted_keyword_count "
+                    "FROM {} f LEFT JOIN {} d "
+                    "ON d.dataset_id=f.fetch_id WHERE f.fetch_id=%s").format(
                         self._table("fetch_jobs"), self._table("dataset_snapshots"))
-            row = db.execute(query + sql.SQL("WHERE f.fetch_id=%s"), params).fetchone()
+                params = (fetch_id,)
+            row = db.execute(query, params).fetchone()
+            if row is not None:
+                row = dict(row)
+                dataset_count = row.pop("dataset_policy_restricted_keyword_count", None)
+                if dataset_count is not None:
+                    row["policy_restricted_keyword_count"] = dataset_count
             created = db.execute(sql.SQL("""SELECT name FROM {} WHERE created_by='AI'
                 AND reason LIKE %s ORDER BY created_at""").format(self._table("collections")),
                 (f"%{fetch_id}%",)).fetchall()
             return row, created
+        return self._read(read)
+
+    def latest_open_collection_job(self, prefix):
+        if not isinstance(prefix, str) or not prefix or len(prefix) > 48:
+            raise ValueError("INVALID_COLLECTION_JOB_PREFIX")
+
+        def read(db):
+            row = db.execute(sql.SQL(
+                "SELECT fetch_id FROM {} WHERE status='PROCESSING' AND fetch_id LIKE %s "
+                "ORDER BY updated_at DESC LIMIT 1"
+            ).format(self._table("fetch_jobs")), (prefix + "%",)).fetchone()
+            return row["fetch_id"] if row else None
+
         return self._read(read)
 
     def workbench_summary(self):

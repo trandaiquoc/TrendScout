@@ -330,7 +330,8 @@ class CollectionService:
         )
         # Entity context is enriched only on a successful provider update. Organize/replay
         # operations consume persisted context and never trigger a new provider request.
-        if sources and self.entity_context_resolver is not None and not cached_context_only:
+        if (sources and self.entity_context_resolver is not None and not cached_context_only
+                and not fetch_id.startswith(("organize-", "organize-cache-"))):
             try:
                 contexts = self.entity_context_resolver.enrich(records)
                 if isinstance(contexts, dict):
@@ -402,7 +403,8 @@ class CollectionService:
         # eligible persisted keyword still awaiting a decision, not only this response or UI page.
         begin_phase("load_classification_inputs")
         loaded_keywords = self.store.load_keywords_for_fetch(
-            source_keyword_ids if google_only_live_fetch or resume_model_unavailable else None,
+            source_keyword_ids if (google_only_live_fetch or resume_model_unavailable
+                                   or fetch_id.startswith("organize-")) else None,
         )
         records = loaded_keywords["records"]
         eligible = loaded_keywords["eligible"]

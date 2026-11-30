@@ -75,6 +75,118 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual([record["id"] for record in candidates], ["wiki"])
         self.assertEqual(restricted, 2)
 
+    def test_bulk_organize_scope_returns_only_unassigned_nonexcluded_keywords(self):
+        stamp = datetime.now(timezone.utc)
+        def saved(name):
+            return keyword_record({
+                "article_display": name,
+                "article_original": name.replace(" ", "_"),
+                "project": "en.wikipedia",
+                "observation_date": stamp.date().isoformat(),
+                "fetched_at": stamp.isoformat(),
+                "provider_rank": 1,
+                "views_ceil": 1000,
+            }, WIKIMEDIA_SOURCE_ID, "LIVE")
+
+        rows = self.store.persist_cleaned_keywords([
+            saved("Unassigned topic"), saved("Already assigned topic"), saved("Owner excluded topic"),
+       ])["records"]
+        existing = self.store.create({"name": "Existing topic"}, created_by="USER")
+        self.store.add_local_ai_memberships(existing, [rows[1]["id"]], "existing assignment")
+        with self.store.connect() as db:
+            db.execute("INSERT INTO keyword_decisions(keyword_id,decision,reason,updated_at) "
+                       "VALUES(?, 'EXCLUDED', 'owner decision', ?)",
+                       (rows[2]["id"], stamp.isoformat()))
+
+        result = self.store.load_keywords_for_collection_processing(unassigned_only=True)
+
+        self.assertEqual([row["keyword"] for row in result], ["Unassigned topic"])
+
+    def test_live_organize_job_without_fetch_snapshot_remains_readable_and_resumable(self):
+        from types import SimpleNamespace
+
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from app.api.collections import router as collections_router
+
+        live_store = CollectionStore(Path(self.temp.name) / "live-collections.sqlite",
+                                     data_mode_scope="LIVE")
+        fetch_id = "organize-LIVE-resume-fixture"
+        live_store.begin_fetch_processing(fetch_id, [])
+        self.assertTrue(live_store.set_fetch_ai_policy_restricted_count(fetch_id, 2))
+        live_store.persist_fetch_ai_jobs(fetch_id, [
+            {"job_id": "ai-pending-fixture", "keyword_ids": ["keyword-fixture"]},
+        ])
+        api_app = FastAPI()
+        api_app.include_router(collections_router, prefix="/api/v1")
+        api_app.state.settings = SimpleNamespace(environment_profile="test")
+        api_app.state.collection_service = CollectionService(live_store)
+
+        with TestClient(api_app) as client:
+            status = client.get(f"/api/v1/collections/jobs/{fetch_id}")
+
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.json()["status"], "PROCESSING")
+        self.assertEqual(status.json()["ai_job_ids"], ["ai-pending-fixture"])
+        self.assertEqual(status.json()["policy_restricted_keyword_count"], 2)
+        self.assertEqual(live_store.latest_open_collection_job("organize-LIVE-"), fetch_id)
+
+    def test_organize_api_sends_only_unassigned_saved_records_without_fetching_sources(self):
+        from types import SimpleNamespace
+
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from app.api.collections import router as collections_router
+
+        stamp = datetime.now(timezone.utc)
+        live_store = CollectionStore(Path(self.temp.name) / "organize-api.sqlite",
+                                     data_mode_scope="LIVE")
+        def saved(name):
+            return keyword_record({
+                "article_display": name,
+                "article_original": name.replace(" ", "_"),
+                "project": "en.wikipedia",
+                "observation_date": stamp.date().isoformat(),
+                "fetched_at": stamp.isoformat(),
+                "provider_rank": 1,
+                "views_ceil": 1000,
+            }, WIKIMEDIA_SOURCE_ID, "LIVE")
+
+        rows = live_store.persist_cleaned_keywords([
+            saved("Unassigned live topic"), saved("Already assigned live topic"),
+        ])["records"]
+        collection_id = live_store.create({"name": "Existing live topic"}, created_by="USER")
+        live_store.add_local_ai_memberships(collection_id, [rows[1]["id"]], "already assigned")
+
+        class CaptureService:
+            def __init__(self):
+                self.store = live_store
+                self.sources = None
+                self.fetch_id = None
+
+            async def process_fetch(self, fetch_id, sources):
+                self.fetch_id, self.sources = fetch_id, sources
+                return {"fetch_id": fetch_id, "status": "PROCESSING"}
+
+        service = CaptureService()
+        api_app = FastAPI()
+        api_app.include_router(collections_router, prefix="/api/v1")
+        api_app.state.settings = SimpleNamespace(environment_profile="test")
+        api_app.state.collection_service = service
+
+        with TestClient(api_app) as client:
+            response = client.post("/api/v1/collections/organize")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(service.fetch_id.startswith("organize-LIVE-"))
+        self.assertEqual(len(service.sources), 1)
+        self.assertEqual(service.sources[0]["source_id"], WIKIMEDIA_SOURCE_ID)
+        self.assertEqual(service.sources[0]["data_mode"], "LIVE")
+        self.assertEqual([record["article_display"] for record in service.sources[0]["records"]],
+                         ["Unassigned live topic"])
+
     def test_policy_restriction_count_is_persisted_with_completed_dataset(self):
         fetch_id = "policy-count-dataset"
         stamp = datetime.now(timezone.utc).isoformat()

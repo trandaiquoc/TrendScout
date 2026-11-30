@@ -74,6 +74,7 @@ body { font-size:14px; letter-spacing:-.01em; }
 .workbench-stat span { font-size:11px; font-weight:600; }
 .workbench-stat strong { margin-top:5px; color:var(--ink-strong); font-size:24px; line-height:1.2; letter-spacing:-.04em; font-variant-numeric:tabular-nums; }
 .workbench-summary-note { padding:11px 16px; border-top:1px solid var(--line); background:var(--surface-soft); font-size:11px; line-height:1.5; }
+#workbench-process-unclassified { grid-column:1 / -1; justify-self:start; margin:0 14px 12px; }
 .workbench-filters { grid-template-columns:minmax(200px,1fr) minmax(145px,.3fr); gap:12px; margin-bottom:16px; }
 .workbench-filter { color:var(--muted); font-size:11px; font-weight:650; }
 .workbench-filter input, .workbench-filter select { min-height:42px; border-color:var(--line-strong); font-size:12px; }

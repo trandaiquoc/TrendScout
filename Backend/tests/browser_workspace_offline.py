@@ -13,7 +13,7 @@ PUBLIC = ROOT / "Frontend" / "public"
 RUN_A = "a" * 32
 
 FAKE = r"""<script>
-window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureSchedules=[];window.fixtureProductIdeas=[
+window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureSchedules=[];window.fixtureUnclassifiedCount=45;window.fixtureOrganizeResumes=0;window.fixtureProductIdeas=[
   {id:'product-idea-fixture',source_ref:'fixture:0',recommendation:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:['c'.repeat(64)],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters',seasonality:'Check seasonal variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production constraints.'],export_considerations:['Check current export rules.'],competition_risks:['Review competitors.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify requirements.'],uncertainty:'No demand is validated.',research_steps:['Interview users.'],related_context:[{keyword_id:'c'.repeat(64),keyword:'Fixture topic',categories:[{id:'gaming',name:'Gaming'}],collections:[{id:'collection-a',name:'Fixture Collection A'}]}]},lineage:{result_expires_at:'2027-01-01T00:00:00+00:00'},user_edits:{},status:'SAVED',is_favorite:false,created_at:'2026-11-20T00:00:00Z',updated_at:'2026-11-20T00:00:00Z',display:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:['c'.repeat(64)],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters'},evidence_status:'CURRENT'}
 ];window.fixtureAiRecommendation={product_name:'Synthetic travel organizer',product_category:'Travel accessories',related_keyword_ids:['c'.repeat(64)],related_context:[{keyword_id:'c'.repeat(64),keyword:'Synthetic travel keyword',categories:[{id:'gaming',name:'Gaming'}],collections:[{id:'collection-a',name:'Fixture Collection A'}]}],supporting_evidence_ids:['synthetic-evidence-1'],why_this_product:'A saved trend signal creates a testable research question.',consumer_segment:'Frequent travelers',seasonality:'Check travel-season variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production capacity.'],export_considerations:['Check current export requirements.'],competition_risks:['Compare current listings.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify applicable requirements.'],uncertainty:'Synthetic fixture; no market demand is established.',research_steps:['Interview target users.'],target_market:'US-targeted research framing',marketplace_research_links:[{marketplace:'Amazon US',url:'https://www.amazon.com/s?k=fixture'},{marketplace:'Etsy',url:'https://www.etsy.com/search?q=fixture'},{marketplace:'Walmart',url:'https://www.walmart.com/search?q=fixture'},{marketplace:'AliExpress',url:'https://www.aliexpress.com/wholesale?SearchText=fixture'},{marketplace:'Alibaba',url:'https://www.alibaba.com/trade/search?SearchText=fixture'},{marketplace:'Unsafe test destination',url:'https://example.invalid'}]};window.fixtureSchedules=[];window.fixtureSuggestions=[
   {id:'proposal-a',name:'Fixture proposal A',description:'Initial generated description',reason:'The saved fixture has related evidence.',support_ids:['a'.repeat(64),'b'.repeat(64),'c'.repeat(64),'d'.repeat(64),'e'.repeat(64),'f'.repeat(64)]},
@@ -23,6 +23,21 @@ window.fetch=(path,opts={})=>{
   const request={path:String(path),method:opts.method||'GET',headers:opts.headers||{},body:opts.body||null};
   testRequests.push(request);
   const p=request.path;
+  if(p==='/api/v1/collections/organize'&&request.method==='POST'){
+    window.fixtureOrganizeResumes=0;
+    return Promise.resolve(new Response(JSON.stringify({fetch_id:'organize-LIVE-offline',status:'PROCESSING'}),{status:200}));
+  }
+  if(p==='/api/v1/collections/jobs/organize-LIVE-offline'&&request.method==='GET'){
+    const done=window.fixtureOrganizeResumes>=2;
+    if(done)window.fixtureUnclassifiedCount=0;
+    return Promise.resolve(new Response(JSON.stringify(done
+      ? {fetch_id:'organize-LIVE-offline',status:'COMPLETED',stage:'COMPLETED',processed:45,assigned:45,unassigned:0,created_collections:2}
+      : {fetch_id:'organize-LIVE-offline',status:'PROCESSING',stage:'CLASSIFYING_AI_CONTINUATION',processed:40,ai_jobs:[{job_id:'batch-next',status:'PENDING'}]}),{status:200}));
+  }
+  if(p==='/api/v1/collections/jobs/organize-LIVE-offline/resume'&&request.method==='POST'){
+    window.fixtureOrganizeResumes++;
+    return Promise.resolve(new Response(JSON.stringify({fetch_id:'organize-LIVE-offline',status:'PROCESSING',continuation_required:true}),{status:200}));
+  }
   if(p==='/api/v1/collections'&&request.method==='POST')return Promise.resolve(new Response(JSON.stringify({item:{id:'d'.repeat(36),name:JSON.parse(request.body).name,created_by:'USER'}}),{status:201}));
   if(p==='/api/v1/collections/keywords/'+'c'.repeat(64))return Promise.resolve(new Response(JSON.stringify({keyword_id:'c'.repeat(64),keyword:'Fixture topic',source:'wikimedia_pageviews_top_per_country',observation_date:'2026-01-08',classification_status:'CLASSIFIED',classification_rule_evidence:[],evidence:{evidence:[]},source_records:[]}),{status:200}));
   if(p==='/api/v1/collections/collection-a'&&request.method==='PATCH')return Promise.resolve(new Response(JSON.stringify({item:{id:'collection-a',name:JSON.parse(request.body).name||'Fixture Collection A'}}),{status:200}));
@@ -175,7 +190,7 @@ window.fetch=(path,opts={})=>{
       {id:'collection-parent',name:'Parent with saved topics',description:'Parent with child records',examples:[],exclusions:[],membership_count:2,direct_membership_count:0,subtree_unique_keyword_count:2,created_by:'AI',auto_match:false},
       {id:'collection-child',name:'Saved child topics',description:'Child records',parent_id:'collection-parent',examples:[],exclusions:[],membership_count:2,direct_membership_count:2,subtree_unique_keyword_count:2,created_by:'AI',auto_match:false},
       ...Array.from({length:24},(_,index)=>({id:`merge-target-${index+1}`,name:`Merge destination ${String(index+1).padStart(2,'0')}`,description:'Long-list picker fixture',examples:[],exclusions:[],membership_count:0,direct_membership_count:0,subtree_unique_keyword_count:0,created_by:'USER',auto_match:false}))
-    ],summary:{eligible_keywords:3,assigned_keywords:3,unclassified_keywords:0,excluded_keywords:0,classified_keywords:3,ambiguous_keywords:0,unknown_keywords:0,ineligible_topic_keywords:0,ai_assigned_keywords:0,manually_managed_keywords:3,ai_created_collections:0,sources:[]}
+    ],summary:{eligible_keywords:3,assigned_keywords:3,unclassified_keywords:window.fixtureUnclassifiedCount,excluded_keywords:0,classified_keywords:3,ambiguous_keywords:0,unknown_keywords:0,ineligible_topic_keywords:0,ai_assigned_keywords:0,manually_managed_keywords:3,ai_created_collections:0,sources:[]}
   }),{status:200}));
   if(p==='/api/v1/taxonomy/categories')return Promise.resolve(new Response(JSON.stringify({items:[{id:'home_living',name:'Home & Living',parent_id:null},{id:'home_living.kitchen',name:'Kitchen',parent_id:'home_living'}]}),{status:200}));
   if(p.startsWith('/api/v1/datasets/latest/keywords?')){
@@ -339,6 +354,11 @@ CHECK = r"""<script>
     check(testRequests.some(request=>request.path==='/api/v1/collections'&&request.method==='GET'),'Collection workspace requested its saved Collection response');
     const collectionProbe=await fetch('/api/v1/collections').then(response=>response.json());
     check(collectionProbe.items?.length>0&&collectionProbe.suggestions?.length===2,'offline Collection fixture exposes Collections and proposals: '+JSON.stringify({items:collectionProbe.items?.length,suggestions:collectionProbe.suggestions?.length}));
+    await until(()=>Boolean(document.querySelector('#workbench-process-unclassified')));
+    document.querySelector('#workbench-process-unclassified').click();
+    await until(()=>window.fixtureOrganizeResumes===2&&!document.querySelector('#workbench-process-unclassified'));
+    check(testRequests.some(request=>request.path==='/api/v1/collections/organize'&&request.method==='POST')&&window.fixtureOrganizeResumes===2,'unclassified keyword action automatically continues each persisted AI batch and refreshes the count');
+    window.__checkpoint='initial Collection workspace';await go('collections');await until(()=>Boolean(document.querySelector('#workbench-proposal-list .workbench-proposal')));
     document.querySelector('[data-collection-node][data-collection-id="collection-a"] .workbench-tree-item')?.click();await wait(40);
     check(location.pathname==='/collections/collection-a'&&document.querySelector('#workbench-context-title')?.textContent.includes('Fixture Collection A'),'Collection selection receives a reloadable clean route; path='+location.pathname+'; status='+document.querySelector('#workbench-status')?.textContent+'; tree='+document.querySelector('#workbench-tree')?.textContent.slice(0,120));
     check(!document.querySelector('#workbench-product-ideas')?.hidden,'selected Collection exposes a product-opportunity entry point');
@@ -593,6 +613,7 @@ CHECK = r"""<script>
     window.setTimeout=nativeTimeout;
     const writes=testRequests.filter(request=>request.method!=='GET');
     check(writes.every(request=>[
+      'POST /api/v1/collections/organize','POST /api/v1/collections/jobs/organize-LIVE-offline/resume',
       'POST /api/v1/collections','PATCH /api/v1/collections/collection-a',
       'DELETE /api/v1/collections/collection-a','POST /api/v1/collections/bulk',
       'POST /api/v1/collections/suggestions/proposal-a/accept',

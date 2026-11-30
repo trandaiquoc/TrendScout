@@ -984,10 +984,12 @@ class PostgresCollectionStore(PostgresCollectionReader):
             raise ValueError("policy-restricted keyword count is invalid")
 
         def operation(db):
-            cursor = db.execute(sql.SQL("UPDATE {} SET policy_restricted_keyword_count=%s,"
+            job_cursor = db.execute(sql.SQL("UPDATE {} SET policy_restricted_keyword_count=%s "
+                "WHERE fetch_id=%s").format(self._table("fetch_jobs")), (count, fetch_id))
+            snapshot_cursor = db.execute(sql.SQL("UPDATE {} SET policy_restricted_keyword_count=%s,"
                 "ai_classification_status='PROCESSING' WHERE dataset_id=%s").format(
                     self._table("dataset_snapshots")), (count, fetch_id))
-            return cursor.rowcount == 1
+            return job_cursor.rowcount == 1 or snapshot_cursor.rowcount == 1
 
         return self._write(operation, serialize=False)
 

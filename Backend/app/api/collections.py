@@ -324,13 +324,18 @@ def rollback_collection_reconciliation(run_id: str, request: Request):
 async def organize(request: Request):
     _mutating(request)
     service = _service(request)
-    rows = service.store.load_keywords_for_collection_processing()
+    job_prefix = "organize-LIVE-" if service.store.data_mode_scope == "LIVE" else "organize-"
+    find_open_job = getattr(service.store, "latest_open_collection_job", None)
+    open_fetch_id = find_open_job(job_prefix) if callable(find_open_job) else None
+    if isinstance(open_fetch_id, str) and open_fetch_id:
+        return service.resume_fetch_ai_batch(open_fetch_id)
+    rows = service.store.load_keywords_for_collection_processing(unassigned_only=True)
     grouped = {}
     for row in rows:
         item = dict(row)
         grouped.setdefault(item["source"], {"source_id": item["source"], "data_mode": item["data_mode"], "records": []})
         grouped[item["source"]]["records"].append(saved_source_record(item))
-    return await service.process_fetch("organize-" + str(uuid.uuid4()), list(grouped.values()))
+    return await service.process_fetch(job_prefix + str(uuid.uuid4()), list(grouped.values()))
 
 
 @router.post("/collections/reclassify")

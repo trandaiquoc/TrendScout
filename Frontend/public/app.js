@@ -1598,8 +1598,8 @@ function renderCollectionRecoveryState(stateKey) {
   }
 }
 
-function refreshCollectionJob(fetchId, terminalFetch = null) {
-  if ((!isLocalLiveDemo(state.capabilities) && !isVercelSharedLive(state.capabilities))
+function refreshCollectionJob(fetchId, terminalFetch = null, options = {}) {
+  if ((!options.force && !isLocalLiveDemo(state.capabilities) && !isVercelSharedLive(state.capabilities))
       || !fetchId) return;
   const poll = async (attempt = 0, viewsAlreadyRefreshed = false) => {
     try {
@@ -1635,6 +1635,15 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
         } else {
           window.setTimeout(() => poll(attempt + 1, true), 1000);
         }
+        return;
+      }
+      if (job.status === 'PROCESSING' && job.stage === 'CLASSIFYING_AI_CONTINUATION') {
+        const result = await requestJson(
+          `/api/v1/collections/jobs/${encodeURIComponent(fetchId)}/resume`,
+          { method: 'POST', locale: getLocale() },
+        );
+        window.setTimeout(() => poll(attempt + 1, true),
+          result?.continuation_required === true ? 250 : 1000);
         return;
       }
       const dueAiRetry = Array.isArray(job.ai_jobs) && job.ai_jobs.some((item) =>
@@ -1695,8 +1704,10 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
       if (!viewsAlreadyRefreshed) {
         if (state.activeView !== 'collections') await loadDashboardBootstrap();
       }
+      if (typeof options.onFinish === 'function') options.onFinish(job);
     } catch {
       renderCollectionRecoveryState('unavailable');
+      if (typeof options.onFinish === 'function') options.onFinish(null);
     }
   };
   if (isVercelSharedLive(state.capabilities)
@@ -3483,6 +3494,30 @@ function addAlgorithmDetail(list, label, value) {
 }
 
 function bindEvents() {
+  document.addEventListener('trendscout:organize-unclassified', async (event) => {
+    const button = event.detail?.button;
+    if (!(button instanceof HTMLButtonElement) || button.disabled) return;
+    button.disabled = true;
+    try {
+      const result = await requestJson('/api/v1/collections/organize', {
+        method: 'POST', locale: getLocale(),
+      });
+      if (typeof result?.fetch_id !== 'string' || !result.fetch_id) {
+        throw new Error(t('runs.outcome.collection-failed'));
+      }
+      refreshCollectionJob(result.fetch_id, null, {
+        force: true,
+        onFinish: (job) => {
+          button.disabled = false;
+          if (job?.status === 'COMPLETED') void workbench.refresh();
+        },
+      });
+    } catch (error) {
+      button.disabled = false;
+      $('#workbench-status').textContent = error.message || t('runs.outcome.collection-failed');
+      $('#workbench-status').classList.add('notice--error');
+    }
+  });
   $('#analysis-source-filter').addEventListener('change', (event) => {
     state.analysisHistorySource = event.currentTarget.value;
     if (state.analytics) renderFilteredAnalysisHistory(state.analytics);
