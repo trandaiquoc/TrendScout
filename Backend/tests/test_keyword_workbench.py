@@ -623,6 +623,21 @@ class KeywordWorkbenchTests(unittest.TestCase):
         })
         self.assertEqual(missing_product.status_code, 422)
 
+    def test_research_uses_request_scoped_ai_service_before_process_fallback(self):
+        from types import SimpleNamespace
+
+        from app.api.research import _ai_service_for_request
+
+        request_service = object()
+        fallback_service = object()
+        request = SimpleNamespace(
+            state=SimpleNamespace(ai_service=request_service),
+            app=SimpleNamespace(state=SimpleNamespace(ai_service=fallback_service)),
+        )
+        self.assertIs(_ai_service_for_request(request), request_service)
+        request.state.ai_service = None
+        self.assertIs(_ai_service_for_request(request), fallback_service)
+
     def test_watchlist_tracks_followed_keyword_changes_without_fabricating_niche_observations(self):
         followed = self._request("POST", "/api/v1/watchlist", json={
             "entity_type": "KEYWORD", "entity_id": "k-classified", "label": "Ignored client label",

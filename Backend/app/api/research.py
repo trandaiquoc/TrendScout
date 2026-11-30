@@ -51,6 +51,13 @@ def list_research_for_service(service, *, q="", status=None, limit=50, offset=0)
     return service.store.list_research(q=q, status=status, limit=limit, offset=offset)
 
 
+def _ai_service_for_request(request):
+    """Use request-scoped runtime composition before the process fallback."""
+    request_state = getattr(request, "state", None)
+    return (getattr(request_state, "ai_service", None)
+            or getattr(request.app.state, "ai_service", None))
+
+
 def research_bootstrap_for_service(service, *, q="", status=None, keyword_page=None):
     """Build the Research landing payload, keeping its keyword selector compact."""
     from app.api.datasets import latest_keywords_for_service
@@ -121,7 +128,7 @@ def create_research(value: ResearchInput, request: Request):
         raise HTTPException(422, {"code": "INVALID_RESEARCH_COLLECTION_IDS"})
     record["collection_ids"] = collection_ids
     if record.get("product_idea_id"):
-        ai_service = getattr(request.app.state, "ai_service", None)
+        ai_service = _ai_service_for_request(request)
         if ai_service is None or not ai_service.product_idea_exists(record["product_idea_id"]):
             raise HTTPException(422, {"code": "RESEARCH_PRODUCT_IDEA_NOT_FOUND"})
     if any(not service.store.collection_exists(item, active=True) for item in collection_ids):
@@ -151,7 +158,7 @@ def update_research(research_id: str, value: ResearchPatch, request: Request):
                 raise HTTPException(422, {"code": "RESEARCH_FIELD_REQUIRED", "field": field})
             updates[field] = content
     if updates.get("product_idea_id"):
-        ai_service = getattr(request.app.state, "ai_service", None)
+        ai_service = _ai_service_for_request(request)
         if ai_service is None or not ai_service.product_idea_exists(updates["product_idea_id"]):
             raise HTTPException(422, {"code": "RESEARCH_PRODUCT_IDEA_NOT_FOUND"})
     if "collection_ids" in updates:
