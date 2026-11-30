@@ -74,6 +74,8 @@ function requestTimeoutMs(path, requestedTimeoutMs) {
       || path.startsWith('/api/v1/runs/history')
       || pathname === '/api/v1/research/bootstrap'
       || pathname === '/api/v1/social/bootstrap'
+      || pathname === '/api/v1/ai/capabilities'
+      || pathname === '/api/v1/runtime'
       || path === '/api/health'
       || path === '/api/v1/capabilities') {
     return COLLECTIONS_TIMEOUT_MS;
