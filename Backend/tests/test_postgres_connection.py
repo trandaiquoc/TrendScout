@@ -115,6 +115,34 @@ def test_connection_failures_keep_safe_metadata_without_driver_details(direct):
     assert captured.value.__context__ is None
 
 
+@pytest.mark.parametrize("direct", [False, True], ids=["pooled", "direct"])
+def test_provider_quota_failure_has_a_safe_diagnostic_code(direct):
+    marker = "postgresql://dummy-user:dummy-password@db.invalid/db?token=dummy-token"
+
+    class DriverFailure(Exception):
+        pass
+
+    def fail(*_args, **_kwargs):
+        raise DriverFailure(
+            "Your account or project has exceeded the quota. "
+            f"Upgrade your plan. Connection was {marker}"
+        )
+
+    environment = ({"DATABASE_URL_UNPOOLED": marker} if direct
+                   else {"DATABASE_URL": marker})
+    target = "app.storage.postgres_connection.psycopg.connect" if direct else \
+        "app.storage.postgres_connection._pool_for"
+    with patch(target, side_effect=fail):
+        with pytest.raises(PostgresConnectionError) as captured:
+            with postgres_connection(environment, direct=direct):
+                pass
+
+    assert captured.value.code == "POSTGRES_PROVIDER_QUOTA_EXCEEDED"
+    assert "failure=provider_quota_exceeded" in str(captured.value)
+    assert marker not in str(captured.value)
+    assert "dummy-password" not in repr(captured.value)
+
+
 def test_pool_log_redaction_removes_driver_message_and_exception(caplog):
     marker = "postgresql://dummy-user:dummy-password@db.invalid/db"
     logger = logging.getLogger("psycopg.pool")

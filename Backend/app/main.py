@@ -1162,8 +1162,9 @@ def create_app(
                 raise
             postgres_runtime_startup_status = "UNAVAILABLE"
             _logger.error(
-                "PostgreSQL startup verification unavailable exception_class=%s",
+                "PostgreSQL startup verification unavailable exception_class=%s error_code=%s",
                 _safe_exception_class(error),
+                _safe_exception_code(error),
             )
     elif (resolved_postgres_environment is not None
           or resolved_postgres_schema is not None

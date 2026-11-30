@@ -29,12 +29,18 @@ class PostgresConfigurationError(ValueError):
 class PostgresConnectionError(RuntimeError):
     """A PostgreSQL connection could not be established."""
 
+    def __init__(self, message: str, *, code: str = "POSTGRES_CONNECTION_FAILED"):
+        super().__init__(message)
+        self.code = (code if isinstance(code, str) and _SAFE_ERROR_CODE.fullmatch(code)
+                     else "POSTGRES_CONNECTION_FAILED")
+
 
 _POOL_MAX_SIZE = 4
 _POOL_TIMEOUT_SECONDS = 10
 _POOL_MAX_IDLE_SECONDS = 30
 _SAFE_SQLSTATE = re.compile(r"^[0-9A-Z]{5}$")
 _SAFE_ERROR_TYPE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
+_SAFE_ERROR_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _pool_lock = threading.Lock()
 _connection_pools: dict[str, ConnectionPool] = {}
 
@@ -82,6 +88,7 @@ def _safe_exception_details(error: BaseException) -> list[str]:
     except Exception:
         message = ""
     categories = (
+        ("provider_quota_exceeded", ("has exceeded the quota", "quota exceeded")),
         ("authentication_failed", ("password authentication failed", "authentication failed",
                                     "no password supplied")),
         ("tls_validation_failed", ("certificate verify failed", "certificate validation failed",
@@ -104,8 +111,22 @@ def _safe_exception_details(error: BaseException) -> list[str]:
 def _connection_error(name: str, error: Exception) -> PostgresConnectionError:
     """Build a useful connection diagnostic without consulting the driver message."""
     details = _safe_exception_details(error)
+    failure_codes = {
+        "failure=provider_quota_exceeded": "POSTGRES_PROVIDER_QUOTA_EXCEEDED",
+        "failure=authentication_failed": "POSTGRES_AUTHENTICATION_FAILED",
+        "failure=tls_validation_failed": "POSTGRES_TLS_VALIDATION_FAILED",
+        "failure=timeout": "POSTGRES_CONNECTION_TIMEOUT",
+        "failure=name_resolution_failed": "POSTGRES_NAME_RESOLUTION_FAILED",
+        "failure=connection_refused": "POSTGRES_CONNECTION_REFUSED",
+        "failure=network_unavailable": "POSTGRES_NETWORK_UNAVAILABLE",
+        "failure=server_unavailable": "POSTGRES_SERVER_UNAVAILABLE",
+    }
+    code = next((failure_codes[detail] for detail in details if detail in failure_codes), None)
+    if code is None and "PoolTimeout" in details:
+        code = "POSTGRES_POOL_TIMEOUT"
     return PostgresConnectionError(
-        f"{name} connection failed ({'; '.join(details)})"
+        f"{name} connection failed ({'; '.join(details)})",
+        code=code or "POSTGRES_CONNECTION_FAILED",
     )
 
 
