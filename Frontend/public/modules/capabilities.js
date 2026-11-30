@@ -81,6 +81,8 @@ const STATUS_FIELDS = [
   ['sources.approval', 'approval_status'],
   ['sources.local-verification', 'local_live_verification_status'],
   ['sources.current-operation', 'enabled_for_current_operation'],
+  ['sources.operational-readiness', 'operational_readiness'],
+  ['sources.provider-quota-status', 'provider_quota_status'],
   ['sources.latest-fetch', null],
   ['sources.production-readiness', 'production_readiness'],
 ];
@@ -91,6 +93,25 @@ function enabledSourceIds(capabilities) {
     .filter((source) => source?.enabled_for_current_operation === true)
     .map((source) => source.source_id)
     .filter((sourceId) => typeof sourceId === 'string');
+}
+
+const YOUTUBE_APPROVAL_STATUSES = Object.freeze([
+  'APPROVED_FOR_LOCAL_RUNTIME',
+  'APPROVED_FOR_VERCEL_SHARED_RUNTIME',
+  'APPROVED_FOR_VERCEL_POSTGRES_RUNTIME',
+]);
+
+export function enabledFetchSourceIds(capabilities) {
+  const youtubeApproved = YOUTUBE_APPROVAL_STATUSES.includes(
+    capabilities?.youtube_workflow?.approval_status,
+  );
+  const sources = new Map((Array.isArray(capabilities?.sources) ? capabilities.sources : [])
+    .map((source) => [source?.source_id, source]));
+  return enabledSourceIds(capabilities).filter((sourceId) => {
+    const source = sources.get(sourceId);
+    return source?.operational_readiness !== 'BLOCKED'
+      && (sourceId !== 'youtube_video_search' || youtubeApproved);
+  });
 }
 
 function readFetchDefaults() {
@@ -104,7 +125,7 @@ function readFetchDefaults() {
 }
 
 export function defaultFetchSourceIds(capabilities) {
-  const enabled = enabledSourceIds(capabilities);
+  const enabled = enabledFetchSourceIds(capabilities);
   const saved = readFetchDefaults();
   if (!saved) return null;
   const selected = saved.filter((sourceId) => enabled.includes(sourceId));
@@ -112,13 +133,7 @@ export function defaultFetchSourceIds(capabilities) {
 }
 
 export function initialFetchDefaultSourceIds(capabilities) {
-  const youtubeApproved = [
-    'APPROVED_FOR_LOCAL_RUNTIME',
-    'APPROVED_FOR_VERCEL_SHARED_RUNTIME',
-  ].includes(capabilities?.youtube_workflow?.approval_status);
-  return enabledSourceIds(capabilities).filter((sourceId) =>
-    sourceId !== 'youtube_video_search' || youtubeApproved
-  );
+  return enabledFetchSourceIds(capabilities);
 }
 
 export function renderFetchDefaults(capabilities, translate) {
@@ -126,7 +141,7 @@ export function renderFetchDefaults(capabilities, translate) {
   const status = document.querySelector('#fetch-default-status');
   if (!fieldset) return;
   const saved = readFetchDefaults();
-  const enabled = enabledSourceIds(capabilities);
+  const enabled = enabledFetchSourceIds(capabilities);
   const initial = saved ? saved.filter((sourceId) => enabled.includes(sourceId))
     : initialFetchDefaultSourceIds(capabilities);
   const selected = new Set(initial);
@@ -144,7 +159,7 @@ export function renderFetchDefaults(capabilities, translate) {
     input.type = 'checkbox';
     input.value = sourceId;
     input.checked = selected.has(sourceId);
-    input.disabled = source.enabled_for_current_operation !== true;
+    input.disabled = !enabled.includes(sourceId);
     const label = document.createElement('label');
     const nameKey = labels[sourceId];
     label.append(input, document.createTextNode(' ' + (nameKey ? translate(nameKey) : source.display_name || sourceId)));
@@ -324,7 +339,7 @@ export function canStartFetch(capabilities) {
     && (capabilities.data_mode === 'SYNTHETIC' || isLocalLiveDemo(capabilities)
       || isVercelSharedLive(capabilities))
     && Array.isArray(capabilities.sources)
-    && capabilities.sources.some((source) => source.enabled_for_current_operation === true);
+    && enabledFetchSourceIds(capabilities).length > 0;
 }
 
 export function acceptsDiscovery(capabilities, discovery) {

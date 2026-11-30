@@ -593,6 +593,40 @@ async def capabilities(request: Request, response: Response):
         candidate_environment = os.environ.get("VERCEL_ENV")
         if candidate_environment in {"production", "preview", "development"}:
             deployment_environment = candidate_environment
+    active_source_ids = set(source_ids) if enabled else set()
+    operational_source_ids = set(active_source_ids)
+    if BING_SOURCE_ID in operational_source_ids and not (
+        getattr(distributed, "normal_bing_live", False)
+        or vercel_shared_live
+        and google_workflow.get("bing_serp_verification") == "LIVE_CONFIGURED"
+    ):
+        operational_source_ids.discard(BING_SOURCE_ID)
+    youtube_approval_status = youtube_workflow.get("approval_status")
+    youtube_approval_current = youtube_approval_status in {
+        "APPROVED_FOR_LOCAL_RUNTIME",
+        "APPROVED_FOR_VERCEL_SHARED_RUNTIME",
+        "APPROVED_FOR_VERCEL_POSTGRES_RUNTIME",
+    }
+    youtube_live_configured = (
+        getattr(distributed, "normal_youtube_live", False)
+        or vercel_shared_live
+        and youtube_workflow.get("live_status") == "LIVE_CONFIGURED"
+    )
+    if (YOUTUBE_SOURCE_ID in operational_source_ids
+            and (not youtube_approval_current or not youtube_live_configured)):
+        operational_source_ids.discard(YOUTUBE_SOURCE_ID)
+
+    def operational_readiness_reason(source_id):
+        if source_id in operational_source_ids:
+            return None
+        if not enabled or source_id not in source_ids:
+            return block_reason or "SOURCE_NOT_ALLOWED"
+        if source_id == YOUTUBE_SOURCE_ID and not youtube_approval_current:
+            return "SOURCE_NOT_APPROVED"
+        if source_id in {BING_SOURCE_ID, YOUTUBE_SOURCE_ID}:
+            return "SOURCE_NOT_CONFIGURED"
+        return block_reason or "SOURCE_NOT_ALLOWED"
+
     return {
         "contract_version": "1.0",
         "environment_mode": settings.environment_profile,
@@ -677,6 +711,10 @@ async def capabilities(request: Request, response: Response):
                 "category": ("trends_search_interest" if item.source_id == "wikimedia_pageviews_top_per_country" else "video_streaming" if item.source_id == "youtube_video_search" else "search_engines"),
                 "documentation_url": ("https://doc.wikimedia.org/generated-data-platform/aqs/" if item.source_id == "wikimedia_pageviews_top_per_country" else "https://developers.google.com/youtube/data/reference/rest/v3/search/list?hl=en" if item.source_id == "youtube_video_search" else "https://serpapi.com/bing-search-api" if item.source_id == "bing_web_serp" else "https://serpapi.com/search-api"),
                 "quota": {"status": "UNKNOWN", "remaining": None, "total": None, "reset_at": None},
+                "provider_quota_status": (
+                    youtube_workflow.get("provider_quota_status", "UNKNOWN")
+                    if item.source_id == YOUTUBE_SOURCE_ID else "UNKNOWN"
+                ),
                 "adapter_status": (
                     "LIVE_CONFIGURED"
                     if vercel_shared_live and item.source_id == WIKIMEDIA_SOURCE_ID
@@ -756,6 +794,10 @@ async def capabilities(request: Request, response: Response):
                     getattr(distributed, "normal_youtube_live", False),
                 ),
                 "production_readiness": item.production_readiness,
+                "operational_readiness": (
+                    "AVAILABLE" if item.source_id in operational_source_ids else "BLOCKED"
+                ),
+                "operational_readiness_reason": operational_readiness_reason(item.source_id),
                 "supported_data_modes": (["LIVE"] if (
                     normal_local_live_runtime
                     and (item.source_id == WIKIMEDIA_SOURCE_ID

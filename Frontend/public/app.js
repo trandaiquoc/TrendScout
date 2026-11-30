@@ -1,7 +1,7 @@
 import { ApiError, getJson, requestJson } from './modules/api.js';
 import { readDashboardSummary, saveDashboardSummary } from './modules/dashboard-summary-cache.js';
 import { buildProviderGrowthSummary } from './modules/dashboard-growth.js';
-import { acceptsDiscovery, canStartFetch, capabilityRetryDelayMs, defaultFetchSourceIds, isLocalLiveDemo, isRetryableCapabilityCheckError, isVercelSharedLive, loadCapabilities, readLastKnownCapabilities, renderFetchDefaults, renderSourceCapabilities, saveLastKnownCapabilities } from './modules/capabilities.js';
+import { acceptsDiscovery, canStartFetch, capabilityRetryDelayMs, defaultFetchSourceIds, enabledFetchSourceIds, isLocalLiveDemo, isRetryableCapabilityCheckError, isVercelSharedLive, loadCapabilities, readLastKnownCapabilities, renderFetchDefaults, renderSourceCapabilities, saveLastKnownCapabilities } from './modules/capabilities.js';
 import { PublicFetchController, liveFetchMessageKey } from './modules/fetch.js';
 import { normalizeFetchProgress } from './modules/fetch-progress.js';
 import { formatDate, formatNumber, formatTimestamp } from './modules/format.js';
@@ -1821,14 +1821,7 @@ function refreshCollectionJob(fetchId, terminalFetch = null) {
 }
 
 function liveFetchMessage(kind, requestKind = 'latest') {
-  const selectedSource = $('#fetch-source-select')?.value;
-  const enabledSources = (Array.isArray(state.capabilities?.sources)
-    ? state.capabilities.sources : [])
-    .filter((source) => source?.enabled_for_current_operation === true)
-    .map((source) => source.source_id)
-    .filter((sourceId) => typeof sourceId === 'string');
-  const sourceIds = selectedSource ? [selectedSource] : enabledSources;
-  return liveFetchMessageKey(kind, requestKind, sourceIds);
+  return liveFetchMessageKey(kind, requestKind, effectiveFetchSourceIds());
 }
 
 function effectiveFetchSourceIds() {
@@ -1836,10 +1829,7 @@ function effectiveFetchSourceIds() {
   if (selectedSource) return [selectedSource];
   const savedDefaults = defaultFetchSourceIds(state.capabilities);
   if (Array.isArray(savedDefaults) && savedDefaults.length) return savedDefaults;
-  return (Array.isArray(state.capabilities?.sources) ? state.capabilities.sources : [])
-    .filter((source) => source?.enabled_for_current_operation === true)
-    .map((source) => source.source_id)
-    .filter((sourceId) => typeof sourceId === 'string');
+  return enabledFetchSourceIds(state.capabilities);
 }
 
 function acceptedYoutubePolicyVersion() {
@@ -1960,9 +1950,7 @@ function applyPublicCapabilities(capabilities) {
   renderYoutubePolicySettings();
   const sourceSelect = $('#fetch-source-select');
   const sourceControl = $('#fetch-source-control');
-  const enabledSources = (Array.isArray(capabilities.sources) ? capabilities.sources : [])
-    .filter((source) => source?.enabled_for_current_operation === true)
-    .map((source) => source.source_id).filter((source) => typeof source === 'string');
+  const enabledSources = enabledFetchSourceIds(capabilities);
   if (sourceSelect && sourceControl) {
     const previous = sourceSelect.value;
     sourceSelect.replaceChildren(new Option(t('fetch.source-all'), ''));
@@ -2131,10 +2119,7 @@ function handleFetchTerminal(runId, fetchStatus) {
 
 const fetchController = new PublicFetchController({
   onState: handleFetchState, onTerminal: handleFetchTerminal, locale: getLocale,
-  sourceIds: () => {
-    const selected = $('#fetch-source-select')?.value;
-    return selected ? [selected] : defaultFetchSourceIds(state.capabilities);
-  },
+  sourceIds: () => effectiveFetchSourceIds(),
   youtubeSelected: () => effectiveFetchSourceIds().includes(YOUTUBE_SOURCE_ID),
   youtubePolicyVersion: acceptedYoutubePolicyVersion,
   runtimeScope: () => isVercelSharedLive(state.capabilities)
@@ -2146,10 +2131,7 @@ const historyFetchController = new PublicFetchController({
 const cacheOnlyFetchController = new PublicFetchController({
   onState: handleFetchState, onTerminal: handleFetchTerminal, locale: getLocale,
   fetchMode: 'CACHE_ONLY',
-  sourceIds: () => {
-    const selected = $('#fetch-source-select')?.value;
-    return selected ? [selected] : defaultFetchSourceIds(state.capabilities);
-  },
+  sourceIds: () => effectiveFetchSourceIds(),
   youtubeSelected: () => effectiveFetchSourceIds().includes(YOUTUBE_SOURCE_ID),
   youtubePolicyVersion: acceptedYoutubePolicyVersion,
   runtimeScope: () => isVercelSharedLive(state.capabilities)

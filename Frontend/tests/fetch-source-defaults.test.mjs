@@ -44,6 +44,20 @@ test('Vercel Shared LIVE settings initially select all four approved sources', (
   ]);
 });
 
+test('Vercel PostgreSQL approval includes YouTube in initial Fetch defaults', () => {
+  const vercelCaps = {
+    ...caps,
+    sources: caps.sources.map((source) => ({ ...source, enabled_for_current_operation: true })),
+    youtube_workflow: { approval_status: 'APPROVED_FOR_VERCEL_POSTGRES_RUNTIME' },
+  };
+  assert.deepEqual(initialFetchDefaultSourceIds(vercelCaps), [
+    'wikimedia_pageviews_top_per_country',
+    'google_web_serp',
+    'bing_web_serp',
+    'youtube_video_search',
+  ]);
+});
+
 test('unapproved YouTube stays out of initial Fetch defaults', () => {
   assert.deepEqual(initialFetchDefaultSourceIds(caps), [
     'wikimedia_pageviews_top_per_country',
@@ -58,9 +72,31 @@ test('saved defaults are restricted to sources the server currently enables', ()
 });
 
 test('YouTube can be explicitly included in saved Fetch defaults', () => {
+  const approvedCaps = {
+    ...caps,
+    youtube_workflow: { approval_status: 'APPROVED_FOR_VERCEL_POSTGRES_RUNTIME' },
+  };
   withStorage(JSON.stringify(['youtube_video_search', 'google_web_serp']), () => {
-    assert.deepEqual(defaultFetchSourceIds(caps), ['youtube_video_search', 'google_web_serp']);
+    assert.deepEqual(defaultFetchSourceIds(approvedCaps), ['youtube_video_search', 'google_web_serp']);
   });
+});
+
+test('saved YouTube defaults are dropped when runtime approval is missing', () => {
+  withStorage(JSON.stringify(['youtube_video_search', 'google_web_serp']), () => {
+    assert.deepEqual(defaultFetchSourceIds(caps), ['google_web_serp']);
+  });
+});
+
+test('blocked sources are excluded from the selectable Fetch list', () => {
+  const blockedCaps = {
+    ...caps,
+    sources: caps.sources.map((source) => source.source_id === 'google_web_serp'
+      ? { ...source, operational_readiness: 'BLOCKED' }
+      : source),
+  };
+  assert.deepEqual(initialFetchDefaultSourceIds(blockedCaps), [
+    'wikimedia_pageviews_top_per_country',
+  ]);
 });
 
 test('invalid saved data fails back to server defaults', () => {

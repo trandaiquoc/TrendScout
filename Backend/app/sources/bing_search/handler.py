@@ -343,16 +343,31 @@ class BingSavedCandidateHandler:
             raise ValueError("timezone-aware Bing handler clock required")
         now = raw_now.astimezone(timezone.utc)
         if not acceptance_fresh and self.collection_store is not None:
-            rows, recently_verified, cached = _read_saved_candidates(
-                self.collection_store, now=now
-            )
+            try:
+                rows, recently_verified, cached = _read_saved_candidates(
+                    self.collection_store, now=now
+                )
+            except Exception:
+                return {
+                    "status": "FAILED", "data_mode": self.gateway.data_mode,
+                    "records": [], "record_count": 0,
+                    "error_code": "GOOGLE_CANDIDATE_STORE_UNAVAILABLE",
+                    "provider_request_count": 0,
+                    "coverage": {
+                        "discovery_mode": "SAVED_GOOGLE_CANDIDATE_BING_SERP",
+                        "failure_phase": "GOOGLE_CANDIDATE_STORE",
+                        "provider_request_count": 0,
+                    },
+                }
         else:
             rows, recently_verified, cached = (), frozenset(), ()
+        handoff_error = None
         if self.candidate_loader is not None:
             try:
                 loaded = self.candidate_loader(now)
             except Exception:
                 loaded = ()
+                handoff_error = "GOOGLE_CANDIDATE_STORE_UNAVAILABLE"
             if isinstance(loaded, (tuple, list)):
                 if acceptance_fresh:
                     rows = tuple(row for row in loaded
@@ -369,16 +384,15 @@ class BingSavedCandidateHandler:
                                 and row["record_id"] not in by_id):
                             by_id[row["record_id"]] = row
                     rows = tuple(by_id.values())
-        handoff_error = None
         if self.checkpoint_candidate_loader is not None:
             try:
                 loaded = self.checkpoint_candidate_loader(context, now)
             except AdmissionDenied as error:
                 loaded = ()
-                handoff_error = error.code
+                handoff_error = handoff_error or error.code
             except Exception:
                 loaded = ()
-                handoff_error = "GOOGLE_CANDIDATE_HANDOFF_UNAVAILABLE"
+                handoff_error = handoff_error or "GOOGLE_CANDIDATE_HANDOFF_UNAVAILABLE"
             if isinstance(loaded, (tuple, list)):
                 by_id = {
                     row.get("record_id"): row for row in rows
@@ -401,17 +415,25 @@ class BingSavedCandidateHandler:
                 context.checkpoint({"bing_receipt": {"result": cached_result}})
                 return cached_result
             if handoff_error and not rows:
+                failure_phase = (
+                    "GOOGLE_CANDIDATE_STORE"
+                    if handoff_error == "GOOGLE_CANDIDATE_STORE_UNAVAILABLE"
+                    else "GOOGLE_CANDIDATE_HANDOFF"
+                )
                 return {
                     "status": "FAILED", "data_mode": self.gateway.data_mode,
                     "records": [], "record_count": 0,
                     "error_code": handoff_error,
+                    "provider_request_count": 0,
                     "coverage": {"discovery_mode": "SAVED_GOOGLE_CANDIDATE_BING_SERP",
-                                 "failure_phase": "GOOGLE_CANDIDATE_HANDOFF",
+                                 "failure_phase": failure_phase,
                                  "provider_request_count": 0},
                 }
             return {
                 "status": "UNAVAILABLE", "data_mode": self.gateway.data_mode,
-                "records": [], "record_count": 0, "error_code": "NO_SAVED_CANDIDATE",
+                "records": [], "record_count": 0,
+                "error_code": "NO_ELIGIBLE_GOOGLE_CANDIDATES",
+                "provider_request_count": 0,
                 "coverage": {"discovery_mode": "SAVED_GOOGLE_CANDIDATE_BING_SERP",
                              "provider_request_count": 0},
             }

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from app.collections.service import CollectionService
 from app.collections.store import CollectionStore, keyword_record
@@ -364,7 +365,21 @@ class BingSavedCandidateHandlerTests(unittest.IsolatedAsyncioTestCase):
             db.execute("DELETE FROM keywords WHERE id=?", (self.candidate["id"],))
         result = await self.handler(work_context())
         self.assertEqual(result["status"], "UNAVAILABLE")
-        self.assertEqual(result["error_code"], "NO_SAVED_CANDIDATE")
+        self.assertEqual(result["error_code"], "NO_ELIGIBLE_GOOGLE_CANDIDATES")
+        self.assertEqual(result["provider_request_count"], 0)
+        self.assertEqual(self.gateway.calls, [])
+        self.assertEqual(self.budget_calls, [])
+
+    async def test_candidate_store_failure_fails_closed_without_bing_attempt(self):
+        with patch.object(
+            self.collections, "keyword_evidence_rows", side_effect=OSError("store unavailable")
+        ):
+            result = await self.handler(work_context())
+
+        self.assertEqual(result["status"], "FAILED")
+        self.assertEqual(result["error_code"], "GOOGLE_CANDIDATE_STORE_UNAVAILABLE")
+        self.assertEqual(result["coverage"]["failure_phase"], "GOOGLE_CANDIDATE_STORE")
+        self.assertEqual(result["provider_request_count"], 0)
         self.assertEqual(self.gateway.calls, [])
         self.assertEqual(self.budget_calls, [])
 

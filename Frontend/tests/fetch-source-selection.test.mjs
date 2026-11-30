@@ -820,7 +820,7 @@ test('automatically resumes a recovered job and reaches four final source states
         sources: [
           { source_id: 'wikimedia_pageviews_top_per_country', status: 'SUCCESS', provider_request_count: 1 },
           { source_id: 'google_web_serp', status: 'FAILED', error_code: 'RESULT_PERSISTENCE_FAILED' },
-          { source_id: 'bing_web_serp', status: 'UNAVAILABLE', error_code: 'NO_SAVED_CANDIDATE' },
+          { source_id: 'bing_web_serp', status: 'UNAVAILABLE', error_code: 'NO_ELIGIBLE_GOOGLE_CANDIDATES' },
           { source_id: 'youtube_video_search', status: 'FAILED', error_code: 'SOURCE_EXECUTION_FAILED' },
         ],
       };

@@ -124,10 +124,12 @@ def _shared_google_candidate_rows(cache, resolve_cache_grant, *, now, require_fr
     return _google_candidate_rows(records)
 
 
-def _persisted_google_candidate_rows(collection_store, *, now):
+def _persisted_google_candidate_rows(collection_store, *, now, strict=False):
     """Read retained LIVE Google candidates from durable Collections storage."""
     read_rows = getattr(collection_store, "keyword_evidence_rows", None)
     if not callable(read_rows):
+        if strict:
+            raise RuntimeError("PostgreSQL Google candidate reader is unavailable")
         return ()
     try:
         rows = read_rows(
@@ -135,6 +137,8 @@ def _persisted_google_candidate_rows(collection_store, *, now):
             data_mode="LIVE", eligible_only=True, limit=_MAX_CANDIDATE_HISTORY,
         )
     except Exception:
+        if strict:
+            raise
         return ()
     now = now.astimezone(timezone.utc)
     cutoff = now - timedelta(seconds=_MAX_CACHE_RETENTION_SECONDS)
@@ -1042,7 +1046,9 @@ async def normal_google_live_composition(*, user_agent,
             # records can be newer than the persisted Google observation and
             # cannot be attached to that row safely.
             def bing_candidate_loader(now):
-                return _persisted_google_candidate_rows(collection_store, now=now)
+                return _persisted_google_candidate_rows(
+                    collection_store, now=now, strict=True,
+                )
         else:
             def bing_candidate_loader(now):
                 return _bing_google_candidate_rows(
@@ -1295,11 +1301,6 @@ async def normal_google_live_composition(*, user_agent,
         # respect to providers and never reserves quota or consumes acceptance.
         facade.read_cached_source_result = source_handlers.read_cached_source_result
         facade.normal_bing_live = bing_gateway is not None
-        facade.has_saved_google_candidates = lambda: bool(
-            _bing_google_candidate_rows(
-                cache, resolve_cache_grant, collection_store, now=utcnow()
-            )
-        )
         facade.normal_youtube_live = youtube_gateway is not None
         facade.google_account_quota_state = quota_state
         facade.google_capabilities = {

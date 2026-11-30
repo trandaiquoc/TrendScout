@@ -508,23 +508,6 @@ async def create_fetch(
         requested_sources = (selected_sources if selected_sources is not None
                              else sorted(available_sources))
         effective_sources = set(requested_sources)
-        # Bing verification requires a saved Google Trends observation. Reuse
-        # retained LIVE candidates from Collections or the shared cache; do not
-        # schedule Google discovery again just because its one-hour cache expired.
-        if (BING_SOURCE_ID in effective_sources
-                and getattr(distributed, "data_mode", None) == "LIVE"
-                and getattr(distributed, "normal_bing_live", False)):
-            has_candidates = getattr(distributed, "has_saved_google_candidates", None)
-            if not callable(has_candidates):
-                has_candidates = getattr(distributed, "has_fresh_google_candidates", None)
-            try:
-                google_candidates_available = (
-                    callable(has_candidates) and bool(has_candidates())
-                )
-            except Exception:
-                google_candidates_available = False
-            if not google_candidates_available:
-                effective_sources.add(GOOGLE_SOURCE_ID)
         request_sources = sorted(effective_sources)
         vercel_shared_live = (
             (getattr(distributed, "firestore_shared_live", False)

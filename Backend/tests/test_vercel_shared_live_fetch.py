@@ -1717,7 +1717,7 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bootstrap.json()["research"]["total"], 1)
         self.assertEqual(events.count("snapshot_saved"), 2)
 
-    async def test_bing_only_request_adds_google_dependency_before_admission(self):
+    async def test_bing_only_request_never_adds_google_discovery(self):
         app, _events, _client, facade, _client_factory = self.app(enabled=True)
         facade.available_sources = frozenset({
             WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
@@ -1725,6 +1725,8 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         facade.admission.policy.enabled_sources = facade.available_sources
         facade.data_mode = "LIVE"
         facade.normal_bing_live = True
+        candidate_check = Mock(side_effect=AssertionError("route must not probe or schedule Google"))
+        facade.has_saved_google_candidates = candidate_check
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
@@ -1742,11 +1744,9 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 202, response.text)
         self.assertEqual(response.json()["requested_sources"], [BING_SOURCE_ID])
-        self.assertEqual(
-            response.json()["sources"], sorted([GOOGLE_SOURCE_ID, BING_SOURCE_ID])
-        )
-        self.assertEqual(facade.submitted_sources,
-                         sorted([GOOGLE_SOURCE_ID, BING_SOURCE_ID]))
+        self.assertEqual(response.json()["sources"], [BING_SOURCE_ID])
+        self.assertEqual(facade.submitted_sources, [BING_SOURCE_ID])
+        candidate_check.assert_not_called()
         self.assertTrue(facade.submitted_manual_source_refresh)
 
     async def test_bing_only_request_reuses_saved_google_candidates(self):
@@ -1838,6 +1838,52 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(overview.status_code, 200, overview.text)
         self.assertIsNone(overview.json()["keyword_totals"]["unique"])
         self.assertEqual(overview.json()["shared_fetch_history"]["items"], 1)
+
+    async def test_postgres_runtime_capabilities_separate_operation_from_acceptance(self):
+        app, _events, _client, facade, _client_factory = self.app(enabled=True)
+        sources = {
+            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
+        }
+        facade.available_sources = frozenset(sources)
+        facade.admission.policy.enabled_sources = facade.available_sources
+        facade.firestore_shared_live = False
+        facade.vercel_wikimedia_live = False
+        facade.vercel_postgres_live = True
+        facade.normal_bing_live = True
+        facade.normal_youtube_live = True
+        facade.google_capabilities = {"bing_serp_verification": "LIVE_CONFIGURED"}
+        facade.youtube_capabilities = {
+            "approval_status": "APPROVED_FOR_VERCEL_POSTGRES_RUNTIME",
+            "live_status": "LIVE_CONFIGURED",
+            "configuration_status": "PRESENT",
+            "live_host_status": "VERCEL_POSTGRES_RUNTIME",
+            "runtime_mode": "VERCEL_OWNER_TRIGGERED",
+            "provider_quota_status": "UNKNOWN",
+        }
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="https://trend-scout.example",
+            ) as browser:
+                response = await browser.get(
+                    "/api/v1/capabilities",
+                    headers={"x-vercel-oidc-token": "synthetic-test-token"},
+                )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["vercel_shared_live"])
+        by_id = {source["source_id"]: source for source in response.json()["sources"]}
+        for source_id in (BING_SOURCE_ID, YOUTUBE_SOURCE_ID):
+            with self.subTest(source_id=source_id):
+                source = by_id[source_id]
+                self.assertTrue(source["enabled_for_current_operation"])
+                self.assertEqual(source["operational_readiness"], "AVAILABLE")
+                self.assertEqual(source["provider_quota_status"], "UNKNOWN")
+                self.assertEqual(source["production_readiness"], "NOT_APPROVED")
+        self.assertEqual(
+            by_id[YOUTUBE_SOURCE_ID]["approval_status"],
+            "APPROVED_FOR_VERCEL_POSTGRES_RUNTIME",
+        )
 
     async def test_existing_terminal_fetch_defers_collections_to_recovery_endpoint(self):
         app, events, _client, facade, _client_factory = self.app(enabled=True)
