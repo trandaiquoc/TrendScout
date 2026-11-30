@@ -1,0 +1,45 @@
+{
+  "verified_at_utc": "2026-11-30T04:39:27Z",
+  "environment": "Production",
+  "alias": "https://trend-scout-mu.vercel.app",
+  "deployment_id": "dpl_AGVube7zoT8sX5DaMZdAAHpvDC8N",
+  "commit": "6fb0afa9f975addd62e538debba2d06df36eacd1",
+  "deployment_state": "READY",
+  "checks": {
+    "social_route_http_status": 200,
+    "social_bootstrap_http_status": 200,
+    "eligible_retained_youtube_video_metadata": 0,
+    "persisted_classified_topic_groups": [
+      { "topic": "Elections", "source": "wikimedia_pageviews_top_per_country", "keyword_count": 10 },
+      { "topic": "Historical Events", "source": "wikimedia_pageviews_top_per_country", "keyword_count": 6 },
+      { "topic": "Movies", "source": "wikimedia_pageviews_top_per_country", "keyword_count": 49 },
+      { "topic": "Music", "source": "wikimedia_pageviews_top_per_country", "keyword_count": 1 },
+      { "topic": "Television", "source": "wikimedia_pageviews_top_per_country", "keyword_count": 9 },
+      { "topic": "Video Games", "source": "wikimedia_pageviews_top_per_country", "keyword_count": 1 }
+    ],
+    "movies_handoff": {
+      "route": "/keywords?topic_category_id=entertainment.film&source=wikimedia_pageviews_top_per_country&classification=CLASSIFIED",
+      "topic_category_id_preserved": "entertainment.film",
+      "source_preserved": "wikimedia_pageviews_top_per_country",
+      "classification_preserved": "CLASSIFIED",
+      "dashboard_bootstrap_http_status": 200,
+      "filtered_keyword_count": 49,
+      "page_size": 20,
+      "visible_range": "1–20 / 49"
+    }
+  },
+  "read_only": {
+    "observed_requests": "GET only",
+    "live_fetch_submitted": false,
+    "ai_inference_requested": false,
+    "production_business_data_mutated": false,
+    "console_errors": 0,
+    "console_issues": [
+      "One input is missing an autocomplete attribute."
+    ]
+  },
+  "limitations": [
+    "No eligible retained YouTube video metadata is available in Production, so original video evidence links and freshness could not be exercised.",
+    "The Social workspace displays the accurate empty video state; the remaining G6 Social item is not credited."
+  ]
+}
