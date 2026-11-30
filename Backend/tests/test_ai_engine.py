@@ -64,6 +64,7 @@ from app.api.ai import (
 )
 from app.sources.ai_transfer_policy import project_public_data_payload
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID
+from app.storage.postgres_connection import PostgresConnectionError
 
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 MODEL_ID = "liquid/lfm-3-1.7b:free"
@@ -2051,6 +2052,10 @@ class AIServiceTests(unittest.TestCase):
         unavailable = _error(storage)
         self.assertEqual(unavailable.status_code, 503)
         self.assertEqual(unavailable.detail, {"code": "AI_STORAGE_UNAVAILABLE"})
+
+        postgres = _error(PostgresConnectionError("DATABASE_URL connection failed (PoolTimeout)"))
+        self.assertEqual(postgres.status_code, 503)
+        self.assertEqual(postgres.detail, {"code": "AI_STORAGE_UNAVAILABLE"})
 
     def test_product_idea_routes_save_list_edit_favorite_and_delete_without_new_inference(self):
         provider = FakeProvider([recommendation_response])

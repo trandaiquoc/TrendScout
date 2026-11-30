@@ -29,6 +29,8 @@ class PostgresConfigurationError(ValueError):
 class PostgresConnectionError(RuntimeError):
     """A PostgreSQL connection could not be established."""
 
+    storage_failure = True
+
     def __init__(self, message: str, *, code: str = "POSTGRES_CONNECTION_FAILED"):
         super().__init__(message)
         self.code = (code if isinstance(code, str) and _SAFE_ERROR_CODE.fullmatch(code)
