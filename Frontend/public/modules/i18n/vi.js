@@ -911,6 +911,8 @@ export const vi = {
   'fetch.partial': 'Fetch tổng hợp hoàn tất nhưng độ phủ nguồn chưa đầy đủ.',
   'fetch.completed': 'Fetch tổng hợp đã hoàn tất.',
   'fetch.source-summary': 'Nguồn: {sources}',
+  'fetch.youtube-query-title': 'Truy vấn từ khóa YouTube',
+  'fetch.youtube-keyword-disabled': 'Chưa trích xuất từ khóa từ dữ liệu YouTube; các video bên dưới chỉ là bằng chứng theo truy vấn.',
   'fetch.youtube-evidence-title': 'Bằng chứng video YouTube ({count})',
   'fetch.youtube-evidence-attribution': 'Kết quả từ YouTube Data API v3. Vị trí tìm kiếm không phải lượng tìm kiếm hay điểm xu hướng.',
   'fetch.youtube-evidence-truncated': 'Đang hiển thị {shown}/{total} video được trả về.',

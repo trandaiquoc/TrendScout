@@ -1611,11 +1611,11 @@ function renderYouTubeFetchEvidence(container, fetchStatus) {
       || !Array.isArray(source.records) || !source.records.length) return;
 
   const records = source.records.slice(0, 10);
+  const coverage = source.coverage && typeof source.coverage === 'object' ? source.coverage : {};
+  const queries = Array.isArray(coverage.queries) ? coverage.queries.slice(0, 2) : [];
   const section = document.createElement('section');
   section.className = 'youtube-fetch-evidence';
-  const heading = element('h2', t('fetch.youtube-evidence-title', {
-    count: number(source.record_count ?? source.records.length),
-  }));
+  const heading = element('h2', t('fetch.youtube-query-title'));
   const brand = document.createElement('a');
   brand.className = 'youtube-brand';
   brand.href = 'https://www.youtube.com/';
@@ -1631,8 +1631,24 @@ function renderYouTubeFetchEvidence(container, fetchStatus) {
   const headingRow = document.createElement('div');
   headingRow.className = 'youtube-evidence-heading';
   headingRow.append(heading, brand);
-  const note = element('p', t('fetch.youtube-evidence-attribution'));
-  section.append(headingRow, note);
+  section.append(headingRow);
+  for (const query of queries) {
+    if (typeof query?.original_query !== 'string') continue;
+    section.append(element('p', t('fetch.youtube-query-coverage', {
+      query: query.original_query,
+      accepted: number(Number.isInteger(query.accepted) ? query.accepted : 0),
+      rejected: number(Number.isInteger(query.rejected) ? query.rejected : 0),
+    })));
+  }
+  section.append(element('p', t('fetch.youtube-keyword-disabled')));
+
+  const evidence = document.createElement('details');
+  evidence.className = 'youtube-video-evidence';
+  const summary = document.createElement('summary');
+  summary.textContent = t('fetch.youtube-evidence-title', {
+    count: number(source.record_count ?? source.records.length),
+  });
+  evidence.append(summary, element('p', t('fetch.youtube-evidence-attribution')));
   const list = document.createElement('ol');
   for (const record of records) {
     if (!record || typeof record !== 'object') continue;
@@ -1669,36 +1685,28 @@ function renderYouTubeFetchEvidence(container, fetchStatus) {
     }
     list.append(item);
   }
-  section.append(list);
+  evidence.append(list);
   if (source.records.length > records.length) {
-    section.append(element('p', t('fetch.youtube-evidence-truncated', {
+    evidence.append(element('p', t('fetch.youtube-evidence-truncated', {
       shown: number(records.length), total: number(source.records.length),
     })));
   }
   const delivery = source.delivery_state;
   if (delivery) {
-    section.append(element('p', t('fetch.youtube-evidence-delivery', {
+    evidence.append(element('p', t('fetch.youtube-evidence-delivery', {
       state: t(`fetch.delivery.${delivery}`),
-    })));
-  }
-  const coverage = source.coverage && typeof source.coverage === 'object' ? source.coverage : {};
-  for (const query of Array.isArray(coverage.queries) ? coverage.queries.slice(0, 2) : []) {
-    if (typeof query?.original_query !== 'string') continue;
-    section.append(element('p', t('fetch.youtube-query-coverage', {
-      query: query.original_query,
-      accepted: number(Number.isInteger(query.accepted) ? query.accepted : 0),
-      rejected: number(Number.isInteger(query.rejected) ? query.rejected : 0),
     })));
   }
   if (Number.isInteger(coverage.records_omitted_storage_limit)
       && coverage.records_omitted_storage_limit > 0) {
-    section.append(element('p', t('fetch.youtube-evidence-storage-limit', {
+    evidence.append(element('p', t('fetch.youtube-evidence-storage-limit', {
       count: number(coverage.records_omitted_storage_limit),
     })));
   }
   if (coverage.stop_reason === 'PAGE_CAP_REACHED') {
     section.append(element('p', t('fetch.youtube-evidence-page-cap')));
   }
+  section.append(evidence);
   container.append(section);
 }
 

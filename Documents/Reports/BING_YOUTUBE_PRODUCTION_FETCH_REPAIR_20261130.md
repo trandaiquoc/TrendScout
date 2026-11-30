@@ -2,9 +2,9 @@
 
 ## Status
 
-Local implementation and focused offline verification are complete. Production deployment and the two owner-authorized LIVE acceptance Fetches are still pending. The MVP score remains **69/100**; this work has not earned acceptance points yet.
+The Backend/Frontend repair commit `5512e36d94f06ae6fb99c487abe0fe51f0207873` is deployed READY to Production. One controlled Bing Fetch and one controlled YouTube Fetch have now completed. YouTube returned and persisted 50 video records in one `search.list` call; the run is partial because the configured one-page cap stopped pagination. Bing made one provider request and returned `UPSTREAM_TIMEOUT`, so it delivered one stale cached record and did not verify a fresh result. The Bing acceptance therefore remains incomplete; no retry was sent. The MVP score remains **69/100**.
 
-The owner reported that the Production backend environment was repaired. That change has not yet been confirmed by a successful post-change Production readiness read. An earlier GET `/api/v1/capabilities` returned 503, and the corresponding Vercel runtime log recorded `PostgresConnectionError` in `sin1`; this was a database connection failure, not evidence of a missing provider key or exhausted provider quota.
+The owner reported that the Production backend environment was repaired. An earlier GET `/api/v1/capabilities` returned 503, and the corresponding Vercel runtime log recorded `PostgresConnectionError` in `sin1`; that historical failure was a database connection issue, not evidence of a missing provider key or exhausted provider quota. The post-repair Production capability read for this acceptance returned HTTP 200. This confirms that the read path worked at that time, not sustained availability.
 
 ## Root causes addressed
 
@@ -26,13 +26,34 @@ The owner reported that the Production backend environment was repaired. That ch
 - Ruff: focused checks for the six changed Python modules/tests — **passed**.
 - Python compileall: focused changed Python modules/tests — **passed**.
 - Frontend: `node --test tests/fetch-source-defaults.test.mjs tests/fetch-source-selection.test.mjs` — **41 passed**.
+- After the query-first evidence-panel adjustment: focused Fetch/progress/defaults/selection/Run History coverage tests — **57 passed**; JavaScript syntax and `git diff --check` — **passed**.
 - JavaScript syntax checks for `app.js`, capabilities and both locale modules — **passed**.
 - `git diff --check` — **passed**.
 
 These checks use local tests and fixtures. They do not verify Production connectivity, provider credentials, internal admission state, or persisted Production evidence.
 
-## Production acceptance gate
+## Production acceptance evidence — 2026-11-30
 
-After the tested change is deployed, use the existing authenticated Chrome Production tab and first confirm GET-only readiness, quota/admission state, YouTube policy consent `d6-youtube-v2`, and a fresh eligible LIVE Google candidate persisted in PostgreSQL. If readiness or admission denies the operation, stop and record its exact reason. If ready, run at most one explicitly selected Bing Fetch and one explicitly selected YouTube Search Fetch. Do not retry a provider request; do not run Google discovery, Wikimedia, AI, or Algorithms as part of this acceptance.
+- Deployment `dpl_3aTuXPxvJDA4TA4K4E23adyZiQKE` is READY on `trend-scout-mu.vercel.app`, built from `5512e36d94f06ae6fb99c487abe0fe51f0207873`.
+- In the existing authenticated Chrome tab, `/api/v1/capabilities` returned HTTP 200 with `fetchEnabled=true`, `fetchBlockReason=null`, and both Bing and YouTube operationally `AVAILABLE`. Provider quota remained `UNKNOWN`; it was not treated as exhausted or unlimited. YouTube showed PostgreSQL-on-Vercel approval, configured server key, approved policy version `d6-youtube-v2`, and keyword extraction/derived metrics disabled.
+- PostgreSQL-backed Google candidate read returned 858 eligible LIVE records before Bing. No Google discovery, Wikimedia, AI, or Algorithms Fetch was submitted in this acceptance.
 
-For each run, verify the HTTP response, provider request count, accepted/rejected rows, PostgreSQL persistence and lineage/timestamps, Run History, Source Center, Dashboard, and browser Console/Network. Keep the score at **69/100** until that evidence is recorded.
+### Bing
+
+- The browser sent a single Bing-only request (`sources=["bing_web_serp"]`, HTTP 202). An idempotent continuation reused the same Fetch key; it was not a second provider call.
+- Terminal Fetch `7dbdf8de9d018c59e87006f7df70c48a` was PARTIAL. Coverage reports `provider_request_count=1`, `refresh_attempt_status=FAILED`, `error_code=UPSTREAM_TIMEOUT`, `delivery_state=STALE_CACHE`, one cached record received, zero keywords saved, and one rejected record. Collection processing completed.
+- Run History showed the same one-record/one-rejected outcome. The response did not expose an upstream HTTP status, so none is inferred. No retry was sent.
+
+### YouTube
+
+- The browser sent one YouTube-only request (`sources=["youtube_video_search"]`, HTTP 202) with `X-YouTube-Policy-Version: d6-youtube-v2`. The idempotent continuation reused the same request key and was not a second provider call.
+- Fetch `f19f392f5de037fe8793518dbe30c850` completed PARTIAL. Its persisted source manifest reports one `search.list` request, 50 provider-returned and retained video records, zero rejected and zero omitted records, `data_mode=LIVE`, `delivery_state=FRESH`, and 0 keywords saved. Collection processing completed. Run History detail returned HTTP 200 and displayed the same 50/0/0 counts, query `food beverage cooking trends`, scope US, language `en-US`, and observation time 2026-11-30 06:18:46 UTC.
+- `PAGE_CAP_REACHED` and `next_page_available=true` explain the partial result. No next-page request or automatic retry was made. The submitted Fetch and status read used the already accepted policy version; one earlier read-only status probe without that required header returned 428, and a corrected read with `d6-youtube-v2` returned 200.
+
+### Keyword UI and YouTube policy constraint
+
+The Owner's screenshot showed raw video titles and descriptions directly after Fetch. The user requested a keyword-oriented result. The Production Fetch currently has only the planned query phrase, not keywords extracted from returned video metadata. Current official YouTube documentation limits `search.list` `maxResults` to 50 per page and uses `nextPageToken` for another page; each additional page is another provider request. See [Search: list](https://developers.google.com/youtube/data/reference/rest/v3/search/list) and [Pagination](https://developers.google.com/youtube/data/guides/implementation/pagination), checked 2026-11-30.
+
+The official [YouTube API Services Developer Policies](https://developers.google.com/youtube/terms/developer-policies) restrict creating derived data/metrics from API Data unless the developer meets the applicable audit/approval conditions. No such approval was verified in this task. The UI therefore must not label video-title extraction as approved keyword evidence. A local, focused UI follow-up places the exact query and its accepted/rejected counts first, and puts attributed video evidence in a collapsed disclosure; Production verification is pending. Actual keyword extraction remains disabled until the required YouTube approval is established.
+
+The Run History page showed no raw enum or unlocalized source status. Console errors/warnings were absent on the verified Production routes after the consent-aware status read. The initial missing-header 428 is explained above; no provider request was associated with it. The MVP score remains **69/100** because Bing did not verify a fresh result and YouTube keyword extraction is not approved.

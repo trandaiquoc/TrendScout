@@ -911,6 +911,8 @@ export const en = {
   'fetch.partial': 'Synthetic fetch finished with partial source coverage.',
   'fetch.completed': 'Synthetic fetch completed.',
   'fetch.source-summary': 'Sources: {sources}',
+  'fetch.youtube-query-title': 'YouTube keyword query',
+  'fetch.youtube-keyword-disabled': 'Keywords are not extracted from YouTube data; the videos below are evidence for this query only.',
   'fetch.youtube-evidence-title': 'YouTube video evidence ({count})',
   'fetch.youtube-evidence-attribution': 'Results from YouTube Data API v3. Search position is not search volume or a trend score.',
   'fetch.youtube-evidence-truncated': 'Showing {shown} of {total} returned videos.',
