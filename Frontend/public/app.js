@@ -3132,6 +3132,8 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
       link.removeAttribute('aria-current');
     }
   });
+  const advancedNavigation = $('.nav-advanced');
+  if (advancedNavigation) advancedNavigation.open = ['runs', 'algorithms'].includes(route.nav);
   $('#breadcrumb-current').textContent = t(route.nav === 'overview' && selected === 'overview'
     ? `dashboard.${dashboardTab}` : 'nav.' + route.nav);
   setDashboardTab(dashboardTab, false);

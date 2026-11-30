@@ -286,7 +286,6 @@ CHECK = r"""<script>
       }
       const link=document.querySelector('[data-nav="'+name+'"]');
       if(!link)throw new Error('navigation link unavailable: '+name);
-      const group=link.closest('details');if(group)group.open=true;
       link.click();
       await until(()=>location.pathname===routePaths[name]);await wait(20);
       check(location.pathname===routePaths[name]&&location.hash==='','navigation uses a clean path for '+name+': '+location.pathname+location.hash);
@@ -296,6 +295,8 @@ CHECK = r"""<script>
       await go(link.dataset.nav);
       check(!document.querySelector('[data-view=\"'+link.dataset.nav+'\"]')?.hidden,'view '+link.dataset.nav);
       check(link.getAttribute('aria-current')==='page','aria current '+link.dataset.nav);
+      const advancedGroup=link.closest('.nav-advanced');
+      check(!advancedGroup||advancedGroup.open,'active Advanced destination is visible in the sidebar '+link.dataset.nav);
       check(document.documentElement.scrollWidth<=innerWidth+1,'horizontal overflow '+link.dataset.nav);
     }
     window.__checkpoint='Keywords filters';await go('keywords');
