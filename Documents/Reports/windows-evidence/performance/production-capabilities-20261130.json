@@ -480,5 +480,83 @@
     "current_storage_contract": "source_lineage writes payload=NULL and retains only scoped provenance and content digest",
     "no_provider_fetch_or_inference": true,
     "result": "Saved YouTube receipt exists, but persisted title/content fields are absent; current evidence cannot support Social feed cards without new permitted data capture."
+  },
+  "dashboard_performance_after_2710d1b": {
+    "observed_at_local": "2026-11-30 Asia/Bangkok",
+    "deployment": "dpl_5b6renaZmuPbtntqXqFK4q1hyPhM",
+    "commit": "2710d1b",
+    "deployment_state": "READY",
+    "primary_alias": "trend-scout-mu.vercel.app",
+    "method": "Authenticated Owner Chrome session on port 9223; read-only navigation, persisted detail, and same-origin no-store GETs.",
+    "dashboard_navigation_after_cache_bypass_ms": {
+      "response_start": 27,
+      "dom_interactive": 600,
+      "dom_content_loaded": 2365,
+      "load_event_end": 2373,
+      "first_contentful_paint": 2396,
+      "bootstrap_request": 2238
+    },
+    "same_origin_dashboard_bootstrap_no_store_ms": [
+      2348,
+      1638,
+      1644
+    ],
+    "same_origin_dashboard_bootstrap_http_status": [
+      200,
+      200,
+      200
+    ],
+    "same_origin_dashboard_bootstrap_response_bytes": [
+      18040,
+      18040,
+      18040
+    ],
+    "runtime_read_timings_ms_by_request": {
+      "first": {
+        "new_keywords_total": 1801,
+        "keyword_search_total": 1073,
+        "analytics_total": 907
+      },
+      "second": {
+        "new_keywords_total": 671,
+        "keyword_search_total": 1115,
+        "analytics_total": 874
+      },
+      "third": {
+        "new_keywords_total": 672,
+        "keyword_search_total": 1074,
+        "analytics_total": 912
+      },
+      "region": "sin1"
+    },
+    "cached_spa_navigation_ms": [
+      15,
+      24,
+      33,
+      33
+    ],
+    "cached_spa_navigation_extra_api_requests": 0,
+    "persisted_keyword_detail": {
+      "keyword": "winter storm warning",
+      "first_open_ms": 3122,
+      "cached_reopen_ms": 23,
+      "cached_reopen_extra_api_requests": 0
+    },
+    "read_only_503_runtime_warning": {
+      "observed_at_utc": "2026-11-30T03:19:54Z",
+      "region": "sin1",
+      "message": "PostgreSQL connection pool operation failed",
+      "endpoints": [
+        "/api/v1/dashboard/bootstrap",
+        "/api/v1/seasonal-calendar"
+      ],
+      "context": "Read-only GETs during additional route checks; prior history also contains intermittent PostgreSQL pool warnings, so this is not attributed solely to this deployment."
+    },
+    "result": "Cached navigation and cached persisted detail meet their respective targets; repeated warm no-store Dashboard reads were under 2 seconds. The cache-bypass FCP exceeded the 1-second shell target, and the warm route samples do not establish controlled cold/warm behavior.",
+    "limits": [
+      "A cache-bypass browser navigation is not proof of a serverless cold start.",
+      "Measurements span separate browser requests and server logs; they are sparse, not a controlled before/after benchmark.",
+      "Production checks were read-only; no LIVE Fetch, AI inference, or business-data mutation was performed."
+    ]
   }
 }
