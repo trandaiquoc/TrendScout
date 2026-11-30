@@ -83,6 +83,7 @@ const state = {
   analysisHistorySource: '',
   analysisHistoryDays: 'all',
   backendConnected: null,
+  backendFailureCode: null,
   cachedDashboardSummary: null,
 };
 let schedulerListSequence = 0;
@@ -130,20 +131,26 @@ function renderBackendConnection() {
   const disconnected = state.backendConnected === false;
   const dot = $('#connection-dot');
   const text = $('#connection-text');
-  if (!dot || !text) return;
-  dot.className = `status-dot ${connected ? 'status-dot--green' : disconnected ? 'status-dot--red' : 'status-dot--muted'}`;
-  text.textContent = t(connected ? 'connection.online' : disconnected ? 'connection.offline' : 'connection.checking');
+  if (dot && text) {
+    dot.className = `status-dot ${connected ? 'status-dot--green' : disconnected ? 'status-dot--red' : 'status-dot--muted'}`;
+    text.textContent = t(connected ? 'connection.online' : disconnected ? 'connection.offline' : 'connection.checking');
+  }
+  const messageKey = state.backendFailureCode === 'POSTGRES_RUNTIME_UNAVAILABLE'
+    ? 'connection.database-unavailable-detail' : 'connection.offline-detail';
+  setNotice('#backend-status-banner', disconnected ? t(messageKey) : '',
+    state.backendFailureCode === 'POSTGRES_RUNTIME_UNAVAILABLE' ? 'error' : 'warning');
 }
 
-function recordBackendProbe(name, connected) {
+function recordBackendProbe(name, connected, code = null) {
   state.backendConnected = connected;
+  state.backendFailureCode = connected ? null : code;
   renderBackendConnection();
 }
 
 document.addEventListener('trendscout:locale', renderBackendConnection);
 document.addEventListener('trendscout:api-connection', (event) => {
   if (typeof event.detail?.connected === 'boolean') {
-    recordBackendProbe('api', event.detail.connected);
+    recordBackendProbe('api', event.detail.connected, event.detail.code);
   }
 });
 
@@ -604,7 +611,7 @@ async function loadDashboardBootstrap() {
     if (query === currentDatasetQuery().toString()) await loadKeywords(data.keywords);
     return data;
   } catch (error) {
-    recordBackendProbe('dashboard', false);
+    recordBackendProbe('dashboard', false, error?.body?.detail?.code || null);
     if (state.cachedDashboardSummary) renderCachedDashboardSummary(state.cachedDashboardSummary, true);
     setNotice('#keyword-notice', getErrorMessage(error, 'error.keyword-fetch'), 'error');
     return null;
@@ -1933,7 +1940,7 @@ async function loadPublicCapabilities() {
       scheduleCapabilityRefresh(retryDelay);
     }
     renderFetchPresentation();
-    recordBackendProbe('capabilities', false);
+    recordBackendProbe('capabilities', false, error?.body?.detail?.code || null);
     return state.capabilities;
   }
 }

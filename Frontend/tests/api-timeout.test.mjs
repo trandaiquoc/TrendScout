@@ -134,15 +134,24 @@ test('API requests report transport connectivity for the startup status indicato
   try {
     await getJson(`/api/v1/capabilities?connectivity=${Date.now()}`);
     assert.equal(events.at(-1).type, 'trendscout:api-connection');
-    assert.deepEqual(events.at(-1).detail, { connected: true });
+    assert.deepEqual(events.at(-1).detail, { connected: true, code: null });
 
     globalThis.fetch = async () => new Response('<html>Not found</html>', { status: 404 });
     await assert.rejects(getJson(`/api/v1/capabilities?invalid=${Date.now()}`));
-    assert.deepEqual(events.at(-1).detail, { connected: false });
+    assert.deepEqual(events.at(-1).detail, { connected: false, code: null });
+
+    globalThis.fetch = async () => new Response(
+      JSON.stringify({ detail: { code: 'POSTGRES_RUNTIME_UNAVAILABLE' } }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } },
+    );
+    await assert.rejects(getJson(`/api/v1/runtime?connectivity=${Date.now()}`));
+    assert.deepEqual(events.at(-1).detail, {
+      connected: false, code: 'POSTGRES_RUNTIME_UNAVAILABLE',
+    });
 
     globalThis.fetch = async () => { throw new TypeError('network unavailable'); };
     await assert.rejects(getJson(`/api/v1/capabilities?connectivity=${Date.now()}`));
-    assert.deepEqual(events.at(-1).detail, { connected: false });
+    assert.deepEqual(events.at(-1).detail, { connected: false, code: null });
   } finally {
     globalThis.fetch = previous.fetch;
     if (previous.document === undefined) delete globalThis.document;

@@ -475,6 +475,7 @@ button:disabled { cursor: not-allowed; }
 .notice--error { border-color: color-mix(in srgb, var(--red) 26%, var(--line)); background: var(--red-soft); color: var(--red); }
 .notice--synthetic { border-color: color-mix(in srgb, var(--teal) 25%, var(--line)); background: var(--teal-soft); color: var(--teal); }
 #global-notice { margin-bottom: 18px; }
+#backend-status-banner { margin-bottom: 12px; }
 
 .section-row, .panel-heading, .page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
 .section-row { align-items: end; margin: 30px 0 13px; }

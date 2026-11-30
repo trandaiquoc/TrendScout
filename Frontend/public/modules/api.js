@@ -6,11 +6,12 @@ const inFlightGets = new Map();
 const pageReadCache = new Map();
 let readCacheGeneration = 0;
 
-function notifyApiConnectivity(connected) {
+function notifyApiConnectivity(connected, error = null) {
   if (typeof document === 'undefined' || typeof document.dispatchEvent !== 'function'
       || typeof CustomEvent !== 'function') return;
+  const code = error?.body?.detail?.code || error?.body?.code || null;
   document.dispatchEvent(new CustomEvent('trendscout:api-connection', {
-    detail: { connected },
+    detail: { connected, code },
   }));
 }
 
@@ -173,14 +174,14 @@ async function sendRequestJson(path, {
     notifyApiConnectivity(true);
     return body;
   } catch (error) {
-    notifyApiConnectivity(false);
-    if (error instanceof ApiError) {
-      throw error;
-    }
-    const message = controller.signal.aborted
-      ? (locale === 'en' ? 'The request timed out.' : 'Yêu cầu đã quá thời gian chờ.')
-      : (locale === 'en' ? 'Could not connect to the backend.' : 'Không kết nối được backend.');
-    throw new ApiError(message, null);
+    const normalized = error instanceof ApiError ? error : new ApiError(
+      controller.signal.aborted
+        ? (locale === 'en' ? 'The request timed out.' : 'Yêu cầu đã quá thời gian chờ.')
+        : (locale === 'en' ? 'Could not connect to the backend.' : 'Không kết nối được backend.'),
+      null,
+    );
+    notifyApiConnectivity(false, normalized);
+    throw normalized;
   } finally {
     clearTimeout(timer);
   }

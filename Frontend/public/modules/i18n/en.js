@@ -592,6 +592,8 @@ export const en = {
   'connection.checking': 'Checking backend',
   'connection.online': 'Backend connected',
   'connection.offline': 'Backend unavailable',
+  'connection.offline-detail': 'The backend is not responding. Source status and data shown may be the last saved state; Fetch and save actions are unavailable.',
+  'connection.database-unavailable-detail': 'The backend cannot connect to PostgreSQL. Source status below is the last saved information; Fetch, Collections, and live data are temporarily unavailable.',
   'connection.read-only': 'Shared demo',
   'theme.light': 'Light',
   'theme.dark': 'Dark',

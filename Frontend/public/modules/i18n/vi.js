@@ -592,6 +592,8 @@ export const vi = {
   'connection.checking': 'Đang kiểm tra backend',
   'connection.online': 'Backend đã kết nối',
   'connection.offline': 'Backend chưa kết nối',
+  'connection.offline-detail': 'Backend không phản hồi. Trạng thái nguồn và dữ liệu đang hiển thị có thể là lần lưu gần nhất; Fetch và các thao tác lưu chưa khả dụng.',
+  'connection.database-unavailable-detail': 'Backend chưa kết nối được PostgreSQL. Trạng thái nguồn bên dưới là thông tin gần nhất đã lưu; Fetch, Collection và dữ liệu động tạm thời chưa khả dụng.',
   'connection.read-only': 'Bản demo dùng chung',
   'theme.light': 'Sáng',
   'theme.dark': 'Tối',
