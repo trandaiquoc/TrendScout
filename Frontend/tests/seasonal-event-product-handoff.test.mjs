@@ -45,3 +45,12 @@ test('seasonal calendar event count preserves localized count and year values', 
   assert.match(calendar, /status\.textContent = t\('calendar\.count', \{ count: events\.length, year \}\)/);
   assert.equal(t('calendar.count', { count: 13, year: 2026 }), '13 sự kiện trong năm 2026');
 });
+
+test('seasonal calendar resolves linked keywords outside the first saved-keyword page', async () => {
+  const calendar = await readFile(new URL('modules/seasonal-calendar.js', publicUrl), 'utf8');
+  assert.match(calendar, /const linkedKeywordIds = \[\.\.\.new Set\(events\.flatMap/);
+  assert.match(calendar, /linkedKeywordIds\.slice\(offset, offset \+ 8\)/);
+  assert.match(calendar, /\/api\/v1\/collections\/keywords\/\$\{encodeURIComponent\(id\)\}/);
+  assert.match(calendar, /keywords\.push\(item\)/);
+  assert.match(calendar, /sourceLabel\(item\.source\).*formatTimestamp\(item\.observed_at/);
+});

@@ -175,6 +175,21 @@ export function initializeSeasonalCalendar({ announce = () => {} } = {}) {
       ]);
       events = Array.isArray(calendarResult.items) ? calendarResult.items : [];
       keywords = Array.isArray(keywordResult.items) ? keywordResult.items : [];
+      const knownKeywordIds = new Set(keywords.map((item) => item.id));
+      const linkedKeywordIds = [...new Set(events.flatMap((event) =>
+        Array.isArray(event.keyword_ids) ? event.keyword_ids : []))]
+        .filter((id) => typeof id === 'string' && id && !knownKeywordIds.has(id));
+      for (let offset = 0; offset < linkedKeywordIds.length; offset += 8) {
+        const linkedItems = await Promise.all(linkedKeywordIds.slice(offset, offset + 8).map(async (id) => {
+          try {
+            return await getJson(`/api/v1/collections/keywords/${encodeURIComponent(id)}`, { locale: getLocale() });
+          } catch { return null; }
+        }));
+        linkedItems.filter((item) => item && typeof item.id === 'string').forEach((item) => {
+          knownKeywordIds.add(item.id);
+          keywords.push(item);
+        });
+      }
       collections = Array.isArray(collectionResult.items) ? collectionResult.items : [];
       products = Array.isArray(productResult.items) ? productResult.items : [];
       events.forEach((event) => root.append(render(event)));
