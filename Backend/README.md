@@ -16,6 +16,17 @@ The authenticated browser and read-only runtime endpoint were checked on
 This observation can change and is not a provider-coverage or data-freshness
 guarantee.
 
+Availability was rechecked on 2026-12-01 (06:11 Asia/Bangkok). `/api/health`
+returned 200, but `/api/v1/runtime`, `/api/v1/capabilities`, and
+`/api/v1/collections` returned 503 `POSTGRES_RUNTIME_UNAVAILABLE`. Production
+runtime logs report `POSTGRES_POOL_TIMEOUT`. A local read-only probe of the
+configured database returned `POSTGRES_POOL_TIMEOUT` for the pooled URL and
+`POSTGRES_PROVIDER_QUOTA_EXCEEDED` for the direct URL. The PostgreSQL migration
+command therefore could not reach the database; migration 0021 remains
+required for the current backend revision. The 2,076-row count above is a
+historical observation and is not verified as current. The Production runtime
+fails closed rather than falling back to ephemeral or legacy storage.
+
 `GET /api/v1/datasets/latest/keywords` includes detailed algorithm results by
 default. List consumers that do not display those results may pass
 `include_algorithm_results=false`; the `algorithm_results` field is then
