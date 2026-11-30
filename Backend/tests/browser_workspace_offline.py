@@ -13,9 +13,8 @@ PUBLIC = ROOT / "Frontend" / "public"
 RUN_A = "a" * 32
 
 FAKE = r"""<script>
-window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureResearch=[];window.fixtureSchedules=[];window.fixtureNiches=[];window.fixtureCalendarConfig={};window.fixtureWatchlist=[
+window.testRequests=[];window.pwned=false;window.syntheticAiFixtureResponses=0;window.fixtureResearch=[];window.fixtureSchedules=[];window.fixtureCalendarConfig={};window.fixtureWatchlist=[
   {id:'watch-keyword',entity_type:'KEYWORD',entity_id:'c'.repeat(64),label:'Fixture topic',baseline:{label:'Fixture topic',source:'fixture',observed_at:'2026-11-20',data_mode:'SYNTHETIC',metric:10,provider_rank:2},current:{label:'Fixture topic',source:'fixture',observed_at:'2026-11-29',data_mode:'SYNTHETIC',metric:16,provider_rank:1},change_state:'CHANGED',created_at:'2026-11-20T00:00:00Z'},
-  {id:'watch-niche',entity_type:'NICHE',entity_id:'apartment renters',label:'Apartment renters',baseline:{observation_status:'NOT_AVAILABLE'},current:null,change_state:'UNAVAILABLE',created_at:'2026-11-21T00:00:00Z'}
 ];window.fixtureProductIdeas=[
   {id:'product-idea-fixture',source_ref:'fixture:0',recommendation:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:['c'.repeat(64)],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters',seasonality:'Check seasonal variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production constraints.'],export_considerations:['Check current export rules.'],competition_risks:['Review competitors.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify requirements.'],uncertainty:'No demand is validated.',research_steps:['Interview users.'],related_context:[{keyword_id:'c'.repeat(64),keyword:'Fixture topic',categories:[{id:'gaming',name:'Gaming'}],collections:[{id:'collection-a',name:'Fixture Collection A'}]}]},lineage:{result_expires_at:'2027-01-01T00:00:00+00:00'},user_edits:{},status:'SAVED',is_favorite:false,created_at:'2026-11-20T00:00:00Z',updated_at:'2026-11-20T00:00:00Z',display:{product_name:'Saved fixture organizer',product_category:'Home storage',related_keyword_ids:['c'.repeat(64)],supporting_evidence_ids:[],why_this_product:'Synthetic evidence supports a research question.',consumer_segment:'Apartment renters'},evidence_status:'CURRENT'}
 ];window.fixtureAiRecommendation={product_name:'Synthetic travel organizer',product_category:'Travel accessories',related_keyword_ids:['c'.repeat(64)],related_context:[{keyword_id:'c'.repeat(64),keyword:'Synthetic travel keyword',categories:[{id:'gaming',name:'Gaming'}],collections:[{id:'collection-a',name:'Fixture Collection A'}]}],supporting_evidence_ids:['synthetic-evidence-1'],why_this_product:'A saved trend signal creates a testable research question.',consumer_segment:'Frequent travelers',seasonality:'Check travel-season variation.',possible_materials:['Recycled fabric'],manufacturing_considerations:['Review production capacity.'],export_considerations:['Check current export requirements.'],competition_risks:['Compare current listings.'],ip_risks:['Check protected designs.'],regulatory_risks:['Verify applicable requirements.'],uncertainty:'Synthetic fixture; no market demand is established.',research_steps:['Interview target users.'],target_market:'US-targeted research framing',marketplace_research_links:[{marketplace:'Amazon US',url:'https://www.amazon.com/s?k=fixture'},{marketplace:'Etsy',url:'https://www.etsy.com/search?q=fixture'},{marketplace:'Walmart',url:'https://www.walmart.com/search?q=fixture'},{marketplace:'AliExpress',url:'https://www.aliexpress.com/wholesale?SearchText=fixture'},{marketplace:'Alibaba',url:'https://www.alibaba.com/trade/search?SearchText=fixture'},{marketplace:'Unsafe test destination',url:'https://example.invalid'}]};window.fixtureSchedules=[];window.fixtureSuggestions=[
@@ -33,16 +32,6 @@ window.fetch=(path,opts={})=>{
   }
   if(p==='/api/v1/seasonal-calendar/thanksgiving'&&request.method==='PATCH'){
     window.fixtureCalendarConfig=JSON.parse(request.body);return Promise.resolve(new Response(JSON.stringify({id:'thanksgiving',...window.fixtureCalendarConfig}),{status:200}));
-  }
-  if(p==='/api/v1/niches'&&request.method==='GET')return Promise.resolve(new Response(JSON.stringify({items:window.fixtureNiches}),{status:200}));
-  if(p==='/api/v1/niches'&&request.method==='POST'){
-    const item={...JSON.parse(request.body),id:'niche-fixture',created_at:'2026-11-29T00:00:00Z',updated_at:'2026-11-29T00:00:00Z'};window.fixtureNiches.push(item);return Promise.resolve(new Response(JSON.stringify(item),{status:201}));
-  }
-  if(p.startsWith('/api/v1/niches/')&&request.method==='PATCH'){
-    window.fixtureNiches=window.fixtureNiches.map(item=>item.id===p.split('/').at(-1)?{...item,...JSON.parse(request.body)}:item);return Promise.resolve(new Response(JSON.stringify(window.fixtureNiches[0]),{status:200}));
-  }
-  if(p.startsWith('/api/v1/niches/')&&request.method==='DELETE'){
-    window.fixtureNiches=window.fixtureNiches.filter(item=>item.id!==p.split('/').at(-1));return Promise.resolve(new Response(JSON.stringify({deleted:true}),{status:200}));
   }
   if(p.startsWith('/api/v1/watchlist?')&&request.method==='GET')return Promise.resolve(new Response(JSON.stringify({items:window.fixtureWatchlist,total:window.fixtureWatchlist.length,limit:200,offset:0}),{status:200}));
   if(p==='/api/v1/watchlist'&&request.method==='POST'){
@@ -320,7 +309,7 @@ CHECK = r"""<script>
     check(wikimediaCard?.textContent.includes('\u0110\u00e3 x\u00e1c nh\u1eadn b\u1eb1ng Fetch LIVE local th\u00e0nh c\u00f4ng'),'historical verification status is localized');
     check(wikimediaCard?.textContent.includes('Ch\u01b0a s\u1eb5n s\u00e0ng production'),'production readiness stays separate');
     check([...document.querySelectorAll('#source-registry-list .source-card')].filter(card=>!card.querySelector('h2')?.textContent.includes('wikimedia_pageviews')).every(card=>card.textContent.includes('Đã xác minh adapter ngoại tuyến')),'offline adapter states are reported from runtime metadata');
-    const routePaths={overview:'/',keywords:'/keywords',collections:'/collections',niches:'/niches',calendar:'/seasonal-calendar',products:'/products',trends:'/trends',sources:'/sources',research:'/research',watchlist:'/watchlist',settings:'/settings',runs:'/runs',algorithms:'/algorithms',quality:'/quality'};
+    const routePaths={overview:'/',keywords:'/keywords',collections:'/collections',calendar:'/seasonal-calendar',products:'/products',trends:'/trends',sources:'/sources',research:'/research',watchlist:'/watchlist',settings:'/settings',runs:'/runs',algorithms:'/algorithms',quality:'/quality'};
     const go=async name=>{
       if(innerWidth<=900 && !document.querySelector('#app-shell').classList.contains('menu-open')){
         document.querySelector('#menu-toggle')?.click();
@@ -355,22 +344,6 @@ CHECK = r"""<script>
     await until(()=>window.fixtureWatchlist.some(item=>item.entity_id==='Handmade organizers'));
     check(testRequests.some(request=>request.path==='/api/v1/watchlist'&&request.method==='POST'&&JSON.parse(request.body).entity_type==='NICHE'),'Watchlist form follows a user-defined niche');
     check(window.fixtureWatchlist.find(item=>item.entity_id==='Handmade organizers').change_state==='UNAVAILABLE','user-defined niche keeps its source observation unavailable');
-    await go('niches');await until(()=>document.querySelector('#niche-create'));
-    document.querySelector('#niche-create').click();
-    document.querySelector('#niche-name').value='Repairable denim';
-    document.querySelector('#niche-consumer-segment').value='Outdoor users; hypothesis only';
-    document.querySelector('#niche-keyword-options input[type=checkbox]')?.click();
-    document.querySelector('#niche-collection-options input[type=checkbox]')?.click();
-    document.querySelector('#niche-form').requestSubmit();
-    await until(()=>document.querySelector('#niche-list .niche-card h2')?.textContent==='Repairable denim');
-    check(testRequests.some(request=>request.path==='/api/v1/niches'&&request.method==='POST'&&JSON.parse(request.body).name==='Repairable denim'),'niche form creates a user-authored workspace with selected evidence links');
-    check(document.querySelector('#niche-list').textContent.includes('hypothesis only')&&document.querySelector('#niche-list').textContent.includes('Fixture keyword'),'niche displays its segment hypothesis and linked keyword evidence');
-    document.querySelector('#niche-list .niche-card .button-secondary').click();
-    document.querySelector('#niche-name').value='Repairable denim goods';document.querySelector('#niche-form').requestSubmit();
-    await until(()=>document.querySelector('#niche-list .niche-card h2')?.textContent==='Repairable denim goods');
-    check(testRequests.some(request=>request.path==='/api/v1/niches/niche-fixture'&&request.method==='PATCH'),'niche edit saves changes');
-    document.querySelector('#niche-list .niche-card .text-button').click();await until(()=>window.fixtureNiches.length===0);
-    check(testRequests.some(request=>request.path==='/api/v1/niches/niche-fixture'&&request.method==='DELETE'),'niche delete removes the selected workspace');
     await go('calendar');await until(()=>document.querySelector('#calendar-events .calendar-event h2'));
     check(document.querySelector('#calendar-events').textContent.includes('November 25, 2027'),'calendar displays the exact fixture event date');
     document.querySelector('#calendar-events .calendar-event button').click();
@@ -800,7 +773,6 @@ CHECK = r"""<script>
       'PATCH /api/v1/ai/proposals/proposal-a','POST /api/v1/ai/classifications/reclassify',
       'POST /api/v1/research','PATCH /api/v1/research/research-fixture',
       'POST /api/v1/watchlist','DELETE /api/v1/watchlist/watch-keyword',
-      'POST /api/v1/niches','PATCH /api/v1/niches/niche-fixture','DELETE /api/v1/niches/niche-fixture',
       'PATCH /api/v1/seasonal-calendar/thanksgiving',
       'POST /api/v1/ai/recommendations','POST /api/v1/ai/product-ideas','PATCH /api/v1/ai/product-ideas/'+'d'.repeat(32),
       'POST /api/v1/ai/product-ideas/'+'d'.repeat(32)+'/references',
@@ -909,7 +881,7 @@ def main():
             print(
                 "Chrome "
                 + str(width)
-                + "px, locale/theme, all views, niche and seasonal planning, Collection CRUD, Research fixtures, no Fetch, XSS: PASS"
+                + "px, locale/theme, all views, seasonal planning, Collection CRUD, Research fixtures, no Fetch, XSS: PASS"
             )
 
 

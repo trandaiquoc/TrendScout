@@ -693,34 +693,9 @@ class KeywordWorkbenchTests(unittest.TestCase):
                 })
                 self.assertEqual(response.status_code, 422)
 
-    def test_product_niches_save_user_hypotheses_and_validate_evidence_links(self):
-        created = self._request("POST", "/api/v1/niches", json={
-            "name": "Circular denim", "description": "Repairable apparel opportunity.",
-            "consumer_segment": "Outdoor buyers who value repair", "keyword_ids": ["k-classified"],
-            "collection_ids": [self.child],
-        })
-        self.assertEqual(created.status_code, 201, created.text)
-        niche = created.json()
-        self.assertEqual(niche["keyword_ids"], ["k-classified"])
-        self.assertEqual(niche["collection_ids"], [self.child])
-        self.assertIn("+00:00", niche["created_at"])
-        self.assertEqual(self._request("GET", "/api/v1/niches").json()["items"][0]["id"], niche["id"])
-
-        patched = self._request("PATCH", f"/api/v1/niches/{niche['id']}", json={
-            "consumer_segment": "Updated customer hypothesis", "keyword_ids": ["k-ambiguous"],
-        })
-        self.assertEqual(patched.status_code, 200, patched.text)
-        self.assertEqual(patched.json()["keyword_ids"], ["k-ambiguous"])
-        self.assertEqual(patched.json()["collection_ids"], [self.child])
-        duplicate = self._request("POST", "/api/v1/niches", json={"name": "CIRCULAR DENIM"})
-        self.assertEqual(duplicate.status_code, 409)
-        missing_keyword = self._request("POST", "/api/v1/niches", json={
-            "name": "Missing evidence", "keyword_ids": ["unknown"],
-        })
-        self.assertEqual(missing_keyword.status_code, 422)
-        deleted = self._request("DELETE", f"/api/v1/niches/{niche['id']}")
-        self.assertEqual(deleted.status_code, 200)
-        self.assertIsNone(self.store.get_product_niche(niche["id"]))
+    def test_legacy_niche_api_is_removed(self):
+        self.assertEqual(self._request("GET", "/api/v1/niches").status_code, 404)
+        self.assertEqual(self._request("POST", "/api/v1/niches", json={"name": "Legacy"}).status_code, 405)
 
     def test_seasonal_calendar_dates_and_user_planning_config(self):
         config_reads = []
