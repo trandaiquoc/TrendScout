@@ -78,9 +78,10 @@ window.statusReads = 0;
 window.collectionsReads = 0;
 window.collectionRecoveryPosts = Number(localStorage.getItem('collectionRecoveryPosts') || 0);
 window.fetch = (path, options = {}) => {
-  const value = String(path).split('?')[0];
+  const requestUrl = String(path);
+  const value = requestUrl.split('?')[0];
   const method = options.method || 'GET';
-  window.fetchRequests.push({path: value, method, headers: options.headers || {}, body: options.body || null});
+  window.fetchRequests.push({url: requestUrl, path: value, method, headers: options.headers || {}, body: options.body || null});
   let body = {};
   if (value === '/api/health') body = {status: 'ok'};
   else if (value === '/api/v1/capabilities') body = capabilities;
@@ -169,8 +170,11 @@ window.fetch = (path, options = {}) => {
     return;
   }
   await wait(200);
-  check(!window.fetchRequests.some((request) => request.path === '/api/v1/collections'),
-    'opening Overview does not eagerly load the hidden Collections workbench');
+  const initialCollectionReads = window.fetchRequests.filter((request) =>
+    request.path === '/api/v1/collections');
+  check(initialCollectionReads.length === 1
+    && initialCollectionReads[0].url.includes('?view=highlights'),
+  'opening Overview loads only compact Collection highlights, not the full workbench');
   const button = document.querySelector('#open-fetch');
   const readyDeadline = Date.now() + 4000;
   while (button?.disabled && Date.now() < readyDeadline) await wait(50);
@@ -214,8 +218,8 @@ window.fetch = (path, options = {}) => {
   await wait(50);
   check(document.querySelector('#keyword-count').textContent.trim() === '1',
     'recovered cached result remains visible in the dashboard');
-  check(document.querySelector('#demo-discovery-list').textContent.includes('Shared cache result'),
-    'cached LIVE discovery evidence is visible');
+  check(!document.querySelector('#demo-discovery-list'),
+    'transient discovery evidence is not rendered over the persisted Dashboard');
   check(!document.querySelector('[data-view="overview"]').hidden,
     'Overview remains the active page');
   if (errors.length) {
