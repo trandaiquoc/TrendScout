@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { resolveLocation } from '../public/modules/router.js';
 
 const htmlUrl = new URL('../public/index.html', import.meta.url);
 const appUrl = new URL('../public/app.js', import.meta.url);
@@ -18,11 +19,13 @@ test('saved keyword and Collection contexts enter the single Product recommendat
   assert.doesNotMatch(app + keyword + html, /\/research\?keyword_id|\/research\?collection_id|id="research-link-context"/);
 });
 
-test('Product Research page and compatibility route are removed', async () => {
+test('Product Research page is removed while old links enter recommendations', async () => {
   const [router, html] = await Promise.all([
     readFile(new URL('../public/modules/router.js', import.meta.url), 'utf8'), readFile(htmlUrl, 'utf8'),
   ]);
-  assert.doesNotMatch(router, /\/research/);
   assert.match(html, /data-view="products"/);
   assert.doesNotMatch(html, /data-view="research"/);
+  const route = resolveLocation({ pathname: '/research', search: '?keyword_id=abc&collection_id=collection-a' });
+  assert.equal(route.pathname, '/products');
+  assert.equal(route.search, '?keyword_id=abc&collection_id=collection-a');
 });

@@ -92,7 +92,7 @@ class LocalLiveGuard:
         ))
         frontend_page = method == "GET" and path.rstrip("/") in {
             "", "/keywords", "/collections", "/products", "/trends", "/sources",
-            "/settings", "/runs", "/algorithms", "/quality",
+            "/research", "/settings", "/runs", "/algorithms", "/quality",
             "/privacy", "/terms", "/privacy.html", "/terms.html", "/policy.css",
         }
         frontend_asset = method == "GET" and (

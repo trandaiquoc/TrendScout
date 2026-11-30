@@ -26,6 +26,7 @@ const LEGACY_PATHS = new Map([
   ['/social', '/sources'],
   ['/seasonal-calendar', '/'],
   ['/watchlist', '/keywords'],
+  ['/research', '/products'],
   ['/trends', '/'],
   ['/quality', '/runs'],
 ]);
@@ -38,6 +39,7 @@ const LEGACY_HASHES = new Map([
   ['collections', '/collections'],
   ['social', '/sources'],
   ['products', '/products'],
+  ['research', '/products'],
   ['trends', '/'],
   ['sources', '/sources'],
   ['algorithms', '/algorithms'],

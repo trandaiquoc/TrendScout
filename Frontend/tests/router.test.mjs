@@ -19,7 +19,10 @@ test('clean routes resolve to a page and active navigation destination', () => {
   assert.equal(resolveLocation({ pathname: '/social' }).pathname, '/sources');
   assert.equal(resolveLocation({ pathname: '/seasonal-calendar' }).pathname, '/');
   assert.equal(resolveLocation({ pathname: '/quality' }).pathname, '/runs');
-  assert.equal(resolveLocation({ pathname: '/research' }).invalid, true);
+  assert.deepEqual(resolveLocation({ pathname: '/research', search: '?keyword_id=abc&collection_id=collection-a' }), {
+    page: 'products', nav: 'products', pathname: '/products', search: '?keyword_id=abc&collection_id=collection-a',
+    replace: true, legacy: true,
+  });
   assert.equal(resolveLocation({ pathname: '/sources/google_web_serp' }).itemId, 'google_web_serp');
 });
 
@@ -30,6 +33,7 @@ test('legacy hashes migrate to clean paths while preserving query parameters', (
   assert.equal(route.replace, true);
   assert.equal(resolveLocation({ pathname: '/', hash: '#analysis' }).pathname, '/');
   assert.equal(resolveLocation({ pathname: '/', hash: '#results' }).pathname, '/keywords');
+  assert.equal(resolveLocation({ pathname: '/', hash: '#research', search: '?keyword_id=abc' }).pathname, '/products');
 });
 
 test('Analysis uses the dashboard tab query and legacy Trends URLs preserve it', () => {
