@@ -204,7 +204,7 @@ function renderResearchRecords(items) {
       const product=element('a',t('research.link-product'));product.href='/products?idea_id='+encodeURIComponent(item.product_idea_id);product.dataset.route='products';product.dataset.deepRoute='true';relations.append(product);
     }
     if(item.keyword_id){
-      const keyword=element('a',item.keyword || t('research.open-keyword'));keyword.href='/keywords?keyword_id='+encodeURIComponent(item.keyword_id);keyword.dataset.route='keywords';keyword.dataset.deepRoute='true';relations.append(keyword);
+      const keyword=element('a',item.keyword || t('research.open-keyword'));keyword.href='/keywords?keyword_id='+encodeURIComponent(item.keyword_id)+'&q='+encodeURIComponent(item.keyword || '');keyword.dataset.route='keywords';keyword.dataset.deepRoute='true';relations.append(keyword);
     }
     for(const id of Array.isArray(item.collection_ids)?item.collection_ids:[]){
       if(typeof id!=='string'||!id||id.length>128)continue;
