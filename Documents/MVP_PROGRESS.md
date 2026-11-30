@@ -1,4 +1,4 @@
-# MVP progress — 59/100
+# MVP progress — 63/100
 
 Only verified acceptance earns points. Work in progress earns none.
 
@@ -14,7 +14,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 - G10 remaining 3: Production end-to-end flow with reload/history and safe disposable records (2); final responsive/theme/locale/performance acceptance (1).
 
 - [x] G1 (10): Navigation, responsive UI, keyboard, VI/EN and themes (verified offline across six widths).
-- [ ] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (6 points verified; persisted keyword/new-growth summaries remain open).
+- [x] G2 (10): Persisted multi-source dashboard, drill-downs and legacy UI removal (all 10 points verified).
 - [ ] G3 (15): Measure and improve startup, API, PostgreSQL and navigation (11 points verified).
 - [ ] G4 (10): Compact evidence-based Fetch progress, orchestration and cache-only behavior (6 points verified).
 - [ ] G5 (15): Keyword, industry and Collection workflows and links (5 points verified).
@@ -29,7 +29,7 @@ Fixed points for the 67 open acceptance points (assigned 2026-11-29; do not rewe
 ## Verification checklist
 
 - G1: [x] route/history and filter state [x] responsive/keyboard [x] VI/EN and light/dark.
-- G2: [x] source coverage/freshness and top persisted Collections [x] KPI, source and industry chart drill-downs [x] active Production Dashboard has persisted rows only, no raw status/source IDs, duplicate links, or runtime-specific Fetch copy [ ] full keyword-new/growth/trend/opportunity summaries.
+- G2: [x] source coverage/freshness and top persisted Collections [x] KPI, source and industry chart drill-downs [x] active Production Dashboard has persisted rows only, no raw status/source IDs, duplicate links, or runtime-specific Fetch copy [x] persisted new-keyword, provider-growth, recent-trend, industry, opportunity and seasonal-event summaries.
 - G3: [ ] controlled cold/warm timings [x] shell and lazy routes [x] persisted analytics query batching with Production before/after [x] remove capability-read write/duplicate state reads with Production before/after [ ] cached navigation and details.
 - G4: [x] cache-only provider/AI guard, unchanged results and original observation dates [x] Production Run History shows provider outcome/delivery separately from the backend-confirmed Collection processing phase [ ] bounded durable recovery [ ] persisted Dashboard/Keywords/Collections refresh after CACHE_ONLY without raw duplicate lists.
 - G5: [x] Keywords saved taxonomy Industry/topic filter [x] keyword search/filter/bulk/detail (focused tests and Production reads) [ ] industry and Collection links and operations.
@@ -169,3 +169,4 @@ Production verification for seasonal calendar: deployment `20a8abf` is READY for
 
 2026-11-30: Authenticated Chrome DevTools MCP on the Owner's existing port 9223 showed Production still rendering “CHIA SẺ · LIVE” and the Firestore/Wikimedia Fetch explanation, along with the old source-scope and saved-cache labels. A read-only `/api/v1/runtime` GET returned `POSTGRESQL` / `AVAILABLE` with 2,076 keyword records; `/api/v1/capabilities` returned LIVE with all four sources enabled and no policy reconciliation required. This contradicts the previously recorded G2 presentation cleanup PASS. Its fixed 2-point item is reopened; G2 is 4/10 and total progress is 57/100 until a corrected Production deployment is browser-verified. No LIVE Fetch, inference, or Production mutation was made.
 2026-11-30: Production deployment `b7e610f` is READY on the primary alias. After a cache-bypassing reload in authenticated Owner Chrome, Dashboard and Fetch show source-neutral copy, four selectable sources, and the saved-data action; the legacy shared/Firestore/Wikimedia-only explanation and source-scope label are absent. Read-only runtime GET still reports PostgreSQL AVAILABLE with 2,076 saved keywords. This restores the fixed 2-point presentation cleanup item; G2 is 6/10 and total verified progress is 59/100. No Fetch, AI inference, or Production mutation was used.
+2026-11-30: Additive PostgreSQL migration 0019 was applied after the configured database's migration ledger was verified as the exact 0001–0018 prefix. A read-only capacity check then verified migration 19 and 41 relations; PostgreSQL-reported database size was 75,563,008 bytes (not a Neon quota measurement). Production deployment `dpl_HpBwLg78jJL4TUSr3RSpJYzpF2WG` is READY on the primary alias at `0450363e548ea20ff79674f2d78f7b8cd0cdc5c7`. Authenticated Chrome shows 2,076 saved keywords, five provider-reported Google growth observations, an available first-saved summary (0 in seven days; legacy rows excluded), source coverage, industries, Collections, the true empty Product Opportunity state, and saved seasonal events. Read-only runtime reports PostgreSQL AVAILABLE with 2,076 rows; bare Dashboard bootstrap, capabilities and favicon return 200; the page has no console errors and the new deployment has no runtime errors. An old 0018 function bundle briefly failed its cold import during the migration rollout; this 0019 deployment restored cold-start compatibility. G2 is now 10/10 and total verified progress is 63/100. No LIVE Fetch, AI inference, or Production business-data mutation was used.

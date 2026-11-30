@@ -203,8 +203,9 @@ class PostgresCollectionReader:
                 connection_ready = perf_counter()
                 db.row_factory = dict_row
                 with db.transaction():
-                    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                    db.execute("SELECT set_config('statement_timeout', '30s', true)")
+                    with db.pipeline():
+                        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                        db.execute("SELECT set_config('statement_timeout', '30s', true)")
                     query_started = perf_counter()
                     read_connection = (
                         _TimedAnalyticsConnection(db, operation_name)
@@ -1677,16 +1678,24 @@ class PostgresCollectionReader:
         )
 
         def read(db):
-            total = (db.execute("SELECT count(*) AS total" + base, parameters).fetchone()["total"]
-                     if include_total else None)
+            count_projection = ",count(*) OVER() AS _match_count" if include_total else ""
             rows = db.execute(
                 "SELECT k.id,k.keyword,k.source,k.project,k.observed_at,k.data_mode,"
-                "k.eligible,k.evidence" + base + " ORDER BY " + ordering
+                "k.eligible,k.evidence" + count_projection + base + " ORDER BY " + ordering
                 + (" LIMIT %s OFFSET %s" if limit is not None else ""),
                 (*parameters, limit, offset) if limit is not None else parameters,
             ).fetchall()
+            total = None
+            if include_total:
+                total = (rows[0]["_match_count"] if rows else
+                         db.execute("SELECT count(*) AS total" + base, parameters).fetchone()["total"])
+            items = []
+            for row in rows:
+                item = _json_result(row)
+                item.pop("_match_count", None)
+                items.append(item)
             return {
-                "items": [_json_result(row) for row in rows],
+                "items": items,
                 "total": total,
                 "limit": limit,
                 "offset": offset,

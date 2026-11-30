@@ -64,6 +64,9 @@ def test_analytics_overview_batches_independent_reads_in_one_pipeline(monkeypatc
             return Pipeline(self)
 
         def execute(self, query, params=(), **kwargs):
+            if str(query).startswith("SET TRANSACTION") or "set_config" in str(query):
+                assert self.in_pipeline
+                return Cursor(self)
             if not self.in_pipeline:
                 return Cursor(self)
             self.analytics_statements += 1
@@ -115,6 +118,70 @@ def test_analytics_overview_batches_independent_reads_in_one_pipeline(monkeypatc
     assert connection.analytics_statements == 7
 
 
+def test_persisted_read_batches_transaction_setup_in_pipeline(monkeypatch):
+    class Cursor:
+        def fetchone(self):
+            return {"value": 1}
+
+    class Pipeline:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __enter__(self):
+            self.connection.in_pipeline = True
+            self.connection.pipeline_count += 1
+            return self
+
+        def __exit__(self, *_):
+            self.connection.in_pipeline = False
+            return False
+
+    class Connection:
+        row_factory = None
+
+        def __init__(self):
+            self.in_pipeline = False
+            self.pipeline_count = 0
+            self.setup_statements = []
+            self.operation_after_setup = False
+
+        def transaction(self):
+            return nullcontext()
+
+        def pipeline(self):
+            return Pipeline(self)
+
+        def execute(self, query, params=(), **kwargs):
+            if query.startswith("SET TRANSACTION") or "set_config" in query:
+                assert self.in_pipeline
+                self.setup_statements.append(query)
+            else:
+                assert not self.in_pipeline
+                assert len(self.setup_statements) == 2
+                self.operation_after_setup = True
+            return Cursor()
+
+    connection = Connection()
+
+    @contextmanager
+    def fake_postgres_connection(_environment):
+        yield connection
+
+    monkeypatch.setattr("app.collections.postgres_reads.postgres_connection", fake_postgres_connection)
+    reader = PostgresCollectionReader({"DATABASE_URL": "postgresql://test"})
+
+    result = reader._read(lambda db: db.execute("SELECT 1").fetchone()["value"],
+                          operation_name="test_read")
+
+    assert result == 1
+    assert connection.pipeline_count == 1
+    assert connection.setup_statements == [
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+        "SELECT set_config('statement_timeout', '30s', true)",
+    ]
+    assert connection.operation_after_setup
+
+
 def test_narrow_dashboard_read_omits_classification_join_only_when_unfiltered():
     reader = PostgresCollectionReader({"DATABASE_URL": "postgresql://test"})
 
@@ -151,6 +218,67 @@ def test_narrow_dashboard_read_can_reuse_analytics_total_without_count_query():
     assert "count(*)" not in connection.queries[0][0]
     assert result["items"][0]["keyword"] == "alpha"
     assert result["total"] is None
+
+
+def test_narrow_dashboard_read_uses_window_total_without_extra_count_query():
+    class Cursor:
+        def fetchall(self):
+            return [{"id": "a", "keyword": "alpha", "evidence": {}, "_match_count": 23}]
+
+    class Connection:
+        def __init__(self):
+            self.queries = []
+
+        def execute(self, query, params=()):
+            self.queries.append((query, params))
+            return Cursor()
+
+    reader = PostgresCollectionReader({"DATABASE_URL": "postgresql://test"})
+    connection = Connection()
+    reader._read = lambda operation: operation(connection)
+
+    result = reader.search_dashboard_keywords(limit=20, offset=0)
+
+    assert len(connection.queries) == 1
+    assert "count(*) OVER() AS _match_count" in connection.queries[0][0]
+    assert result["total"] == 23
+    assert result["items"] == [{"id": "a", "keyword": "alpha", "evidence": {}}]
+
+
+def test_narrow_dashboard_read_falls_back_to_count_for_empty_page():
+    class Cursor:
+        def __init__(self, row=None, rows=()):
+            self.row = row
+            self.rows = rows
+
+        def fetchone(self):
+            return self.row
+
+        def fetchall(self):
+            return list(self.rows)
+
+    class Connection:
+        def __init__(self):
+            self.queries = []
+
+        def execute(self, query, params=()):
+            self.queries.append((query, params))
+            if query.startswith("SELECT count(*) AS total"):
+                return Cursor(row={"total": 23})
+            return Cursor(rows=[])
+
+    reader = PostgresCollectionReader({"DATABASE_URL": "postgresql://test"})
+    connection = Connection()
+    reader._read = lambda operation: operation(connection)
+
+    result = reader.search_dashboard_keywords(limit=20, offset=40)
+
+    assert len(connection.queries) == 2
+    assert "count(*) OVER() AS _match_count" in connection.queries[0][0]
+    assert connection.queries[1][0].startswith("SELECT count(*) AS total")
+    assert result["total"] == 23
+    assert result["items"] == []
+    assert result["next_offset"] is None
 
 
 def test_summary_and_tree_match_legacy_on_isolated_postgres(tmp_path):
