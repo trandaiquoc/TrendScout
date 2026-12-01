@@ -28,6 +28,7 @@ export function collectionProcessingEvidence(item) {
     stage: status === 'PROCESSING' && [
       'CLEANING', 'EXTRACTING_KEYWORDS', 'CLASSIFYING',
       'ANALYZING_SEMANTIC_MEANING', 'ANALYZING_SEMANTIC_MEANING_CONTINUATION',
+      'ANALYZING_SEMANTIC_MEANING_BATCH', 'ANALYZING_SEMANTIC_MEANING_BATCH_CONTINUATION',
       'MATCHING_EXISTING_COLLECTIONS', 'SAVING_RESULTS',
     ].includes(item.stage) ? item.stage : null,
     errorCode: typeof candidate === 'string' && /^[A-Z0-9_]{1,64}$/.test(candidate)

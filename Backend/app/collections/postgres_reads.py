@@ -1107,6 +1107,32 @@ class PostgresCollectionReader:
 
         return self._read(read)
 
+    def fetch_snapshot_keyword_records(self, fetch_id, *, source_id):
+        """Load only keywords linked to source evidence in this immutable snapshot."""
+        scope = sql.SQL(" AND k.data_mode=%s") if self.data_mode_scope else sql.SQL("")
+        parameters = (fetch_id, source_id, self.data_mode_scope) if self.data_mode_scope else (fetch_id, source_id)
+
+        def read(db):
+            rows = db.execute(sql.SQL("""SELECT DISTINCT k.id,k.keyword,k.normalized,k.source,
+                k.project,k.observed_at,k.data_mode,k.evidence,k.eligible
+                FROM {} de
+                JOIN {} se ON se.id=de.evidence_id
+                JOIN {} ek ON ek.evidence_id=se.id
+                JOIN {} k ON k.id=ek.keyword_id
+                WHERE de.dataset_id=%s AND se.source_id=%s""").format(
+                    self._table("dataset_evidence"), self._table("source_evidence"),
+                    self._table("evidence_keywords"), self._table("keywords")) + scope
+                + sql.SQL(" ORDER BY k.id"), parameters).fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                item["evidence"] = json.dumps(item["evidence"], ensure_ascii=False, sort_keys=True,
+                                              separators=(",", ":"))
+                result.append(item)
+            return result
+
+        return self._read(read)
+
     def analytics_overview_inputs(self, *, include_analysis_details=True):
         if type(include_analysis_details) is not bool:
             raise ValueError("include_analysis_details must be a boolean")

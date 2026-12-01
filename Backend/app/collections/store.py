@@ -13,7 +13,11 @@ from pathlib import Path
 
 from app.collections.analysis_storage import SQLiteAlgorithmAnalysisSession
 from app.collections.identity import fingerprint as fingerprint
-from app.collections.processing_lease import fetch_job_recovery_available
+from app.collections.processing_lease import (
+    COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE,
+    COLLECTION_ANALYSIS_BATCH_STAGE,
+    fetch_job_recovery_available,
+)
 from app.storage.local_file_security import secure_private_directory
 
 SCHEMA = """
@@ -1395,6 +1399,13 @@ class CollectionStore:
             if resume_model_unavailable:
                 db.execute("BEGIN IMMEDIATE")
             prior = db.execute("SELECT * FROM fetch_jobs WHERE fetch_id=?", (fetch_id,)).fetchone()
+            analysis_cursor = (
+                prior["processed"] if resume_processing and prior
+                and prior["stage"] in {
+                    COLLECTION_ANALYSIS_BATCH_STAGE,
+                    COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE,
+                } else 0
+            )
             if (resume_processing and prior and prior["status"] == "PROCESSING"
                     and not fetch_job_recovery_available(dict(prior))):
                 return {"action": "RETURN", "result": dict(prior)}
@@ -1473,7 +1484,8 @@ class CollectionStore:
                        "VALUES(?,'PROCESSING','CLEANING',?)", (fetch_id, now()))
         return {"action": "PROCESS", "retry_missing_snapshot": retry_missing_snapshot,
                 "retry_existing_snapshot": retry_existing_snapshot,
-                "replay_available": replay_available, "replay_skipped": replay_skipped}
+                "replay_available": replay_available, "replay_skipped": replay_skipped,
+                "analysis_cursor": analysis_cursor}
 
     def load_keywords_for_fetch(self, source_ids=None):
         with self.connect() as db:

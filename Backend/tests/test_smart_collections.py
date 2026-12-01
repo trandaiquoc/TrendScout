@@ -14,6 +14,8 @@ from app.api.collections import _mode
 from app.collections import embeddings
 from app.collections.entity_context import EntityContext
 from app.collections.processing_lease import (
+    COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE,
+    COLLECTION_ANALYSIS_BATCH_STAGE,
     COLLECTION_ANALYSIS_CONTINUATION_STAGE,
     COLLECTION_ANALYSIS_STAGE,
     fetch_job_recovery_available,
@@ -155,16 +157,16 @@ class SmartCollectionsTests(unittest.TestCase):
         first = self.service._process_fetch(fetch_id, live_source(records))
         self.assertEqual(first["status"], "PROCESSING")
         self.assertTrue(first["continuation_required"])
-        self.assertEqual(first["processed"], 40)
+        self.assertEqual(first["processed"], 10)
         job, _created = self.store.collection_job(fetch_id)
-        self.assertEqual(job["stage"], COLLECTION_ANALYSIS_CONTINUATION_STAGE)
+        self.assertEqual(job["stage"], COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE)
 
         api_app = FastAPI()
         api_app.include_router(collections_router, prefix="/api/v1")
         api_app.state.settings = SimpleNamespace(environment_profile="test")
         api_app.state.collection_service = self.service
         with TestClient(api_app) as client:
-            for _ in range(4):
+            for _ in range(12):
                 resumed = client.post(f"/api/v1/collections/jobs/{fetch_id}/resume")
                 if resumed.status_code != 200 or not resumed.json().get("continuation_required"):
                     break
@@ -188,22 +190,26 @@ class SmartCollectionsTests(unittest.TestCase):
 
         old = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
 
-        class StaleAnalysisStore:
-            @staticmethod
-            def collection_job(_fetch_id):
-                return ({"status": "PROCESSING", "stage": COLLECTION_ANALYSIS_STAGE,
-                         "updated_at": old}, False)
-
-        service = CollectionService(StaleAnalysisStore())
         expected = {"status": "PROCESSING", "continuation_required": True}
-        with patch.object(service, "process_fetch", new_callable=AsyncMock,
-                          return_value=expected) as resume:
-            result = asyncio.run(service.resume_collection_job("expired-analysis-lease"))
+        for stage, processed in ((COLLECTION_ANALYSIS_STAGE, 0),
+                                  (COLLECTION_ANALYSIS_BATCH_STAGE, 10)):
+            row = {"status": "PROCESSING", "stage": stage,
+                   "processed": processed, "updated_at": old}
 
-        self.assertEqual(result, expected)
-        resume.assert_awaited_once_with(
-            "expired-analysis-lease", [], resume_processing=True,
-        )
+            class StaleAnalysisStore:
+                @staticmethod
+                def collection_job(_fetch_id):
+                    return row, False
+
+            service = CollectionService(StaleAnalysisStore())
+            with patch.object(service, "process_fetch", new_callable=AsyncMock,
+                              return_value=expected) as resume:
+                result = asyncio.run(service.resume_collection_job("expired-analysis-lease"))
+
+            self.assertEqual(result, expected)
+            resume.assert_awaited_once_with(
+                "expired-analysis-lease", [], resume_processing=True,
+            )
 
     def test_organize_api_sends_only_unassigned_saved_records_without_fetching_sources(self):
         from types import SimpleNamespace
@@ -1211,7 +1217,7 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(tuple(observation), ("NOT_IN_TOP", None, "SUCCESS"))
         self.assertTrue(results)
         self.assertTrue(all(row["status"] == "INSUFFICIENT_DATA" and row["value"] is None
-                            for row in results))
+                            for row in results), [tuple(row) for row in results])
 
         partial_store = CollectionStore(Path(self.temp.name) / "partial-absence.sqlite")
         partial_service = CollectionService(partial_store, fetch_model_inference_enabled=False)
@@ -1361,6 +1367,11 @@ class SmartCollectionsTests(unittest.TestCase):
             "status": "PROCESSING", "stage": COLLECTION_ANALYSIS_CONTINUATION_STAGE,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }))
+        store.update_fetch_job(fetch_id, {
+            "stage": COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE, "processed": 2,
+        })
+        resumed_batch = store.begin_fetch_processing(fetch_id, [], resume_processing=True)
+        self.assertEqual(resumed_batch["analysis_cursor"], 2)
 
     def test_persisted_algorithm_results_are_upserted_as_one_batch(self):
         now = datetime.now(timezone.utc).replace(microsecond=0)

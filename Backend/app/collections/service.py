@@ -13,6 +13,8 @@ from dataclasses import asdict
 from datetime import date, datetime, timezone
 
 from app.collections.processing_lease import (
+    COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE,
+    COLLECTION_ANALYSIS_BATCH_STAGE,
     COLLECTION_ANALYSIS_CONTINUATION_STAGE,
     COLLECTION_ANALYSIS_STAGE,
     fetch_job_recovery_available,
@@ -40,6 +42,7 @@ from app.retention.source_policy import (
 from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
+    WIKIMEDIA_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
 from app.taxonomy.registry import resolve as resolve_category
@@ -178,10 +181,13 @@ class CollectionService:
             return {"fetch_id": fetch_id, "status": "FAILED",
                     "error_code": "FETCH_COLLECTION_JOB_NOT_FOUND"}
         analysis_lease_expired = (
-            row.get("stage") == COLLECTION_ANALYSIS_STAGE
+            row.get("stage") in {COLLECTION_ANALYSIS_STAGE, COLLECTION_ANALYSIS_BATCH_STAGE}
             and fetch_job_recovery_available(row)
         )
-        if (row.get("stage") == COLLECTION_ANALYSIS_CONTINUATION_STAGE
+        if (row.get("stage") in {
+                COLLECTION_ANALYSIS_CONTINUATION_STAGE,
+                COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE,
+            }
                 or analysis_lease_expired):
             return await self.process_fetch(fetch_id, [], resume_processing=True)
         return await asyncio.to_thread(self.resume_fetch_ai_batch, fetch_id)
@@ -224,6 +230,7 @@ class CollectionService:
         begin = self.store.begin_fetch_processing(fetch_id, sources, **begin_options)
         if begin["action"] == "RETURN":
             return begin["result"]
+        analysis_cursor = begin.get("analysis_cursor", 0)
         retry_existing_snapshot = begin["retry_existing_snapshot"]
         replay_available = begin["replay_available"]
         replay_skipped = begin["replay_skipped"]
@@ -344,10 +351,52 @@ class CollectionService:
             persisted_keywords = self.store.load_keywords_for_fetch()
             records = persisted_keywords.get("records", [])
         source_keyword_ids = tuple(record["id"] for record in records)
-        analysis_records = records if recovery_from_snapshot else (
-            [record for _, batch in source_batches for record in batch]
-            if incremental_persistence else records
-        )
+        if recovery_from_snapshot:
+            # Recover records through the snapshot's durable evidence links. The
+            # manifest intentionally stores metadata only, never provider payloads.
+            analysis_records = []
+            manifest_sources = [source for source in sources
+                                if source.get("source_id") == WIKIMEDIA_SOURCE_ID
+                                and source.get("status") in {"SUCCESS", "PARTIAL"}]
+            snapshot_reader = getattr(self.store, "fetch_snapshot_keyword_records", None)
+            if callable(snapshot_reader):
+                analysis_records = snapshot_reader(fetch_id, source_id=WIKIMEDIA_SOURCE_ID)
+            else:
+                # SQLite has no source-evidence lineage tables. Its normalized
+                # evidence carries the provider collection instant, allowing an
+                # exact snapshot scoped recovery without reusing older rows.
+                fetched_instants = set()
+                status_by_instant = {}
+                for source in manifest_sources:
+                    coverage = source.get("coverage")
+                    coverage = coverage if isinstance(coverage, dict) else {}
+                    instant = coverage.get("fetched_at") or coverage.get("cache_fetched_at")
+                    if isinstance(instant, str):
+                        fetched_instants.add(instant)
+                        status_by_instant[instant] = source.get("status", "SUCCESS")
+                snapshot_instant = snapshot.get("fetched_at") if isinstance(snapshot, dict) else None
+                if isinstance(snapshot_instant, str):
+                    fetched_instants.add(snapshot_instant)
+                    for source in manifest_sources:
+                        status_by_instant.setdefault(snapshot_instant, source.get("status", "SUCCESS"))
+                for row in records:
+                    if row.get("source") != WIKIMEDIA_SOURCE_ID:
+                        continue
+                    try:
+                        evidence = json.loads(row.get("evidence") or "{}")
+                    except (TypeError, ValueError):
+                        continue
+                    instant = evidence.get("fetched_at") if isinstance(evidence, dict) else None
+                    if instant not in fetched_instants:
+                        continue
+                    analysis_records.append({**row, "evidence": json.dumps({
+                        **evidence, "snapshot_status": status_by_instant[instant],
+                    }, ensure_ascii=False, sort_keys=True)})
+        else:
+            analysis_records = (
+                [record for _, batch in source_batches for record in batch]
+                if incremental_persistence else records
+            )
         # Entity context is enriched only on a successful provider update. Organize/replay
         # operations consume persisted context and never trigger a new provider request.
         if (sources and self.entity_context_resolver is not None and not cached_context_only
@@ -389,25 +438,36 @@ class CollectionService:
                 "skipped": skipped + policy_excluded,
             }
         begin_phase("algorithm_analysis")
+        if type(analysis_cursor) is not int or analysis_cursor < 0:
+            analysis_cursor = 0
+        self._update_job(
+            fetch_id, stage=COLLECTION_ANALYSIS_BATCH_STAGE,
+            processed=analysis_cursor,
+        )
         analysis = self._analyze_persisted_keywords(
             analysis_records, sources=sources, cache_only=cached_context_only,
-            max_new_keywords=40,
+            max_new_keywords=10, analysis_cursor=analysis_cursor,
+            analysis_batch_size=10,
         )
         mark_phase("algorithm_analysis")
-        if analysis.get("analysis_status") == "IN_PROGRESS":
-            processed = analysis.get("executed_keywords", 0)
+        processed = analysis.get("analysis_cursor", analysis_cursor)
+        eligible_analysis = analysis.get("analysis_candidate_count", processed)
+        more_analysis = processed < eligible_analysis
+        if more_analysis:
             self._update_job(
-                fetch_id, stage="ANALYZING_SEMANTIC_MEANING_CONTINUATION",
-                eligible=analysis.get("eligible_keywords", 0), processed=processed,
+                fetch_id, stage=COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE,
+                eligible=eligible_analysis, processed=processed,
             )
             return {
                 "fetch_id": fetch_id, "status": "PROCESSING",
-                "stage": "ANALYZING_SEMANTIC_MEANING_CONTINUATION",
-                "eligible": analysis.get("eligible_keywords", 0),
+                "stage": COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE,
+                "eligible": eligible_analysis,
                 "processed": processed,
                 "continuation_required": True,
                 "algorithms": analysis,
             }
+        if analysis.get("analysis_status") == "IN_PROGRESS":
+            analysis["analysis_status"] = "COMPLETED"
         begin_phase("google_trends_analysis")
         trends_analysis = self._analyze_google_trends_keywords(
             records, sources=sources, cache_only=cached_context_only,
@@ -1044,7 +1104,8 @@ class CollectionService:
         return analysis
 
     def _analyze_persisted_keywords(self, changed_records, *, sources=(), cache_only=False,
-                                    max_new_keywords=None):
+                                    max_new_keywords=None, analysis_cursor=0,
+                                    analysis_batch_size=None):
         """Persist bounded Wikimedia observations and analyze only compatible inputs."""
         from datetime import timedelta
 
@@ -1073,6 +1134,11 @@ class CollectionService:
         if (max_new_keywords is not None
                 and (type(max_new_keywords) is not int or not 1 <= max_new_keywords <= 500)):
             raise ValueError("algorithm batch size is outside the supported bound")
+        if (type(analysis_cursor) is not int or analysis_cursor < 0
+                or analysis_batch_size is not None
+                and (type(analysis_batch_size) is not int
+                     or not 1 <= analysis_batch_size <= 500)):
+            raise ValueError("algorithm analysis cursor is outside the supported bound")
         registered_count = len(engine.registry.keys())
         if cache_only:
             evidence_states = [retained_live_wikimedia_evidence_status(source)
@@ -1276,6 +1342,18 @@ class CollectionService:
                 )
                 analysis_rows.update({row["id"]: row for row in rows})
 
+            ordered_analysis_ids = sorted(analysis_rows)
+            if analysis_batch_size is None:
+                selected_keyword_ids = None
+                next_analysis_cursor = len(ordered_analysis_ids)
+            else:
+                selected_keyword_ids = set(ordered_analysis_ids[
+                    analysis_cursor:analysis_cursor + analysis_batch_size
+                ])
+                next_analysis_cursor = min(
+                    analysis_cursor + analysis_batch_size, len(ordered_analysis_ids),
+                )
+
             state_records = [analysis_rows[key] for key in sorted(analysis_rows)]
             algorithm_input_manifest = {
                 "observations": observations,
@@ -1391,6 +1469,8 @@ class CollectionService:
             continuation_required = False
             for record in analysis_rows.values():
                 keyword_id = record["id"]
+                if selected_keyword_ids is not None and keyword_id not in selected_keyword_ids:
+                    continue
                 value = prepared.get(keyword_id) or missing_current.get(keyword_id)
                 if value is None:
                     continue
@@ -1561,6 +1641,8 @@ class CollectionService:
             session.upsert_results(pending_results)
             summary = {
                 "eligible_keywords": len(analysis_rows), "executed_keywords": executed,
+                "analysis_candidate_count": len(ordered_analysis_ids),
+                "analysis_cursor": next_analysis_cursor,
                 "unchanged_keywords": unchanged, "recomputed_algorithms": recomputed_algorithms,
                 "registered_algorithms": registered_count, "persisted_algorithms": len(keys),
                 "analysis_status": ("IN_PROGRESS" if continuation_required else

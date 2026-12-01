@@ -20,7 +20,11 @@ from psycopg.types.json import Jsonb
 from app.collections.analysis_storage import analysis_state_digest
 from app.collections.identity import fingerprint
 from app.collections.postgres_reads import PostgresCollectionReader
-from app.collections.processing_lease import fetch_job_recovery_available
+from app.collections.processing_lease import (
+    COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE,
+    COLLECTION_ANALYSIS_BATCH_STAGE,
+    fetch_job_recovery_available,
+)
 from app.collections.source_lineage import (
     build_source_evidence,
     remap_source_evidence_keyword_ids,
@@ -670,6 +674,13 @@ class PostgresCollectionStore(PostgresCollectionReader):
         def operation(db):
             prior = db.execute(sql.SQL("SELECT * FROM {} WHERE fetch_id=%s FOR UPDATE")
                                .format(self._table("fetch_jobs")), (fetch_id,)).fetchone()
+            analysis_cursor = (
+                prior["processed"] if resume_processing and prior
+                and prior["stage"] in {
+                    COLLECTION_ANALYSIS_BATCH_STAGE,
+                    COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE,
+                } else 0
+            )
             if (resume_processing and prior and prior["status"] == "PROCESSING"
                     and not fetch_job_recovery_available(dict(prior))):
                 result = dict(prior)
@@ -766,7 +777,8 @@ class PostgresCollectionStore(PostgresCollectionReader):
                 membership_reconciliation_id=NULL""").format(self._table("fetch_jobs")), (fetch_id, stamp))
             return {"action": "PROCESS", "retry_missing_snapshot": retry_missing_snapshot,
                     "retry_existing_snapshot": retry_existing_snapshot,
-                    "replay_available": replay_available, "replay_skipped": replay_skipped}
+                    "replay_available": replay_available, "replay_skipped": replay_skipped,
+                    "analysis_cursor": analysis_cursor}
 
         return self._write(operation)
 

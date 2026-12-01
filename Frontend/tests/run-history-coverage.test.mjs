@@ -11,6 +11,8 @@ test('Run History localizes the persisted Collection PROCESSING state', () => {
   assert.equal(en['status.PROCESSING'], 'Processing');
   assert.equal(vi['runs.collection-phase.ANALYZING_SEMANTIC_MEANING'], 'Phân tích ngữ nghĩa của từ khóa đã lưu');
   assert.equal(en['runs.collection-phase.ANALYZING_SEMANTIC_MEANING'], 'Analyzing saved keyword meaning');
+  assert.equal(vi['runs.collection-phase.ANALYZING_SEMANTIC_MEANING_BATCH_CONTINUATION'], 'Tiếp tục nhóm từ khóa đã lưu');
+  assert.equal(en['runs.collection-phase.ANALYZING_SEMANTIC_MEANING_BATCH_CONTINUATION'], 'Continuing saved keyword batches');
 });
 
 test('Run History keeps provider outcome separate from deferred Collection processing', () => {
@@ -33,6 +35,10 @@ test('Run History keeps provider outcome separate from deferred Collection proce
     run_type: 'FETCH', status: 'PARTIAL', processing_status: 'PROCESSING',
     stage: 'ANALYZING_SEMANTIC_MEANING',
   }), { status: 'PROCESSING', stage: 'ANALYZING_SEMANTIC_MEANING', errorCode: null });
+  assert.deepEqual(collectionProcessingEvidence({
+    run_type: 'FETCH', status: 'PARTIAL', processing_status: 'PROCESSING',
+    stage: 'ANALYZING_SEMANTIC_MEANING_BATCH_CONTINUATION',
+  }), { status: 'PROCESSING', stage: 'ANALYZING_SEMANTIC_MEANING_BATCH_CONTINUATION', errorCode: null });
   assert.equal(collectionProcessingEvidence({
     run_type: 'FETCH', status: 'PARTIAL', processing_status: 'PROCESSING',
     stage: 'UNTRUSTED_UNKNOWN_INTERNAL_STAGE',
