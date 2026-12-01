@@ -226,8 +226,22 @@ class PostgresCollectionReader:
                 return result
         except psycopg.Error as exc:
             state = getattr(exc, "sqlstate", None)
+            safe_state = state if isinstance(state, str) and len(state) == 5 and state.isalnum() else "unknown"
+            _logger.warning(
+                "PostgreSQL persisted read failed operation=%s failure=database sqlstate=%s",
+                operation_name,
+                safe_state,
+            )
             raise CollectionReadError(f"collection database read failed ({state or 'database'})") from None
-        except PostgresConnectionError:
+        except PostgresConnectionError as exc:
+            code = getattr(exc, "code", "POSTGRES_CONNECTION_FAILED")
+            if not isinstance(code, str) or not code.startswith("POSTGRES_") or len(code) > 64:
+                code = "POSTGRES_CONNECTION_FAILED"
+            _logger.warning(
+                "PostgreSQL persisted read failed operation=%s failure=connection code=%s",
+                operation_name,
+                code,
+            )
             raise CollectionReadError("collection database read failed (connection)") from None
 
     def keyword_evidence_rows(self, *, source_id, project_prefix=None, data_mode=None,
