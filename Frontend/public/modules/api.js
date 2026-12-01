@@ -1,5 +1,6 @@
 const REQUEST_TIMEOUT_MS = 15000;
 const COLLECTIONS_TIMEOUT_MS = 65000;
+const COLLECTION_CONTINUATION_TIMEOUT_MS = 110000;
 const FETCH_TIMEOUT_MS = 55000;
 const PAGE_READ_CACHE_MS = 3000;
 const inFlightGets = new Map();
@@ -53,6 +54,9 @@ function invalidatePageReadCache() {
 function requestTimeoutMs(path, requestedTimeoutMs) {
   if (Number.isFinite(requestedTimeoutMs)) return requestedTimeoutMs;
   const pathname = typeof path === 'string' ? path.split('?', 1)[0] : path;
+  if (/^\/api\/v1\/collections\/jobs\/[^/]+\/resume$/.test(pathname)) {
+    return COLLECTION_CONTINUATION_TIMEOUT_MS;
+  }
   if (path === '/api/v1/fetches') {
     return FETCH_TIMEOUT_MS;
   }

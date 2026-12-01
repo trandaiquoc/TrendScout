@@ -1737,7 +1737,14 @@ function refreshCollectionJob(fetchId, terminalFetch = null, options = {}) {
         if (state.activeView !== 'collections') await loadDashboardBootstrap();
       }
       if (typeof options.onFinish === 'function') options.onFinish(job);
-    } catch {
+    } catch (error) {
+      const retryable = error instanceof ApiError
+        && (error.status === null || [408, 425, 500, 502, 503, 504].includes(error.status));
+      if (retryable) {
+        const delay = Math.min(30_000, 2_000 * (1 + Math.min(attempt, 14)));
+        window.setTimeout(() => poll(attempt + 1, true), delay);
+        return;
+      }
       renderCollectionRecoveryState('unavailable');
       if (typeof options.onFinish === 'function') options.onFinish(null);
     }
@@ -1769,6 +1776,30 @@ function refreshCollectionJob(fetchId, terminalFetch = null, options = {}) {
       });
   } else {
     void poll();
+  }
+}
+
+async function resumeLatestPendingVercelCollectionJob(attempt = 0) {
+  if (!isVercelSharedLive(state.capabilities)
+      || state.capabilities.deployment_environment !== 'production') return;
+  try {
+    const history = await getJson('/api/v1/runs/history?limit=12&cursor=', {
+      locale: getLocale(),
+    });
+    const latest = history.items?.find((item) => item?.run_type === 'FETCH'
+      && item.status === 'PROCESSING' && typeof item.fetch_id === 'string');
+    if (!latest) return;
+    const job = await getJson(
+      `/api/v1/collections/jobs/${encodeURIComponent(latest.fetch_id)}`,
+      { locale: getLocale() },
+    );
+    if (job.status === 'PROCESSING' || job.retry_available === true) {
+      refreshCollectionJob(latest.fetch_id, latest, { force: true });
+    }
+  } catch {
+    if (attempt < 12) {
+      window.setTimeout(() => resumeLatestPendingVercelCollectionJob(attempt + 1), 10_000);
+    }
   }
 }
 
@@ -3905,6 +3936,7 @@ if (state.cachedDashboardSummary) {
   }, Math.max(0, cached.cachedAt + 300000 - Date.now()));
 }
 startupCapabilities = loadPublicCapabilities();
+void startupCapabilities.then(() => resumeLatestPendingVercelCollectionJob());
 const initialRoute = resolveLocation({ pathname: window.location.pathname, search: window.location.search, hash: window.location.hash });
 if (initialRoute.replace || initialRoute.invalid) window.history.replaceState(null, '', `${initialRoute.pathname}${initialRoute.search}`);
 renderRoute(initialRoute);
