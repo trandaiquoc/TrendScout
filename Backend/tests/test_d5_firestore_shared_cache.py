@@ -217,6 +217,7 @@ class FirestoreSharedCacheTests(unittest.TestCase):
     def test_large_snapshot_round_trip_duplicate_and_expiry(self):
         records = [{"text": "x" * 500_000, "record_count": 1}]
         ref = self.blobs.put(records, now=NOW, retain_until=NOW + timedelta(seconds=30))
+        self.assertEqual(ref.get("compression"), "zlib")
         reopened = FirestoreSnapshotBlobs(self.client)
         self.assertEqual(reopened.get(ref, now=NOW + timedelta(seconds=5)), records)
         set_calls = self.client.set_calls
@@ -465,8 +466,12 @@ class FirestoreSharedCacheTests(unittest.TestCase):
         self.assertEqual(self.client.batch_gets, 4)
 
     def test_snapshot_within_checkpoint_budget_round_trips_across_multiple_chunks(self):
-        records = [{"text": "x" * 4_100_000, "record_count": 1}]
+        import base64
+
+        records = [{"text": base64.b64encode(os.urandom(4_100_000)).decode("ascii"),
+                    "record_count": 1}]
         ref = self.blobs.put(records, now=NOW, retain_until=NOW + timedelta(seconds=30))
+        self.assertEqual(ref.get("compression"), "zlib")
         self.assertGreater(ref["raw_bytes"], 4_000_016)
         self.assertEqual(self.blobs.get(ref, now=NOW), records)
 

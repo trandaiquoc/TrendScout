@@ -74,6 +74,10 @@ class LiveGatewayTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(_matches_bounded_google_local_policy(
                 extended, normal_google_live_policy,
             ))
+            self.assertTrue(_matches_bounded_google_local_policy(
+                extended, normal_google_live_policy,
+                allow_extended_job_lifetime=True,
+            ))
 
     async def asyncSetUp(self):
         self.directory = tempfile.TemporaryDirectory()

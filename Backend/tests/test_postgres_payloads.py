@@ -9,10 +9,22 @@ from psycopg import sql
 
 from app.jobs.shared_cache import CacheGrant, CacheScope, SharedCache
 from app.sources.catalog import GOOGLE_SOURCE_ID
+from app.storage.payload_encoding import decode_payload, encode_payload
 from app.storage.postgres_atomic_state import PostgresAtomicStateStore
 from app.storage.postgres_connection import postgres_connection
 from app.storage.postgres_migrations import apply_migrations
 from app.storage.postgres_payloads import PostgresSourcePayloads, _encode
+
+
+def test_payload_encoding_is_bounded_and_backward_compatible():
+    raw = b"{\"value\":\"" + b"x" * 100_000 + b"\"}"
+    stored, compression = encode_payload(raw)
+    assert compression == "zlib"
+    assert len(stored) < len(raw)
+    assert decode_payload(stored, compression) == raw
+    assert decode_payload(raw, None) == raw
+    with pytest.raises(ValueError, match="unsupported"):
+        decode_payload(stored, "gzip")
 
 
 def test_full_database_images_are_rejected():
@@ -41,6 +53,12 @@ def test_payload_integrity_and_cache_retention_in_isolated_schema():
             records = [{"value": 0, "title": "synthetic"}]
             reference = payloads.put(records, now=now, retain_until=expiry)
             assert payloads.get(reference, now=now) == records
+            large_records = [{"i": index, "payload": "trend-signal-" * 100}
+                             for index in range(5000)]
+            large_ref = payloads.put(large_records, now=now, retain_until=expiry + timedelta(days=1))
+            assert large_ref["compression"] == "zlib"
+            assert large_ref["raw_bytes"] < 5_700_000
+            assert payloads.get(large_ref, now=now) == large_records
             payloads.import_legacy(reference, records, now=now, retain_until=expiry)
             with pytest.raises(ValueError, match="retention conflicts"):
                 payloads.import_legacy(reference, records, now=now, retain_until=expiry - timedelta(seconds=1))

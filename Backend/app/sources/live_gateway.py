@@ -100,7 +100,9 @@ class LiveGatewayFailureDiagnostic:
     failure_reason: str | None = None
 
 
-def _matches_bounded_google_local_policy(policy, builder) -> bool:
+def _matches_bounded_google_local_policy(
+    policy, builder, *, allow_extended_job_lifetime: bool = False,
+) -> bool:
     """Accept only the reviewed Google policy shape with bounded quota values."""
     try:
         from dataclasses import replace
@@ -119,7 +121,8 @@ def _matches_bounded_google_local_policy(policy, builder) -> bool:
             bing_daily_budget=(bing_allocation.daily_requests if bing_allocation else 3),
             youtube_enabled=YOUTUBE_SOURCE_ID in policy.enabled_sources,
         )
-        if os.environ.get("VERCEL") == "1" and policy.max_job_seconds == 600:
+        if ((os.environ.get("VERCEL") == "1" or allow_extended_job_lifetime)
+                and policy.max_job_seconds == 600):
             expected = replace(expected, max_job_seconds=600)
     except (AttributeError, KeyError, TypeError, ValueError):
         return False
@@ -182,6 +185,7 @@ def checked_source_approval(approvals, source_id, plan_fingerprint, clock, *, ru
                 GOOGLE_POLICY_VERSION,
                 normal_google_live_policy,
             )
+            from app.storage.postgres_atomic_state import PostgresAtomicStateStore
             store = runner.admission.store if isinstance(runner, GuardedAttemptRunner) else None
             valid = (not os.environ.get("VERCEL")
                     and source_id in {GOOGLE_SOURCE_ID, BING_SOURCE_ID,
@@ -191,7 +195,10 @@ def checked_source_approval(approvals, source_id, plan_fingerprint, clock, *, ru
                      and isinstance(runner, GuardedAttemptRunner)
                      and _is_approved_normal_google_state_store(store)
                      and _matches_bounded_google_local_policy(
-                         runner.admission.policy, normal_google_live_policy
+                         runner.admission.policy, normal_google_live_policy,
+                         allow_extended_job_lifetime=(
+                             type(store) is PostgresAtomicStateStore
+                         ),
                      )
                      and source_id in runner.admission.policy.enabled_sources)
         elif valid and approval.scope == "VERCEL_SHARED_LIVE_WIKIMEDIA":
@@ -207,7 +214,8 @@ def checked_source_approval(approvals, source_id, plan_fingerprint, clock, *, ru
                      and isinstance(runner, GuardedAttemptRunner)
                      and _is_approved_vercel_shared_state_store(store)
                      and _matches_bounded_google_local_policy(
-                         runner.admission.policy, normal_google_live_policy
+                         runner.admission.policy, normal_google_live_policy,
+                         allow_extended_job_lifetime=True,
                      )
                      and source_id in runner.admission.policy.enabled_sources)
         elif valid and approval.scope == "VERCEL_SHARED_LIVE":
@@ -224,7 +232,8 @@ def checked_source_approval(approvals, source_id, plan_fingerprint, clock, *, ru
                      and isinstance(runner, GuardedAttemptRunner)
                      and _is_approved_vercel_shared_state_store(store)
                      and _matches_bounded_google_local_policy(
-                         runner.admission.policy, normal_google_live_policy
+                         runner.admission.policy, normal_google_live_policy,
+                         allow_extended_job_lifetime=True,
                      )
                      and source_id in runner.admission.policy.enabled_sources)
         else:

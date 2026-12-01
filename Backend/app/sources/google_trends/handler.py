@@ -40,7 +40,7 @@ from app.sources.serpapi.errors import SerpApiError
 from app.sources.serpapi.normalization import normalize_items
 from app.sources.serpapi.pagination import initial_offset
 
-_MAX_NORMALIZED_BYTES = 3_000_000
+_MAX_NORMALIZED_BYTES = 9_000_000
 
 
 def _json_bytes(value) -> int:

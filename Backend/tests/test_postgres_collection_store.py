@@ -29,6 +29,15 @@ from app.storage.postgres_connection import postgres_connection
 from app.storage.postgres_migrations import apply_migrations
 
 
+def _process_fetch_until_waiting_or_terminal(service, fetch_id, sources):
+    result = asyncio.run(service.process_fetch(fetch_id, sources))
+    for _ in range(20):
+        if result.get("continuation_required") is not True:
+            return result
+        result = asyncio.run(service.resume_collection_job(fetch_id))
+    raise AssertionError("Fetch exceeded the bounded continuation count")
+
+
 def test_collection_mutations_are_serialized_and_preserve_legacy_rules():
     url = os.environ.get("TRENDSCOUT_TEST_POSTGRES_URL")
     if not url:
@@ -716,6 +725,7 @@ def test_begin_fetch_processing_preserves_replay_and_mode_rules():
             assert first == {
                 "action": "PROCESS", "retry_missing_snapshot": False,
                 "retry_existing_snapshot": False, "replay_available": 0, "replay_skipped": 0,
+                "analysis_cursor": 0,
             }
             active = connection.execute(sql.SQL("SELECT status,stage FROM {} WHERE fetch_id=%s")
                                         .format(job_table), ("active-fetch",)).fetchone()
@@ -735,6 +745,7 @@ def test_begin_fetch_processing_preserves_replay_and_mode_rules():
             assert retry == {
                 "action": "PROCESS", "retry_missing_snapshot": True,
                 "retry_existing_snapshot": False, "replay_available": 0, "replay_skipped": 0,
+                "analysis_cursor": 0,
             }
 
             replay_id = "completed-snapshot"
@@ -751,6 +762,7 @@ def test_begin_fetch_processing_preserves_replay_and_mode_rules():
             assert replay == {
                 "action": "PROCESS", "retry_missing_snapshot": False,
                 "retry_existing_snapshot": True, "replay_available": 9, "replay_skipped": 2,
+                "analysis_cursor": 0,
             }
             reset = connection.execute(sql.SQL("SELECT status,stage,available,skipped FROM {} "
                                                "WHERE fetch_id=%s").format(job_table), (replay_id,)).fetchone()
@@ -1587,14 +1599,16 @@ def test_collection_service_processes_fixture_through_postgres_without_model_or_
                     "provider_rank": 4,
                 }],
             }
-            result = service._process_fetch(fetch_id, [source])
+            result = _process_fetch_until_waiting_or_terminal(service, fetch_id, [source])
 
             assert result["status"] == "MODEL_UNAVAILABLE"
             assert result["error_code"] == "MODEL_INFERENCE_DEFERRED"
             assert result["available"] == 1 and result["unassigned"] == 1
             rows = store.search_keywords(query="Solar generator")["items"]
             assert len(rows) == 1 and rows[0]["data_mode"] == "LIVE"
-            assert len(rows[0]["algorithm_results"]) == 4
+            # A single observation has no compatible baseline for the trend
+            # algorithms; persist no invented score or classification signal.
+            assert rows[0]["algorithm_results"] == []
             assert store.fetch_collection_processing_result(fetch_id) == {
                 "status": "MODEL_UNAVAILABLE", "error_code": "MODEL_INFERENCE_DEFERRED",
             }
@@ -1609,7 +1623,7 @@ def test_collection_service_processes_fixture_through_postgres_without_model_or_
             assert retry == {
                 "action": "PROCESS", "retry_missing_snapshot": False,
                 "retry_existing_snapshot": True, "replay_available": 1,
-                "replay_skipped": 0,
+                "replay_skipped": 0, "analysis_cursor": 0,
             }
             selected_keywords = store.load_keywords_for_fetch([rows[0]["id"]])
             empty_keywords = store.load_keywords_for_fetch([])
@@ -1673,11 +1687,12 @@ def test_postgres_fetch_ai_work_is_durable_and_resumes_without_rerunning_algorit
                     "provider_rank": 4,
                 }],
             }
-            result = service._process_fetch(fetch_id, [source])
-            assert result["status"] == "MODEL_UNAVAILABLE"
+            result = _process_fetch_until_waiting_or_terminal(service, fetch_id, [source])
+            assert result["status"] == "PROCESSING"
+            assert result["stage"] == "CLASSIFYING_AI_WAITING"
             job, _created = store.collection_job(fetch_id)
             job = dict(job)
-            assert job["stage"] == "MODEL_UNAVAILABLE"
+            assert job["stage"] == "CLASSIFYING_AI_WAITING"
             assert len(job["ai_jobs"]) == 1
             assert job["ai_jobs"][0]["keyword_ids"]
             ai_ids = [item["job_id"] for item in job["ai_jobs"]]

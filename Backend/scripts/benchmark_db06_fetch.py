@@ -779,6 +779,7 @@ def _fixture_records(count: int, tag: str, revision: int, observed_at: datetime)
         cluster = hashlib.sha256(f"{tag}:{revision}:{index}".encode()).hexdigest()
         raw_rows.append({
             "query": keyword,
+            "source_keyword_raw": keyword,
             "canonical_keyword": keyword,
             "canonical_keyword_identity": identity,
             "trend_cluster_id": cluster,
@@ -981,6 +982,11 @@ def _assert_result(measurement_result: dict, expected_count: int,
     if measurement_result["terminal"] is not True:
         raise RuntimeError("terminal Fetch status was not available")
     if measurement_result["source_record_count"] != expected_count:
+        emit({"event": "fixture_source_count_mismatch", "label": measurement_result["label"],
+              "expected_count": expected_count,
+              "actual_count": measurement_result["source_record_count"],
+              "source_status": measurement_result.get("source_status"),
+              "coverage_counts": measurement_result.get("source_coverage_counts")})
         raise RuntimeError("CACHE_ONLY source record count did not match the fixture")
     ready = measurement_result["data_ready"]
     for key in ("received_record_count", "persisted_keyword_count",
@@ -1087,6 +1093,13 @@ def _run_fetch(client: TestClient, schema: str, expected_count: int, *, label: s
         "dataset_id": dataset_id,
         "dataset_reused": status_payload.get("dataset_reused") is True,
         "source_record_count": source_count,
+        "source_status": google_result.get("status"),
+        "source_error_code": google_result.get("error_code"),
+        "source_coverage_counts": {
+            key: (google_result.get("coverage") or {}).get(key)
+            for key in ("provider_record_count", "accepted_record_count",
+                        "rejected_record_count", "provider_request_count")
+        },
         "source_provider_requests": provider_requests,
         "status_poll_count": poll_count,
         "post_to_terminal_ms": post_to_terminal_ms,
@@ -1153,7 +1166,7 @@ def _instrumented_app(schema: str, *, label: str, include_startup: bool):
     return application, client
 
 
-def _profile_mode(record_counts=(10, 100, 500)) -> dict:
+def _profile_mode(record_counts=(100, 1000, 2000, 5000)) -> dict:
     schema, setup_seconds = create_isolated_schema()
     emit({"event": "profile_schema_ready", "schema": schema,
           "migration_and_readiness_setup_ms": round(setup_seconds * 1000, 2)})
@@ -1637,8 +1650,8 @@ def main() -> int:
         help="percentage of stable keyword identities with changed content",
     )
     parser.add_argument(
-        "--profile-count", type=int, choices=(10, 100, 500),
-        help="run one existing profile fixture size as a smoke measurement",
+        "--profile-count", type=int, nargs="+", choices=(100, 1000, 2000, 5000),
+        help="run selected isolated synthetic fixture sizes; default runs all four scales",
     )
     parser.add_argument(
         "--skip-cold", action="store_true",
@@ -1685,7 +1698,7 @@ def main() -> int:
           "provider_network": "blocked",
           "openrouter": "blocked"})
     if arguments.mode == "profile":
-        _profile_mode((arguments.profile_count,) if arguments.profile_count else (10, 100, 500))
+        _profile_mode(arguments.profile_count or (100, 1000, 2000, 5000))
     elif arguments.mode == "acceptance":
         _acceptance_mode(skip_cold=arguments.skip_cold,
                          skip_changed=arguments.skip_changed)

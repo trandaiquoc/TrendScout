@@ -146,7 +146,7 @@ class RecommendationCaptureProvider:
         self.inputs.append(payload)
         keyword = payload["keywords"][0]
         response = {"recommendations": [{
-            "product_name": "Handwoven tote",
+            "product_name": "Reinforced woven canvas market tote with detachable organizer",
             "product_category": "Textile accessories",
             "related_keyword_ids": [keyword["keyword_id"]],
             "supporting_evidence_ids": keyword["evidence_ids"][:1],
@@ -935,7 +935,7 @@ def test_postgres_owner_probe_is_atomic_two_calls_and_keeps_provider_quota_unkno
     with isolated_schema() as (environment, schema, _connection):
         model_lineage = {
             "requested_model": "particle-ai/particle-1:free",
-            "resolved_model": "particle-ai/particle-1-test:free",
+            "resolved_model": "particle-ai/particle-1-20261027:free",
             "provider_name": "Particle AI",
             "provider_tag": "particle-ai/us",
             "generation_id": "gen-classification001",
@@ -955,6 +955,12 @@ def test_postgres_owner_probe_is_atomic_two_calls_and_keeps_provider_quota_unkno
             config=config, provider=ProposalThenAssignProvider(), utcnow=lambda: NOW,
         ) for _ in range(2)]
         first = services[0]
+        # The migration fixture seeds a synthetic VERIFIED quota. This test
+        # exercises the unknown-provider-quota admission path explicitly.
+        first._transact(lambda state: (
+            state,
+            state.__setitem__("quota_admission", {"status": "UNKNOWN"}) or True,
+        ))
         ordinary_config = AIConfig(
             enabled=True,
             collection_model="particle-ai/particle-1:free",
@@ -1013,7 +1019,7 @@ def test_postgres_owner_probe_is_atomic_two_calls_and_keeps_provider_quota_unkno
         }
         generation_metadata = {
             "id": "gen-classification001",
-            "model": "particle-ai/particle-1-test:free",
+            "model": "particle-ai/particle-1-20261027:free",
             "provider_name": "Particle AI",
             "total_cost": 0.0,
         }
@@ -1076,7 +1082,7 @@ def test_postgres_owner_probe_is_atomic_two_calls_and_keeps_provider_quota_unkno
             recommendation_result=recommendation_result,
             generation_metadata={
                 "id": "gen-recommendation001",
-                "model": "particle-ai/particle-1-test:free",
+                "model": "particle-ai/particle-1-20261027:free",
                 "provider_name": "Particle AI",
                 "total_cost": 0.0,
             },
@@ -1085,7 +1091,7 @@ def test_postgres_owner_probe_is_atomic_two_calls_and_keeps_provider_quota_unkno
                          "requests_reserved": 2}
         state = first._read_state()
         assert state["operator_probe"]["status"] == "COMPLETE"
-        assert state["quota_admission"]["status"] == "UNINITIALIZED"
+        assert state["quota_admission"]["status"] == "UNKNOWN"
         assert [item["admission_mode"] for item in state["attempts"]] == [
             "OPERATOR_BOUNDED", "OPERATOR_BOUNDED",
         ]

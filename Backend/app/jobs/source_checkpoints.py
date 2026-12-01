@@ -12,7 +12,7 @@ from app.jobs.shared_cache import _safe_payload
 from app.ports.atomic_state import CommitOutcomeUnknown
 
 _MAX_INLINE_CHECKPOINT_BYTES = 150_000
-_MAX_RESOLVED_CHECKPOINT_BYTES = 5_000_000
+_MAX_RESOLVED_CHECKPOINT_BYTES = 9_000_000
 _MAX_CHECKPOINT_COMMIT_RETRIES = 3
 _RECORD_PATHS = (
     ("progress", "wikimedia_receipt", "result", "records"),

@@ -14,11 +14,13 @@ from datetime import datetime, timezone
 import psycopg
 from psycopg import sql
 
+from app.storage.payload_encoding import decode_payload, encode_payload
 from app.storage.postgres_connection import postgres_connection
 from app.storage.postgres_migrations import _SCHEMA_NAME
 
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
 _MAX_BYTES = 5_700_000
+_MAX_UNCOMPRESSED_BYTES = 9_000_000
 _MAX_ITEMS = 5000
 
 
@@ -39,8 +41,8 @@ def _encode(records):
                          separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError, UnicodeError):
         raise ValueError("source payload must be finite UTF-8 JSON") from None
-    if len(raw) > _MAX_BYTES:
-        raise ValueError("source payload exceeds size budget")
+    if len(raw) > _MAX_UNCOMPRESSED_BYTES:
+        raise ValueError("source payload exceeds uncompressed size budget")
     return raw
 
 
@@ -49,6 +51,7 @@ def _valid_reference(reference):
             and _DIGEST.fullmatch(reference["digest"]) is not None
             and type(reference.get("raw_bytes")) is int
             and 0 <= reference["raw_bytes"] <= _MAX_BYTES
+            and reference.get("compression") in (None, "zlib")
             and type(reference.get("item_count")) is int
             and 0 <= reference["item_count"] <= _MAX_ITEMS)
 
@@ -151,9 +154,11 @@ class PostgresSourcePayloads:
         if expiry <= now:
             raise ValueError("future retention deadline required")
         raw = _encode(records)
-        reference = {"digest": hashlib.sha256(raw).hexdigest(),
-                     "raw_bytes": len(raw), "item_count": len(records)}
-        self._store(reference, raw, expiry, exact_retention=False)
+        stored, compression = encode_payload(raw)
+        reference = {"digest": hashlib.sha256(stored).hexdigest(),
+                     "raw_bytes": len(stored), "item_count": len(records),
+                     **({"compression": compression} if compression else {})}
+        self._store(reference, stored, expiry, exact_retention=False)
         return reference
 
     def import_legacy(self, reference, records, *, now, retain_until):
@@ -162,10 +167,17 @@ class PostgresSourcePayloads:
         if expiry <= now or not _valid_reference(reference):
             raise ValueError("unexpired legacy payload reference required")
         raw = _encode(records)
-        if (hashlib.sha256(raw).hexdigest() != reference["digest"]
-                or len(raw) != reference["raw_bytes"] or len(records) != reference["item_count"]):
+        if reference.get("compression") == "zlib":
+            import zlib
+
+            stored = zlib.compress(raw, level=6)
+        else:
+            stored = raw
+        if (hashlib.sha256(stored).hexdigest() != reference["digest"]
+                or len(stored) != reference["raw_bytes"]
+                or len(records) != reference["item_count"]):
             raise ValueError("legacy payload does not match its reference")
-        self._store(reference, raw, expiry, exact_retention=True)
+        self._store(reference, stored, expiry, exact_retention=True)
 
     def _store(self, reference, raw, expiry, *, exact_retention):
         try:
@@ -207,7 +219,7 @@ class PostgresSourcePayloads:
         if len(raw) != row[1] or hashlib.sha256(raw).hexdigest() != reference["digest"]:
             raise ValueError("source payload integrity check failed")
         try:
-            records = json.loads(raw)
+            records = json.loads(decode_payload(raw, reference.get("compression")))
         except (ValueError, UnicodeError):
             raise ValueError("source payload is invalid JSON") from None
         if not isinstance(records, list) or len(records) != row[2]:

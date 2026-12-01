@@ -20,6 +20,8 @@ from threading import Lock
 
 from google.cloud import firestore
 
+from app.storage.payload_encoding import decode_payload, encode_payload
+
 _COLLECTION = "_ts_d5_cache_blobs"
 _MAX_BLOB_BYTES = 5_700_000
 _MAX_ITEMS = 5000
@@ -49,6 +51,7 @@ def _manifest(snapshot, digest: str) -> dict:
             or type(value.get("chunk_count")) is not int
             or value["chunk_count"] != max(1, (value["raw_bytes"] + _CHUNK_BYTES - 1) // _CHUNK_BYTES)
             or value.get("chunk_encoding", "base64") not in ("base64", "bytes")
+            or value.get("compression") not in (None, "zlib")
             or not isinstance(value.get("retain_until"), str)):
         raise ValueError("stored Firestore snapshot manifest is invalid")
     try:
@@ -104,12 +107,11 @@ class FirestoreSnapshotBlobs:
             if not isinstance(records, list) or len(records) > _MAX_ITEMS:
                 raise ValueError("bounded records and a future retention deadline are required")
             try:
-                raw = json.dumps(records, ensure_ascii=False, allow_nan=False,
-                                 separators=(",", ":")).encode("utf-8")
+                uncompressed = json.dumps(records, ensure_ascii=False, allow_nan=False,
+                                          separators=(",", ":")).encode("utf-8")
             except (TypeError, ValueError, UnicodeError):
                 raise ValueError("snapshot records must be finite UTF-8 JSON") from None
-            if len(raw) > _MAX_BLOB_BYTES:
-                raise ValueError("snapshot record blob exceeds its bounded storage budget")
+            raw, compression = encode_payload(uncompressed)
             digest = hashlib.sha256(raw).hexdigest()
             output_digests.append(digest)
             if digest not in prepared_by_digest:
@@ -118,6 +120,7 @@ class FirestoreSnapshotBlobs:
                 prepared_by_digest[digest] = {
                     "digest": digest,
                     "raw": raw,
+                    "compression": compression,
                     "item_count": len(records),
                     "chunks": chunks,
                 }
@@ -172,6 +175,7 @@ class FirestoreSnapshotBlobs:
                         previous = _manifest(snapshot, digest)
                         if (previous["raw_bytes"] != len(item["raw"])
                                 or previous["item_count"] != item["item_count"]
+                                or previous.get("compression") != item["compression"]
                                 or previous["chunk_count"] != len(item["chunks"])):
                             raise ValueError("snapshot digest collision or invalid manifest")
                         effective_expiry = max(previous["expiry"], retain_until)
@@ -204,6 +208,8 @@ class FirestoreSnapshotBlobs:
                         "item_count": item["item_count"],
                         "chunk_count": len(item["chunks"]),
                         "retain_until": retention_text,
+                        **({"compression": item["compression"]}
+                           if item["compression"] else {}),
                         **({"chunk_encoding": "bytes"} if encoding == "bytes" else {}),
                     }))
                 if len(writes) > _MAX_BATCH_WRITES:
@@ -227,6 +233,8 @@ class FirestoreSnapshotBlobs:
                 "digest": digest,
                 "raw_bytes": len(prepared_by_digest[digest]["raw"]),
                 "item_count": prepared_by_digest[digest]["item_count"],
+                **({"compression": prepared_by_digest[digest]["compression"]}
+                   if prepared_by_digest[digest]["compression"] else {}),
             }
             for digest in output_digests
         ]
@@ -238,6 +246,7 @@ class FirestoreSnapshotBlobs:
                 or not _DIGEST.fullmatch(reference["digest"])
                 or type(reference.get("raw_bytes")) is not int
                 or not 0 <= reference["raw_bytes"] <= _MAX_BLOB_BYTES
+                or reference.get("compression") not in (None, "zlib")
                 or type(reference.get("item_count")) is not int
                 or not 0 <= reference["item_count"] <= _MAX_ITEMS):
             raise ValueError("invalid snapshot blob reference")
@@ -254,6 +263,7 @@ class FirestoreSnapshotBlobs:
                 "raw_bytes": reference["raw_bytes"],
                 "item_count": reference["item_count"],
                 "chunk_count": cached["chunk_count"],
+                "compression": reference.get("compression"),
                 "expiry": cached["expiry"],
                 "retain_until": cached["expiry"].isoformat(),
             }
@@ -266,7 +276,8 @@ class FirestoreSnapshotBlobs:
                     self._read_cache.discard(digest)
                 raise
             if (manifest["raw_bytes"] != reference["raw_bytes"]
-                    or manifest["item_count"] != reference["item_count"]):
+                    or manifest["item_count"] != reference["item_count"]
+                    or manifest.get("compression") != reference.get("compression")):
                 raise ValueError("snapshot blob reference does not match stored metadata")
             if manifest["expiry"] <= now:
                 if self._read_cache is not None:
@@ -323,7 +334,7 @@ class FirestoreSnapshotBlobs:
                 self._read_cache.discard(digest)
             raise ValueError("snapshot blob integrity check failed")
         try:
-            records = json.loads(raw)
+            records = json.loads(decode_payload(raw, manifest.get("compression")))
         except (json.JSONDecodeError, UnicodeDecodeError):
             if cache_hit and self._read_cache is not None:
                 self._read_cache.discard(digest)

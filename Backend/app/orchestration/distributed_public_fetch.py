@@ -227,10 +227,10 @@ class DistributedPublicFetch:
                     bing_daily_budget=(bing_pool.daily_requests if bing_pool else 3),
                     youtube_enabled=True,
                 )
-                # PostgreSQL LIVE composition intentionally extends the
-                # durable lease window to cover sequential source slices.
-                # Validate against that same policy shape in the facade.
-                if self.vercel_postgres_live:
+                # PostgreSQL LIVE composition extends the durable lease
+                # window to cover sequential source slices. Validate against
+                # that same policy shape in the facade.
+                if type(admission.store) is PostgresAtomicStateStore:
                     expected = replace(expected, max_job_seconds=600)
             except (KeyError, TypeError, ValueError):
                 expected = None

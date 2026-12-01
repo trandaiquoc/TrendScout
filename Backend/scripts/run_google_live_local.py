@@ -171,7 +171,8 @@ def main(argv=None):
         "TREND_SCOUT_OPERATOR_TOKEN": os.environ.get("TREND_SCOUT_OPERATOR_TOKEN", ""),
     }
     database_environment = None
-    postgres_schema = os.environ.get("TREND_SCOUT_POSTGRES_SCHEMA", "trendscout")
+    postgres_schema = (os.environ.get("TREND_SCOUT_POSTGRES_SCHEMA", "trendscout")
+                      if postgres_runtime_enabled else None)
     if postgres_runtime_enabled:
         from app.storage.postgres_config import postgres_environment as read_postgres_environment
 

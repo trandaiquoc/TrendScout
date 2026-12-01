@@ -24,6 +24,8 @@ _FORBIDDEN = frozenset({"api_key", "apikey", "access_token", "token", "authoriza
 # Wikimedia's official top-list is bounded to a finite daily result. Allow its
 # complete normalized payload to be cached while retaining a strict byte ceiling.
 _MAX_BYTES = 4_000_000
+_MAX_ENCODED_PAYLOAD_BYTES = 9_000_000
+_MAX_STORED_PAYLOAD_BYTES = 5_700_000
 _SECRET_IN_TEXT = re.compile(r"(?:api[_-]?key|access[_-]?token|authorization|password|secret|token)\s*=", re.I)
 
 
@@ -156,7 +158,7 @@ class SharedCache:
                                  separators=(",", ":")).encode("utf-8")
         except (TypeError, ValueError, UnicodeError):
             raise ValueError("cache payload must be finite UTF-8 JSON") from None
-        if len(encoded) > _MAX_BYTES:
+        if len(encoded) > _MAX_ENCODED_PAYLOAD_BYTES:
             raise ValueError("cache payload exceeds size budget")
         # Older results cannot refresh their own age by being reinserted.
         fresh_until = fetched_at + timedelta(seconds=grant.max_fresh_seconds)
@@ -359,7 +361,7 @@ class SharedCache:
             and isinstance(reference.get("digest"), str)
             and _HASH.fullmatch(reference["digest"])
             and type(reference.get("raw_bytes")) is int
-            and 0 <= reference["raw_bytes"] <= _MAX_BYTES + 16
+            and 0 <= reference["raw_bytes"] <= _MAX_STORED_PAYLOAD_BYTES
             and type(reference.get("item_count")) is int
             and reference["item_count"] == 1
         )

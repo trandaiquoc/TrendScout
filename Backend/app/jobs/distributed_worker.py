@@ -31,7 +31,7 @@ _SAFE_EXCEPTION_CLASS = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 _SAFE_SOURCE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _CACHE_DELIVERY_STATES = frozenset({"CACHED", "STALE_CACHE"})
 _logger = logging.getLogger(__name__)
-_MAX_SOURCE_RESULT_BYTES = 4_900_000
+_MAX_SOURCE_RESULT_BYTES = 9_000_000
 _TERMINAL_STATUSES = frozenset({"SUCCESS", "PARTIAL", "FAILED", "UNAVAILABLE"})
 _SOURCE_FAILURE_PHASES = frozenset({
     "SOURCE_ADMISSION", "SOURCE_EXECUTION", "RESULT_VALIDATION",

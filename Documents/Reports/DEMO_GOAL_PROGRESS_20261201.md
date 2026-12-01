@@ -2,7 +2,7 @@
 
 Updated: 2026-12-01
 
-Overall progress: 57% (work in progress; acceptance scoring is not yet complete).
+Local acceptance: incomplete; no weighted score is assigned until the real-AI and persistence criteria pass.
 
 ## Completed
 
@@ -95,3 +95,25 @@ Overall progress: 57% (work in progress; acceptance scoring is not yet complete)
 - A valid real AI call on a synthetic PUBLIC_DEMO batch processed 8/8 fixture keywords in one request; a separate synthetic product-recommendation call returned and retained a concrete recommendation with explicit uncertainty in the in-memory demo store. These do not prove PostgreSQL persistence. The earlier mislabeled LIVE/Wikimedia inference is excluded from acceptance. A bounded provider retry had already shown HTTP 429 quota pressure; no repeated retries were made.
 - Added allowlisted OpenRouter finish reason/response-state diagnostics for truncation, refusal, missing content, and malformed envelopes, plus a regression test and AI contract documentation. This improves diagnosis for the pending Production invalid-output batches but does not resolve or rerun those Production jobs.
 - PostgreSQL AI recommendation persistence/recovery, the four-scale full DB/AI pipeline benchmark, a passing local Fetch integration end to end, and full regressions with PostgreSQL remain outstanding. The deployed Production AI batches and post-deploy validation remain deferred; current repository status must not be reported as complete.
+
+## Cập nhật xác minh local (2026-12-01)
+
+- Chưa deploy hoặc push thay đổi mới. Cập nhật này thay thế các ghi chú trước về việc benchmark DB06 còn bị chặn và các bài kiểm thử PostgreSQL chưa chạy.
+- Sửa giới hạn kích thước làm mất bản ghi khi Fetch 2.000–5.000 mục: tăng giới hạn payload đã chuẩn hóa, kết quả nguồn và checkpoint lên 9 MB; payload JSON nguồn được nén zlib khi có lợi, với trần dữ liệu lưu 5,7 MB. Blob không nén cũ vẫn đọc được. Bổ sung test lưu/đọc 5.000 record trong PostgreSQL và round-trip snapshot Firestore.
+- Benchmark DB06 chạy với fixture tổng hợp trong PostgreSQL 17.12 loopback, schema ngẫu nhiên riêng; OpenRouter và mạng provider bị chặn trong benchmark. Kết quả:
+
+  | Records nhận/ghi | Thời gian Fetch → terminal/data-ready | PostgreSQL transactions |
+  | ---: | ---: | ---: |
+  | 100/100 | 349 ms | 29 |
+  | 1.000/1.000 | 2.129 ms | 32 |
+  | 2.000/2.000 | 5.090 ms | 32 |
+  | 5.000/5.000 | 13.077 ms | 32 |
+
+- Ở 5.000 record, các giai đoạn lớn nhất là collection processing 10.176 ms, source-evidence preparation 5.529 ms, keyword persistence 2.380 ms và evidence persistence 1.498 ms. Đây là benchmark ingestion/normalization/SQL persistence. `terminal_status=COMPLETED`, nguồn trả SUCCESS và đủ keyword/evidence; `dataset_status=PARTIAL` cùng AI `MODEL_UNAVAILABLE` là có chủ đích vì benchmark chặn inference. Kết quả này không phải LIVE acceptance hay full AI inference benchmark.
+- Các PostgreSQL collection, membership, migration, AI-state, quota, recovery và payload integration tests: **48 passed**, 1 cảnh báo deprecation của Starlette. Cluster dùng URL test trỏ loopback; schema test được xóa sau từng test. Bộ test portable đầy đủ: **1.353 passed, 7 skipped** do suite portable không nhận URL PostgreSQL. Không coi các test skipped đó là PostgreSQL PASS.
+- `verify_offline_readiness.ps1` hoàn tất: 87 kiểm tra D6.1B; golden tests với `PYTHONHASHSEED=1` và `983`; `pip check`; JavaScript syntax; Chrome offline E2E trên 320–1.920 px, keyboard flow, Collection CRUD, Fetch và dashboard; storage benchmark synthetic 100/1.000/2.000/5.000. Frontend Node: **122 passed**. Ruff sạch cho các file Python đã đổi.
+- Đã chạy dashboard trên localhost và kiểm tra Overview, Collections, Keywords, Products và Run History bằng Chrome DevTools. Trang hiển thị 1.798 keyword, 144 đã phân loại và ghi rõ lần Fetch cũ đã lưu 12 ngày trước; không có lỗi JS. Product ideas API trả `LOCAL_ROUTE_NOT_ALLOWED` vì AI bị tắt trong phiên UI local này; giao diện hiển thị trạng thái chưa khả dụng.
+- OpenRouter xác nhận model Particle AI hiện truy vấn được và hỗ trợ JSON Schema. Một probe phân loại synthetic 40 keyword trả `DEFERRED / AI_PROVIDER_UNAVAILABLE`, xử lý 0 keyword; các probe recommendation trong PostgreSQL cũng không hoàn tất với provider unavailable. Không gửi thêm request sau lỗi lặp lại. Một lần inference synthetic 8/8 và một recommendation có sản phẩm cụ thể từ phần cập nhật trước đã chạy trong memory demo, nhưng chưa chứng minh PostgreSQL persistence/reopen.
+- Vì completion request không thành công, chưa thu được response để xác định nguyên nhân cụ thể của `INVALID_OUTPUT` (truncation, schema, thiếu/trùng ID hay provider response). Chẩn đoán OpenRouter đã có trong code nhưng chưa thay thế bằng bằng chứng từ batch lỗi thực tế. Mục này vẫn chưa PASS; không được tính `INVALID_OUTPUT` là thành công.
+- Sửa launcher local để không truyền PostgreSQL schema khi PostgreSQL runtime không bật; trước sửa, mặc định schema khiến launcher từ chối startup. Dashboard SQLite local sau đó chạy được. Không thay đổi dữ liệu Production.
+- Còn thiếu để nghiệm thu local 100/100: tái hiện và xử lý `INVALID_OUTPUT` bằng completion thật; hoàn tất batch classification và khôi phục; lưu/reopen recommendation từ PostgreSQL với inference thật; và benchmark có đo inference/validation/membership thật. Production acceptance vẫn riêng biệt và cần kiểm tra sau deploy theo thời điểm owner cho phép.
