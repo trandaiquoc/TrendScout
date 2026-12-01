@@ -2018,6 +2018,9 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(invalid["validation_diagnostics"]["reference_category"], "EVIDENCE_ID")
         self.assertEqual(invalid["validation_diagnostics"]["reference_status"], "UNKNOWN")
         self.assertNotIn("invented", repr(invalid["validation_diagnostics"]))
+        persisted = service.get_job(invalid["job_id"])
+        self.assertEqual(persisted["validation_diagnostics"], invalid["validation_diagnostics"])
+        self.assertNotIn("invented", repr(persisted["validation_diagnostics"]))
 
         disallowed = FakeCollectionStore(keywords=[{
             "id": "keyword-1", "keyword": "A video topic", "source": YOUTUBE_SOURCE_ID,

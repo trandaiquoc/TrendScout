@@ -3507,6 +3507,12 @@ class AIService:
         return {
             **{key: job.get(key) for key in ("job_id", "task", "status", "created_at", "updated_at",
                 "processed", "attempt_count", "input_tokens", "output_tokens", "error_code", "retry_at")},
+            **({"provider_diagnostics": safe_provider_diagnostics}
+               if (safe_provider_diagnostics := sanitize_provider_diagnostics(
+                   result.get("provider_diagnostics") if result else None)) else {}),
+            **({"validation_diagnostics": safe_validation_diagnostics}
+               if (safe_validation_diagnostics := sanitize_validation_diagnostics(
+                   result.get("validation_diagnostics") if result else None)) else {}),
             "lineage": job.get("lineage") if isinstance(job.get("lineage"), dict) else None,
             "progress": {"processed": job.get("processed", 0),
                          "total": len(job.get("input_ids", []))},
