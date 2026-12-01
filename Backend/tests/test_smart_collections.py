@@ -157,7 +157,7 @@ class SmartCollectionsTests(unittest.TestCase):
         first = self.service._process_fetch(fetch_id, live_source(records))
         self.assertEqual(first["status"], "PROCESSING")
         self.assertTrue(first["continuation_required"])
-        self.assertEqual(first["processed"], 10)
+        self.assertEqual(first["processed"], 20)
         job, _created = self.store.collection_job(fetch_id)
         self.assertEqual(job["stage"], COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE)
 
@@ -192,7 +192,7 @@ class SmartCollectionsTests(unittest.TestCase):
 
         expected = {"status": "PROCESSING", "continuation_required": True}
         for stage, processed in ((COLLECTION_ANALYSIS_STAGE, 0),
-                                  (COLLECTION_ANALYSIS_BATCH_STAGE, 10)):
+                                  (COLLECTION_ANALYSIS_BATCH_STAGE, 20)):
             row = {"status": "PROCESSING", "stage": stage,
                    "processed": processed, "updated_at": old}
 

@@ -399,7 +399,8 @@ class CollectionService:
             )
         # Entity context is enriched only on a successful provider update. Organize/replay
         # operations consume persisted context and never trigger a new provider request.
-        if (sources and self.entity_context_resolver is not None and not cached_context_only
+        if (sources and not recovery_from_snapshot
+                and self.entity_context_resolver is not None and not cached_context_only
                 and not fetch_id.startswith(("organize-", "organize-cache-"))):
             try:
                 contexts = self.entity_context_resolver.enrich(records)
@@ -446,8 +447,8 @@ class CollectionService:
         )
         analysis = self._analyze_persisted_keywords(
             analysis_records, sources=sources, cache_only=cached_context_only,
-            max_new_keywords=10, analysis_cursor=analysis_cursor,
-            analysis_batch_size=10,
+            max_new_keywords=20, analysis_cursor=analysis_cursor,
+            analysis_batch_size=20,
         )
         mark_phase("algorithm_analysis")
         processed = analysis.get("analysis_cursor", analysis_cursor)
