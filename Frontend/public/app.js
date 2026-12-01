@@ -1647,6 +1647,17 @@ function refreshCollectionJob(fetchId, terminalFetch = null, options = {}) {
           result?.continuation_required === true ? 250 : 1000);
         return;
       }
+      if (job.status === 'PROCESSING'
+          && job.stage === 'ANALYZING_SEMANTIC_MEANING'
+          && job.recovery_available === true) {
+        const result = await requestJson(
+          `/api/v1/collections/jobs/${encodeURIComponent(fetchId)}/resume`,
+          { method: 'POST', locale: getLocale() },
+        );
+        window.setTimeout(() => poll(attempt + 1, true),
+          result?.continuation_required === true ? 250 : 1000);
+        return;
+      }
       if (job.status === 'PROCESSING' && job.stage === 'CLASSIFYING_AI_CONTINUATION') {
         const result = await requestJson(
           `/api/v1/collections/jobs/${encodeURIComponent(fetchId)}/resume`,

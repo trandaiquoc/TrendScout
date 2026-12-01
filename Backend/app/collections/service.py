@@ -12,7 +12,11 @@ from collections import defaultdict
 from dataclasses import asdict
 from datetime import date, datetime, timezone
 
-from app.collections.processing_lease import COLLECTION_ANALYSIS_CONTINUATION_STAGE
+from app.collections.processing_lease import (
+    COLLECTION_ANALYSIS_CONTINUATION_STAGE,
+    COLLECTION_ANALYSIS_STAGE,
+    fetch_job_recovery_available,
+)
 from app.collections.source_digest import (
     COLLECTION_INPUT_DIGEST_VERSION,
     source_input_digest,
@@ -173,7 +177,12 @@ class CollectionService:
         if row is None:
             return {"fetch_id": fetch_id, "status": "FAILED",
                     "error_code": "FETCH_COLLECTION_JOB_NOT_FOUND"}
-        if row.get("stage") == COLLECTION_ANALYSIS_CONTINUATION_STAGE:
+        analysis_lease_expired = (
+            row.get("stage") == COLLECTION_ANALYSIS_STAGE
+            and fetch_job_recovery_available(row)
+        )
+        if (row.get("stage") == COLLECTION_ANALYSIS_CONTINUATION_STAGE
+                or analysis_lease_expired):
             return await self.process_fetch(fetch_id, [], resume_processing=True)
         return await asyncio.to_thread(self.resume_fetch_ai_batch, fetch_id)
 
@@ -382,7 +391,7 @@ class CollectionService:
         begin_phase("algorithm_analysis")
         analysis = self._analyze_persisted_keywords(
             analysis_records, sources=sources, cache_only=cached_context_only,
-            max_new_keywords=100,
+            max_new_keywords=40,
         )
         mark_phase("algorithm_analysis")
         if analysis.get("analysis_status") == "IN_PROGRESS":

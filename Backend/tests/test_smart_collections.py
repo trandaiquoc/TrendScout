@@ -6,7 +6,7 @@ import unittest
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 
@@ -15,6 +15,7 @@ from app.collections import embeddings
 from app.collections.entity_context import EntityContext
 from app.collections.processing_lease import (
     COLLECTION_ANALYSIS_CONTINUATION_STAGE,
+    COLLECTION_ANALYSIS_STAGE,
     fetch_job_recovery_available,
 )
 from app.collections.service import CollectionService
@@ -154,6 +155,7 @@ class SmartCollectionsTests(unittest.TestCase):
         first = self.service._process_fetch(fetch_id, live_source(records))
         self.assertEqual(first["status"], "PROCESSING")
         self.assertTrue(first["continuation_required"])
+        self.assertEqual(first["processed"], 40)
         job, _created = self.store.collection_job(fetch_id)
         self.assertEqual(job["stage"], COLLECTION_ANALYSIS_CONTINUATION_STAGE)
 
@@ -162,7 +164,10 @@ class SmartCollectionsTests(unittest.TestCase):
         api_app.state.settings = SimpleNamespace(environment_profile="test")
         api_app.state.collection_service = self.service
         with TestClient(api_app) as client:
-            resumed = client.post(f"/api/v1/collections/jobs/{fetch_id}/resume")
+            for _ in range(4):
+                resumed = client.post(f"/api/v1/collections/jobs/{fetch_id}/resume")
+                if resumed.status_code != 200 or not resumed.json().get("continuation_required"):
+                    break
 
         self.assertEqual(resumed.status_code, 200, resumed.text)
         self.assertEqual(resumed.json()["status"], "MODEL_UNAVAILABLE")
@@ -176,6 +181,28 @@ class SmartCollectionsTests(unittest.TestCase):
             101,
             f"analysis continuation incomplete: status={resumed.json()['status']}, "
             f"stage={self.store.collection_job(fetch_id)[0]['stage']}, analyzed={analyzed}",
+        )
+
+    def test_expired_analysis_lease_resumes_persisted_processing(self):
+        import asyncio
+
+        old = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+
+        class StaleAnalysisStore:
+            @staticmethod
+            def collection_job(_fetch_id):
+                return ({"status": "PROCESSING", "stage": COLLECTION_ANALYSIS_STAGE,
+                         "updated_at": old}, False)
+
+        service = CollectionService(StaleAnalysisStore())
+        expected = {"status": "PROCESSING", "continuation_required": True}
+        with patch.object(service, "process_fetch", new_callable=AsyncMock,
+                          return_value=expected) as resume:
+            result = asyncio.run(service.resume_collection_job("expired-analysis-lease"))
+
+        self.assertEqual(result, expected)
+        resume.assert_awaited_once_with(
+            "expired-analysis-lease", [], resume_processing=True,
         )
 
     def test_organize_api_sends_only_unassigned_saved_records_without_fetching_sources(self):

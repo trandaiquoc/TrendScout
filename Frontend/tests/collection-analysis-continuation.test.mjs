@@ -11,6 +11,7 @@ test('Collection polling resumes saved semantic-analysis batches automatically',
   assert.notEqual(end, -1);
   const poller = app.slice(start, end);
   assert.match(poller, /job\.stage === 'ANALYZING_SEMANTIC_MEANING_CONTINUATION'/);
+  assert.match(poller, /job\.stage === 'ANALYZING_SEMANTIC_MEANING'[\s\S]*job\.recovery_available === true/);
   assert.match(poller, /\/api\/v1\/collections\/jobs\/\$\{encodeURIComponent\(fetchId\)\}\/resume/);
   assert.match(poller, /result\?\.continuation_required === true \? 250 : 1000/);
 });
