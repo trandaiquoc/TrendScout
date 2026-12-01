@@ -84,7 +84,7 @@ def _valid_particle_free_lineage(value):
         and _SAFE_LINEAGE_GENERATION.fullmatch(value["generation_id"])
     )
 CLASSIFICATION_OUTPUT_TOKENS_PER_KEYWORD = 160
-MAX_CLASSIFICATION_BATCH_SIZE = 40
+MAX_CLASSIFICATION_BATCH_SIZE = 8
 MAX_CLASSIFICATION_PROMPT_BYTES = 80_000
 ATTEMPT_RETENTION_SECONDS = 24 * 60 * 60
 _SAFE_LINEAGE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,249}$")
@@ -727,6 +727,24 @@ class AIService:
             if epoch - 60 < attempt_epoch <= epoch:
                 minute += 1
         return {"daily_used": daily, "minute_used": minute}
+
+    @staticmethod
+    def _application_request_retry_at(attempts, now, *, minute_limit=ROLLING_MINUTE_LIMIT):
+        """Return when the oldest rolling-window reservations free one slot."""
+        if not isinstance(attempts, list) or type(minute_limit) is not int or minute_limit < 1:
+            return None
+        epoch = now.timestamp()
+        active = []
+        for item in attempts:
+            if (not isinstance(item, dict) or type(item.get("epoch")) not in (int, float)
+                    or not math.isfinite(item["epoch"]) or item["epoch"] > epoch + 60):
+                return None
+            if epoch - 60 < item["epoch"] <= epoch:
+                active.append(item["epoch"])
+        if len(active) < minute_limit:
+            return None
+        next_slot_epoch = sorted(active)[len(active) - minute_limit] + 60
+        return datetime.fromtimestamp(next_slot_epoch, timezone.utc).isoformat()
 
     def authorize_bounded_operator_probe(self, *, authorized: bool):
         """Record a one-time, two-request owner authorization while provider quota is unknown.
@@ -1490,7 +1508,12 @@ class AIService:
                 return original_state, {"error": "AI_QUOTA_EXHAUSTED"}
             if (quota.get("minute_limit") is not None
                     and quota["minute_used"] >= quota["minute_limit"]):
-                return original_state, {"error": "AI_RATE_LIMITED"}
+                app_usage = self._application_request_usage(state["attempts"], now)
+                retry_at = (self._application_request_retry_at(state["attempts"], now,
+                    minute_limit=quota["minute_limit"])
+                    if app_usage is not None
+                    and app_usage["minute_used"] >= quota["minute_limit"] else None)
+                return original_state, {"error": "AI_RATE_LIMITED", "retry_at": retry_at}
             self._prune_state(state, now)
             if provider_retry_at is not None:
                 state["provider_retry_at"] = None
@@ -1847,10 +1870,25 @@ class AIService:
                 item.get("valid_output", True) for item in recent[-5:]
             ))
             if recent_latency > 12_000 or recent_output_failures:
-                # Four-item batches multiplied slow provider calls until one
-                # persisted Fetch job approached Vercel's 120-second ceiling.
-                # Eight retains a bounded response while halving those calls.
+                # Eight is the measured starting ceiling for this provider;
+                # slower routes keep that ceiling instead of growing batches.
                 base = 8
+            recent_five = recent[-5:]
+            failed_indexes = [index for index, item in enumerate(recent_five)
+                              if item.get("valid_output") is False
+                              and item.get("split_hint") is True]
+            if failed_indexes:
+                last_failure = failed_indexes[-1]
+                successful_sizes = [item.get("batch_size") for item in recent_five[last_failure + 1:]
+                                    if item.get("valid_output") is True
+                                    and type(item.get("batch_size")) is int
+                                    and item["batch_size"] > 0]
+                if successful_sizes:
+                    base = min(base, min(successful_sizes))
+                else:
+                    failed_size = recent_five[last_failure].get("batch_size")
+                    if type(failed_size) is int and failed_size > 0:
+                        base = min(base, max(1, failed_size // 2))
         except Exception:
             base = 4
         output_fit = max(1, model.max_output_tokens // CLASSIFICATION_OUTPUT_TOKENS_PER_KEYWORD)
@@ -1888,7 +1926,8 @@ class AIService:
         result = max(1, min(base, fit))
         return result
 
-    def _save_batch_profile(self, model_id, latency_ms, *, valid_output):
+    def _save_batch_profile(self, model_id, latency_ms, *, valid_output, batch_size,
+                            split_hint=False):
         now = _iso_now(self._now())
 
         def operation(state):
@@ -1896,7 +1935,9 @@ class AIService:
             if not isinstance(profile, list):
                 profile = []
             profile.append({"at": now, "latency_ms": max(0, min(int(latency_ms), 600_000)),
-                            "valid_output": bool(valid_output)})
+                            "valid_output": bool(valid_output),
+                            "batch_size": max(1, min(int(batch_size), MAX_CLASSIFICATION_BATCH_SIZE)),
+                            "split_hint": bool(split_hint)})
             state["batch_profile"][model_id] = profile[-20:]
             return state, True
 
@@ -2217,7 +2258,8 @@ class AIService:
                     )
                 except InvalidAIOutput as exc:
                     self._save_batch_profile(self.config.collection_model,
-                                             provider_latency_ms, valid_output=False)
+                                             provider_latency_ms, valid_output=False,
+                                             batch_size=len(batch))
                     return self._complete_with_error(
                         job_id, "AI_INVALID_OUTPUT", "INVALID_OUTPUT",
                         processed=processed,
@@ -2225,11 +2267,16 @@ class AIService:
                     )
                 except AIExecutionError as exc:
                     if exc.code == "AI_INVALID_OUTPUT":
+                        diagnostics = exc.diagnostics or {}
+                        split_hint = (diagnostics.get("finish_reason") == "length"
+                                      or diagnostics.get("response_state") == "TRUNCATED")
                         self._save_batch_profile(self.config.collection_model,
-                                                 provider_latency_ms, valid_output=False)
+                                                 provider_latency_ms, valid_output=False,
+                                                 batch_size=len(batch), split_hint=split_hint)
                     raise
                 self._save_batch_profile(self.config.collection_model,
-                                         provider_latency_ms, valid_output=True)
+                                         provider_latency_ms, valid_output=True,
+                                         batch_size=len(batch))
                 for row in validated["classifications"]:
                     group_results[row["keyword_id"]] = row
                 self._remember_classifications({cache_keys[group["id"]]: {
