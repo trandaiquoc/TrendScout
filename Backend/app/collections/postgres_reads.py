@@ -1375,9 +1375,9 @@ class PostgresCollectionReader:
                     "d.policy_restricted_keyword_count AS dataset_policy_restricted_keyword_count "
                     "FROM {} f LEFT JOIN {} d "
                     "ON d.dataset_id=f.fetch_id WHERE f.fetch_id=%s "
-                    "AND (d.data_mode=%s OR f.fetch_id LIKE 'organize-LIVE-%')").format(
+                    "AND (d.data_mode=%s OR f.fetch_id LIKE %s)").format(
                         self._table("fetch_jobs"), self._table("dataset_snapshots"))
-                params = (fetch_id, self.data_mode_scope)
+                params = (fetch_id, self.data_mode_scope, "organize-LIVE-%")
             else:
                 query = sql.SQL("SELECT f.*,d.algorithm_processing_status,d.ai_classification_status,"
                     "d.policy_restricted_keyword_count AS dataset_policy_restricted_keyword_count "
