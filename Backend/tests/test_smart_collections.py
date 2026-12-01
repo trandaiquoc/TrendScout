@@ -418,13 +418,13 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(entries[0]["processed"], 12)
         self.assertEqual(entries[0]["error_code"], "AI_INVALID_OUTPUT")
 
-    def test_exhausted_ai_batch_does_not_block_later_persisted_batches(self):
+    def test_invalid_ai_batch_does_not_block_later_persisted_batches(self):
         class BatchAI:
             @staticmethod
             def get_job(job_id):
                 if job_id == "ai_exhausted_first":
                     return {"job_id": job_id, "status": "INVALID_OUTPUT",
-                            "error_code": "AI_INVALID_OUTPUT", "attempt_count": 10,
+                            "error_code": "AI_INVALID_OUTPUT", "attempt_count": 2,
                             "processed": 12}
                 return None
 

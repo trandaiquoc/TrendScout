@@ -680,6 +680,14 @@ class CollectionService:
                         "error_code": "AI_STORAGE_UNAVAILABLE"}
         ids = [item["job_id"] for item in entries
                if isinstance(item, dict) and isinstance(item.get("job_id"), str)]
+
+        def has_pending_sibling(job_id):
+            return any(isinstance(candidate, dict)
+                       and isinstance(candidate.get("job_id"), str)
+                       and candidate.get("job_id") != job_id
+                       and candidate.get("status") not in {"COMPLETED", "INVALID_OUTPUT"}
+                       for candidate in entries)
+
         engine = self.ai_engine
         processed = 0
         for item in entries:
@@ -698,11 +706,7 @@ class CollectionService:
                     item["processed"] = max(0, state.get("processed", 0))
                     item["error_code"] = "AI_INVALID_OUTPUT"
                     self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
-                    if any(isinstance(candidate, dict)
-                           and isinstance(candidate.get("job_id"), str)
-                           and candidate.get("job_id") != job_id
-                           and candidate.get("status") != "COMPLETED"
-                           for candidate in entries):
+                    if has_pending_sibling(job_id):
                         processed += item["processed"]
                         continue
                     result = {"job_id": job_id, "status": "INVALID_OUTPUT",
@@ -725,6 +729,14 @@ class CollectionService:
                     return {"fetch_id": fetch_id, "status": "PROCESSING",
                             "stage": "CLASSIFYING_AI_WAITING", "continuation_required": False,
                             "processed": processed, "ai_job_ids": ids}
+                elif (isinstance(state, dict) and state.get("status") == "INVALID_OUTPUT"
+                      and has_pending_sibling(job_id)):
+                    item["status"] = "INVALID_OUTPUT"
+                    item["processed"] = max(0, state.get("processed", 0))
+                    item["error_code"] = "AI_INVALID_OUTPUT"
+                    self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+                    processed += item["processed"]
+                    continue
                 elif not _invalid_output_retry_exhausted(state):
                     result = (engine.resume_job(self.store, job_id) if isinstance(state, dict)
                               else engine.classify_keyword_ids(
@@ -772,6 +784,14 @@ class CollectionService:
             item["error_code"] = error_code
             self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
             processed += item["processed"]
+            if error_code == "AI_INVALID_OUTPUT" and has_pending_sibling(job_id):
+                self._update_job(fetch_id, status="PROCESSING",
+                                 stage="CLASSIFYING_AI_CONTINUATION", processed=processed,
+                                 error_code=error_code)
+                return {"fetch_id": fetch_id, "status": "PROCESSING",
+                        "stage": "CLASSIFYING_AI_CONTINUATION", "continuation_required": True,
+                        "processed": processed, "error_code": error_code,
+                        "ai_job_ids": ids}
             self._model_unavailable_result(
                 fetch_id, available=job.get("available", 0),
                 skipped=job.get("skipped", 0), policy_excluded=0,
