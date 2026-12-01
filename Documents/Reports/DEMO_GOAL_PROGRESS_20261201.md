@@ -2,7 +2,7 @@
 
 Updated: 2026-12-01
 
-Overall progress: 47% (work in progress; acceptance scoring is not yet complete).
+Overall progress: 57% (work in progress; acceptance scoring is not yet complete).
 
 ## Completed
 
@@ -54,3 +54,6 @@ Overall progress: 47% (work in progress; acceptance scoring is not yet complete)
 - Complete authorized one-click live Fetch acceptance for Wikimedia, Google, Bing and YouTube, keeping source-policy restrictions visible.
 - Exercise product suggestions and saved-product persistence.
 - Finish UI acceptance, inspect DataForSEO references and remove only unused implementation artifacts, run the relevant suites, and update this record with verified results.
+- Latest local changes: increased Product recommendation response budget from 2,048 to 4,096 tokens and tightened the prompt to one concise recommendation per keyword group. Two Production recommendations had previously failed output validation at exactly 2,048 output tokens; rerun after deployment is required to confirm the fix.
+- Frontend API timeout now allows up to 110 seconds for long-running AI recommendation submit/resume calls. Backend full suite: 1,350 passed, 7 skipped; Frontend: 122 passed; Ruff passed. Changes are committed/pushed only after final review.
+- Vercel deployment is blocked by the team daily deployment limit until the reported reset at 2026-12-02 02:59 UTC. Do not delete/recreate the project: Vercel documents that deletion removes deployments, domains, environment variables and settings, while the exhausted quota is account/team scoped. Retry deployment in the existing project after reset.

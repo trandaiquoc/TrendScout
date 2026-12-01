@@ -54,7 +54,9 @@ function invalidatePageReadCache() {
 function requestTimeoutMs(path, requestedTimeoutMs) {
   if (Number.isFinite(requestedTimeoutMs)) return requestedTimeoutMs;
   const pathname = typeof path === 'string' ? path.split('?', 1)[0] : path;
-  if (/^\/api\/v1\/collections\/jobs\/[^/]+\/resume$/.test(pathname)) {
+  if (/^\/api\/v1\/collections\/jobs\/[^/]+\/resume$/.test(pathname)
+      || pathname === '/api/v1/ai/recommendations'
+      || /^\/api\/v1\/ai\/jobs\/[^/]+\/resume$/.test(pathname)) {
     return COLLECTION_CONTINUATION_TIMEOUT_MS;
   }
   if (path === '/api/v1/fetches') {

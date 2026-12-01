@@ -1823,6 +1823,8 @@ class AIServiceTests(unittest.TestCase):
                          ["Amazon US", "Etsy", "Walmart", "AliExpress", "Alibaba"])
         self.assertTrue(all(item["url"].startswith("https://") for item in marketplace_links))
         self.assertNotIn(store.raw_payload, provider.calls[0]["messages"][1]["content"])
+        self.assertEqual(provider.calls[0]["max_tokens"], 4096)
+        self.assertIn("at most one concise recommendation", provider.calls[0]["messages"][0]["content"])
         input_payload = json.loads(provider.calls[0]["messages"][1]["content"])["keywords"][0]
         self.assertEqual(input_payload["product_research_hypothesis"], "QUALITATIVE_HYPOTHESIS_ONLY")
         self.assertIn("source_evidence_profile", input_payload)

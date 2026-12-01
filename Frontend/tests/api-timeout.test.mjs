@@ -61,10 +61,12 @@ test('Fetch submissions stop before Vercel while checkpoint persistence keeps it
   assert.equal(await requestedTimeout(`/api/v1/fetches/${'a'.repeat(32)}/collections`), 65_000);
 });
 
-test('Collection resume requests can finish within the Vercel function limit', async () => {
-  assert.equal(await requestedTimeout(
+test('long-running Collections and AI work can finish within the Vercel function limit', async () => {
+  for (const path of [
     `/api/v1/collections/jobs/${'a'.repeat(32)}/resume`,
-  ), 110_000);
+    '/api/v1/ai/recommendations',
+    `/api/v1/ai/jobs/${'b'.repeat(32)}/resume`,
+  ]) assert.equal(await requestedTimeout(path), 110_000, path);
 });
 
 test('capability checks allow a measured Vercel cold start within the function limit', async () => {
