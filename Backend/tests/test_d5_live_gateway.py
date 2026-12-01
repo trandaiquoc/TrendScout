@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import tempfile
 import unittest
 from dataclasses import replace
@@ -13,6 +14,7 @@ import httpx
 from test_d5_public_admission import NOW, coordinator, policy
 
 from app.jobs.public_admission import YOUTUBE_OTHER_POOL, PoolLimit
+from app.normal_wikimedia_live_policy import normal_google_live_policy
 from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID, YOUTUBE_SOURCE_ID
 from app.sources.google_trends.trending_now import (
     TRENDING_NOW_ENGINE,
@@ -24,6 +26,7 @@ from app.sources.live_gateway import (
     LivePageGateway,
     SourceApproval,
     _CredentialTransport,
+    _matches_bounded_google_local_policy,
 )
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.serpapi.errors import SerpApiError
@@ -57,6 +60,21 @@ class Approvals:
 
 
 class LiveGatewayTests(unittest.IsolatedAsyncioTestCase):
+    def test_postgres_vercel_policy_accepts_only_the_extended_job_lifetime(self):
+        policy = normal_google_live_policy(youtube_enabled=True)
+        extended = replace(policy, max_job_seconds=600)
+        with patch.dict(os.environ, {"VERCEL": "1"}):
+            self.assertTrue(_matches_bounded_google_local_policy(
+                extended, normal_google_live_policy,
+            ))
+            self.assertFalse(_matches_bounded_google_local_policy(
+                replace(policy, max_job_seconds=601), normal_google_live_policy,
+            ))
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(_matches_bounded_google_local_policy(
+                extended, normal_google_live_policy,
+            ))
+
     async def asyncSetUp(self):
         self.directory = tempfile.TemporaryDirectory()
         path = str(Path(self.directory.name) / "ledger.sqlite")
