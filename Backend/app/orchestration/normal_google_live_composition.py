@@ -603,17 +603,53 @@ async def normal_google_live_composition(*, user_agent,
         existing_state = store.transact(GOOGLE_STATE_KEY, lambda state: (state, state))
     if (uses_postgres and existing_state
             and existing_state.get("policy_digest") != admission.policy_digest):
-        previous_lifetime_policy = replace(policy, max_job_seconds=300)
-        previous_lifetime_admission = PublicAdmission(
-            store, previous_lifetime_policy, state_key=GOOGLE_STATE_KEY,
-            owner_manual_youtube_live=youtube_manual_live,
-            require_quota_evidence=True,
-        )
-        if existing_state.get("policy_digest") == previous_lifetime_admission.policy_digest:
+        # Existing Neon state may come from the approved Google/Wikimedia
+        # policy before Bing and YouTube were added. Try only those bounded,
+        # source-additive predecessors; never guess at budgets or erase state.
+        previous_candidates = [
+            replace(policy, max_job_seconds=300),
+            normal_google_live_policy(
+                serpapi_daily_budget=config.serpapi_daily_budget,
+                serpapi_monthly_budget=config.serpapi_monthly_budget,
+                rss_daily_budget=config.rss_daily_budget,
+                rss_monthly_budget=config.rss_monthly_budget,
+                fetch_starts_per_hour=config.fetch_starts_per_hour,
+                bing_enabled=config.paid_bing_approved,
+                bing_daily_budget=config.bing_daily_budget,
+                youtube_enabled=False,
+            ),
+            normal_google_live_policy(
+                serpapi_daily_budget=config.serpapi_daily_budget,
+                serpapi_monthly_budget=config.serpapi_monthly_budget,
+                rss_daily_budget=config.rss_daily_budget,
+                rss_monthly_budget=config.rss_monthly_budget,
+                fetch_starts_per_hour=config.fetch_starts_per_hour,
+                bing_enabled=False,
+                bing_daily_budget=config.bing_daily_budget,
+                youtube_enabled=True,
+            ),
+            normal_google_live_policy(
+                serpapi_daily_budget=config.serpapi_daily_budget,
+                serpapi_monthly_budget=config.serpapi_monthly_budget,
+                rss_daily_budget=config.rss_daily_budget,
+                rss_monthly_budget=config.rss_monthly_budget,
+                fetch_starts_per_hour=config.fetch_starts_per_hour,
+                bing_enabled=False,
+                bing_daily_budget=config.bing_daily_budget,
+                youtube_enabled=False,
+            ),
+        ]
+        previous_lifetime_policy = next((candidate for candidate in previous_candidates
+            if PublicAdmission(
+                store, candidate, state_key=GOOGLE_STATE_KEY,
+                owner_manual_youtube_live=youtube_manual_live,
+                require_quota_evidence=True,
+            ).policy_digest == existing_state.get("policy_digest")), None)
+        if previous_lifetime_policy is not None:
             try:
                 admission.migrate_bounded_quota_policy(
                     previous_lifetime_policy,
-                    authorization_note="GOAL_AUTHORIZED_FOUR_SOURCE_JOB_LIFETIME_V1",
+                    authorization_note="GOAL_AUTHORIZED_POSTGRES_SOURCE_AND_JOB_MIGRATION_V1",
                     now=utcnow(), allow_job_lifetime_increase=True,
                 )
             except AdmissionDenied as error:
