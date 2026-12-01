@@ -8,6 +8,7 @@ import os
 import socket
 import sys
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -560,6 +561,10 @@ async def normal_google_live_composition(*, user_agent,
         bing_daily_budget=config.bing_daily_budget,
         youtube_enabled=True,
     )
+    if uses_postgres:
+        # Four bounded source slices may need several continuations on Vercel.
+        # Keep the local policy/digest stable while giving deployed jobs room.
+        policy = replace(policy, max_job_seconds=600)
     admission = PublicAdmission(
         store, policy, state_key=GOOGLE_STATE_KEY,
         owner_manual_youtube_live=youtube_manual_live,
@@ -596,6 +601,26 @@ async def normal_google_live_composition(*, user_agent,
         )
     else:
         existing_state = store.transact(GOOGLE_STATE_KEY, lambda state: (state, state))
+    if (uses_postgres and existing_state
+            and existing_state.get("policy_digest") != admission.policy_digest):
+        previous_lifetime_policy = replace(policy, max_job_seconds=300)
+        previous_lifetime_admission = PublicAdmission(
+            store, previous_lifetime_policy, state_key=GOOGLE_STATE_KEY,
+            owner_manual_youtube_live=youtube_manual_live,
+            require_quota_evidence=True,
+        )
+        if existing_state.get("policy_digest") == previous_lifetime_admission.policy_digest:
+            try:
+                admission.migrate_bounded_quota_policy(
+                    previous_lifetime_policy,
+                    authorization_note="GOAL_AUTHORIZED_FOUR_SOURCE_JOB_LIFETIME_V1",
+                    now=utcnow(), allow_job_lifetime_increase=True,
+                )
+            except AdmissionDenied as error:
+                if error.code != "POLICY_MIGRATION_BUSY":
+                    raise
+            else:
+                existing_state = store.read_many([GOOGLE_STATE_KEY])[GOOGLE_STATE_KEY]
     from app.storage.postgres_runtime import postgres_live_state_block_reason
 
     postgres_live_block_reason = (

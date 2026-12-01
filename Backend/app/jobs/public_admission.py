@@ -181,7 +181,8 @@ class PublicAdmission:
 
     def migrate_bounded_quota_policy(self, previous_policy: AdmissionPolicy, *,
                                      authorization_note: str, now: datetime,
-                                     allow_fetch_capacity_increase: bool = False) -> dict:
+                                     allow_fetch_capacity_increase: bool = False,
+                                     allow_job_lifetime_increase: bool = False) -> dict:
         """Apply a narrow quota or Fetch-capacity increase without resetting state.
 
         This owner-invoked migration is deliberately narrow: all workflow,
@@ -193,7 +194,8 @@ class PublicAdmission:
                 or not isinstance(authorization_note, str)
                 or not 12 <= len(authorization_note) <= 256
                 or "\x00" in authorization_note
-                or type(allow_fetch_capacity_increase) is not bool):
+                or type(allow_fetch_capacity_increase) is not bool
+                or type(allow_job_lifetime_increase) is not bool):
             raise ValueError("previous policy and auditable owner authorization are required")
         previous_digest = self._policy_digest(previous_policy)
         previous_base, current_base = asdict(previous_policy), asdict(self.policy)
@@ -204,6 +206,8 @@ class PublicAdmission:
         previous_pools, current_pools = previous_base.pop("pools"), current_base.pop("pools")
         previous_fetch_cap = previous_base.pop("max_starts_per_window")
         current_fetch_cap = current_base.pop("max_starts_per_window")
+        previous_lifetime = previous_base.pop("max_job_seconds")
+        current_lifetime = current_base.pop("max_job_seconds")
         previous_allocations = previous_base.pop("source_allocations", {})
         current_allocations = current_base.pop("source_allocations", {})
         previous_sources = set(previous_base.pop("enabled_sources"))
@@ -244,8 +248,14 @@ class PublicAdmission:
             and type(previous_fetch_cap) is int and type(current_fetch_cap) is int
             and current_fetch_cap > previous_fetch_cap
         )
+        increased_job_lifetime = (
+            allow_job_lifetime_increase
+            and type(previous_lifetime) is int and type(current_lifetime) is int
+            and current_lifetime > previous_lifetime
+        )
         if (previous_base != current_base
                 or previous_fetch_cap != current_fetch_cap and not increased_fetch_capacity
+                or previous_lifetime != current_lifetime and not increased_job_lifetime
                 or current_sources != previous_sources
                 and not (added_bing_allocations or added_youtube_source
                          or added_bing_and_youtube)
@@ -282,7 +292,7 @@ class PublicAdmission:
             changed_pools.append("source_allocations")
         if added_youtube_source or added_bing_and_youtube:
             changed_pools.extend(sorted({SOURCE_POOLS[YOUTUBE_SOURCE_ID], YOUTUBE_OTHER_POOL}))
-        if not changed_pools and not increased_fetch_capacity:
+        if not changed_pools and not increased_fetch_capacity and not increased_job_lifetime:
             raise AdmissionDenied("POLICY_MIGRATION_NO_CHANGE")
 
         def operation(state):
@@ -367,6 +377,7 @@ class PublicAdmission:
                 "changed_pools": changed_pools,
                 "changed_admission_limits": (
                     (["max_starts_per_window"] if increased_fetch_capacity else [])
+                    + (["max_job_seconds"] if increased_job_lifetime else [])
                     + (["enabled_sources"]
                        if added_youtube_source or added_bing_and_youtube else [])
                 ),

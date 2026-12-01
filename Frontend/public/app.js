@@ -2638,6 +2638,8 @@ async function recoverLatestVercelCollectionSnapshot(terminalFetch = null, { rep
 
 function renderPersistedDataset(item) {
   renderAnalysisSourceVolume(item);
+  const collectionAt = item.fetched_at || item.created_at;
+  const eligible = item.eligible_keyword_count;
   const providerCountAvailable = item.status !== 'FAILED'
     && Number.isInteger(item.provider_record_count);
   $('#metric-records-returned').textContent = providerCountAvailable

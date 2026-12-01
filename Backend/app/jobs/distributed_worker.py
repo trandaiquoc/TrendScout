@@ -5,6 +5,7 @@ composition is selected. Production deployment and production Fetch remain
 separate opt-in decisions; offline tests use local or injected Firestore stores.
 """
 
+import asyncio
 import inspect
 import json
 import logging
@@ -314,7 +315,23 @@ class DistributedFetchWorker:
                     context.heartbeat()
                 result = handler(context)
                 if inspect.isawaitable(result):
-                    result = await result
+                    source_task = asyncio.ensure_future(result)
+                    heartbeat_interval = max(
+                        0.05, min(self.admission.policy.lease_seconds / 3, 20),
+                    )
+                    while not source_task.done():
+                        done, _ = await asyncio.wait(
+                            {source_task}, timeout=heartbeat_interval,
+                        )
+                        if done:
+                            break
+                        try:
+                            await asyncio.to_thread(context.heartbeat)
+                        except AdmissionDenied:
+                            source_task.cancel()
+                            await asyncio.gather(source_task, return_exceptions=True)
+                            raise
+                    result = source_task.result()
             except AdmissionDenied as exc:
                 # A source-level admission/persistence failure must not strand
                 # the whole durable Fetch before later independent sources run.

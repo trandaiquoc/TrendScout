@@ -131,6 +131,40 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
                 "records": [{"evidence_id": f"fixture-{index}"} for index in range(count)],
                 "record_count": count}
 
+    async def test_async_source_renews_lease_until_handler_finishes(self):
+        config = policy(
+            enabled_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
+            pools={"wikimedia": PoolLimit(10, 20, 10, 20, 1)},
+            lease_seconds=1, max_job_seconds=10,
+        )
+        self.admission = coordinator(self.path, config)
+        job_id = self.admit()
+        heartbeat_times = []
+        original_heartbeat = self.admission.heartbeat
+
+        def record_heartbeat(*args, **kwargs):
+            heartbeat_times.append(self.clock())
+            return original_heartbeat(*args, **kwargs)
+
+        self.admission.heartbeat = record_heartbeat
+
+        async def slow_handler(_context):
+            for _ in range(5):
+                await asyncio.sleep(0.28)
+                self.clock.value += timedelta(seconds=0.28)
+            return self.source_result(1)
+
+        slow_handler.__trendscout_data_mode__ = "SYNTHETIC"
+        worker = DistributedFetchWorker(
+            self.admission, handlers={WIKIMEDIA_SOURCE_ID: slow_handler},
+            resolve_grant=self.grant, utcnow=self.clock,
+        )
+
+        outcome = await worker.run_once("slow-source-worker", job_id=job_id)
+
+        self.assertEqual(outcome["state"], "COMPLETED")
+        self.assertGreaterEqual(len(heartbeat_times), 3)
+
     def test_normalized_record_budget_reports_omitted_rows(self):
         selected, omitted = _bounded_records([
             {"title": "kept"}, {"snippet": "x" * 110_000}, {"title": "kept after cap"},

@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -1446,6 +1447,39 @@ class GoogleRuntimeAndStorageTests(unittest.IsolatedAsyncioTestCase):
                     allow_fetch_capacity_increase=True,
                 )
             self.assertEqual(error.exception.code, "POLICY_MIGRATION_SCOPE_INVALID")
+
+    def test_job_lifetime_increase_migration_preserves_quota_and_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = LocalSQLiteAtomicStateStore.for_local_live(
+                Path(directory) / "lifetime.sqlite"
+            )
+            previous = normal_google_live_policy()
+            updated = replace(previous, max_job_seconds=600)
+            old = PublicAdmission(store, previous, state_key=GOOGLE_STATE_KEY)
+            new = PublicAdmission(store, updated, state_key=GOOGLE_STATE_KEY)
+            original = {
+                "schema": 1, "policy_digest": old.policy_digest,
+                "operational_enabled": True, "jobs": {"old": {"state": "FAILED"}},
+                "keys": {}, "starts": [NOW.isoformat()],
+                "quota": {"serpapi:day:2026-11-15": {"requests": 2, "cost": 2}},
+                "inflight": {},
+            }
+            store.transact(GOOGLE_STATE_KEY, lambda _state: (original, None))
+
+            with self.assertRaises(AdmissionDenied):
+                new.migrate_bounded_quota_policy(
+                    previous, authorization_note="JOB_LIFETIME_AUTHORIZED_TEST",
+                    now=NOW,
+                )
+            audit = new.migrate_bounded_quota_policy(
+                previous, authorization_note="GOAL_AUTHORIZED_JOB_LIFETIME_TEST",
+                now=NOW, allow_job_lifetime_increase=True,
+            )
+            state = store.transact(GOOGLE_STATE_KEY, lambda value: (value, value))
+            self.assertEqual(state["quota"], original["quota"])
+            self.assertEqual(state["jobs"], original["jobs"])
+            self.assertEqual(state["starts"], original["starts"])
+            self.assertEqual(audit["changed_admission_limits"], ["max_job_seconds"])
 
     def test_rss_and_paid_serp_reservations_use_separate_pools_and_replay_once(self):
         directory = tempfile.TemporaryDirectory()
