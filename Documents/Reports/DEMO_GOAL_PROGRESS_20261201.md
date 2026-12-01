@@ -30,6 +30,20 @@ Overall progress: 47% (work in progress; acceptance scoring is not yet complete)
 - Production migration from the 300-second to 600-second PostgreSQL job lifetime is intentionally deferred while unexpired jobs exist; the composition retries once the state is idle and fails closed until then.
 - YouTube is retained as video evidence only; no query-demand metrics are derived from it.
 
+## Latest verification (2026-12-01)
+
+- Re-ran `Backend/.venv/Scripts/python.exe -m unittest discover -s tests`: 1,349 passed, 7 skipped.
+- Production `/api/v1/capabilities` still fails during PostgreSQL composition with `ValueError`; the current production deployment logs do not expose the message, so the root cause is not yet verified.
+- Chrome production check: the home page renders but reports PostgreSQL unavailable; `/api/v1/capabilities` is 503 while dashboard bootstrap, Collections highlights and product ideas return 200 with persisted data. The displayed dataset snapshot is marked partial/stale (2,983 unique keywords; 81 classified; 2,286 unknown), so it is not evidence of a successful current Fetch or complete classification.
+- A read-only Vercel CLI environment-run could not access 23 production secret values, including database URLs; it returned `DATABASE_URL is required`. No database credentials were printed or copied to a file. Direct DB inspection from this shell remains unavailable.
+- Local UI fix: the Keywords selection toolbar now keeps row-selection controls available but hides the “selected 0” text and bulk actions until at least one keyword is selected. Frontend Node suite: 120 passed; `node --check public/app.js` passed. This change is not in Production yet.
+- Commit `ed6cad8` adds bounded, sanitized `ValueError` diagnostics, but it has not reached Production. Vercel CLI authentication now works and the existing `trend-scout` project is linked locally.
+- Vercel rejected another deployment with `api-deployments-free-per-day` (100/day, 0 remaining; reset 2026-12-02 02:59 UTC). Deleting/recreating a project in the same team would not clear this team deployment quota; no project or database data was deleted.
+- Production LIVE Fetch, full AI classification, product suggestion persistence and browser acceptance remain unverified. No timeout or partial-source run is accepted as passing.
+
+- Root cause for the live AI continuation stall: the analysis pipeline yielded after 100 keywords at `ANALYZING_SEMANTIC_MEANING_CONTINUATION`, while frontend polling only auto-resumed `CLASSIFYING_AI_CONTINUATION`; the resume endpoint also only advanced AI batches. The service/API now resumes persisted analysis before classification without refetching sources, and the frontend resumes that stage automatically.
+- Regression coverage verifies a 101-keyword job completes analysis after resume and the UI poller advances the analysis continuation. Backend suite: 1,349 passed, 7 skipped; Frontend suite: 120 passed; `node --check public/app.js` and Ruff passed. These fixes remain local until deployment.
+
 ## Remaining
 
 - Verify resumed Wikimedia classification and Collection persistence in Production.

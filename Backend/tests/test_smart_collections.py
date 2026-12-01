@@ -132,6 +132,52 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(status.json()["policy_restricted_keyword_count"], 2)
         self.assertEqual(live_store.latest_open_collection_job("organize-LIVE-"), fetch_id)
 
+    def test_analysis_continuation_resume_endpoint_finishes_analysis_before_classification(self):
+        from types import SimpleNamespace
+
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from app.api.collections import router as collections_router
+
+        stamp = datetime.now(timezone.utc).isoformat()
+        records = [{
+            "article_display": f"Mars Rover Topic {index}",
+            "article_original": f"Mars_Rover_Topic_{index}",
+            "project": "en.wikipedia",
+            "observation_date": stamp[:10],
+            "fetched_at": stamp,
+            "provider_rank": index % 100 + 1,
+            "views_ceil": 1000 + index,
+        } for index in range(101)]
+        fetch_id = "analysis-continuation-resume-api"
+        first = self.service._process_fetch(fetch_id, live_source(records))
+        self.assertEqual(first["status"], "PROCESSING")
+        self.assertTrue(first["continuation_required"])
+        job, _created = self.store.collection_job(fetch_id)
+        self.assertEqual(job["stage"], COLLECTION_ANALYSIS_CONTINUATION_STAGE)
+
+        api_app = FastAPI()
+        api_app.include_router(collections_router, prefix="/api/v1")
+        api_app.state.settings = SimpleNamespace(environment_profile="test")
+        api_app.state.collection_service = self.service
+        with TestClient(api_app) as client:
+            resumed = client.post(f"/api/v1/collections/jobs/{fetch_id}/resume")
+
+        self.assertEqual(resumed.status_code, 200, resumed.text)
+        self.assertEqual(resumed.json()["status"], "MODEL_UNAVAILABLE")
+        self.assertEqual(resumed.json()["algorithms"]["analysis_status"], "COMPLETED")
+        with self.store.connect() as db:
+            analyzed = db.execute(
+                "SELECT count(DISTINCT keyword_id) FROM algorithm_results"
+            ).fetchone()[0]
+        self.assertEqual(
+            analyzed,
+            101,
+            f"analysis continuation incomplete: status={resumed.json()['status']}, "
+            f"stage={self.store.collection_job(fetch_id)[0]['stage']}, analyzed={analyzed}",
+        )
+
     def test_organize_api_sends_only_unassigned_saved_records_without_fetching_sources(self):
         from types import SimpleNamespace
 

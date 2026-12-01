@@ -1637,6 +1637,16 @@ function refreshCollectionJob(fetchId, terminalFetch = null, options = {}) {
         }
         return;
       }
+      if (job.status === 'PROCESSING'
+          && job.stage === 'ANALYZING_SEMANTIC_MEANING_CONTINUATION') {
+        const result = await requestJson(
+          `/api/v1/collections/jobs/${encodeURIComponent(fetchId)}/resume`,
+          { method: 'POST', locale: getLocale() },
+        );
+        window.setTimeout(() => poll(attempt + 1, true),
+          result?.continuation_required === true ? 250 : 1000);
+        return;
+      }
       if (job.status === 'PROCESSING' && job.stage === 'CLASSIFYING_AI_CONTINUATION') {
         const result = await requestJson(
           `/api/v1/collections/jobs/${encodeURIComponent(fetchId)}/resume`,
@@ -2443,7 +2453,14 @@ function updateKeywordBulkUi() {
   if (!toolbar) return;
   toolbar.hidden = !state.persistedDatasetAvailable;
   const count = state.selectAllFiltered ? state.latestKeywordTotal : state.selectedKeywordIds.size;
-  $('#keyword-selection-count').textContent = t('dataset.selected', { count });
+  const hasSelection = Number.isInteger(count) && count > 0;
+  const selectionCount = $('#keyword-selection-count');
+  selectionCount.hidden = !hasSelection;
+  selectionCount.textContent = hasSelection ? t('dataset.selected', { count }) : '';
+  for (const selector of ['#keyword-recommend', '#keyword-bulk-action', '#keyword-bulk-target', '#keyword-bulk-apply']) {
+    const control = $(selector);
+    if (control) control.hidden = !hasSelection;
+  }
   $('#keyword-filter-total').textContent = state.selectAllFiltered
     ? t('dataset.all-filtered-selected', { count: number(state.latestKeywordTotal) }) : '';
   $('#keyword-select-page').disabled = state.selectAllFiltered;

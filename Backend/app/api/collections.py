@@ -328,7 +328,7 @@ async def organize(request: Request):
     find_open_job = getattr(service.store, "latest_open_collection_job", None)
     open_fetch_id = find_open_job(job_prefix) if callable(find_open_job) else None
     if isinstance(open_fetch_id, str) and open_fetch_id:
-        return service.resume_fetch_ai_batch(open_fetch_id)
+        return await service.resume_collection_job(open_fetch_id)
     rows = service.store.load_keywords_for_collection_processing(unassigned_only=True)
     grouped = {}
     for row in rows:
@@ -604,15 +604,15 @@ def get_job(fetch_id: str, request: Request):
 
 
 @router.post("/collections/jobs/{fetch_id}/resume")
-def resume_collection_ai_job(fetch_id: str, request: Request):
-    """Resume only persisted AI batches; source Fetch and algorithms are not rerun."""
+async def resume_collection_ai_job(fetch_id: str, request: Request):
+    """Resume persisted analysis or AI work without repeating source Fetch."""
     _mutating(request)
     service = _service(request)
     ai_service = (getattr(getattr(request, "state", None), "ai_service", None)
                   or getattr(request.app.state, "ai_service", None))
     if service.ai_engine is None and ai_service is not None:
         service.ai_engine = ai_service
-    result = service.resume_fetch_ai_batch(fetch_id)
+    result = await service.resume_collection_job(fetch_id)
     if result.get("error_code") == "FETCH_COLLECTION_JOB_NOT_FOUND":
         raise HTTPException(404, {"code": result["error_code"]})
     return result

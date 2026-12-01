@@ -12,6 +12,7 @@ from collections import defaultdict
 from dataclasses import asdict
 from datetime import date, datetime, timezone
 
+from app.collections.processing_lease import COLLECTION_ANALYSIS_CONTINUATION_STAGE
 from app.collections.source_digest import (
     COLLECTION_INPUT_DIGEST_VERSION,
     source_input_digest,
@@ -165,6 +166,16 @@ class CollectionService:
             except Exception:
                 pass
             return {"fetch_id": fetch_id, "status": "FAILED", "error_code": "COLLECTION_PROCESSING_FAILED"}
+
+    async def resume_collection_job(self, fetch_id):
+        """Resume persisted analysis or AI work without repeating provider Fetch."""
+        row, _created = await asyncio.to_thread(self.store.collection_job, fetch_id)
+        if row is None:
+            return {"fetch_id": fetch_id, "status": "FAILED",
+                    "error_code": "FETCH_COLLECTION_JOB_NOT_FOUND"}
+        if row.get("stage") == COLLECTION_ANALYSIS_CONTINUATION_STAGE:
+            return await self.process_fetch(fetch_id, [], resume_processing=True)
+        return await asyncio.to_thread(self.resume_fetch_ai_batch, fetch_id)
 
     def _process_fetch(self, fetch_id, sources, cached_context_only=False,
                        resume_model_unavailable=False, resume_processing=False, processing_grants=(),
