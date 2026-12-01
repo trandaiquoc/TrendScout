@@ -146,3 +146,13 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 - Recommendation inference/persistence/reopen with evidence and generation lineage was verified earlier in the same local PostgreSQL setup. The 100–5,000 benchmark remains synthetic ingestion/normalization/SQL persistence; it does not claim full AI inference at every scale. No deployment or push was performed.
 
 **Local AI state:** the 40-keyword invalid-output/recovery blocker is now verified resolved for the synthetic local job. AI-generated membership with a non-empty Collection context and post-reload browser workflow remain unverified; do not mark the total local goal complete yet.
+
+## Cập nhật xác minh Collection AI và benchmark pipeline (2026-12-01)
+
+- Kiểm tra mới dùng một schema PostgreSQL tổng hợp cô lập, một keyword synthetic có evidence còn hiệu lực và một Collection `auto_match=true`. Store nạp đúng Collection vào context AI. Lần gọi Particle AI tiếp theo trả `DEFERRED / AI_RATE_LIMITED`: 0 keyword được xử lý, không có completion/generation ID và không tạo membership. Không coi lần thử này là PASS; không tự retry sau HTTP 429.
+- OpenRouter `/key` xác nhận free-tier; các trường usage trả 0 và API không trả `limit_remaining` hay thời điểm reset. Vì vậy chỉ có thể xác nhận provider đang rate-limit, không xác định được quota còn lại hoặc thời gian mở lại. Probe fixture đã dừng sau khi schema tổng hợp được dọn.
+- Chạy lại benchmark `CACHE_ONLY` trên PostgreSQL 17.12 loopback, fixture synthetic, OpenRouter bị chặn. Fetch-to-data-ready: 100 = 379 ms (137 SQL dispatches), 1.000 = 2.242 ms (158), 2.000 = 5.321 ms (170), 5.000 = 13.301 ms (206). Đã chuẩn hóa, lưu đủ keyword/evidence; số lần gọi OpenRouter = 0. Đây là benchmark Fetch/persistence/API của luồng CACHE_ONLY.
+- Với fixture Google Trends CACHE_ONLY này, `algorithm_processing` chỉ khoảng 0,07–0,11 ms và không xác nhận đã chạy thuật toán có đầu vào tương thích; benchmark cũng không thực hiện phân loại AI, validation output AI hoặc membership AI. Không dùng kết quả này làm full pipeline hoặc LIVE acceptance. Benchmark algorithm với fixture Wikimedia hợp lệ và phép đo AI inference thật ở bốn cỡ vẫn còn thiếu.
+- Các schema tạm do lần thử này tạo đã được dọn. Không thay đổi database Production, không deploy hoặc push.
+
+**Trạng thái:** real AI classification có Collection context vẫn CHƯA HOÀN TẤT do `AI_RATE_LIMITED`; local end-to-end AI membership, benchmark algorithm phù hợp và benchmark AI inference vẫn là các mục mở.
