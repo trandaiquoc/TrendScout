@@ -693,6 +693,33 @@ class OpenRouterAdapterTests(unittest.TestCase):
             "http_status": 404, "request_id": "request-safe",
         })
 
+    def test_transport_failures_preserve_only_bounded_failure_class(self):
+        for exception, expected in (
+            (httpx.ReadTimeout("PRIVATE_PROMPT_SENTINEL"), "TIMEOUT"),
+            (httpx.ConnectError("sk-or-v1-private-marker"), "NETWORK"),
+            (httpx.RemoteProtocolError("PRIVATE_PROMPT_SENTINEL"), "PROTOCOL"),
+        ):
+            with self.subTest(expected=expected):
+                client = httpx.Client(transport=httpx.MockTransport(
+                    lambda request, failure=exception: (_ for _ in ()).throw(
+                        type(failure)(str(failure), request=request)
+                    )
+                ))
+                adapter = OpenRouterAdapter("test-secret", client=client)
+                try:
+                    with self.assertRaises(OpenRouterError) as caught:
+                        adapter._request("POST", "/chat/completions",
+                                         authenticated=True, json={})
+                finally:
+                    client.close()
+                self.assertEqual(caught.exception.code, "AI_PROVIDER_UNAVAILABLE")
+                self.assertEqual(caught.exception.diagnostics,
+                                 {"transport_error": expected})
+                self.assertNotIn("PRIVATE_PROMPT_SENTINEL",
+                                 repr(caught.exception.diagnostics))
+                self.assertNotIn("sk-or-v1-private-marker",
+                                 repr(caught.exception.diagnostics))
+
     def test_rate_limit_diagnostics_classify_source_and_normalize_reset_headers(self):
         reset = datetime.now(timezone.utc) + timedelta(seconds=90)
         reset_ms = str(int(reset.timestamp() * 1000))

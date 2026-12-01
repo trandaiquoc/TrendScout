@@ -70,6 +70,9 @@ def sanitize_provider_diagnostics(value):
     )
     if error_type:
         result["error_type"] = error_type
+    transport_error = value.get("transport_error")
+    if transport_error in {"TIMEOUT", "NETWORK", "PROTOCOL"}:
+        result["transport_error"] = transport_error
     error_category = value.get("error_category")
     if error_category in {
         "STRUCTURED_OUTPUT_SCHEMA_REJECTED", "UNSUPPORTED_REQUEST_PARAMETER",
@@ -375,8 +378,18 @@ class OpenRouterAdapter:
             response = self._client.request(
                 method, API_BASE + path, headers=headers, follow_redirects=False, **kwargs
             )
-        except (httpx.TimeoutException, httpx.NetworkError, httpx.ProtocolError):
-            raise OpenRouterError("AI_PROVIDER_UNAVAILABLE") from None
+        except httpx.TimeoutException:
+            raise OpenRouterError(
+                "AI_PROVIDER_UNAVAILABLE", diagnostics={"transport_error": "TIMEOUT"},
+            ) from None
+        except httpx.NetworkError:
+            raise OpenRouterError(
+                "AI_PROVIDER_UNAVAILABLE", diagnostics={"transport_error": "NETWORK"},
+            ) from None
+        except httpx.ProtocolError:
+            raise OpenRouterError(
+                "AI_PROVIDER_UNAVAILABLE", diagnostics={"transport_error": "PROTOCOL"},
+            ) from None
         if response.status_code == 429:
             diagnostics = _response_diagnostics(response)
             retry_at = ((diagnostics or {}).get("retry_after_at")
