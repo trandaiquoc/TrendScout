@@ -313,6 +313,21 @@ def _safe_exception_code(error):
     return value if isinstance(value, str) and _SAFE_EXCEPTION_CODE.fullmatch(value) else "NONE"
 
 
+def _safe_composition_reason(error):
+    """Expose only fixed, reviewed composition diagnostics in runtime logs."""
+    allowed = {
+        "explicit Google LIVE runtime and valid configuration required",
+        "Vercel PostgreSQL LIVE requires its explicit PostgreSQL runtime",
+        "Vercel Shared LIVE requires its request-scoped Firestore runtime",
+        "stored Google LIVE policy does not match a supported local migration",
+        "capability state batch is incomplete",
+        "unique valid state keys required",
+    }
+    if isinstance(error, ValueError) and str(error) in allowed:
+        return str(error).replace(" ", "_").upper()
+    return "UNCLASSIFIED"
+
+
 def _elapsed_milliseconds(started_at, finished_at):
     return max(0, int((finished_at - started_at) * 1000))
 
@@ -860,9 +875,10 @@ class VercelSharedLiveMiddleware:
             composition_ready_at = perf_counter()
         except Exception as error:
             _logger.error(
-                "Vercel PostgreSQL composition failed exception_class=%s error_code=%s",
+                "Vercel PostgreSQL composition failed exception_class=%s error_code=%s reason=%s",
                 _safe_exception_class(error),
                 _safe_exception_code(error),
+                _safe_composition_reason(error),
             )
             if context_entered:
                 try:
