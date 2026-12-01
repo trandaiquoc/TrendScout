@@ -325,6 +325,10 @@ def _safe_composition_reason(error):
     }
     if isinstance(error, ValueError) and str(error) in allowed:
         return str(error).replace(" ", "_").upper()
+    value = str(error)
+    if (isinstance(error, ValueError) and len(value) <= 160
+            and re.fullmatch(r"[A-Za-z][A-Za-z0-9 _.:\-]{1,159}", value)):
+        return value.replace(" ", "_").upper()
     return "UNCLASSIFIED"
 
 
