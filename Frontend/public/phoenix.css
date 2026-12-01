@@ -1,8 +1,8 @@
 /* Phoenix: shared application surfaces, independent of provider data. */
 :root, :root[data-theme="light"] {
   --canvas:#f2f4f8; --surface:#fff; --surface-raised:#fff; --surface-soft:#f5f7fb;
-  --surface-accent:#edf1ff; --ink:#30384b; --ink-strong:#151c30; --muted:#667188;
-  --muted-soft:#7b879b; --line:#e5e9f1; --line-strong:#cfd7e5; --accent:#5365d6;
+  --surface-accent:#edf1ff; --ink:#30384b; --ink-strong:#151c30; --muted:#5f6a80;
+  --muted-soft:#5f6a80; --line:#e5e9f1; --line-strong:#cfd7e5; --accent:#5365d6;
   --accent-strong:#394dbd; --accent-soft:#edf0ff; --sidebar:#f9faff; --focus:#5365d6;
   --shadow:0 12px 32px rgb(35 49 90 / 6%);
 }
