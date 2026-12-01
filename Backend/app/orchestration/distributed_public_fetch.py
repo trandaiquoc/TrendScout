@@ -227,6 +227,11 @@ class DistributedPublicFetch:
                     bing_daily_budget=(bing_pool.daily_requests if bing_pool else 3),
                     youtube_enabled=True,
                 )
+                # PostgreSQL LIVE composition intentionally extends the
+                # durable lease window to cover sequential source slices.
+                # Validate against that same policy shape in the facade.
+                if self.vercel_postgres_live:
+                    expected = replace(expected, max_job_seconds=600)
             except (KeyError, TypeError, ValueError):
                 expected = None
             expected_sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, YOUTUBE_SOURCE_ID}

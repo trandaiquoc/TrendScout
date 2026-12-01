@@ -43,6 +43,8 @@ Overall progress: 47% (work in progress; acceptance scoring is not yet complete)
 
 - Root cause for the live AI continuation stall: the analysis pipeline yielded after 100 keywords at `ANALYZING_SEMANTIC_MEANING_CONTINUATION`, while frontend polling only auto-resumed `CLASSIFYING_AI_CONTINUATION`; the resume endpoint also only advanced AI batches. The service/API now resumes persisted analysis before classification without refetching sources, and the frontend resumes that stage automatically.
 - Regression coverage verifies a 101-keyword job completes analysis after resume and the UI poller advances the analysis continuation. Backend suite: 1,349 passed, 7 skipped; Frontend suite: 120 passed; `node --check public/app.js` and Ruff passed. These fixes remain local until deployment.
+- Commit `946c4b3` deployed READY as `dpl_Botw3qvHVP31iRdx57tADs8Aahww`. Production browser test confirms capabilities remains HTTP 503; bounded runtime log now reveals the exact guard failure: `NORMAL_GOOGLE_LIVE_REQUIRES_ITS_SEPARATE_LOCAL_POLICY_AND_STATE`.
+- Root cause traced to PostgreSQL composition's intentional 600-second LIVE job lifetime while `DistributedPublicFetch` validated against the default 300-second policy digest. Aligning the facade's expected Vercel PostgreSQL policy to the configured 600-second lifetime; this follow-up still needs regression run and deployment.
 
 ## Remaining
 
