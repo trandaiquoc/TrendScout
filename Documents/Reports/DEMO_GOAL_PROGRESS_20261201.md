@@ -156,3 +156,10 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 - Các schema tạm do lần thử này tạo đã được dọn. Không thay đổi database Production, không deploy hoặc push.
 
 **Trạng thái:** real AI classification có Collection context vẫn CHƯA HOÀN TẤT do `AI_RATE_LIMITED`; local end-to-end AI membership, benchmark algorithm phù hợp và benchmark AI inference vẫn là các mục mở.
+
+## Wikimedia algorithm benchmark và continuation (2026-12-01)
+
+- Chạy benchmark trên PostgreSQL 17.12 loopback với keyword/evidence Wikimedia tổng hợp, dùng Collection Fetch continuation thật và thuật toán có đầu vào tương thích. Normalization, evidence lineage, persistence, classification-input load, validation, membership writes và API read/JSON serialization đều được đo riêng. Kết quả: 100 keyword hoàn tất trong 0,27 giây (5 algorithm requests); 1.000 trong 14,67 giây (50); 2.000 trong 58,38 giây (100); 5.000 trong 385,75 giây (250), khi dùng batch 20. Mọi keyword duy nhất và membership mong đợi đều được ghi; fixture loại đúng một duplicate ở mỗi cỡ.
+- Thử batch 100 trên 5.000 keyword: 173,51 giây tổng, 50 requests, request chậm nhất 3,91 giây. Batch 500: 127,05 giây, 10 requests, request chậm nhất 13,74 giây; cursor đạt 5.000/5.000 và 20.000 algorithm result rows được ghi. Trong môi trường local này, request chậm nhất thấp hơn giới hạn function 120 giây hơn 8 lần.
+- Áp dụng batch 500 vào Fetch continuation để giảm số transaction/request; continuation vẫn tiếp tục đến hết candidate cursor. Regression endpoint hiện dùng 601 keyword, xác nhận lượt đầu xử lý 500 rồi resume hoàn tất phần còn lại. Nhóm `test_smart_collections`: 69 passed; `git diff --check` sạch.
+- Đây là benchmark thuật toán và SQL trên fixture synthetic; classification output được tạo deterministic cục bộ để kiểm tra validate/persist, không gọi AI provider. Vì vậy đây không phải benchmark AI inference, cũng không chứng minh latency Production/Vercel. Real Collection AI membership vẫn CHƯA HOÀN TẤT do lần provider gần nhất bị rate-limit; không gửi request tiếp sau 429.

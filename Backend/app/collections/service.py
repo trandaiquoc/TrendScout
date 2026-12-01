@@ -52,6 +52,8 @@ _logger = logging.getLogger(__name__)
 _ALGORITHM_ANALYSIS_CACHE_KEY = "algorithm_analysis_state_cache_v1"
 MAX_INVALID_OUTPUT_ATTEMPTS = 4
 FETCH_AI_JOB_BATCH_SIZE = 8
+# Benchmarked locally at 500 keywords per request; Fetch continues until the cursor reaches all candidates.
+COLLECTION_ANALYSIS_BATCH_SIZE = 500
 
 
 def _invalid_output_retry_exhausted(state):
@@ -448,8 +450,9 @@ class CollectionService:
         )
         analysis = self._analyze_persisted_keywords(
             analysis_records, sources=sources, cache_only=cached_context_only,
-            max_new_keywords=20, analysis_cursor=analysis_cursor,
-            analysis_batch_size=20,
+            max_new_keywords=COLLECTION_ANALYSIS_BATCH_SIZE,
+            analysis_cursor=analysis_cursor,
+            analysis_batch_size=COLLECTION_ANALYSIS_BATCH_SIZE,
         )
         mark_phase("algorithm_analysis")
         processed = analysis.get("analysis_cursor", analysis_cursor)

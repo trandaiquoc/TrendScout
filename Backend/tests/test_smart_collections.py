@@ -152,12 +152,12 @@ class SmartCollectionsTests(unittest.TestCase):
             "fetched_at": stamp,
             "provider_rank": index % 100 + 1,
             "views_ceil": 1000 + index,
-        } for index in range(101)]
+        } for index in range(601)]
         fetch_id = "analysis-continuation-resume-api"
         first = self.service._process_fetch(fetch_id, live_source(records))
         self.assertEqual(first["status"], "PROCESSING")
         self.assertTrue(first["continuation_required"])
-        self.assertEqual(first["processed"], 20)
+        self.assertEqual(first["processed"], 500)
         job, _created = self.store.collection_job(fetch_id)
         self.assertEqual(job["stage"], COLLECTION_ANALYSIS_BATCH_CONTINUATION_STAGE)
 
@@ -180,7 +180,7 @@ class SmartCollectionsTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(
             analyzed,
-            101,
+            601,
             f"analysis continuation incomplete: status={resumed.json()['status']}, "
             f"stage={self.store.collection_job(fetch_id)[0]['stage']}, analyzed={analyzed}",
         )
@@ -192,7 +192,7 @@ class SmartCollectionsTests(unittest.TestCase):
 
         expected = {"status": "PROCESSING", "continuation_required": True}
         for stage, processed in ((COLLECTION_ANALYSIS_STAGE, 0),
-                                  (COLLECTION_ANALYSIS_BATCH_STAGE, 20)):
+                                  (COLLECTION_ANALYSIS_BATCH_STAGE, 500)):
             row = {"status": "PROCESSING", "stage": stage,
                    "processed": processed, "updated_at": old}
 
