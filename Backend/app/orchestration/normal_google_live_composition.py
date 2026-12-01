@@ -645,11 +645,45 @@ async def normal_google_live_composition(*, user_agent,
                 owner_manual_youtube_live=youtube_manual_live,
                 require_quota_evidence=True,
             ).policy_digest == existing_state.get("policy_digest")), None)
+        legacy_policy = normal_google_live_policy(
+            serpapi_daily_budget=10, serpapi_monthly_budget=10,
+            rss_daily_budget=1, rss_monthly_budget=1,
+            fetch_starts_per_hour=2, bing_enabled=False,
+            bing_daily_budget=config.bing_daily_budget, youtube_enabled=False,
+        )
+        legacy_digest = PublicAdmission(
+            store, legacy_policy, state_key=GOOGLE_STATE_KEY,
+            owner_manual_youtube_live=youtube_manual_live,
+            require_quota_evidence=True,
+        ).policy_digest
         if previous_lifetime_policy is not None:
             try:
                 admission.migrate_bounded_quota_policy(
                     previous_lifetime_policy,
                     authorization_note="GOAL_AUTHORIZED_POSTGRES_SOURCE_AND_JOB_MIGRATION_V1",
+                    now=utcnow(), allow_job_lifetime_increase=True,
+                )
+            except AdmissionDenied as error:
+                if error.code != "POLICY_MIGRATION_BUSY":
+                    raise
+            else:
+                existing_state = store.read_many([GOOGLE_STATE_KEY])[GOOGLE_STATE_KEY]
+        elif existing_state.get("policy_digest") == legacy_digest:
+            baseline_policy = replace(policy, max_job_seconds=300)
+            baseline_admission = PublicAdmission(
+                store, baseline_policy, state_key=GOOGLE_STATE_KEY,
+                owner_manual_youtube_live=youtube_manual_live,
+                require_quota_evidence=True,
+            )
+            try:
+                baseline_admission.migrate_legacy_google_live_policy(
+                    legacy_policy,
+                    authorization_note="GOAL_AUTHORIZED_LEGACY_POSTGRES_POLICY_V1",
+                    now=utcnow(),
+                )
+                admission.migrate_bounded_quota_policy(
+                    baseline_policy,
+                    authorization_note="GOAL_AUTHORIZED_POSTGRES_JOB_LIFETIME_V1",
                     now=utcnow(), allow_job_lifetime_increase=True,
                 )
             except AdmissionDenied as error:
