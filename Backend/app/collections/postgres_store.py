@@ -1644,23 +1644,28 @@ class PostgresCollectionStore(PostgresCollectionReader):
         return self._write(operation)
 
     def add_taxonomy_memberships_if_allowed(self, assignments):
-        assignments = list(assignments)
+        unique_assignments = {}
+        for collection_id, keyword_id, reason in assignments:
+            unique_assignments[(collection_id, keyword_id)] = reason
+        if not unique_assignments:
+            return None
 
         def operation(db):
-            for collection_id, keyword_id, reason in assignments:
-                collection = db.execute(sql.SQL("SELECT auto_match,status FROM {} WHERE id=%s")
-                                        .format(self._table("collections")), (collection_id,)).fetchone()
-                if not collection or collection["status"] != "ACTIVE" or not collection["auto_match"]:
-                    continue
-                removed = db.execute(sql.SQL("SELECT 1 FROM {} WHERE collection_id=%s AND keyword_id=%s "
-                    "AND action='REMOVE'").format(self._table("feedback")),
-                    (collection_id, keyword_id)).fetchone()
-                if removed:
-                    continue
-                db.execute(sql.SQL("""INSERT INTO {}(collection_id,keyword_id,origin,pinned,score,reason,created_at)
-                    VALUES (%s,%s,'LOCAL_AI',0,NULL,%s,%s) ON CONFLICT(collection_id,keyword_id) DO NOTHING""")
-                    .format(self._table("memberships")),
-                    (collection_id, keyword_id, reason, datetime.now(timezone.utc)))
+            assignments = list(unique_assignments.items())
+            db.execute(sql.SQL("""INSERT INTO {}(collection_id,keyword_id,origin,pinned,score,reason,created_at)
+                SELECT input.collection_id,input.keyword_id,'LOCAL_AI',0,NULL,input.reason,%s
+                FROM unnest(%s::text[],%s::text[],%s::text[])
+                    AS input(collection_id,keyword_id,reason)
+                JOIN {} c ON c.id=input.collection_id AND c.status='ACTIVE' AND c.auto_match=1
+                WHERE NOT EXISTS (SELECT 1 FROM {} f
+                    WHERE f.collection_id=input.collection_id AND f.keyword_id=input.keyword_id
+                    AND f.action='REMOVE')
+                ON CONFLICT(collection_id,keyword_id) DO NOTHING""").format(
+                    self._table("memberships"), self._table("collections"), self._table("feedback")),
+                (datetime.now(timezone.utc),
+                 [pair[0] for pair, _reason in assignments],
+                 [pair[1] for pair, _reason in assignments],
+                 [reason for _pair, reason in assignments]))
 
         return self._write(operation)
 

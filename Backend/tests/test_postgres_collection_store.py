@@ -992,6 +992,32 @@ def test_algorithm_analysis_uses_bounded_idle_transaction_timeout(monkeypatch):
     assert timeout_call[1] == ("120s",)
 
 
+def test_taxonomy_memberships_use_one_bounded_database_roundtrip(monkeypatch):
+    class Connection:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, statement, parameters=None):
+            self.calls.append((statement, parameters))
+
+    connection = Connection()
+    store = PostgresCollectionStore({"DATABASE_URL": "unused"})
+    monkeypatch.setattr(store, "_write", lambda operation, **_kwargs: operation(connection))
+    assignments = [("topic", f"keyword-{index}", f"taxonomy {index}")
+                   for index in range(1000)]
+    assignments.append(("topic", "keyword-0", "latest taxonomy reason"))
+
+    store.add_taxonomy_memberships_if_allowed(assignments)
+
+    assert len(connection.calls) == 1
+    statement, parameters = connection.calls[0]
+    assert "unnest" in str(statement).lower()
+    assert "action='REMOVE'" in str(statement)
+    assert "ON CONFLICT(collection_id,keyword_id) DO NOTHING" in str(statement)
+    assert len(parameters[1]) == 1000
+    assert parameters[3][0] == "latest taxonomy reason"
+
+
 def test_google_trends_increase_rank_persists_lineage_and_skips_unchanged_inputs():
     url = os.environ.get("TRENDSCOUT_TEST_POSTGRES_URL")
     if not url:
