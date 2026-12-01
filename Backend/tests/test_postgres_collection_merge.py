@@ -37,6 +37,11 @@ def test_merge_preserves_membership_and_feedback_rules(tmp_path):
             db.execute("""INSERT INTO memberships(collection_id,keyword_id,origin,pinned,reason,created_at)
                 VALUES(?,?,?,?,?,?)""", (collection, key, origin, pinned, "original", timestamp))
         db.execute("INSERT INTO feedback VALUES(?,?,?,?)", (target, "k4", "REMOVE", timestamp))
+    legacy.create_proposal("proposal-migration", "Related topics", "Fixture proposal",
+                           ["k1", "k2"], "Fixture reason", timestamp, timestamp)
+    with legacy.connect() as db:
+        db.execute("UPDATE proposals SET candidate_keyword_ids=? WHERE id=?",
+                   ('["k1","k2","k3"]', "proposal-migration"))
     backup = Path(tmp_path) / "backup.sqlite"
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as old:
         with closing(sqlite3.connect(backup)) as copy:
@@ -54,6 +59,10 @@ def test_merge_preserves_membership_and_feedback_rules(tmp_path):
             created = True
             import_backup(connection, backup, schema=schema)
             store = PostgresCollectionStore(environment, schema=schema)
+            imported_proposal = store.get_proposal("proposal-migration")
+            assert imported_proposal["reason"] == "Fixture reason"
+            assert imported_proposal["support_ids"] == ["k1", "k2"]
+            assert imported_proposal["candidate_keyword_ids"] == ["k1", "k2", "k3"]
             with pytest.raises(ValueError, match="COLLECTION_MERGE_TARGET_DESCENDANT"):
                 store.merge(source, child)
             assert store.merge(source, target) == legacy.merge(source, target)

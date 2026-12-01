@@ -128,3 +128,11 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 - Focused AI regression suite: **77 passed, 9 subtests passed**; Ruff trên adapter và test: sạch. Provider quota/cooldown hiện ngăn hoàn tất recovery acceptance. Không có Production DB, deploy hoặc push nào được dùng.
 
 **Trạng thái nghiệm thu:** PostgreSQL recommendation persistence/reopen PASS trên schema synthetic; nguyên nhân invalid output đã tái hiện; phục hồi classification 40 keyword với completion thật vẫn CHƯA XÁC NHẬN do provider rate limit. Không coi `INVALID_OUTPUT`, `DEFERRED` hoặc `PROCESSING` là hoàn tất.
+
+## PostgreSQL and regression recheck (2026-12-01)
+
+- Mở rộng xác minh lên toàn bộ `test_postgres_*.py` cùng `test_incremental_fetch_persistence.py` trên PostgreSQL 17.12 loopback, dùng combined local/test CA. Kết quả sau khi cập nhật fixture/import compatibility: **117 passed, 11 subtests passed**, 1 cảnh báo deprecation Starlette; không có test bị skip trong nhóm này.
+- Hai fixture SQLite mới hơn PostgreSQL lưu `candidate_keyword_ids` riêng, trong khi PostgreSQL giữ metadata này trong `reason`. SQLite-to-PostgreSQL import giờ ánh xạ trường đó vào định dạng metadata AI và từ chối JSON/ID không hợp lệ; regression xác nhận support IDs và candidate IDs vẫn khác nhau chính xác sau import.
+- Cập nhật phép so sánh collection reads để chuẩn hóa trạng thái mới, số policy-restricted, và JSON `ai_jobs`; composition test xác nhận state đã được migrate lên `max_job_seconds=600` trước khi kiểm tra digest.
+- Backend full regression: **1.354 passed, 7 skipped**; frontend Node suite: **122 passed**. Ruff và `git diff --check` được chạy riêng trước commit.
+- Các kết quả này tăng độ tin cậy PostgreSQL import/read/recovery/transaction coverage. Chúng không thay thế completion thật của classification 40 keyword; provider vẫn rate-limited ở lần resume trước. Benchmark 100–5.000 vẫn là ingestion/normalization/persistence synthetic, không phải benchmark AI end-to-end.

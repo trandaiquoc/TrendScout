@@ -4,6 +4,7 @@ import os
 import unittest
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -1023,6 +1024,9 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                     bing_daily_budget=google.bing_daily_budget,
                     youtube_enabled=True,
                 )
+                # Vercel PostgreSQL composition migrates the durable policy to
+                # the configured 600-second job lifetime during this test.
+                policy = replace(policy, max_job_seconds=600)
                 admission = PublicAdmission(
                     PostgresAtomicStateStore(environment, schema=schema),
                     policy,

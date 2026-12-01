@@ -29,6 +29,7 @@ _EMPTY_COMPATIBLE_TABLES = frozenset({
     "product_niches", "seasonal_event_config", "watchlist_entries",
 })
 _NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
+_AI_PROPOSAL_REASON_PREFIX = "TRENDSCOUT_AI_PROPOSAL_V1:"
 
 
 class ImportConflict(RuntimeError):
@@ -117,13 +118,21 @@ def _convert(value, data_type):
 
 def _table_metadata(connection, schema, source, table):
     source_info = source.execute(f'PRAGMA table_info("{_identifier(table)}")').fetchall()
-    columns = [_identifier(row[1]) for row in source_info]
+    source_columns = [_identifier(row[1]) for row in source_info]
+    columns = list(source_columns)
     keys = [row[1] for row in sorted((row for row in source_info if row[5]), key=lambda row: row[5])]
     target_info = connection.execute("""SELECT column_name, data_type, is_nullable, column_default
         FROM information_schema.columns WHERE table_schema=%s AND table_name=%s
         ORDER BY ordinal_position""", (schema, table)).fetchall()
     target = {row[0]: row for row in target_info}
-    if (not keys or not target or set(columns) - set(target)
+    source_only = set(columns) - set(target)
+    if table == "proposals" and source_only == {"candidate_keyword_ids"}:
+        # PostgreSQL stores extended AI proposal metadata inside `reason`;
+        # newer SQLite backups keep candidate IDs in a dedicated column.
+        columns = [name for name in columns if name in target]
+    elif source_only:
+        raise InvalidBackup("source and target column inventories are incompatible")
+    if (not keys or not target
             or any(name not in columns and row[2] == "NO" and row[3] is None
                    for name, row in target.items())):
         raise InvalidBackup("source and target column inventories are incompatible")
@@ -136,7 +145,57 @@ def _table_metadata(connection, schema, source, table):
         (schema, table)).fetchall()]
     if keys != target_keys:
         raise InvalidBackup("source and target primary keys differ")
-    return columns, keys, target
+    return columns, keys, target, source_columns
+
+
+def _project_source_rows(table, source_columns, columns, rows):
+    """Project a compatible source schema into PostgreSQL's column contract."""
+    if source_columns == columns:
+        return rows
+    indexes = {name: index for index, name in enumerate(source_columns)}
+    if table != "proposals" or "candidate_keyword_ids" not in indexes:
+        raise InvalidBackup("source and target column inventories are incompatible")
+    projected = []
+    reason_index = columns.index("reason")
+    support_index = indexes["support_ids"]
+    candidate_index = indexes["candidate_keyword_ids"]
+    for row in rows:
+        values = [row[indexes[name]] for name in columns]
+        try:
+            candidates = json.loads(row[candidate_index], object_pairs_hook=_object_pairs,
+                                    parse_constant=_bad_constant)
+            support_ids = json.loads(row[support_index], object_pairs_hook=_object_pairs,
+                                     parse_constant=_bad_constant)
+        except (TypeError, ValueError) as exc:
+            raise InvalidBackup("proposal keyword IDs contain invalid JSON") from exc
+        if (not isinstance(candidates, list) or not isinstance(support_ids, list)
+                or any(not isinstance(value, str) or not value or len(value) > 64
+                       for value in candidates)
+                or len(candidates) > 200 or len(candidates) != len(set(candidates))):
+            raise InvalidBackup("proposal candidate keyword IDs are invalid")
+        if not candidates:
+            candidates = support_ids
+        reason = values[reason_index]
+        if not isinstance(reason, str):
+            raise InvalidBackup("proposal reason is invalid")
+        if reason.startswith(_AI_PROPOSAL_REASON_PREFIX):
+            try:
+                metadata = json.loads(reason[len(_AI_PROPOSAL_REASON_PREFIX):],
+                                      object_pairs_hook=_object_pairs,
+                                      parse_constant=_bad_constant)
+            except (TypeError, ValueError) as exc:
+                raise InvalidBackup("proposal metadata contains invalid JSON") from exc
+            if not isinstance(metadata, dict):
+                raise InvalidBackup("proposal metadata is invalid")
+        else:
+            metadata = {"reason": reason}
+        metadata["candidate_keyword_ids"] = candidates
+        values[reason_index] = _AI_PROPOSAL_REASON_PREFIX + json.dumps(
+            metadata, ensure_ascii=False, sort_keys=True, allow_nan=False,
+            separators=(",", ":"),
+        )
+        projected.append(values)
+    return projected
 
 
 def _collection_rows(source, columns):
@@ -230,7 +289,9 @@ def inspect_backup(connection, backup: Path, *, schema: str = "trendscout", batc
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as source:
         _check_source(source)
         for table in TABLES:
-            columns, keys, target = _table_metadata(connection, schema, source, table)
+            columns, keys, target, source_columns = _table_metadata(
+                connection, schema, source, table,
+            )
             counts[table] = source.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
             if table == "collections":
                 _collection_rows(source, columns)
@@ -240,6 +301,7 @@ def inspect_backup(connection, backup: Path, *, schema: str = "trendscout", batc
             order = ",".join('"' + key + '"' for key in keys)
             cursor = source.execute(f'SELECT * FROM "{table}" ORDER BY {order}')
             while rows := cursor.fetchmany(batch_size):
+                rows = _project_source_rows(table, source_columns, columns, rows)
                 with connection.transaction():
                     connection.execute("SELECT set_config('statement_timeout', '120s', true)")
                     target_table, join, _ = _stage_batch(
@@ -282,7 +344,9 @@ def import_backup(connection, backup: Path, *, schema: str = "trendscout", batch
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as source:
         _check_source(source)
         for table in TABLES:
-            columns, keys, target = _table_metadata(connection, schema, source, table)
+            columns, keys, target, source_columns = _table_metadata(
+                connection, schema, source, table,
+            )
             total = source.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
             ordered_collections = _collection_rows(source, columns) if table == "collections" else None
             while True:
@@ -310,6 +374,7 @@ def import_backup(connection, backup: Path, *, schema: str = "trendscout", batch
                         rows = source.execute(f'SELECT * FROM "{table}" ORDER BY {order} LIMIT ? OFFSET ?',
                                               (batch_size, offset)).fetchall()
                     if rows:
+                        rows = _project_source_rows(table, source_columns, columns, rows)
                         _copy_batch(connection, schema, table, columns, keys, target, rows)
                     next_offset = offset + len(rows)
                     if not rows and offset != total:

@@ -360,7 +360,11 @@ def test_summary_and_tree_match_legacy_on_isolated_postgres(tmp_path):
             assert {field: postgres_dataset.pop(field) for field in status_fields} == {
                 field: "UNKNOWN" for field in status_fields
             }
-            assert postgres_dataset == legacy.latest_dataset()
+            legacy_dataset = legacy.latest_dataset()
+            assert {field: legacy_dataset.pop(field) for field in status_fields} == {
+                field: "UNKNOWN" for field in status_fields
+            }
+            assert postgres_dataset == legacy_dataset
             assert reader.latest_dataset_reuse_summary() == {
                 "dataset_id": "dataset",
                 "processing_status": "COMPLETED",
@@ -369,6 +373,7 @@ def test_summary_and_tree_match_legacy_on_isolated_postgres(tmp_path):
                 "algorithm_processing_status": "UNKNOWN",
                 "ai_classification_status": "UNKNOWN",
                 "source_manifest": [{"source_id": "synthetic"}],
+                "policy_restricted_keyword_count": 0,
             }
             query = {"source_id": "synthetic", "project_prefix": "google_trends:",
                      "data_mode": "LIVE", "eligible_only": True, "limit": 10}
@@ -401,13 +406,19 @@ def test_summary_and_tree_match_legacy_on_isolated_postgres(tmp_path):
                 legacy.recent_dataset_snapshots())
             def canonical_run_rows(rows):
                 for row in rows:
-                    for field in ("source_manifest", "quality_flags"):
+                    for field in ("source_manifest", "quality_flags", "ai_jobs"):
                         if isinstance(row.get(field), str):
                             row[field] = json.loads(row[field])
                 return rows
 
-            assert canonical_run_rows(reader.local_run_history_rows()) == canonical_run_rows(
-                legacy.local_run_history_rows())
+            pg_run_rows = canonical_run_rows(reader.local_run_history_rows())
+            sqlite_run_rows = canonical_run_rows(legacy.local_run_history_rows())
+            assert pg_run_rows == sqlite_run_rows, [
+                {key: (actual.get(key), expected.get(key))
+                 for key in set(actual) | set(expected)
+                 if actual.get(key) != expected.get(key)}
+                for actual, expected in zip(pg_run_rows, sqlite_run_rows)
+            ]
             first_run = legacy.local_run_history_rows(limit=1)[0]
             cursor = (first_run["history_sort_at"], first_run["fetch_id"])
             assert canonical_run_rows(reader.local_run_history_rows(cursor=cursor)) == canonical_run_rows(
