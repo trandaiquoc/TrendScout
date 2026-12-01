@@ -82,6 +82,14 @@ def sanitize_provider_diagnostics(value):
         "minItems", "minLength", "required", "type", "uniqueItems",
     }:
         result["schema_keyword"] = schema_keyword
+    finish_reason = value.get("finish_reason")
+    if (isinstance(finish_reason, str)
+            and finish_reason in {"stop", "length", "content_filter", "tool_calls", "function_call"}):
+        result["finish_reason"] = finish_reason
+    response_state = value.get("response_state")
+    if (isinstance(response_state, str)
+            and response_state in {"TRUNCATED", "REFUSED", "MISSING_CONTENT", "MALFORMED_RESPONSE"}):
+        result["response_state"] = response_state
     parameter_path = value.get("parameter_path")
     if isinstance(parameter_path, str) and _SAFE_SCHEMA_PATH.fullmatch(parameter_path):
         result["parameter_path"] = parameter_path
@@ -525,14 +533,29 @@ class OpenRouterAdapter:
         try:
             choice = payload["choices"][0]
             message = choice["message"]
+            finish_reason = choice.get("finish_reason")
             content = message.get("content")
-            if choice.get("finish_reason") == "length" or message.get("refusal"):
-                raise ValueError
+            if finish_reason == "length":
+                raise OpenRouterError(
+                    "AI_INVALID_OUTPUT", retry_at=_retry_at(response.headers), usage=usage,
+                    diagnostics={"finish_reason": "length", "response_state": "TRUNCATED"},
+                )
+            if message.get("refusal"):
+                raise OpenRouterError(
+                    "AI_INVALID_OUTPUT", retry_at=_retry_at(response.headers), usage=usage,
+                    diagnostics={"finish_reason": finish_reason, "response_state": "REFUSED"},
+                )
             if not isinstance(content, str):
-                raise ValueError
+                raise OpenRouterError(
+                    "AI_INVALID_OUTPUT", retry_at=_retry_at(response.headers), usage=usage,
+                    diagnostics={"finish_reason": finish_reason,
+                                 "response_state": "MISSING_CONTENT"},
+                )
         except (KeyError, IndexError, TypeError, ValueError):
             raise OpenRouterError("AI_INVALID_OUTPUT", retry_at=_retry_at(response.headers),
-                                  usage=usage) from None
+                                  usage=usage, diagnostics={
+                                      "response_state": "MALFORMED_RESPONSE",
+                                  }) from None
         return content, usage, _retry_at(response.headers)
 
     def generation_metadata(self, generation_id: str) -> dict | None:

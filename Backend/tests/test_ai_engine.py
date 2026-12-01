@@ -451,6 +451,10 @@ class OpenRouterAdapterTests(unittest.TestCase):
         self.zdr_retention = False
         self.provider_name = "Liquid"
         self.provider_tag = "liquid"
+        self.completion_payload = {
+            "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}],
+            "usage": {"prompt_tokens": 9, "completion_tokens": 4},
+        }
 
         def handler(request):
             self.requests.append(request)
@@ -472,10 +476,7 @@ class OpenRouterAdapterTests(unittest.TestCase):
                     "safety_retention": self.zdr_retention,
                 }]})
             if path == "/api/v1/chat/completions":
-                return httpx.Response(200, json={
-                    "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}],
-                    "usage": {"prompt_tokens": 9, "completion_tokens": 4},
-                })
+                return httpx.Response(200, json=self.completion_payload)
             if path == "/api/v1/key":
                 return httpx.Response(200, json={"data": {
                     "is_free_tier": True, "limit": 50, "limit_remaining": 44,
@@ -525,6 +526,26 @@ class OpenRouterAdapterTests(unittest.TestCase):
             self.adapter.verify_model(self.model)
         # The contract leaves every nonzero or unknown price field pending.
         self.assertEqual(caught.exception.code, "AI_PRICING_UNVERIFIED")
+
+    def test_truncated_structured_output_keeps_safe_finish_reason_diagnostics(self):
+        verified = self.adapter.verify_model(self.model)
+        self.completion_payload = {
+            "choices": [{"finish_reason": "length", "message": {"content": "{"}}],
+            "usage": {"prompt_tokens": 91, "completion_tokens": 256},
+        }
+
+        with self.assertRaises(OpenRouterError) as caught:
+            self.adapter.complete(
+                verified, messages=[{"role": "user", "content": "synthetic fixture"}],
+                schema={"type": "object"}, max_tokens=256,
+            )
+
+        self.assertEqual(caught.exception.code, "AI_INVALID_OUTPUT")
+        self.assertEqual(caught.exception.usage,
+                         {"input_tokens": 91, "output_tokens": 256})
+        self.assertEqual(caught.exception.diagnostics, {
+            "finish_reason": "length", "response_state": "TRUNCATED",
+        })
 
     def test_missing_structured_output_or_zdr_endpoint_is_rejected(self):
         self.parameters = []

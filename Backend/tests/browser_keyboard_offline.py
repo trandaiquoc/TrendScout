@@ -330,13 +330,29 @@ def main():
                 time.sleep(0.02)
             else:
                 raise RuntimeError("keyboard disclosure check could not navigate to Source Center")
-            evaluate("document.querySelector('#source-library-disclosure summary').focus()")
+            source_selector = "#source-ready-list .source-list-item, #source-locked-list .source-list-item"
+            for _ in range(60):
+                if evaluate(
+                    f"document.querySelectorAll('{source_selector}').length >= 2"
+                ):
+                    break
+                time.sleep(0.02)
+            else:
+                raise RuntimeError("Source Center did not render keyboard-operable source selectors")
+            evaluate(
+                "window.__keyboardSourceButtons=[...document.querySelectorAll('"
+                + source_selector
+                + "')];window.__keyboardSourceTarget=window.__keyboardSourceButtons.at(-1);"
+                + "window.__keyboardSourceTarget.focus()"
+            )
             press(" ", "Space", 32, " ")
-            if not evaluate("document.querySelector('#source-library-disclosure').open"):
-                raise RuntimeError("Space did not open the Source Center research disclosure")
-            press(" ", "Space", 32, " ")
-            if not evaluate("!document.querySelector('#source-library-disclosure').open"):
-                raise RuntimeError("Space did not close the Source Center research disclosure")
+            if not evaluate(
+                "window.__keyboardSourceTarget.getAttribute('aria-pressed')==='true' && "
+                "document.querySelectorAll('.source-list-item[aria-pressed=true]').length===1 && "
+                "document.querySelector('#source-center-detail h2')?.textContent==="
+                "window.__keyboardSourceTarget.querySelector('strong')?.textContent"
+            ):
+                raise RuntimeError("Space did not select the Source Center item and update its accessible detail region")
 
             evaluate("location.hash='#algorithms';window.dispatchEvent(new Event('hashchange'))")
             for _ in range(60):

@@ -4,7 +4,9 @@ import json
 import time
 import tracemalloc
 from types import SimpleNamespace
+
 import httpx
+
 from app.main import create_app
 from app.storage.fake import FakeStorage
 from app.storage_analysis.metrics import CountingStorage
@@ -45,7 +47,7 @@ async def benchmark(size):
 
 
 async def main():
-    for n in (1000, 5000, 10000):
+    for n in (100, 1000, 2000, 5000):
         print(json.dumps(await benchmark(n), sort_keys=True))
 
 if __name__ == '__main__':
