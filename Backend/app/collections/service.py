@@ -694,6 +694,17 @@ class CollectionService:
             try:
                 state = engine.get_job(job_id)
                 if _invalid_output_retry_exhausted(state):
+                    item["status"] = "INVALID_OUTPUT"
+                    item["processed"] = max(0, state.get("processed", 0))
+                    item["error_code"] = "AI_INVALID_OUTPUT"
+                    self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+                    if any(isinstance(candidate, dict)
+                           and isinstance(candidate.get("job_id"), str)
+                           and candidate.get("job_id") != job_id
+                           and candidate.get("status") != "COMPLETED"
+                           for candidate in entries):
+                        processed += item["processed"]
+                        continue
                     result = {"job_id": job_id, "status": "INVALID_OUTPUT",
                               "error_code": "AI_INVALID_OUTPUT",
                               "processed": max(0, state.get("processed", 0))}
@@ -732,7 +743,7 @@ class CollectionService:
                 remaining = any(
                     isinstance(candidate, dict)
                     and isinstance(candidate.get("job_id"), str)
-                    and candidate.get("status") != "COMPLETED"
+                    and candidate.get("status") not in {"COMPLETED", "INVALID_OUTPUT"}
                     for candidate in entries
                 )
                 if remaining:
@@ -776,11 +787,29 @@ class CollectionService:
                     "ai_job_ids": ids}
 
         if any(isinstance(item, dict) and isinstance(item.get("job_id"), str)
-               and item.get("status") != "COMPLETED" for item in entries):
+               and item.get("status") not in {"COMPLETED", "INVALID_OUTPUT"}
+               for item in entries):
             self._update_job(fetch_id, status="PROCESSING", stage="CLASSIFYING_AI_CONTINUATION",
                              processed=processed, error_code=None)
             return {"fetch_id": fetch_id, "status": "PROCESSING",
                     "stage": "CLASSIFYING_AI_CONTINUATION", "continuation_required": True,
+                    "processed": processed, "ai_job_ids": ids}
+
+        invalid_items = [item for item in entries if isinstance(item, dict)
+                         and item.get("status") == "INVALID_OUTPUT"]
+        if invalid_items:
+            error_code = "AI_INVALID_OUTPUT"
+            self._model_unavailable_result(
+                fetch_id, available=job.get("available", 0),
+                skipped=job.get("skipped", 0), policy_excluded=0,
+                eligible=job.get("eligible", 0), unassigned=self._unassigned_count(),
+                error_code=error_code,
+                algorithms={"analysis_status": job.get("algorithm_processing_status", "UNKNOWN")},
+            )
+            self._update_job(fetch_id, status="MODEL_UNAVAILABLE", stage="MODEL_UNAVAILABLE",
+                             processed=processed, error_code=error_code)
+            return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
+                    "stage": "MODEL_UNAVAILABLE", "error_code": error_code,
                     "processed": processed, "ai_job_ids": ids}
 
         assigned = self.store.count_ai_assigned_keywords()

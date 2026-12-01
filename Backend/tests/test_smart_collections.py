@@ -418,6 +418,44 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(entries[0]["processed"], 12)
         self.assertEqual(entries[0]["error_code"], "AI_INVALID_OUTPUT")
 
+    def test_exhausted_ai_batch_does_not_block_later_persisted_batches(self):
+        class BatchAI:
+            @staticmethod
+            def get_job(job_id):
+                if job_id == "ai_exhausted_first":
+                    return {"job_id": job_id, "status": "INVALID_OUTPUT",
+                            "error_code": "AI_INVALID_OUTPUT", "attempt_count": 10,
+                            "processed": 12}
+                return None
+
+            @staticmethod
+            def classify_keyword_ids(store, keyword_ids, *, job_id, automatic):
+                return {"job_id": job_id, "status": "COMPLETED",
+                        "processed": len(keyword_ids)}
+
+        fetch_id = "ai-continue-after-exhausted-batch"
+        stamp = datetime.now(timezone.utc).isoformat()
+        self.store.begin_fetch_processing(fetch_id, [])
+        self.store.persist_dataset_snapshot(
+            fetch_id, status="SUCCESS", data_mode="LIVE", source_manifest=[],
+            provider_record_count=2, received_record_count=2, retained_keyword_count=2,
+            rejected_record_count=0, observation_start=None, observation_end=None,
+            fetched_at=stamp, quality_flags=[], processing_status="PROCESSING",
+            created_at=stamp,
+        )
+        self.store.persist_fetch_ai_jobs(fetch_id, [
+            {"job_id": "ai_exhausted_first", "keyword_ids": ["keyword-a"]},
+            {"job_id": "ai_pending_second", "keyword_ids": ["keyword-b"]},
+        ])
+
+        result = CollectionService(self.store, ai_engine=BatchAI()).resume_fetch_ai_batch(fetch_id)
+
+        self.assertEqual(result["status"], "MODEL_UNAVAILABLE")
+        self.assertEqual(result["error_code"], "AI_INVALID_OUTPUT")
+        job, _created = self.store.collection_job(fetch_id)
+        entries = json.loads(job["ai_jobs"]) if isinstance(job["ai_jobs"], str) else job["ai_jobs"]
+        self.assertEqual([entry["status"] for entry in entries], ["INVALID_OUTPUT", "COMPLETED"])
+
     def test_collection_job_status_reads_only_the_first_incomplete_ai_state(self):
         from types import SimpleNamespace
 
