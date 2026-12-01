@@ -227,9 +227,14 @@ class PostgresCollectionReader:
         except psycopg.Error as exc:
             state = getattr(exc, "sqlstate", None)
             safe_state = state if isinstance(state, str) and len(state) == 5 and state.isalnum() else "unknown"
+            error_class = type(exc).__name__
+            if not error_class.isascii() or not error_class.isidentifier() or len(error_class) > 80:
+                error_class = "PostgresError"
             _logger.warning(
-                "PostgreSQL persisted read failed operation=%s failure=database sqlstate=%s",
+                "PostgreSQL persisted read failed operation=%s failure=database "
+                "exception_class=%s sqlstate=%s",
                 operation_name,
+                error_class,
                 safe_state,
             )
             raise CollectionReadError(f"collection database read failed ({state or 'database'})") from None
