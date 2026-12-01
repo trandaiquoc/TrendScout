@@ -56,7 +56,8 @@ AI_DATA_PROFILE_VERSION = "ai-data-profile-v2"
 SYNTHETIC_AI_PROVENANCE_KEY = "ai_synthetic_provenance"
 SYNTHETIC_AI_PROVENANCE_VALUE = "trendscout-ai-public-demo-v1"
 ASSIGNMENT_THRESHOLD = 0.82
-DAILY_REQUEST_LIMIT = 40
+# Synthetic quota fixture default only; production limits come from provider evidence.
+DAILY_REQUEST_LIMIT = 50
 ROLLING_MINUTE_LIMIT = 20
 _PARTICLE_FREE_ALIAS = "particle-ai/particle-1:free"
 _PARTICLE_FREE_VERSION = re.compile(r"^particle-ai/particle-1-\d{8}:free$")
@@ -761,8 +762,7 @@ class AIService:
                 return raw_state, {"error": "AI_QUOTA_UNKNOWN"}
             # Reserve room for both authorized calls under the tighter internal
             # limits; all outcomes, including failed attempts, count.
-            if (usage["daily_used"] + 2 > DAILY_REQUEST_LIMIT
-                    or usage["minute_used"] + 2 > ROLLING_MINUTE_LIMIT):
+            if usage["minute_used"] + 2 > ROLLING_MINUTE_LIMIT:
                 return raw_state, {"error": "AI_QUOTA_EXHAUSTED"}
             state["operator_probe"] = {
                 "id": probe_id,
@@ -774,7 +774,7 @@ class AIService:
                 "requests_authorized": 2,
                 "requests_reserved": 0,
                 "attempt_ids": [],
-                "internal_daily_limit": DAILY_REQUEST_LIMIT,
+                "internal_daily_limit": None,
                 "internal_daily_used_at_authorization": usage["daily_used"],
                 "internal_minute_limit": ROLLING_MINUTE_LIMIT,
                 "internal_minute_used_at_authorization": usage["minute_used"],
@@ -782,7 +782,7 @@ class AIService:
             return state, {
                 "status": "AUTHORIZED", "provider_quota_status": "UNKNOWN",
                 "requests_authorized": 2, "requests_reserved": 0,
-                "internal_daily_limit": DAILY_REQUEST_LIMIT,
+                "internal_daily_limit": None,
                 "internal_daily_used": usage["daily_used"],
                 "internal_minute_limit": ROLLING_MINUTE_LIMIT,
                 "internal_minute_used": usage["minute_used"],
@@ -995,8 +995,8 @@ class AIService:
             status = admission.get("status")
             return {
                 "status": status if status in _QUOTA_ADMISSION_STATUSES else "UNKNOWN",
-                "daily_used": None, "daily_limit": DAILY_REQUEST_LIMIT,
-                "minute_used": None, "minute_limit": ROLLING_MINUTE_LIMIT,
+                "daily_used": None, "daily_limit": None,
+                "minute_used": None, "minute_limit": None,
                 "provider_quota": None,
             }
         observed_at = _parse_time(admission.get("observed_at"))
@@ -1008,25 +1008,25 @@ class AIService:
                 or window_seconds != 86_400 or reset_at <= observed_at
                 or reset_at > observed_at + timedelta(seconds=window_seconds)
                 or any(type(value) is not int or value < 0 for value in (*limits, *used))):
-            return {"status": "UNKNOWN", "daily_used": None, "daily_limit": DAILY_REQUEST_LIMIT,
-                    "minute_used": None, "minute_limit": ROLLING_MINUTE_LIMIT,
+            return {"status": "UNKNOWN", "daily_used": None, "daily_limit": None,
+                    "minute_used": None, "minute_limit": None,
                     "provider_quota": None}
         if observed_at > now + timedelta(seconds=60):
-            return {"status": "UNKNOWN", "daily_used": None, "daily_limit": DAILY_REQUEST_LIMIT,
-                    "minute_used": None, "minute_limit": ROLLING_MINUTE_LIMIT,
+            return {"status": "UNKNOWN", "daily_used": None, "daily_limit": None,
+                    "minute_used": None, "minute_limit": None,
                     "provider_quota": None}
         retry_value = state.get("provider_retry_at")
         retry_at = _parse_time(retry_value)
         if retry_value is not None and retry_at is None:
             return {"status": "UNKNOWN", "daily_used": None,
-                    "daily_limit": DAILY_REQUEST_LIMIT, "minute_used": None,
-                    "minute_limit": ROLLING_MINUTE_LIMIT, "provider_quota": None}
+                    "daily_limit": None, "minute_used": None,
+                    "minute_limit": None, "provider_quota": None}
         baseline_ids = admission.get("baseline_attempt_ids")
         if (not isinstance(baseline_ids, list) or len(baseline_ids) > 10_000
                 or any(not isinstance(identifier, str) for identifier in baseline_ids)):
             return {"status": "UNKNOWN", "daily_used": None,
-                    "daily_limit": DAILY_REQUEST_LIMIT, "minute_used": None,
-                    "minute_limit": ROLLING_MINUTE_LIMIT, "provider_quota": None}
+                    "daily_limit": None, "minute_used": None,
+                    "minute_limit": None, "provider_quota": None}
 
         epoch = now.timestamp()
         observed_epoch = observed_at.timestamp()
@@ -1072,8 +1072,8 @@ class AIService:
                            and item.get("id") not in baseline_ids)
         provider_minute = admission["provider_minute_used"] if epoch - observed_epoch < 60 else 0
         minute_used = max(provider_minute, before_minute) + after_minute
-        daily_limit = min(DAILY_REQUEST_LIMIT, admission["provider_daily_limit"])
-        minute_limit = min(ROLLING_MINUTE_LIMIT, admission["provider_minute_limit"])
+        daily_limit = admission["provider_daily_limit"]
+        minute_limit = admission["provider_minute_limit"]
         if retry_at is not None and retry_at > now:
             status = "COOLDOWN"
         elif daily_used >= daily_limit or minute_used >= minute_limit:
@@ -1169,8 +1169,8 @@ class AIService:
             application_usage = self._application_request_usage(state.get("attempts"), now)
             storage_status = "AVAILABLE"
         except Exception:
-            quota = {"daily_used": None, "daily_limit": DAILY_REQUEST_LIMIT,
-                     "minute_used": None, "minute_limit": ROLLING_MINUTE_LIMIT,
+            quota = {"daily_used": None, "daily_limit": None,
+                     "minute_used": None, "minute_limit": None,
                      "status": "UNKNOWN", "provider_quota": None}
             application_usage = None
             storage_status = "UNAVAILABLE"
@@ -1178,11 +1178,7 @@ class AIService:
         parsed_retry_at = _parse_time(provider_retry_at)
         retry_state_valid = provider_retry_at is None or parsed_retry_at is not None
         cooldown_active = parsed_retry_at is not None and parsed_retry_at > now
-        application_budget_available = (
-            application_usage is not None
-            and application_usage["daily_used"] < DAILY_REQUEST_LIMIT
-            and application_usage["minute_used"] < ROLLING_MINUTE_LIMIT
-        )
+        application_budget_available = application_usage is not None
         bounded_unknown_ready = (
             self._bounded_unknown_quota_available
             and quota.get("status") in {"UNINITIALIZED", "UNKNOWN"}
@@ -1211,16 +1207,6 @@ class AIService:
         elif quota.get("status") == "EXHAUSTED":
             error = "AI_QUOTA_EXHAUSTED"
         elif (quota.get("status") in {"UNINITIALIZED", "UNKNOWN"}
-              and self._bounded_unknown_quota_available
-              and application_usage is not None
-              and application_usage["daily_used"] >= DAILY_REQUEST_LIMIT):
-            error = "AI_QUOTA_EXHAUSTED"
-        elif (quota.get("status") in {"UNINITIALIZED", "UNKNOWN"}
-              and self._bounded_unknown_quota_available
-              and application_usage is not None
-              and application_usage["minute_used"] >= ROLLING_MINUTE_LIMIT):
-            error = "AI_RATE_LIMITED"
-        elif (quota.get("status") in {"UNINITIALIZED", "UNKNOWN"}
               and not bounded_unknown_ready):
             error = "AI_QUOTA_UNKNOWN"
         else:
@@ -1235,19 +1221,14 @@ class AIService:
         if application_usage is None:
             application_budget = {
                 "status": "UNKNOWN", "daily_used": None,
-                "daily_limit": DAILY_REQUEST_LIMIT, "minute_used": None,
-                "minute_limit": ROLLING_MINUTE_LIMIT,
+                "daily_limit": None, "minute_used": None,
+                "minute_limit": None,
             }
         else:
-            application_budget_status = (
-                "DAILY_EXHAUSTED" if application_usage["daily_used"] >= DAILY_REQUEST_LIMIT
-                else "MINUTE_LIMITED" if application_usage["minute_used"] >= ROLLING_MINUTE_LIMIT
-                else "AVAILABLE"
-            )
             application_budget = {
-                "status": application_budget_status,
-                **application_usage, "daily_limit": DAILY_REQUEST_LIMIT,
-                "minute_limit": ROLLING_MINUTE_LIMIT,
+                "status": "TRACKING_ONLY",
+                **application_usage, "daily_limit": None,
+                "minute_limit": None,
             }
         provider_quota_status = (
             "UNKNOWN" if quota.get("status") in {"UNINITIALIZED", "UNKNOWN"}
@@ -1455,10 +1436,6 @@ class AIService:
                     usage = self._application_request_usage(state["attempts"], now)
                     if usage is None:
                         return original_state, {"error": "AI_QUOTA_UNKNOWN"}
-                    if usage["daily_used"] >= DAILY_REQUEST_LIMIT:
-                        return original_state, {"error": "AI_QUOTA_EXHAUSTED"}
-                    if usage["minute_used"] >= ROLLING_MINUTE_LIMIT:
-                        return original_state, {"error": "AI_RATE_LIMITED"}
                     attempt["admission_mode"] = "BOUNDED_PROVIDER_QUOTA_UNKNOWN"
                     if provider_retry_at is not None:
                         state["provider_retry_at"] = None
@@ -1493,8 +1470,7 @@ class AIService:
                 usage = self._application_request_usage(state["attempts"], now)
                 if usage is None:
                     return original_state, {"error": "AI_QUOTA_UNKNOWN"}
-                if (usage["daily_used"] >= DAILY_REQUEST_LIMIT
-                        or usage["minute_used"] >= ROLLING_MINUTE_LIMIT):
+                if usage["minute_used"] >= ROLLING_MINUTE_LIMIT:
                     return original_state, {"error": "AI_QUOTA_EXHAUSTED"}
                 attempt["admission_mode"] = "OPERATOR_BOUNDED"
                 attempt["operator_probe_id"] = probe["id"]
@@ -1509,9 +1485,11 @@ class AIService:
                     job["attempt_count"] = int(job.get("attempt_count", 0)) + 1
                     job["updated_at"] = _iso_now(now)
                 return state, {"attempt_id": attempt_id}
-            if quota["daily_used"] >= quota["daily_limit"]:
+            if (quota.get("daily_limit") is not None
+                    and quota["daily_used"] >= quota["daily_limit"]):
                 return original_state, {"error": "AI_QUOTA_EXHAUSTED"}
-            if quota["minute_used"] >= quota["minute_limit"]:
+            if (quota.get("minute_limit") is not None
+                    and quota["minute_used"] >= quota["minute_limit"]):
                 return original_state, {"error": "AI_RATE_LIMITED"}
             self._prune_state(state, now)
             if provider_retry_at is not None:
@@ -1863,10 +1841,16 @@ class AIService:
             profile = self._transact(lambda state: (state, dict(state["batch_profile"])))
             recent = profile.get(self.config.collection_model, [])
             recent = recent[-10:] if isinstance(recent, list) else []
-            if recent and sum(item.get("latency_ms", 0) for item in recent) / len(recent) > 12_000:
-                base = 4
-            elif recent and not all(item.get("valid_output", True) for item in recent[-5:]):
-                base = 4
+            recent_latency = (sum(item.get("latency_ms", 0) for item in recent) / len(recent)
+                              if recent else 0)
+            recent_output_failures = (recent and not all(
+                item.get("valid_output", True) for item in recent[-5:]
+            ))
+            if recent_latency > 12_000 or recent_output_failures:
+                # Four-item batches multiplied slow provider calls until one
+                # persisted Fetch job approached Vercel's 120-second ceiling.
+                # Eight retains a bounded response while halving those calls.
+                base = 8
         except Exception:
             base = 4
         output_fit = max(1, model.max_output_tokens // CLASSIFICATION_OUTPUT_TOKENS_PER_KEYWORD)

@@ -850,6 +850,24 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(service._batch_size(half_model, collections, 100), 25)
         self.assertEqual(service._batch_size(tiny_model, collections, 100), 6)
 
+    def test_slow_or_invalid_profile_uses_eight_items_to_bound_resume_time(self):
+        service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
+                            utcnow=lambda: NOW)
+        collections = FakeCollectionStore().collections
+        model = VerifiedModel(MODEL_ID, "Liquid", "liquid", 262_144, 8192, True)
+        service._transact(lambda state: (
+            state["batch_profile"].__setitem__(MODEL_ID, [
+                {"latency_ms": 13_000, "valid_output": True},
+            ] * 5) or state, True,
+        ))
+        self.assertEqual(service._batch_size(model, collections, 100), 8)
+        service._transact(lambda state: (
+            state["batch_profile"].__setitem__(MODEL_ID, [
+                {"latency_ms": 1_000, "valid_output": False},
+            ] * 5) or state, True,
+        ))
+        self.assertEqual(service._batch_size(model, collections, 100), 8)
+
     def test_idempotency_conflict_cache_input_change_and_missing_key(self):
         provider = FakeProvider([classification_response, classification_response])
         atomic = MemoryAtomicState()
@@ -1159,7 +1177,7 @@ class AIServiceTests(unittest.TestCase):
         self.assertIn("youtube_video_search", capabilities["source_policy"]["restricted_sources"])
         self.assertNotIn("api_key", capabilities)
 
-    def test_unknown_provider_quota_uses_atomic_internal_budget_without_fake_evidence(self):
+    def test_unknown_provider_quota_allows_authorized_inference_without_fake_limits(self):
         state = MemoryAtomicState()
         state.synthetic_test_mode = False
         service = AIService(state, config=bounded_unknown_quota_config(),
@@ -1169,7 +1187,11 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(capabilities["provider_quota_status"], "UNKNOWN")
         self.assertEqual(capabilities["admission_mode"], "BOUNDED_PROVIDER_QUOTA_UNKNOWN")
         self.assertEqual(capabilities["application_budget"]["daily_used"], 0)
+        self.assertIsNone(capabilities["application_budget"]["daily_limit"])
+        self.assertIsNone(capabilities["application_budget"]["minute_limit"])
         self.assertEqual(capabilities["quota"]["status"], "UNINITIALIZED")
+        self.assertIsNone(capabilities["quota"]["daily_limit"])
+        self.assertIsNone(capabilities["quota"]["minute_limit"])
         self.assertIsNone(capabilities["provider_quota"])
 
         attempt_id = service._reserve("bounded-request", "classification")
@@ -1192,7 +1214,7 @@ class AIServiceTests(unittest.TestCase):
         state.synthetic_test_mode = False
         service = AIService(state, config=bounded_unknown_quota_config(),
                             provider=FakeProvider(), utcnow=lambda: NOW)
-        barrier = threading.Barrier(26)
+        barrier = threading.Barrier(56)
         successes, errors = [], []
 
         def reserve(index):
@@ -1202,19 +1224,18 @@ class AIServiceTests(unittest.TestCase):
             except AIExecutionError as exc:
                 errors.append(exc.code)
 
-        threads = [threading.Thread(target=reserve, args=(index,)) for index in range(25)]
+        threads = [threading.Thread(target=reserve, args=(index,)) for index in range(55)]
         for thread in threads:
             thread.start()
         barrier.wait()
         for thread in threads:
             thread.join()
-        self.assertEqual(len(successes), ROLLING_MINUTE_LIMIT)
-        self.assertEqual(len(errors), 5)
-        self.assertTrue(all(code == "AI_RATE_LIMITED" for code in errors))
+        self.assertEqual(len(successes), 55)
+        self.assertEqual(errors, [])
         saved = state.snapshot("trendscout-ai-engine-v1")
         self.assertEqual(saved["quota_admission"]["status"], "UNINITIALIZED")
         self.assertEqual(service.capabilities()["application_budget"]["minute_used"],
-                         ROLLING_MINUTE_LIMIT)
+                         55)
 
     def test_bounded_unknown_quota_environment_is_limited_to_public_wikimedia(self):
         configured = AIConfig.from_environment({

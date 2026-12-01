@@ -535,6 +535,52 @@ class SmartCollectionsTests(unittest.TestCase):
         entries = json.loads(job["ai_jobs"]) if isinstance(job["ai_jobs"], str) else job["ai_jobs"]
         self.assertEqual([entry["status"] for entry in entries], ["INVALID_OUTPUT", "COMPLETED"])
 
+    def test_resumable_oversized_ai_job_is_split_into_short_requests(self):
+        fetch_id = "ai-fetch-split-legacy-batch"
+        stamp = datetime.now(timezone.utc).isoformat()
+        self.store.begin_fetch_processing(fetch_id, [])
+        self.store.persist_dataset_snapshot(
+            fetch_id, status="SUCCESS", data_mode="LIVE", source_manifest=[],
+            provider_record_count=1, received_record_count=1, retained_keyword_count=1,
+            rejected_record_count=0, observation_start=None, observation_end=None,
+            fetched_at=stamp, quality_flags=[], processing_status="PROCESSING",
+            created_at=stamp,
+        )
+        keyword_ids = [f"keyword-{index}" for index in range(40)]
+        self.store.persist_fetch_ai_jobs(fetch_id, [
+            {"job_id": "ai_legacy_40", "keyword_ids": keyword_ids},
+        ])
+
+        class ResumableAI:
+            def __init__(self):
+                self.calls = []
+
+            @staticmethod
+            def get_job(job_id):
+                if job_id == "ai_legacy_40":
+                    return {"job_id": job_id, "status": "INVALID_OUTPUT",
+                            "error_code": "AI_INVALID_OUTPUT", "attempt_count": 11,
+                            "processed": 31, "can_resume": True}
+                return None
+
+            def classify_keyword_ids(self, _store, ids, *, job_id, automatic):
+                self.calls.append((job_id, list(ids), automatic))
+                return {"job_id": job_id, "status": "COMPLETED", "processed": len(ids)}
+
+        engine = ResumableAI()
+        result = CollectionService(self.store, ai_engine=engine).resume_fetch_ai_batch(fetch_id)
+        self.assertEqual(result["status"], "PROCESSING")
+        self.assertTrue(result["continuation_required"])
+        self.assertEqual(len(engine.calls), 1)
+        self.assertLessEqual(len(engine.calls[0][1]), 8)
+
+        job, _created = self.store.collection_job(fetch_id)
+        entries = json.loads(job["ai_jobs"]) if isinstance(job["ai_jobs"], str) else job["ai_jobs"]
+        self.assertEqual(len(entries), 5)
+        self.assertEqual([len(entry["keyword_ids"]) for entry in entries], [8, 8, 8, 8, 8])
+        self.assertEqual([identifier for entry in entries for identifier in entry["keyword_ids"]],
+                         keyword_ids)
+
     def test_collection_job_status_reads_only_the_first_incomplete_ai_state(self):
         from types import SimpleNamespace
 

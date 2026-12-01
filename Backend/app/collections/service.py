@@ -51,6 +51,7 @@ INITIAL_TOPIC_ROOTS = ("fashion", "home_living", "technology", "entertainment", 
 _logger = logging.getLogger(__name__)
 _ALGORITHM_ANALYSIS_CACHE_KEY = "algorithm_analysis_state_cache_v1"
 MAX_INVALID_OUTPUT_ATTEMPTS = 4
+FETCH_AI_JOB_BATCH_SIZE = 8
 
 
 def _invalid_output_retry_exhausted(state):
@@ -664,8 +665,8 @@ class CollectionService:
                          processed=len(records))
         begin_phase("ai_classification")
         ai_work = []
-        for offset in range(0, len(candidate_ids), 40):
-            batch_ids = candidate_ids[offset:offset + 40]
+        for offset in range(0, len(candidate_ids), FETCH_AI_JOB_BATCH_SIZE):
+            batch_ids = candidate_ids[offset:offset + FETCH_AI_JOB_BATCH_SIZE]
             stable_job_id = "ai_" + uuid.uuid5(
                 uuid.NAMESPACE_URL, f"trendscout-fetch:{fetch_id}:{offset}").hex
             ai_work.append((stable_job_id, batch_ids))
@@ -711,21 +712,30 @@ class CollectionService:
         for item in entries:
             if (not isinstance(item, dict) or not isinstance(item.get("job_id"), str)
                     or not isinstance(item.get("keyword_ids"), list)
-                    or len(item["keyword_ids"]) <= 40):
+                    or len(item["keyword_ids"]) <= FETCH_AI_JOB_BATCH_SIZE):
                 bounded_entries.append(item)
                 continue
             try:
                 state = self.ai_engine.get_job(item["job_id"])
             except Exception:
                 state = None
-            if isinstance(state, dict):
+            # Preserve a completed job or one that is still inside its lease.
+            # An oversized resumable/invalid job is safely repartitioned: successful
+            # sub-batches are reused from the classification cache on the next pass.
+            if (isinstance(state, dict)
+                    and (state.get("status") == "COMPLETED"
+                         or state.get("status") == "RUNNING"
+                         and state.get("can_resume") is not True
+                         or state.get("status") == "INVALID_OUTPUT"
+                         and state.get("can_resume") is not True)):
                 bounded_entries.append(item)
                 continue
-            for offset in range(0, len(item["keyword_ids"]), 40):
-                part = item["keyword_ids"][offset:offset + 40]
-                job_id = (item["job_id"] if offset == 0 else "ai_" + uuid.uuid5(
-                    uuid.NAMESPACE_URL, f"{item['job_id']}:continuation:{offset // 40}"
-                ).hex)
+            for offset in range(0, len(item["keyword_ids"]), FETCH_AI_JOB_BATCH_SIZE):
+                part = item["keyword_ids"][offset:offset + FETCH_AI_JOB_BATCH_SIZE]
+                job_id = "ai_" + uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    f"{item['job_id']}:continuation:{FETCH_AI_JOB_BATCH_SIZE}:{offset // FETCH_AI_JOB_BATCH_SIZE}"
+                ).hex
                 bounded_entries.append({"job_id": job_id, "keyword_ids": part})
         if bounded_entries != entries:
             entries = bounded_entries

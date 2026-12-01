@@ -286,7 +286,7 @@ def main(argv=None) -> int:
                     "actual_cost": (recommendation_generation.get("total_cost")
                                     if recommendation_generation else None),
                     "cost_status": "VERIFIED_ZERO" if recommendation_generation else "UNKNOWN"},
-                "internal_daily_limit": 40,
+                "internal_daily_limit": None,
                 "internal_minute_limit": 20,
                 "provider_metadata_is_request_quota": False,
             })

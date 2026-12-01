@@ -220,8 +220,8 @@ def ai_capabilities(request: Request):
             "classification": None, "recommendation": None}, "metadata_verification": {
                 "classification": {"status": "NOT_CHECKED", "verified_at": None},
                 "recommendation": {"status": "NOT_CHECKED", "verified_at": None}},
-            "quota": {"daily_used": None, "daily_limit": 40, "minute_used": None,
-                      "minute_limit": 20}, "provider_retry_at": None,
+            "quota": {"daily_used": None, "daily_limit": None, "minute_used": None,
+                      "minute_limit": None}, "provider_retry_at": None,
             "source_policy": None, "provider_quota": None,
             "error_code": "AI_STORAGE_UNAVAILABLE"}
     try:
@@ -233,8 +233,8 @@ def ai_capabilities(request: Request):
             "classification": None, "recommendation": None}, "metadata_verification": {
                 "classification": {"status": "NOT_CHECKED", "verified_at": None},
                 "recommendation": {"status": "NOT_CHECKED", "verified_at": None}},
-            "quota": {"daily_used": None, "daily_limit": 40, "minute_used": None,
-                      "minute_limit": 20}, "provider_retry_at": None,
+            "quota": {"daily_used": None, "daily_limit": None, "minute_used": None,
+                      "minute_limit": None}, "provider_retry_at": None,
             "source_policy": None, "provider_quota": None,
             "error_code": error_code}
 
