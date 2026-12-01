@@ -177,3 +177,9 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 - Đây là bằng chứng mới xác định thời điểm provider cho phép thử lại: 07:00 giờ Việt Nam ngày 2026-12-02. Nó chưa chứng minh request sau reset sẽ thành công. Probe và schema dùng cho lần thử đã được dọn; không dùng database Production, không deploy/push.
 - Thêm PostgreSQL integration test dùng provider giả để xác minh nhánh thành công của probe: đúng một completion, assignment trong preview được áp dụng, và một `PostgresCollectionStore` mới đọc lại membership. Ba test của probe (loopback guard, missing-DSN guard, và preview/apply/reopen) **đạt 3/3**; không dùng inference thật. Ruff và `py_compile` sạch.
 - Hồi quy lại sau khi thêm probe/test: Backend **1.356 passed, 7 skipped** (nhóm portable không cấu hình test PostgreSQL); Frontend **122 passed**. Test PostgreSQL riêng phía trên chạy trên cluster loopback cô lập.
+
+## Kiểm tra UI localhost và trạng thái dừng (2026-12-01)
+
+- Khởi chạy local Google LIVE app tại `127.0.0.1:8123` bằng env file không tồn tại (loader bỏ qua), lọc biến môi trường có thể chứa credential và hồ sơ SQLite tạm riêng. Uvicorn báo startup complete; không chọn Fetch nên không gửi request provider.
+- Chrome DevTools không kết nối được: `127.0.0.1:9223` từ chối kết nối vì Chrome remote-debugging chưa chạy. Vì vậy chưa kiểm tra DOM/render, trạng thái API trong UI hoặc reload/recovery qua browser; đây không phải kết quả UI PASS.
+- Dừng các tiến trình launcher/server và xác nhận cổng 8123 đã đóng. Không có thay đổi code phát sinh từ lần chạy này.
