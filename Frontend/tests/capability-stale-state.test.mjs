@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { sourceCapabilityDisplay } from '../public/modules/capabilities.js';
 import { en } from '../public/modules/i18n/en.js';
 import { vi } from '../public/modules/i18n/vi.js';
@@ -27,6 +28,18 @@ test('fresh capability states keep current ready and unavailable labels', () => 
     badgeKey: 'source.disabled',
     active: false,
   });
+});
+
+test('source cards, Fetch outcomes, and Algorithms use provider logo assets', async () => {
+  const [capabilities, app] = await Promise.all([
+    readFile(new URL('../public/modules/capabilities.js', import.meta.url), 'utf8'),
+    readFile(new URL('../public/app.js', import.meta.url), 'utf8'),
+  ]);
+
+  assert.match(capabilities, /createSourceMark\(descriptor\.source_id\)/);
+  assert.doesNotMatch(capabilities, /showExistingLogo:\s*false/);
+  assert.match(app, /row\.append\(createSourceMark\(sourceId\), name, details\)/);
+  assert.match(app, /const glyph = createSourceMark\(entry\.source_id\)/);
 });
 
 test('stale source status copy is present in Vietnamese and English', () => {

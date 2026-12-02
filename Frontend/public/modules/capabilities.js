@@ -491,7 +491,7 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
       const card=document.createElement('article'); card.className='panel source-card';
       card.dataset.sourceId = descriptor.source_id;
       const head=document.createElement('div'); head.className='source-card-head';
-      const icon=createSourceMark(descriptor.source_id, { showExistingLogo: false }); icon.classList.add('source-monogram');
+      const icon=createSourceMark(descriptor.source_id); icon.classList.add('source-monogram');
       const badge=document.createElement('span'); badge.className='pill pill--gray';
       const badges=document.createElement('div'); badges.className='source-card-badges';
       const adapterBadge=document.createElement('span'); adapterBadge.className='source-adapter-badge';

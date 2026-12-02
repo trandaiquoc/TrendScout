@@ -1317,7 +1317,7 @@ function renderFetchSourceOutcomes(fetchStatus) {
     const details = document.createElement('span');
     const primaryFields = fields.filter((field) => typeof field === 'string');
     details.textContent = primaryFields.join(' · ');
-    row.append(createSourceMark(sourceId, { showExistingLogo: false }), name, details);
+    row.append(createSourceMark(sourceId), name, details);
     fields.filter((field) => field instanceof HTMLElement).forEach((field) => row.append(field));
     list.append(row);
   }
@@ -3466,7 +3466,8 @@ function renderAlgorithmCatalog() {
       const activeLive = state.runtimeCapabilities?.data_mode === 'LIVE'
         && state.runtimeCapabilities?.local_live_demo === true
         && currentSource?.enabled_for_current_operation === true;
-      const glyph = element('span', entry.icon || '•', 'algorithm-source-glyph');
+      const glyph = createSourceMark(entry.source_id);
+      glyph.classList.add('algorithm-source-glyph');
       glyph.classList.toggle('algorithm-source-glyph--active', activeLive);
       sourceBadge.append(glyph);
       sourceBadge.append(element('span', sourceName));
