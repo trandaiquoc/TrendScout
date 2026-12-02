@@ -1055,8 +1055,9 @@ def test_google_trends_increase_rank_persists_lineage_and_skips_unchanged_inputs
             apply_migrations(connection, schema=schema)
             store = PostgresCollectionStore(environment, schema=schema)
             service = CollectionService(store, fetch_model_inference_enabled=False)
-            fetched_at = "2026-11-26T12:00:00+00:00"
-            provider_data_at = "2026-11-26T11:30:00+00:00"
+            fetched_at_value = datetime.now(timezone.utc).replace(microsecond=0)
+            fetched_at = fetched_at_value.isoformat()
+            provider_data_at = (fetched_at_value - timedelta(minutes=30)).isoformat()
             rows = []
             for phrase, increase, volume in (
                     ("linen pants", 300.0, 20000),
@@ -1332,8 +1333,11 @@ def test_postgres_multi_source_profile_keeps_metrics_roles_and_lineage_separate(
             apply_migrations(connection, schema=schema)
             store = PostgresCollectionStore(environment, schema=schema)
             service = CollectionService(store, fetch_model_inference_enabled=False)
-            fetched_at = "2026-11-26T12:00:00Z"
-            provider_data_at = "2026-11-26T11:30:00Z"
+            fetched_at_value = datetime.now(timezone.utc).replace(microsecond=0)
+            fetched_at = fetched_at_value.isoformat().replace("+00:00", "Z")
+            provider_data_at = (fetched_at_value - timedelta(minutes=30)).isoformat().replace(
+                "+00:00", "Z",
+            )
             google_rows = []
             for phrase, increase, volume in (
                     ("wireless headphones", 250.0, 20000),
@@ -1416,7 +1420,7 @@ def test_postgres_multi_source_profile_keeps_metrics_roles_and_lineage_separate(
                 "article_display": phrase,
                 "article_original": phrase.replace(" ", "_"),
                 "project": "en.wikipedia", "country_scope": "US",
-                "access": "all-access", "observation_date": "2026-11-26",
+                "access": "all-access", "observation_date": fetched_at_value.date().isoformat(),
                 "fetched_at": fetched_at,
                 "provider_rank": rank, "views_ceil": views,
                 "source_url": "https://en.wikipedia.org/wiki/" + phrase.replace(" ", "_"),
@@ -1447,7 +1451,7 @@ def test_postgres_multi_source_profile_keeps_metrics_roles_and_lineage_separate(
                                 if record["keyword"] == "wireless headphones")
             assert google_id != wikimedia_id
             profile = store.multi_source_trend_profile(
-                google_id, now=datetime.fromisoformat("2026-11-26T13:00:00+00:00"),
+                google_id, now=fetched_at_value + timedelta(hours=1),
             )
             assert profile["canonical_keyword_identity"] == hashlib.sha256(
                 b"wireless headphones"

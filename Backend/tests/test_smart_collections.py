@@ -78,6 +78,47 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual([record["id"] for record in candidates], ["wiki"])
         self.assertEqual(restricted, 2)
 
+    def test_new_fetch_persists_one_adaptive_ai_job_for_all_candidates(self):
+        class AdaptiveAI:
+            def __init__(self):
+                self.calls = []
+
+            @staticmethod
+            def can_classify_item(_record):
+                return True
+
+            @staticmethod
+            def get_job(_job_id):
+                return None
+
+            def classify_keyword_ids(self, _store, keyword_ids, *, job_id, automatic):
+                self.calls.append((job_id, list(keyword_ids), automatic))
+                return {"job_id": job_id, "status": "COMPLETED", "processed": len(keyword_ids),
+                        "assigned": [], "unassigned_keyword_ids": list(keyword_ids),
+                        "proposal_ids": [], "skipped_keyword_ids": [],
+                        "created_collection_ids": []}
+
+        rows = [{
+            "article_display": f"Adaptive Batch Topic {index}",
+            "article_original": f"Adaptive_Batch_Topic_{index}",
+            "project": "en.wikipedia", "observation_date": "2026-11-10",
+            "fetched_at": "2026-11-12T00:00:00Z", "provider_rank": index + 1,
+            "views_ceil": 1000 + index,
+        } for index in range(20)]
+        engine = AdaptiveAI()
+        service = CollectionService(self.store, fetch_model_inference_enabled=True,
+                                    ai_engine=engine)
+
+        result = service._process_fetch("adaptive-fetch-plan", live_source(rows))
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(len(engine.calls), 1)
+        self.assertEqual(len(engine.calls[0][1]), 20)
+        job, _created = self.store.collection_job("adaptive-fetch-plan")
+        entries = json.loads(job["ai_jobs"]) if isinstance(job["ai_jobs"], str) else job["ai_jobs"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["keyword_ids"], engine.calls[0][1])
+
     def test_bulk_organize_scope_returns_only_unassigned_nonexcluded_keywords(self):
         stamp = datetime.now(timezone.utc)
         def saved(name):
@@ -287,7 +328,7 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(snapshot["ai_classification_status"], "PARTIAL_POLICY_RESTRICTED")
         self.assertEqual(snapshot["policy_restricted_keyword_count"], 858)
 
-    def test_ai_fetch_recovery_processes_one_persisted_batch_per_call(self):
+    def test_ai_fetch_recovery_consolidates_legacy_batches_for_adaptive_classification(self):
         class BatchAI:
             def __init__(self):
                 self.states = {}
@@ -299,8 +340,7 @@ class SmartCollectionsTests(unittest.TestCase):
             def classify_keyword_ids(self, _store, keyword_ids, *, job_id, automatic):
                 self.calls.append((job_id, list(keyword_ids), automatic))
                 state = {"job_id": job_id, "status": "COMPLETED", "processed": len(keyword_ids)}
-                if job_id == "ai_batch_first":
-                    state["created_collection_ids"] = ["collection-created-by-first-batch"]
+                state["created_collection_ids"] = ["collection-created-by-adaptive-batch"]
                 self.states[job_id] = state
                 return state
 
@@ -322,18 +362,16 @@ class SmartCollectionsTests(unittest.TestCase):
         engine = BatchAI()
         service = CollectionService(self.store, ai_engine=engine)
 
-        first = service.resume_fetch_ai_batch(fetch_id)
-        self.assertEqual(first["status"], "PROCESSING")
-        self.assertTrue(first["continuation_required"])
+        result = service.resume_fetch_ai_batch(fetch_id)
+        self.assertEqual(result["status"], "COMPLETED")
         self.assertEqual(len(engine.calls), 1)
+        self.assertEqual(engine.calls[0][1], ["keyword-a", "keyword-b"])
         job, _created = self.store.collection_job(fetch_id)
         entries = json.loads(job["ai_jobs"]) if isinstance(job["ai_jobs"], str) else job["ai_jobs"]
         self.assertEqual(entries[0]["status"], "COMPLETED")
         self.assertNotIn("error_code", entries[0])
-
-        second = service.resume_fetch_ai_batch(fetch_id)
-        self.assertEqual(second["status"], "COMPLETED")
-        self.assertEqual(len(engine.calls), 2)
+        self.assertEqual(set(entries[0]["superseded_job_ids"]),
+                         {"ai_batch_first", "ai_batch_second"})
         job, _created = self.store.collection_job(fetch_id)
         self.assertEqual(job["status"], "COMPLETED")
         self.assertEqual(job["created_collections"], 1)
@@ -375,7 +413,7 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(entries[0]["status"], "RUNNING")
         self.assertTrue(all("status" not in item for item in entries[1:]))
 
-    def test_ai_fetch_recovery_resumes_a_running_job_after_its_lease_expires(self):
+    def test_ai_fetch_recovery_consolidates_and_resumes_expired_legacy_job(self):
         class ExpiredLeaseAI:
             def __init__(self):
                 self.resume_calls = []
@@ -387,7 +425,7 @@ class SmartCollectionsTests(unittest.TestCase):
 
             def resume_job(self, _store, job_id):
                 self.resume_calls.append(job_id)
-                return {"job_id": job_id, "status": "COMPLETED", "processed": 1}
+                return {"job_id": job_id, "status": "COMPLETED", "processed": 2}
 
         fetch_id = "ai-fetch-expired-lease"
         stamp = datetime.now(timezone.utc).isoformat()
@@ -408,8 +446,15 @@ class SmartCollectionsTests(unittest.TestCase):
 
         result = service.resume_fetch_ai_batch(fetch_id)
 
-        self.assertTrue(result["continuation_required"])
-        self.assertEqual(engine.resume_calls, ["ai_expired_lease"])
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(len(engine.resume_calls), 1)
+        self.assertNotEqual(engine.resume_calls[0], "ai_expired_lease")
+        job, _created = self.store.collection_job(fetch_id)
+        entries = json.loads(job["ai_jobs"]) if isinstance(job["ai_jobs"], str) else job["ai_jobs"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["keyword_ids"], ["keyword-a", "keyword-b"])
+        self.assertEqual(set(entries[0]["superseded_job_ids"]),
+                         {"ai_expired_lease", "ai_next_batch"})
 
     def test_ai_invalid_output_retry_is_bounded_per_persisted_batch(self):
         class InvalidOutputAI:
@@ -505,7 +550,7 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(entries[0]["processed"], 12)
         self.assertEqual(entries[0]["error_code"], "AI_INVALID_OUTPUT")
 
-    def test_invalid_ai_batch_does_not_block_later_persisted_batches(self):
+    def test_legacy_ai_batches_consolidate_without_losing_keyword_lineage(self):
         class BatchAI:
             @staticmethod
             def get_job(job_id):
@@ -537,13 +582,15 @@ class SmartCollectionsTests(unittest.TestCase):
 
         result = CollectionService(self.store, ai_engine=BatchAI()).resume_fetch_ai_batch(fetch_id)
 
-        self.assertEqual(result["status"], "MODEL_UNAVAILABLE")
-        self.assertEqual(result["error_code"], "AI_INVALID_OUTPUT")
+        self.assertEqual(result["status"], "COMPLETED")
         job, _created = self.store.collection_job(fetch_id)
         entries = json.loads(job["ai_jobs"]) if isinstance(job["ai_jobs"], str) else job["ai_jobs"]
-        self.assertEqual([entry["status"] for entry in entries], ["INVALID_OUTPUT", "COMPLETED"])
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["keyword_ids"], ["keyword-a", "keyword-b"])
+        self.assertEqual(set(entries[0]["superseded_job_ids"]),
+                         {"ai_exhausted_first", "ai_pending_second"})
 
-    def test_resumable_oversized_ai_job_is_split_into_short_requests(self):
+    def test_resumable_oversized_ai_job_is_delegated_to_model_aware_engine(self):
         fetch_id = "ai-fetch-split-legacy-batch"
         stamp = datetime.now(timezone.utc).isoformat()
         self.store.begin_fetch_processing(fetch_id, [])
@@ -565,10 +612,6 @@ class SmartCollectionsTests(unittest.TestCase):
 
             @staticmethod
             def get_job(job_id):
-                if job_id == "ai_legacy_40":
-                    return {"job_id": job_id, "status": "INVALID_OUTPUT",
-                            "error_code": "AI_INVALID_OUTPUT", "attempt_count": 11,
-                            "processed": 31, "can_resume": True}
                 return None
 
             def classify_keyword_ids(self, _store, ids, *, job_id, automatic):
@@ -577,17 +620,14 @@ class SmartCollectionsTests(unittest.TestCase):
 
         engine = ResumableAI()
         result = CollectionService(self.store, ai_engine=engine).resume_fetch_ai_batch(fetch_id)
-        self.assertEqual(result["status"], "PROCESSING")
-        self.assertTrue(result["continuation_required"])
+        self.assertEqual(result["status"], "COMPLETED")
         self.assertEqual(len(engine.calls), 1)
-        self.assertLessEqual(len(engine.calls[0][1]), 8)
+        self.assertEqual(engine.calls[0][1], keyword_ids)
 
         job, _created = self.store.collection_job(fetch_id)
         entries = json.loads(job["ai_jobs"]) if isinstance(job["ai_jobs"], str) else job["ai_jobs"]
-        self.assertEqual(len(entries), 5)
-        self.assertEqual([len(entry["keyword_ids"]) for entry in entries], [8, 8, 8, 8, 8])
-        self.assertEqual([identifier for entry in entries for identifier in entry["keyword_ids"]],
-                         keyword_ids)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["keyword_ids"], keyword_ids)
 
     def test_collection_job_status_reads_only_the_first_incomplete_ai_state(self):
         from types import SimpleNamespace
@@ -611,6 +651,7 @@ class SmartCollectionsTests(unittest.TestCase):
             {"job_id": f"ai_status_{index}", "keyword_ids": [f"keyword-{index}"]}
             for index in range(38)
         ]
+        entries[0]["superseded_job_ids"] = ["ai_old_history"]
         self.store.persist_fetch_ai_jobs(fetch_id, entries)
 
         class AIStateReader:
@@ -637,6 +678,7 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(reader.calls, ["ai_status_0"])
         self.assertEqual(response.json()["ai_jobs"][0]["status"], "DEFERRED")
         self.assertTrue(response.json()["retry_available"] is False)
+        self.assertEqual(response.json()["superseded_ai_job_ids"], ["ai_old_history"])
 
     def test_live_youtube_video_text_is_kept_out_of_keyword_and_collection_processing(self):
         live_store = CollectionStore(Path(self.temp.name) / "youtube-live-collections.sqlite",

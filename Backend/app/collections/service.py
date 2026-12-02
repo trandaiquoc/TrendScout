@@ -51,7 +51,6 @@ INITIAL_TOPIC_ROOTS = ("fashion", "home_living", "technology", "entertainment", 
 _logger = logging.getLogger(__name__)
 _ALGORITHM_ANALYSIS_CACHE_KEY = "algorithm_analysis_state_cache_v1"
 MAX_INVALID_OUTPUT_ATTEMPTS = 4
-FETCH_AI_JOB_BATCH_SIZE = 8
 # Benchmarked locally at 500 keywords per request; Fetch continues until the cursor reaches all candidates.
 COLLECTION_ANALYSIS_BATCH_SIZE = 500
 
@@ -680,12 +679,11 @@ class CollectionService:
         self._update_job(fetch_id, stage="MATCHING_EXISTING_COLLECTIONS", eligible=eligible,
                          processed=len(records))
         begin_phase("ai_classification")
-        ai_work = []
-        for offset in range(0, len(candidate_ids), FETCH_AI_JOB_BATCH_SIZE):
-            batch_ids = candidate_ids[offset:offset + FETCH_AI_JOB_BATCH_SIZE]
-            stable_job_id = "ai_" + uuid.uuid5(
-                uuid.NAMESPACE_URL, f"trendscout-fetch:{fetch_id}:{offset}").hex
-            ai_work.append((stable_job_id, batch_ids))
+        candidate_ids = list(dict.fromkeys(candidate_ids))
+        stable_job_id = "ai_" + uuid.uuid5(
+            uuid.NAMESPACE_URL, f"trendscout-fetch:{fetch_id}:adaptive-v1",
+        ).hex
+        ai_work = [(stable_job_id, candidate_ids)] if candidate_ids else []
         if ai_work:
             try:
                 persisted = self.store.persist_fetch_ai_jobs(fetch_id, [
@@ -711,7 +709,7 @@ class CollectionService:
         if self.ai_engine is None:
             return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
                     "error_code": "AI_DISABLED"}
-        row, created = self.store.collection_job(fetch_id)
+        row, _created = self.store.collection_job(fetch_id)
         if row is None:
             return {"fetch_id": fetch_id, "status": "FAILED",
                     "error_code": "FETCH_COLLECTION_JOB_NOT_FOUND"}
@@ -724,42 +722,51 @@ class CollectionService:
                 entries = []
         if not isinstance(entries, list):
             entries = []
-        bounded_entries = []
-        for item in entries:
-            if (not isinstance(item, dict) or not isinstance(item.get("job_id"), str)
-                    or not isinstance(item.get("keyword_ids"), list)
-                    or len(item["keyword_ids"]) <= FETCH_AI_JOB_BATCH_SIZE):
-                bounded_entries.append(item)
-                continue
-            try:
-                state = self.ai_engine.get_job(item["job_id"])
-            except Exception:
-                state = None
-            # Preserve a completed job or one that is still inside its lease.
-            # An oversized resumable/invalid job is safely repartitioned: successful
-            # sub-batches are reused from the classification cache on the next pass.
-            if (isinstance(state, dict)
-                    and (state.get("status") == "COMPLETED"
-                         or state.get("status") == "RUNNING"
-                         and state.get("can_resume") is not True
-                         or state.get("status") == "INVALID_OUTPUT"
-                         and state.get("can_resume") is not True)):
-                bounded_entries.append(item)
-                continue
-            for offset in range(0, len(item["keyword_ids"]), FETCH_AI_JOB_BATCH_SIZE):
-                part = item["keyword_ids"][offset:offset + FETCH_AI_JOB_BATCH_SIZE]
-                job_id = "ai_" + uuid.uuid5(
-                    uuid.NAMESPACE_URL,
-                    f"{item['job_id']}:continuation:{FETCH_AI_JOB_BATCH_SIZE}:{offset // FETCH_AI_JOB_BATCH_SIZE}"
+        if len(entries) > 1:
+            active = next((item for item in entries if isinstance(item, dict)
+                           and isinstance(item.get("job_id"), str)
+                           and item.get("status") not in {"COMPLETED", "INVALID_OUTPUT"}), None)
+            if active is not None:
+                try:
+                    active_state = self.ai_engine.get_job(active["job_id"])
+                except Exception:
+                    return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
+                            "error_code": "AI_STORAGE_UNAVAILABLE"}
+                if (isinstance(active_state, dict) and active_state.get("status") == "RUNNING"
+                        and active_state.get("can_resume") is not True):
+                    active["status"] = "RUNNING"
+                    active["processed"] = max(0, active_state.get("processed", 0))
+                    self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+                    self._update_job(fetch_id, status="PROCESSING", stage="CLASSIFYING_AI_WAITING",
+                                     processed=active["processed"])
+                    return {"fetch_id": fetch_id, "status": "PROCESSING",
+                            "stage": "CLASSIFYING_AI_WAITING", "continuation_required": False,
+                            "processed": active["processed"], "ai_job_ids": [active["job_id"]]}
+            keyword_ids = list(dict.fromkeys(
+                identifier for item in entries if isinstance(item, dict)
+                and isinstance(item.get("keyword_ids"), list)
+                for identifier in item["keyword_ids"] if isinstance(identifier, str)
+            ))
+            if keyword_ids:
+                superseded_ids = {
+                    item["job_id"] for item in entries if isinstance(item, dict)
+                    and isinstance(item.get("job_id"), str)
+                }
+                for item in entries:
+                    if isinstance(item, dict) and isinstance(item.get("superseded_job_ids"), list):
+                        superseded_ids.update(identifier for identifier in item["superseded_job_ids"]
+                                              if isinstance(identifier, str))
+                consolidated_id = "ai_" + uuid.uuid5(
+                    uuid.NAMESPACE_URL, f"trendscout-fetch:{fetch_id}:adaptive-v1",
                 ).hex
-                bounded_entries.append({"job_id": job_id, "keyword_ids": part})
-        if bounded_entries != entries:
-            entries = bounded_entries
-            try:
-                self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
-            except Exception:
-                return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
-                        "error_code": "AI_STORAGE_UNAVAILABLE"}
+                superseded_ids.discard(consolidated_id)
+                entries = [{"job_id": consolidated_id, "keyword_ids": keyword_ids,
+                            "superseded_job_ids": sorted(superseded_ids)}]
+                try:
+                    self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+                except Exception:
+                    return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
+                            "error_code": "AI_STORAGE_UNAVAILABLE"}
         transfer_check = getattr(self.ai_engine, "can_classify_item", None)
         restricted_count = job.get("policy_restricted_keyword_count", 0)
         if callable(transfer_check) and restricted_count == 0 and entries:

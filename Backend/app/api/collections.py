@@ -633,6 +633,11 @@ def get_job(fetch_id: str, request: Request):
         })
     result["ai_jobs"] = statuses
     result["ai_job_ids"] = [item["job_id"] for item in statuses]
+    result["superseded_ai_job_ids"] = sorted({
+        identifier for item in ai_jobs if isinstance(item, dict)
+        and isinstance(item.get("superseded_job_ids"), list)
+        for identifier in item["superseded_job_ids"] if isinstance(identifier, str)
+    })
     result["retry_available"] = any(
         item.get("status") == "INVALID_OUTPUT"
         and item.get("error_code") == "AI_INVALID_OUTPUT"
