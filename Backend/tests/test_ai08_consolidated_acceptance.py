@@ -166,7 +166,12 @@ def test_ai08_fetch_to_recommendation_acceptance_in_isolated_postgres():
                     "status", "error_code", "processed", "ai_job_ids",
                 )
             }
-            assert provider.classification_calls == 1
+            classification_batch_sizes = [
+                len(payload["keywords"]) for task, payload in provider.requests
+                if task == "classification"
+            ]
+            assert provider.classification_calls == 2
+            assert classification_batch_sizes == [4, 2]
 
             keyword_rows = connection.execute(sql.SQL(
                 "SELECT id,keyword,data_mode FROM {} WHERE keyword LIKE 'AI08 %' ORDER BY keyword"
@@ -190,10 +195,17 @@ def test_ai08_fetch_to_recommendation_acceptance_in_isolated_postgres():
             assert set(fetch_job["ai_jobs"][0]["keyword_ids"]) == set(keyword_ids)
 
             proposals = store.suggestions()
-            assert len(proposals) == 1
-            first_proposal = proposals[0]
+            assert len(proposals) == 2
+            first_proposal = next(item for item in proposals
+                                  if item["name"] == "AI08 initial synthetic candidate")
             accepted_ids = keyword_ids[:2]
-            assert set(first_proposal["candidate_keyword_ids"]) == set(keyword_ids)
+            preview_ids = keyword_ids[4:]
+            rejected_fetch_proposal = next(item for item in proposals
+                                           if item["name"] == "AI08 rejected synthetic candidate")
+            assert set(first_proposal["candidate_keyword_ids"]) == set(accepted_ids + preview_ids)
+            assert set(rejected_fetch_proposal["candidate_keyword_ids"]) == set(keyword_ids[2:4])
+            assert (set(first_proposal["candidate_keyword_ids"])
+                    | set(rejected_fetch_proposal["candidate_keyword_ids"])) == set(keyword_ids)
             assert store.patch_proposal(
                 first_proposal["id"],
                 name=ACCEPTED_COLLECTION_NAME,
@@ -215,14 +227,13 @@ def test_ai08_fetch_to_recommendation_acceptance_in_isolated_postgres():
                 store, rejected_ids, idempotency_key="ai08-rejected-review",
             )
             assert rejected_run["status"] == "COMPLETED"
-            assert len(rejected_run["proposal_ids"]) == 1
-            rejected_proposal_id = rejected_run["proposal_ids"][0]
+            assert rejected_run["proposal_ids"] == []
+            rejected_proposal_id = rejected_fetch_proposal["id"]
             assert not store.resolve_proposal(
                 rejected_proposal_id, False, allowed_sources={WIKIMEDIA_SOURCE_ID},
             )
             assert store.get_proposal(rejected_proposal_id)["status"] == "REJECTED"
 
-            preview_ids = keyword_ids[4:]
             scope = {"keyword_ids": preview_ids, "collection_ids": [], "include_unassigned": False}
             preview = ai_service.classify_keyword_ids(
                 store, preview_ids, idempotency_key="ai08-preview-apply", preview=True, scope=scope,
@@ -244,7 +255,7 @@ def test_ai08_fetch_to_recommendation_acceptance_in_isolated_postgres():
             assert recommendation["recommendations"][0]["label"] == "AI hypothesis"
             assert recommendation["lineage"]["data_profile"] == PUBLIC_DEMO
             assert provider.recommendation_calls == 1
-            assert ai_service._quota()["daily_used"] == 4
+            assert ai_service._quota()["daily_used"] == 5
             assert all(item.get("data_mode") == "SYNTHETIC"
                        for task, payload in provider.requests if task == "classification"
                        for item in payload["keywords"])

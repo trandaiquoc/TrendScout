@@ -47,7 +47,9 @@ def inspect_scheduler_backup(connection, backup: Path, *, schema="trendscout", b
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as source:
         _check_source(source)
         for table in _TABLES:
-            columns, keys, target = _table_metadata(connection, schema, source, table)
+            columns, keys, target, _source_columns = _table_metadata(
+                connection, schema, source, table,
+            )
             counts[table] = source.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
             order = ",".join('"' + key + '"' for key in keys)
             cursor = source.execute(f'SELECT * FROM "{table}" ORDER BY {order}')
@@ -80,7 +82,9 @@ def import_scheduler_backup(connection, backup: Path, *, schema="trendscout", ba
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as source:
         _check_source(source)
         for table in _TABLES:
-            columns, keys, target = _table_metadata(connection, schema, source, table)
+            columns, keys, target, _source_columns = _table_metadata(
+                connection, schema, source, table,
+            )
             total = inspection["table_counts"][table]
             order = ",".join('"' + key + '"' for key in keys)
             while True:
