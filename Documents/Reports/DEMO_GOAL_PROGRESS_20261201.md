@@ -1,8 +1,8 @@
 # TrendScout Demo Goal Progress
 
-Updated: 2026-12-02
+Updated: 2026-12-03
 
-Local acceptance: incomplete; no weighted score is assigned until the real-AI and persistence criteria pass.
+Local acceptance: incomplete; provisional progress score is 53/100. Real-AI classification, full Collection persistence, Product/report persistence, and the complete four-source pipeline remain unverified.
 
 ## Completed
 
@@ -460,3 +460,11 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 - Sau khi owner xác nhận ba tài liệu và Chrome đã lưu phiên bản YouTube policy `d6-youtube-v2`, khởi động launcher local với owner-manual và cờ force-fresh one-shot. Một Fetch do UI khởi chạy tạo `POST /api/v1/fetches` HTTP 202; job hoàn tất với **50 video từ dữ liệu mới**, 0 bị từ chối và **0 keyword lưu**. Run là `PARTIAL`, không tính là nguồn keyword LIVE đạt.
 - Không tạo keyword, điểm hay chỉ số từ title/description/video evidence. YouTube Developer Policies hiện cấm dùng API Data để tạo dữ liệu/chỉ số mới hoặc dẫn xuất nếu chưa chấp nhận amendment/use case tương ứng; policy guide cũng yêu cầu không tạo derived metrics khi use case chưa được chấp thuận. Đã đối chiếu tài liệu chính thức ngày 2026-12-03: [YouTube Developer Policies](https://developers.google.com/youtube/terms/developer-policies), [Developer Policies guide](https://developers.google.com/youtube/terms/developer-policies-guide), [Additional policies on derived metrics](https://developers.google.com/youtube/terms/derived-metrics-policy).
 - Vì quyền dẫn xuất chưa được xác minh, dữ liệu YouTube tiếp tục là video evidence có provenance; query không được coi là keyword. Fresh Fetch chứng minh adapter/provider trả dữ liệu mới trong giới hạn 50 video, nhưng không đạt pipeline trích keyword/four-source completion.
+
+
+## Backend full-suite PostgreSQL rerun (2026-12-03)
+
+- Re-ran the complete Backend `unittest` discovery suite against the local PostgreSQL 18.7 database `trendscout_local_acceptance` on loopback. Tests use fixture-owned random `ts_test_*` schemas; the application schema `trendscout` was not targeted. TLS verification used the local test CA bundle through a process-local `certifi.where()` override; no package CA file was changed.
+- The first attempt used the root CA file without adding it to the active Python CA bundle and produced five PostgreSQL connection setup errors (`tls_validation_failed`). No assertion failures occurred in those tests. After using the existing combined local test CA bundle in the test process, the rerun completed: **1,365 tests, OK, 2 skipped**, 104.569 seconds. The two skipped tests are platform-specific and require Linux. Starlette/httpx emitted its existing deprecation warning.
+- A read-only PostgreSQL check after the suite found **0 remaining `ts_test_*` schemas**. The application schema and acceptance data were left intact.
+- Local provisional score remains **53/100** (A1 5/5, A2 7/10, A3 9/10, A4 11/15, A5 7/15, A6 2/15, A7 2/5, A8 1/10, A9 5/10, A10 4/5). This suite result does not change the unresolved live AI classification, Collection completion, full Top Hot coverage, Product/report persistence, dashboard reports, or four-source completion. Production acceptance remains 57%; no push or deployment.
