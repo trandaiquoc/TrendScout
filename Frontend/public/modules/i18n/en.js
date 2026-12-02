@@ -2001,6 +2001,7 @@ export const en = {
   "product-library.deleted": "Saved idea removed.",
   "product-library.delete-error": "Could not remove this idea.",
   "product-library.load-error": "The product library could not be loaded.",
+  "product-library.unavailable": "The saved product library is not available in this runtime.",
   "product-library.empty": "No saved product ideas match these filters.",
   "product-library.delete": "Remove from library",
   "product-library.confirm-delete": "Remove this saved idea from your library?",

@@ -181,7 +181,9 @@ async function sendRequestJson(path, {
         : (locale === 'en' ? 'Could not connect to the backend.' : 'Không kết nối được backend.'),
       null,
     );
-    notifyApiConnectivity(false, normalized);
+    const backendResponded = Number.isInteger(normalized.status)
+      && normalized.status >= 200 && normalized.status < 500;
+    notifyApiConnectivity(backendResponded, normalized);
     throw normalized;
   } finally {
     clearTimeout(timer);

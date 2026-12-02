@@ -324,15 +324,23 @@ export function initializeProductLibrary() {
       render(state.items, result.total || 0);
     } catch (error) {
       if (sequence !== state.sequence) return;
-      root?.replaceChildren(create('p', error?.message || label('product-library.load-error', 'The product library could not be loaded.')));
+      const code = error?.body?.detail?.code || error?.body?.code;
+      const unavailable = code === 'LOCAL_ROUTE_NOT_ALLOWED'
+        || code === 'AI_STORAGE_UNAVAILABLE';
+      const messageText = unavailable
+        ? label('product-library.unavailable', 'Saved product ideas are unavailable in this runtime.')
+        : error?.message || label('product-library.load-error', 'The product library could not be loaded.');
+      root?.replaceChildren(create('p', messageText));
       $('#product-library-count').textContent = '';
       $('#product-library-more').hidden = true;
       const message = $('#product-library-status-message');
       if (message) {
         message.replaceChildren();
-        const retry = create('button', label('product-library.retry', 'Try again'), 'button button-secondary');
-        retry.type = 'button'; retry.addEventListener('click', () => void load());
-        message.append(retry);
+        if (!unavailable) {
+          const retry = create('button', label('product-library.retry', 'Try again'), 'button button-secondary');
+          retry.type = 'button'; retry.addEventListener('click', () => void load());
+          message.append(retry);
+        }
       }
     }
   }

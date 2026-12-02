@@ -2001,6 +2001,7 @@ export const vi = {
   "product-library.deleted": "Đã gỡ ý tưởng đã lưu.",
   "product-library.delete-error": "Không thể gỡ ý tưởng này.",
   "product-library.load-error": "Không thể tải thư viện sản phẩm.",
+  "product-library.unavailable": "Thư viện gợi ý sản phẩm chưa khả dụng trong runtime này.",
   "product-library.empty": "Không có ý tưởng sản phẩm nào khớp bộ lọc.",
   "product-library.delete": "Gỡ khỏi thư viện",
   "product-library.confirm-delete": "Gỡ ý tưởng đã lưu này khỏi thư viện của bạn?",

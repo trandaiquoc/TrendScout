@@ -125,16 +125,19 @@ const YOUTUBE_APPROVAL_STATUSES = Object.freeze([
   'APPROVED_FOR_VERCEL_POSTGRES_RUNTIME',
 ]);
 
+export function sourceAvailableForOperation(source, capabilities) {
+  if (source?.enabled_for_current_operation !== true
+      || source?.operational_readiness === 'BLOCKED') return false;
+  return source.source_id !== 'youtube_video_search'
+    || YOUTUBE_APPROVAL_STATUSES.includes(capabilities?.youtube_workflow?.approval_status);
+}
+
 export function enabledFetchSourceIds(capabilities) {
-  const youtubeApproved = YOUTUBE_APPROVAL_STATUSES.includes(
-    capabilities?.youtube_workflow?.approval_status,
-  );
   const sources = new Map((Array.isArray(capabilities?.sources) ? capabilities.sources : [])
     .map((source) => [source?.source_id, source]));
   return enabledSourceIds(capabilities).filter((sourceId) => {
     const source = sources.get(sourceId);
-    return source?.operational_readiness !== 'BLOCKED'
-      && (sourceId !== 'youtube_video_search' || youtubeApproved);
+    return sourceAvailableForOperation(source, capabilities);
   });
 }
 
@@ -464,6 +467,7 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
   renderSerpApiProviderBudget(capabilities, translate);
   renderYouTubeBudget(capabilities, translate);
   const descriptors = new Map((Array.isArray(capabilities?.sources) ? capabilities.sources : []).map(source => [source.source_id, source]));
+  const readySourceIds = new Set(enabledFetchSourceIds(capabilities));
   sourceDescriptors = descriptors;
   const grid = document.querySelector('#source-registry-list');
   const readyList = document.querySelector('#source-ready-list');
@@ -629,8 +633,8 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
         if(url.protocol==='https:'&&!url.username&&!url.password){const link=document.createElement('a');link.textContent=translate('sources.official-docs');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';details.append(link);}
       } catch { /* An absent or invalid provider link is not shown. */ }
       card.append(details);
-      const enabled=descriptor.enabled_for_current_operation===true;
-      const display = sourceCapabilityDisplay(enabled, stale);
+      const ready = readySourceIds.has(descriptor.source_id);
+      const display = sourceCapabilityDisplay(ready, stale);
       card.classList.toggle('source-card--active',display.active);
       badge.textContent = translate(display.badgeKey);
       badge.classList.toggle('pill--green',display.active);
@@ -652,10 +656,10 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
       sourceCopy.append(sourceName, sourceStatus);
       sourceButton.append(sourceIcon, sourceCopy);
       sourceButton.addEventListener('click', () => showSourceDetail(descriptor.source_id, translate));
-      (enabled ? readyList : lockedList)?.append(sourceButton);
+      (ready ? readyList : lockedList)?.append(sourceButton);
     }
     if (descriptors.size) {
-      const first = [...descriptors.values()].find(item => item.enabled_for_current_operation === true)
+      const first = [...descriptors.values()].find(item => readySourceIds.has(item.source_id))
         || descriptors.values().next().value;
       if (first) showSourceDetail(first.source_id, translate);
     }
@@ -665,7 +669,7 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
   const activeNote = document.querySelector('#metric-active-sources-note');
   if (activeCount) {
     const count = Array.isArray(capabilities?.sources)
-      ? capabilities.sources.filter((source) => source.enabled_for_current_operation === true).length
+      ? enabledFetchSourceIds(capabilities).length
       : null;
     activeCount.textContent = count == null || stale ? '—'
       : new Intl.NumberFormat(document.documentElement.lang || 'vi').format(count);
@@ -677,7 +681,7 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
   const sidebarDot = document.querySelector('#sidebar-source-dot');
   const mainStatus = document.querySelector('#main-source-status');
   const sourceList = Array.isArray(capabilities?.sources) ? capabilities.sources : null;
-  const enabledSourceCount = sourceList?.filter((source) => source.enabled_for_current_operation === true).length;
+  const enabledSourceCount = sourceList ? readySourceIds.size : undefined;
   if (sidebarStatus) {
     sidebarStatus.textContent = sourceList && stale
       ? translate('source.sidebar-last-known-summary', { enabled: enabledSourceCount, total: sourceList.length })

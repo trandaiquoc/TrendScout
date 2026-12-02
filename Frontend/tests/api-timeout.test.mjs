@@ -120,7 +120,7 @@ test('identical concurrent page reads share one same-origin request', async () =
   }
 });
 
-test('API requests report transport connectivity for the startup status indicator', async () => {
+test('HTTP client errors do not report the backend as disconnected', async () => {
   const previous = {
     fetch: globalThis.fetch,
     document: globalThis.document,
@@ -143,9 +143,12 @@ test('API requests report transport connectivity for the startup status indicato
     assert.equal(events.at(-1).type, 'trendscout:api-connection');
     assert.deepEqual(events.at(-1).detail, { connected: true, code: null });
 
-    globalThis.fetch = async () => new Response('<html>Not found</html>', { status: 404 });
+    globalThis.fetch = async () => new Response(
+      JSON.stringify({ detail: { code: 'LOCAL_ROUTE_NOT_ALLOWED' } }),
+      { status: 404, headers: { 'Content-Type': 'application/json' } },
+    );
     await assert.rejects(getJson(`/api/v1/capabilities?invalid=${Date.now()}`));
-    assert.deepEqual(events.at(-1).detail, { connected: false, code: null });
+    assert.deepEqual(events.at(-1).detail, { connected: true, code: 'LOCAL_ROUTE_NOT_ALLOWED' });
 
     globalThis.fetch = async () => new Response(
       JSON.stringify({ detail: { code: 'POSTGRES_RUNTIME_UNAVAILABLE' } }),

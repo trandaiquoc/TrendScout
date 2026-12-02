@@ -7,6 +7,7 @@ import {
   canStartFetch,
   defaultFetchSourceIds,
   initialFetchDefaultSourceIds,
+  sourceAvailableForOperation,
 } from '../public/modules/capabilities.js';
 
 const KEY = 'trendscout.fetch-default-sources.v1';
@@ -100,6 +101,20 @@ test('blocked sources are excluded from the selectable Fetch list', () => {
   assert.deepEqual(initialFetchDefaultSourceIds(blockedCaps), [
     'wikimedia_pageviews_top_per_country',
   ]);
+});
+
+test('Sources screen locks YouTube until approval and operational readiness are both true', () => {
+  const youtube = caps.sources.find((source) => source.source_id === 'youtube_video_search');
+  assert.equal(sourceAvailableForOperation(youtube, caps), false);
+
+  const approved = {
+    ...caps,
+    youtube_workflow: { approval_status: 'APPROVED_FOR_LOCAL_RUNTIME' },
+  };
+  assert.equal(sourceAvailableForOperation(youtube, approved), true);
+
+  const blocked = { ...youtube, operational_readiness: 'BLOCKED' };
+  assert.equal(sourceAvailableForOperation(blocked, approved), false);
 });
 
 test('invalid saved data fails back to server defaults', () => {
