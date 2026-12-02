@@ -97,8 +97,13 @@ class GroqAdapter:
                                                **_safe_transport_detail(exc)}) from None
         if response.status_code == 429:
             retry_at = retry_at_from_headers(response.headers)
+            try:
+                provider_error = safe_provider_error_fields(response.json())
+            except (ValueError, TypeError):
+                provider_error = {}
             raise AIProviderError("AI_RATE_LIMITED", retry_at=retry_at,
-                                  diagnostics={"http_status": 429, "provider": self.provider_id})
+                                  diagnostics={"http_status": 429, "provider": self.provider_id,
+                                               **provider_error})
         if response.status_code in (401, 403):
             raise AIProviderError(
                 "AI_PROVIDER_ACCESS_DENIED",

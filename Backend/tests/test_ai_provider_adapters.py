@@ -95,7 +95,12 @@ class ProviderAdapterTests(unittest.TestCase):
 
     def test_cloudflare_provider_rate_limit_keeps_retry_metadata(self):
         client = httpx.Client(transport=httpx.MockTransport(
-            lambda _request: httpx.Response(429, headers={"Retry-After": "30"}),
+            lambda _request: httpx.Response(
+                429, headers={"Retry-After": "30"},
+                json={"success": False, "errors": [{
+                    "code": 1015, "message": "private rate limit details",
+                }]},
+            ),
         ))
         adapter = CloudflareWorkersAIAdapter("account", "fixture", client=client)
         with self.assertRaises(AIProviderError) as caught:
@@ -106,6 +111,8 @@ class ProviderAdapterTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "AI_RATE_LIMITED")
         self.assertIsNotNone(caught.exception.retry_at)
         self.assertEqual(caught.exception.diagnostics["http_status"], 429)
+        self.assertEqual(caught.exception.diagnostics["provider_error_code"], 1015)
+        self.assertNotIn("private", repr(caught.exception.diagnostics))
 
     def test_router_falls_back_when_groq_access_is_denied(self):
         def groq_response(_request):
@@ -220,7 +227,10 @@ class ProviderAdapterTests(unittest.TestCase):
 
     def test_router_preserves_primary_retry_after_when_fallback_times_out(self):
         def groq_rate_limited(_request):
-            return httpx.Response(429, headers={"Retry-After": "30"})
+            return httpx.Response(429, headers={"Retry-After": "30"}, json={"error": {
+                "type": "tokens", "code": "rate_limit_exceeded",
+                "message": "private TPM limit details",
+            }})
 
         def cloudflare_timeout(request):
             raise httpx.ReadTimeout("fallback timed out", request=request)
@@ -239,6 +249,11 @@ class ProviderAdapterTests(unittest.TestCase):
         self.assertIsNotNone(caught.exception.retry_at)
         self.assertEqual(caught.exception.diagnostics["provider_attempts"][0]["error_code"],
                          "AI_RATE_LIMITED")
+        self.assertEqual(caught.exception.diagnostics["provider_attempts"][0]["provider_error_type"],
+                         "tokens")
+        self.assertEqual(caught.exception.diagnostics["provider_attempts"][0]["provider_error_code"],
+                         "rate_limit_exceeded")
+        self.assertNotIn("private", repr(caught.exception.diagnostics))
         self.assertEqual(caught.exception.diagnostics["provider_attempts"][1]["transport_error"],
                          "TIMEOUT")
 
