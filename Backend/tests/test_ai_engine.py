@@ -327,6 +327,74 @@ def recommendation_response(messages):
 
 
 class OutputContractTests(unittest.TestCase):
+    def test_classification_prompt_binds_proposal_evidence_to_member_keywords(self):
+        prompt = AIService._classification_messages([{
+            "id": "group-1", "canonical_keyword_identity": "water bottle",
+            "display_keyword": "water bottle", "durable_keyword_ids": ["keyword-1"],
+            "categories": [], "source_ids": [], "source_records": [],
+            "data_mode": "SYNTHETIC", "entity_identity": None,
+            "evidence_ids": ["evidence-1"], "evidence_references": [],
+            "evidence_coverage": [], "removed_collection_ids": [],
+        }], [], public_data=False)
+        self.assertIn("Every proposal evidence_id must belong to at least one keyword_id in that same proposal",
+                      prompt[0]["content"])
+        self.assertIn("A classification reason may repeat a number only when that exact number is part of the keyword text",
+                      prompt[0]["content"])
+        self.assertIn("A digit may appear in a Collection name only when that same number is part of a supporting keyword",
+                      prompt[0]["content"])
+
+    def test_classification_proposal_allows_only_source_supported_numbers_in_name(self):
+        value = {
+            "classifications": [
+                {"keyword_id": "keyword-a", "collection_id": None,
+                 "score": 0.5, "reason": "These related terms can be reviewed together."},
+                {"keyword_id": "keyword-b", "collection_id": None,
+                 "score": 0.5, "reason": "These related terms can be reviewed together."},
+            ],
+            "proposals": [{
+                "name": "2026 home decor", "description": "Related home decor topics.",
+                "keyword_ids": ["keyword-a", "keyword-b"],
+                "reason": "The supplied terms share a topic.", "score": 0.5,
+                "uncertainty": "This grouping does not establish demand.",
+                "evidence_ids": ["evidence-a", "evidence-b"],
+            }],
+        }
+        accepted = validate_classification(
+            value, keyword_ids={"keyword-a", "keyword-b"}, collection_ids=set(),
+            evidence_ids={"evidence-a", "evidence-b"},
+            evidence_by_keyword={"keyword-a": {"evidence-a"}, "keyword-b": {"evidence-b"}},
+            keyword_text_by_id={"keyword-a": "2026 home decor", "keyword-b": "home accessories"},
+        )
+        self.assertEqual(accepted["proposals"][0]["name"], "2026 home decor")
+
+        value["proposals"][0]["name"] = "2027 home decor"
+        with self.assertRaises(InvalidAIOutput) as caught:
+            validate_classification(
+                value, keyword_ids={"keyword-a", "keyword-b"}, collection_ids=set(),
+                evidence_ids={"evidence-a", "evidence-b"},
+                evidence_by_keyword={"keyword-a": {"evidence-a"}, "keyword-b": {"evidence-b"}},
+                keyword_text_by_id={"keyword-a": "2026 home decor", "keyword-b": "home accessories"},
+            )
+        self.assertEqual(caught.exception.diagnostics["reason_code"], "UNSUPPORTED_NUMERIC_CLAIM")
+
+    def test_classification_reason_allows_a_source_number_but_not_an_added_number(self):
+        value = {"classifications": [{
+            "keyword_id": "keyword-a", "collection_id": None, "score": 0.5,
+            "reason": "The source keyword includes 2026.",
+        }], "proposals": []}
+        accepted = validate_classification(
+            value, keyword_ids={"keyword-a"}, collection_ids=set(), evidence_ids={"evidence-a"},
+            keyword_text_by_id={"keyword-a": "2026 home decor"},
+        )
+        self.assertEqual(len(accepted["classifications"]), 1)
+        value["classifications"][0]["reason"] = "This is a 2027 trend."
+        with self.assertRaises(InvalidAIOutput) as caught:
+            validate_classification(
+                value, keyword_ids={"keyword-a"}, collection_ids=set(), evidence_ids={"evidence-a"},
+                keyword_text_by_id={"keyword-a": "2026 home decor"},
+            )
+        self.assertEqual(caught.exception.diagnostics["reason_code"], "UNSUPPORTED_NUMERIC_CLAIM")
+
     @staticmethod
     def recommendation():
         return {"recommendations": [{

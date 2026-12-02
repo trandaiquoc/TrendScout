@@ -8,6 +8,7 @@ from threading import local
 import httpx
 
 from app.ai.provider_contract import AIProviderError, VerifiedModel, retry_at_from_headers
+from app.ai.schemas import provider_json_schema
 
 API_BASE = "https://api.groq.com/openai/v1"
 MODEL_LIMITS = {
@@ -115,7 +116,7 @@ class GroqAdapter:
             "response_format": {
                 "type": "json_schema",
                 "json_schema": {"name": "trendscout_ai_output", "strict": True,
-                                 "schema": schema},
+                                 "schema": provider_json_schema(schema)},
             },
         })
         choices = payload.get("choices")

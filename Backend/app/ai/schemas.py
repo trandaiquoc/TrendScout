@@ -101,11 +101,12 @@ RECOMMENDATION_SCHEMA = {
     },
 }
 
-_FORBIDDEN_NUMERIC_CLAIM = re.compile(
+_UNSUPPORTED_NUMERIC_METRIC = re.compile(
     r"(?:\$\s*\d|\bUSD\s*\d|\b\d+(?:[.,]\d+)?\s*dollars?\b|"
-    r"\b\d+(?:[.,]\d+)?\s*(?:%|percent|million|billion|thousand)\b|\b\d{2,}\b)",
+    r"\b\d+(?:[.,]\d+)?\s*(?:%|percent|million|billion|thousand)\b)",
     re.IGNORECASE,
 )
+_NUMERIC_LITERAL = re.compile(r"\b\d{2,}\b")
 _UNSUPPORTED_COMMERCIAL_ASSERTION = re.compile(
     r"\bguarantee(?:d)?(?:\s+\w+){0,3}\s+(?:sales?|revenue|buyers?|profits?|margins?)\b|"
     r"\b(?:estimated|projected|forecast|predicted)\s+(?:\w+\s+){0,3}"
@@ -160,6 +161,20 @@ def classification_schema_for(*, keyword_ids, collection_ids, evidence_ids):
         proposal["evidence_ids"].update(minItems=1, maxItems=len(evidence_ids), uniqueItems=True)
         proposal["evidence_ids"]["items"]["enum"] = evidence_ids
     return schema
+
+
+def provider_json_schema(value):
+    """Project the schema to provider-supported JSON Schema keywords.
+
+    Application validators enforce set uniqueness after parsing because Groq's
+    Structured Outputs subset rejects `uniqueItems`.
+    """
+    if isinstance(value, dict):
+        return {key: provider_json_schema(item) for key, item in value.items()
+                if key != "uniqueItems"}
+    if isinstance(value, list):
+        return [provider_json_schema(item) for item in value]
+    return value
 
 
 def recommendation_schema_for(*, keyword_ids, evidence_ids):
@@ -227,7 +242,8 @@ def _score(value):
     return (type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1)
 
 
-def validate_classification(value, *, keyword_ids, collection_ids, evidence_ids, evidence_by_keyword=None):
+def validate_classification(value, *, keyword_ids, collection_ids, evidence_ids,
+                             evidence_by_keyword=None, keyword_text_by_id=None):
     if not isinstance(value, dict) or set(value) != {"classifications", "proposals"}:
         raise InvalidAIOutput("UNEXPECTED_OBJECT_FIELDS", field_path="$",
                               expected_constraint="classifications_and_proposals_only")
@@ -274,7 +290,14 @@ def validate_classification(value, *, keyword_ids, collection_ids, evidence_ids,
             raise InvalidAIOutput("INVALID_TEXT_LENGTH_OR_ENCODING",
                                   field_path=f"classifications[{index}].reason",
                                   expected_constraint="utf8_string_at_most_400")
-        claim_reason = _unsupported_claim_reason(row["reason"])
+        allowed_numeric_literals = ()
+        if isinstance(keyword_text_by_id, dict):
+            allowed_numeric_literals = _NUMERIC_LITERAL.findall(
+                keyword_text_by_id.get(keyword_id, "")
+            )
+        claim_reason = _unsupported_claim_reason(
+            row["reason"], allowed_numeric_literals=allowed_numeric_literals,
+        )
         if claim_reason:
             raise InvalidAIOutput(claim_reason, field_path=f"classifications[{index}].reason",
                                   expected_constraint="no_unverified_numeric_or_commercial_claim")
@@ -346,7 +369,13 @@ def validate_classification(value, *, keyword_ids, collection_ids, evidence_ids,
             raise InvalidAIOutput("INVALID_SCORE", field_path=f"{base_path}.score",
                                   expected_constraint="finite_number_between_0_and_1")
         for field in ("name", "description", "reason", "uncertainty"):
-            claim_reason = _unsupported_claim_reason(proposal[field])
+            allowed_numeric_literals = ()
+            if field == "name" and isinstance(keyword_text_by_id, dict):
+                support_text = " ".join(keyword_text_by_id.get(item, "") for item in members)
+                allowed_numeric_literals = _NUMERIC_LITERAL.findall(support_text)
+            claim_reason = _unsupported_claim_reason(
+                proposal[field], allowed_numeric_literals=allowed_numeric_literals,
+            )
             if claim_reason:
                 raise InvalidAIOutput(claim_reason, field_path=f"{base_path}.{field}",
                                       expected_constraint="no_unverified_numeric_or_commercial_claim")
@@ -489,8 +518,11 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
     return {"recommendations": result}
 
 
-def _unsupported_claim_reason(text):
-    if _FORBIDDEN_NUMERIC_CLAIM.search(text):
+def _unsupported_claim_reason(text, *, allowed_numeric_literals=()):
+    if _UNSUPPORTED_NUMERIC_METRIC.search(text):
+        return "UNSUPPORTED_NUMERIC_CLAIM"
+    allowed = set(allowed_numeric_literals)
+    if any(value not in allowed for value in _NUMERIC_LITERAL.findall(text)):
         return "UNSUPPORTED_NUMERIC_CLAIM"
     if _UNSUPPORTED_COMMERCIAL_ASSERTION.search(text):
         return "UNSUPPORTED_COMMERCIAL_CLAIM"

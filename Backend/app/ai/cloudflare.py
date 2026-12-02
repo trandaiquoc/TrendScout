@@ -9,6 +9,7 @@ from urllib.parse import quote
 import httpx
 
 from app.ai.provider_contract import AIProviderError, VerifiedModel, retry_at_from_headers
+from app.ai.schemas import provider_json_schema
 
 API_BASE = "https://api.cloudflare.com/client/v4/accounts"
 MODEL_LIMITS = {
@@ -119,8 +120,7 @@ class CloudflareWorkersAIAdapter:
             "max_tokens": max_tokens,
             "response_format": {
                 "type": "json_schema",
-                "json_schema": {"name": "trendscout_ai_output", "strict": True,
-                                 "schema": schema},
+                "json_schema": provider_json_schema(schema),
             },
         })
         result = payload.get("result")

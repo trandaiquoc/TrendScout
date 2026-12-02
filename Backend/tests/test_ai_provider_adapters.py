@@ -10,12 +10,16 @@ from app.ai.groq import GroqAdapter
 from app.ai.provider import AIProviderRouter
 from app.ai.provider_contract import AIProviderError
 
-
 SCHEMA = {
     "type": "object",
     "properties": {"ok": {"type": "boolean"}},
     "required": ["ok"],
     "additionalProperties": False,
+}
+SCHEMA_WITH_UNIQUE_ITEMS = {
+    "type": "object", "properties": {"ids": {"type": "array", "items": {"type": "string"},
+                                                  "uniqueItems": True}},
+    "required": ["ids"], "additionalProperties": False,
 }
 
 
@@ -24,6 +28,8 @@ class ProviderAdapterTests(unittest.TestCase):
         def respond(request):
             body = json.loads(request.content)
             self.assertEqual(body["response_format"]["type"], "json_schema")
+            self.assertTrue(body["response_format"]["json_schema"]["strict"])
+            self.assertEqual(body["response_format"]["json_schema"]["schema"], SCHEMA)
             return httpx.Response(200, json={
                 "id": "gen-abc123", "model": "openai/gpt-oss-20b",
                 "choices": [{"finish_reason": "stop",
@@ -43,8 +49,32 @@ class ProviderAdapterTests(unittest.TestCase):
         self.assertEqual(verified.context_tokens, 131_072)
         self.assertEqual(verified.max_output_tokens, 65_536)
 
+    def test_provider_schema_projection_leaves_unique_item_validation_to_app(self):
+        expected = {
+            "type": "object", "properties": {"ids": {"type": "array", "items": {"type": "string"}}},
+            "required": ["ids"], "additionalProperties": False,
+        }
+
+        def groq_response(request):
+            body = json.loads(request.content)
+            self.assertEqual(body["response_format"]["json_schema"]["schema"], expected)
+            return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+                "message": {"content": '{"ids":[]}'} }], "usage": {}})
+
+        adapter = GroqAdapter("fixture", client=httpx.Client(transport=httpx.MockTransport(groq_response)))
+        adapter.complete(adapter.verify_model("openai/gpt-oss-20b"), messages=[],
+                         schema=SCHEMA_WITH_UNIQUE_ITEMS, max_tokens=32)
+
     def test_cloudflare_model_verification_and_usage_mapping(self):
         def respond(request):
+            body = json.loads(request.content)
+            projected_schema = {
+                "type": "object", "properties": {"ids": {"type": "array", "items": {"type": "string"}}},
+                "required": ["ids"], "additionalProperties": False,
+            }
+            self.assertEqual(body["response_format"], {
+                "type": "json_schema", "json_schema": projected_schema,
+            })
             return httpx.Response(200, json={"result": {
                 "id": "chatcmpl-fixture", "choices": [{
                     "finish_reason": "stop", "message": {"content": '{"ok":true}'},
@@ -56,7 +86,7 @@ class ProviderAdapterTests(unittest.TestCase):
         adapter = CloudflareWorkersAIAdapter("account", "fixture", client=client)
         verified = adapter.verify_model("@cf/openai/gpt-oss-20b")
         content, usage, retry_at = adapter.complete(
-            verified, messages=[], schema=SCHEMA, max_tokens=32,
+            verified, messages=[], schema=SCHEMA_WITH_UNIQUE_ITEMS, max_tokens=32,
         )
         self.assertEqual(json.loads(content), {"ok": True})
         self.assertEqual(usage, {"input_tokens": 10, "output_tokens": 3})
@@ -82,6 +112,9 @@ class ProviderAdapterTests(unittest.TestCase):
             return httpx.Response(403)
 
         def cloudflare_response(request):
+            body = json.loads(request.content)
+            if body["response_format"] != {"type": "json_schema", "json_schema": SCHEMA}:
+                return httpx.Response(400)
             return httpx.Response(200, json={"result": {
                 "choices": [{"finish_reason": "stop",
                              "message": {"content": '{"ok":true}'}}],

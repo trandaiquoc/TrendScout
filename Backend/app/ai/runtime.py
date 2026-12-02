@@ -41,7 +41,7 @@ from app.sources.ai_transfer_policy import (
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID
 
 STATE_KEY = "trendscout-ai-engine-v1"
-PROMPT_VERSION = "trendscout-semantic-v2"
+PROMPT_VERSION = "trendscout-semantic-v6"
 RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v3"
 SCHEMA_VERSION = "trendscout-ai-json-v2"
 POLICY_VERSION = "free-source-transfer-public-data-v1"
@@ -1745,7 +1745,13 @@ class AIService:
             "Only choose a Collection marked auto_match=true for automatic assignment; treat other Collections as context. "
             "Do not infer demand, search volume, purchase intent, or profitability. Scores are your own review estimates, "
             "not probabilities or validated accuracy. Propose a new Collection only for a coherent group of at least two "
-            "unassigned keywords; evidence_ids must come only from supplied evidence IDs. Qualitative mentions of "
+            "unassigned keywords. Every proposal evidence_id must belong to at least one keyword_id in that same "
+            "proposal; never cite evidence belonging only to a different keyword. Use only supplied evidence IDs. "
+            "Do not add numeric metrics, dates, percentages, prices, volumes, sales, or demand claims. "
+            "A classification reason may repeat a number only when that exact number is part of the keyword text. "
+            "A digit may appear in a Collection name only when that same number is part of a supporting keyword. "
+            "Use a concise qualitative name and omit unsupported claims. "
+            "Qualitative mentions of "
             "demand, prices, sales, buyers, or certification are allowed only as research questions or verification steps; "
             "do not state them as measured or established facts. Return only the required JSON."
         )
@@ -2176,6 +2182,8 @@ class AIService:
                         parsed, keyword_ids={group["id"] for group in batch},
                         collection_ids=collection_ids, evidence_ids=batch_evidence_ids,
                         evidence_by_keyword=evidence_by_keyword,
+                        keyword_text_by_id={group["id"]: group.get("display_keyword", "")
+                                            for group in batch},
                     )
                 except InvalidAIOutput as exc:
                     self._save_batch_profile(self.config.collection_model,
