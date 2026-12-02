@@ -162,6 +162,32 @@ class ProviderAdapterTests(unittest.TestCase):
              "error_code": "AI_PROVIDER_UNAVAILABLE", "transport_error": "TIMEOUT"},
         ])
 
+    def test_router_records_only_safe_transport_classes_for_network_errors(self):
+        def connect_error(request):
+            error = httpx.ConnectError("secret request details must not persist", request=request)
+            error.__cause__ = PermissionError(1, "secret socket detail")
+            raise error
+
+        router = AIProviderRouter(
+            groq_api_key="fixture", cloudflare_account_id="account",
+            cloudflare_api_token="fixture", fallback_model_id="@cf/openai/gpt-oss-20b",
+            groq_client=httpx.Client(transport=httpx.MockTransport(connect_error)),
+            cloudflare_client=httpx.Client(transport=httpx.MockTransport(connect_error)),
+        )
+        verified = router.verify_model("openai/gpt-oss-20b")
+        with self.assertRaises(AIProviderError) as caught:
+            router.complete(verified, messages=[], schema=SCHEMA, max_tokens=32)
+
+        diagnostics = caught.exception.diagnostics
+        self.assertEqual(diagnostics["transport_error"], "NETWORK")
+        self.assertEqual(diagnostics["transport_class"], "ConnectError")
+        self.assertEqual(diagnostics["transport_cause_class"], "PermissionError")
+        self.assertEqual(diagnostics["transport_errno"], 1)
+        self.assertEqual([attempt["transport_class"]
+                          for attempt in diagnostics["provider_attempts"]],
+                         ["ConnectError", "ConnectError"])
+        self.assertNotIn("secret request details", repr(diagnostics))
+
     def test_router_preserves_primary_retry_after_when_fallback_times_out(self):
         def groq_rate_limited(_request):
             return httpx.Response(429, headers={"Retry-After": "30"})

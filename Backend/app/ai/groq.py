@@ -18,6 +18,21 @@ MODEL_LIMITS = {
 _SAFE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,249}$")
 
 
+def _safe_transport_detail(exc):
+    cause = exc.__cause__ or exc.__context__
+    for _ in range(4):
+        if cause is None:
+            break
+        detail = {"transport_cause_class": type(cause).__name__}
+        error_number = getattr(cause, "errno", None)
+        if type(error_number) is int:
+            detail["transport_errno"] = error_number
+        if len(detail) > 1:
+            return detail
+        cause = cause.__cause__ or cause.__context__
+    return {}
+
+
 class GroqAdapter:
     provider_id = "groq"
     provider_name = "GroqCloud"
@@ -61,16 +76,20 @@ class GroqAdapter:
                                   diagnostics={"provider": self.provider_id,
                                                "model": json_body.get("model") if isinstance(json_body, dict) else None,
                                                "transport_error": "TIMEOUT"}) from None
-        except httpx.NetworkError:
+        except httpx.NetworkError as exc:
             raise AIProviderError("AI_PROVIDER_UNAVAILABLE",
                                   diagnostics={"provider": self.provider_id,
                                                "model": json_body.get("model") if isinstance(json_body, dict) else None,
-                                               "transport_error": "NETWORK"}) from None
-        except httpx.ProtocolError:
+                                               "transport_error": "NETWORK",
+                                               "transport_class": type(exc).__name__,
+                                               **_safe_transport_detail(exc)}) from None
+        except httpx.ProtocolError as exc:
             raise AIProviderError("AI_PROVIDER_UNAVAILABLE",
                                   diagnostics={"provider": self.provider_id,
                                                "model": json_body.get("model") if isinstance(json_body, dict) else None,
-                                               "transport_error": "PROTOCOL"}) from None
+                                               "transport_error": "PROTOCOL",
+                                               "transport_class": type(exc).__name__,
+                                               **_safe_transport_detail(exc)}) from None
         if response.status_code == 429:
             retry_at = retry_at_from_headers(response.headers)
             raise AIProviderError("AI_RATE_LIMITED", retry_at=retry_at,

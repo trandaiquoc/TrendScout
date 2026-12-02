@@ -146,7 +146,8 @@ class AIProviderRouter:
                     diagnostic = error.diagnostics or {}
                     attempt = {"provider": attempted_provider, "model": attempted_model,
                                "error_code": error.code}
-                    for key in ("transport_error", "http_status"):
+                    for key in ("transport_error", "transport_class", "transport_cause_class",
+                                "transport_errno", "http_status"):
                         if key in diagnostic:
                             attempt[key] = diagnostic[key]
                     attempts.append(attempt)

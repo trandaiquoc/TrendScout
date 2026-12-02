@@ -41,6 +41,14 @@ def sanitize_provider_diagnostics(value):
     """Retain only bounded routing metadata suitable for persisted job records."""
     if not isinstance(value, dict):
         return None
+    transport_classes = {
+        "CloseError", "ConnectError", "LocalProtocolError", "NetworkError",
+        "ProxyError", "ReadError", "RemoteProtocolError", "WriteError",
+    }
+    transport_cause_classes = {
+        "ConnectionRefusedError", "ConnectionResetError", "gaierror", "SSLError",
+        "PermissionError", "TimeoutError", "OSError", "error",
+    }
     result = {}
     status = value.get("http_status")
     if type(status) is int and 100 <= status <= 599:
@@ -70,6 +78,13 @@ def sanitize_provider_diagnostics(value):
                 safe_item["error_code"] = code
             if item.get("transport_error") in {"TIMEOUT", "NETWORK", "PROTOCOL"}:
                 safe_item["transport_error"] = item["transport_error"]
+            if item.get("transport_class") in transport_classes:
+                safe_item["transport_class"] = item["transport_class"]
+            if item.get("transport_cause_class") in transport_cause_classes:
+                safe_item["transport_cause_class"] = item["transport_cause_class"]
+            transport_errno = item.get("transport_errno")
+            if type(transport_errno) is int and 0 <= transport_errno <= 65535:
+                safe_item["transport_errno"] = transport_errno
             status_code = item.get("http_status")
             if type(status_code) is int and 100 <= status_code <= 599:
                 safe_item["http_status"] = status_code
@@ -96,6 +111,13 @@ def sanitize_provider_diagnostics(value):
             result["routing_funnel"] = safe_funnel
     if value.get("transport_error") in {"TIMEOUT", "NETWORK", "PROTOCOL"}:
         result["transport_error"] = value["transport_error"]
+    if value.get("transport_class") in transport_classes:
+        result["transport_class"] = value["transport_class"]
+    if value.get("transport_cause_class") in transport_cause_classes:
+        result["transport_cause_class"] = value["transport_cause_class"]
+    transport_errno = value.get("transport_errno")
+    if type(transport_errno) is int and 0 <= transport_errno <= 65535:
+        result["transport_errno"] = transport_errno
     if value.get("finish_reason") in {"stop", "length", "content_filter", "error"}:
         result["finish_reason"] = value["finish_reason"]
     if value.get("response_state") in {
