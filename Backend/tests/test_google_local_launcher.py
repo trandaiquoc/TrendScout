@@ -25,17 +25,10 @@ class LocalWebLauncherTests(unittest.TestCase):
 
     def test_vercel_runtime_does_not_load_local_env_file(self):
         with patch.dict(os.environ, {"VERCEL": "1"}, clear=False), \
-             patch.object(local_launcher, "create_normal_google_live_app", return_value=object()), \
-             patch.object(local_launcher, "run_normal_google_live"):
+             self.assertRaises(SystemExit):
             local_launcher.main(["--port", "8125"])
 
         self.local_env_loader.assert_not_called()
-
-    def test_owner_manual_runtime_is_limited_to_linux_or_windows_2(self):
-        self.assertTrue(local_launcher.owner_manual_runtime_supported("win32", "DESKTOP-ICECOET"))
-        self.assertTrue(local_launcher.owner_manual_runtime_supported("linux", "another-linux-host"))
-        self.assertFalse(local_launcher.owner_manual_runtime_supported("win32", "DESKTOP-OTHER"))
-        self.assertFalse(local_launcher.owner_manual_runtime_supported("darwin", "owner-mac"))
 
     def test_local_web_policy_uses_the_windows_source_profile(self):
         with patch.dict(os.environ, {
@@ -64,10 +57,10 @@ class LocalWebLauncherTests(unittest.TestCase):
         self.assertNotIn("allow_initial_youtube_acceptance", composition.keywords)
         self.assertTrue(composition.keywords["preserve_expired_data"])
         self.assertEqual(composition.keywords["youtube_max_queries"], 1)
-        self.assertFalse(composition.keywords["youtube_manual_live"])
+        self.assertTrue(composition.keywords["youtube_manual_live"])
         run_app.assert_called_once_with(create_app.return_value, port=8123)
 
-    def test_default_runtime_keeps_scheduled_youtube_limits(self):
+    def test_default_runtime_enables_owner_triggered_youtube_fetch(self):
         with patch.object(local_launcher, "create_normal_google_live_app", return_value=object()) as create_app, \
              patch.object(local_launcher, "run_normal_google_live"):
             local_launcher.main(["--port", "8124"])
@@ -75,9 +68,9 @@ class LocalWebLauncherTests(unittest.TestCase):
         composition = create_app.call_args.kwargs["composition_factory"]
         self.assertIsInstance(composition, partial)
         self.assertNotIn("allow_initial_youtube_acceptance", composition.keywords)
-        self.assertFalse(composition.keywords["preserve_expired_data"])
-        self.assertEqual(composition.keywords["youtube_max_queries"], 2)
-        self.assertFalse(composition.keywords["youtube_manual_live"])
+        self.assertTrue(composition.keywords["preserve_expired_data"])
+        self.assertEqual(composition.keywords["youtube_max_queries"], 1)
+        self.assertTrue(composition.keywords["youtube_manual_live"])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux owner-host compatibility test")
     def test_owner_manual_live_designates_only_the_detected_linux_host(self):
@@ -130,11 +123,17 @@ class LocalWebLauncherTests(unittest.TestCase):
         self.assertEqual(composition.keywords["google_settings"].youtube_live_host,
                          "DESKTOP-ICECOET")
 
-    @unittest.skipUnless(sys.platform.startswith("win"), "Windows manual host guard")
-    def test_windows_rejects_other_hosts_for_owner_manual_live(self):
+    @unittest.skipUnless(sys.platform.startswith("win"), "Windows local manual mode")
+    def test_windows_local_manual_mode_is_not_limited_to_one_host_name(self):
         with patch.object(local_launcher.socket, "gethostname", return_value="DESKTOP-OTHER"), \
-             self.assertRaises(SystemExit):
+             patch.object(local_launcher, "create_normal_google_live_app", return_value=object()) as create_app, \
+             patch.object(local_launcher, "run_normal_google_live"):
             local_launcher.main(["--youtube-owner-manual-live"])
+
+        composition = create_app.call_args.kwargs["composition_factory"]
+        self.assertTrue(composition.keywords["youtube_manual_live"])
+        self.assertEqual(composition.keywords["google_settings"].youtube_live_host,
+                         "DESKTOP-OTHER")
 
     @unittest.skipUnless(sys.platform.startswith("win"), "Windows 2 owner-host test")
     def test_windows_2_manual_mode_rejects_vercel(self):

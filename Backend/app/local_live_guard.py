@@ -58,7 +58,7 @@ class LocalLiveGuard:
             "/api/v1/scheduler", "/api/v1/runs/history",
         }
         ai_read = method == "GET" and (
-            path == "/api/v1/ai/capabilities"
+            path in {"/api/v1/ai/capabilities", "/api/v1/ai/product-ideas"}
             or re.fullmatch(r"/api/v1/ai/jobs/[A-Za-z0-9_-]{1,80}", path)
         )
         ai_write = (
@@ -84,7 +84,7 @@ class LocalLiveGuard:
                 "/api/v1/collections/reclassify-cached",
             }
         ) or (method == "POST" and re.fullmatch(
-            rf"/api/v1/collections/(?:reconciliation/reconcile-[0-9a-f-]{{36}}/rollback|[^/]{{1,64}}/merge|{collection_id}/keywords|suggestions/(?:[0-9a-f-]{{36}}|prop_[0-9a-f]{{32}})/(?:accept|reject))", path
+            rf"/api/v1/collections/(?:jobs/[^/]{{1,64}}/resume|reconciliation/reconcile-[0-9a-f-]{{36}}/rollback|[^/]{{1,64}}/merge|{collection_id}/keywords|suggestions/(?:[0-9a-f-]{{36}}|prop_[0-9a-f]{{32}})/(?:accept|reject))", path
         )) or (method == "PATCH" and re.fullmatch(
             rf"/api/v1/collections/{collection_id}", path
         )) or (method == "DELETE" and re.fullmatch(
@@ -96,7 +96,7 @@ class LocalLiveGuard:
             "/privacy", "/terms", "/privacy.html", "/terms.html", "/policy.css",
         }
         frontend_asset = method == "GET" and (
-            path in {"/app.js", "/styles.css", "/phoenix.css"}
+            path in {"/app.js", "/styles.css", "/phoenix.css", "/favicon.svg"}
             or path.startswith(("/modules/", "/assets/", "/licenses/"))
         )
         frontend_detail = method == "GET" and re.fullmatch(

@@ -79,7 +79,10 @@ def _valid_particle_free_lineage(value):
         and isinstance(value.get("generation_id"), str)
         and _SAFE_LINEAGE_GENERATION.fullmatch(value["generation_id"])
     )
-CLASSIFICATION_OUTPUT_TOKENS_PER_KEYWORD = 160
+# Classification output includes per-keyword decisions, collection proposals,
+# rationale, and evidence references. Reserve the provider's 8K output-token
+# minute budget across each request instead of sending oversized batches.
+CLASSIFICATION_OUTPUT_TOKENS_PER_KEYWORD = 2048
 ATTEMPT_RETENTION_SECONDS = 24 * 60 * 60
 _SAFE_LINEAGE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,249}$")
 _SAFE_LINEAGE_PROVIDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,79}$")

@@ -10,12 +10,27 @@ from pathlib import Path
 
 from app.google_live_settings import GoogleLiveSettings
 from app.local_environment import LocalEnvironmentError, load_local_environment
-from app.main import create_normal_google_live_app, run_normal_google_live
-from app.orchestration.normal_google_live_composition import (
-    normal_google_live_composition,
+
+# Importing app.main constructs its conventional module-level app immediately.
+# That default app must not attempt to initialize the local PostgreSQL runtime;
+# the guarded PostgreSQL app is created explicitly in main() below.
+_postgres_runtime_enabled_for_launcher = os.environ.get(
+    "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED", ""
 )
-from app.orchestration.postgres_live_composition import postgres_live_composition
-from app.settings import Settings
+if _postgres_runtime_enabled_for_launcher.strip().lower() in {"1", "true", "yes", "on"}:
+    os.environ["TREND_SCOUT_POSTGRES_RUNTIME_ENABLED"] = "false"
+
+from app.main import create_normal_google_live_app, run_normal_google_live  # noqa: E402
+from app.orchestration.normal_google_live_composition import (  # noqa: E402
+    normal_google_live_composition,
+)  # noqa: E402
+from app.orchestration.postgres_live_composition import postgres_live_composition  # noqa: E402
+from app.settings import Settings  # noqa: E402
+
+if _postgres_runtime_enabled_for_launcher.strip().lower() in {"1", "true", "yes", "on"}:
+    os.environ["TREND_SCOUT_POSTGRES_RUNTIME_ENABLED"] = (
+        _postgres_runtime_enabled_for_launcher
+    )
 
 
 def _create_firestore_shared_live_client(*, refresh_credentials=False):

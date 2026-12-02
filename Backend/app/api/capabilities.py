@@ -511,7 +511,15 @@ async def capabilities(request: Request, response: Response):
                         elif sync_status == "POLICY_MISMATCH":
                             block_reason = "POLICY_MISMATCH"
                 elif (isinstance(runtime_metadata, dict)
-                      and runtime_metadata.get("quota_unknown_pools")):
+                      and runtime_metadata.get("quota_unknown_pools")
+                      and not (
+                          settings.environment_profile == "local"
+                          and distributed is not None
+                          and distributed.data_mode == "LIVE"
+                          and (getattr(distributed, "normal_google_live", False)
+                               or getattr(distributed, "normal_bing_live", False)
+                               or getattr(distributed, "normal_youtube_live", False))
+                      )):
                     enabled = False
                     block_reason = "QUOTA_UNKNOWN"
             except Exception:

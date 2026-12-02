@@ -8,6 +8,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -1273,6 +1274,45 @@ class GoogleRuntimeAndStorageTests(unittest.IsolatedAsyncioTestCase):
                              ["enabled_sources"])
         finally:
             directory.cleanup()
+
+    async def test_unknown_account_quota_does_not_disable_approved_live_gateways(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_dir = root / "google-state"
+            state_dir.mkdir(mode=0o700)
+            store = CollectionStore(root / "collections.sqlite", data_mode_scope="LIVE")
+
+            class Credentials:
+                def resolve(self, reference):
+                    return FAKE_KEY if reference == "SERPAPI_API_KEY" else None
+
+            config = GoogleLiveSettings(
+                trends_approved=True,
+                serp_approved=True,
+                bing_approved=True,
+                policy_migration_approved=True,
+                account_api_approved=True,
+            )
+            failed_account_read = AsyncMock(side_effect=RuntimeError("offline fixture"))
+            with patch.object(
+                SerpApiAccountClient, "controlled_network", failed_account_read,
+            ):
+                async with normal_google_live_composition(
+                    user_agent="TrendScoutTest/1.0 (https://example.invalid)",
+                    state_directory=state_dir,
+                    google_settings=config,
+                    credential_provider=Credentials(),
+                    collection_store=store,
+                    utcnow=lambda: NOW,
+                ) as facade:
+                    self.assertEqual(facade.google_account_quota_state["status"], "UNAVAILABLE")
+                    self.assertEqual(facade.google_capabilities["trends_discovery"],
+                                     "LIVE_CONFIGURED")
+                    self.assertEqual(facade.google_capabilities["serp_verification"],
+                                     "LIVE_CONFIGURED")
+                    self.assertEqual(facade.google_capabilities["bing_serp_verification"],
+                                     "LIVE_CONFIGURED")
+                    self.assertTrue(facade.normal_bing_live)
 
     def test_provider_switch_does_not_create_duplicate_keyword_identity(self):
         common = {

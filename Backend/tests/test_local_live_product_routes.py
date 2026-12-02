@@ -16,6 +16,8 @@ class LocalLiveProductRouteTests(unittest.IsolatedAsyncioTestCase):
         @app.get("/api/v1/analytics/overview")
         @app.get("/api/v1/dashboard/bootstrap")
         @app.get("/api/v1/sources/library")
+        @app.get("/api/v1/ai/product-ideas")
+        @app.get("/favicon.svg")
         @app.get("/api/v1/scheduler")
         @app.get("/api/v1/runs/history")
         @app.get("/api/v1/runs/history/{item_id}")
@@ -25,6 +27,10 @@ class LocalLiveProductRouteTests(unittest.IsolatedAsyncioTestCase):
         @app.get("/api/v1/collections/jobs/{fetch_id}")
         async def read_collection_job(fetch_id):
             return {"fetch_id": fetch_id}
+
+        @app.post("/api/v1/collections/jobs/{fetch_id}/resume")
+        async def resume_collection_job(fetch_id):
+            return {"fetch_id": fetch_id, "status": "PROCESSING"}
 
         @app.post("/api/v1/scheduler")
         @app.patch("/api/v1/scheduler/{item_id}")
@@ -37,6 +43,8 @@ class LocalLiveProductRouteTests(unittest.IsolatedAsyncioTestCase):
             for path in (
                 "/api/v1/runtime", "/api/v1/analytics/overview", "/api/v1/dashboard/bootstrap",
                 "/api/v1/sources/library",
+                "/api/v1/ai/product-ideas?limit=5&offset=0",
+                "/favicon.svg",
                 "/api/v1/scheduler", "/api/v1/runs/history",
                 "/api/v1/runs/history/" + "a" * 32,
                 "/api/v1/runs/history/context-classification-preview",
@@ -50,6 +58,7 @@ class LocalLiveProductRouteTests(unittest.IsolatedAsyncioTestCase):
             origin = {"Origin": "http://127.0.0.1"}
             for method, path in (
                 ("POST", "/api/v1/scheduler"),
+                ("POST", "/api/v1/collections/jobs/" + "d" * 32 + "/resume"),
                 ("PATCH", "/api/v1/scheduler/" + "c" * 32),
             ):
                 with self.subTest(method=method, path=path):
@@ -62,6 +71,11 @@ class LocalLiveProductRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(denied_run_id.status_code, 404)
             denied_job_path = await client.get("/api/v1/collections/jobs/" + "d" * 32 + "/extra")
             self.assertEqual(denied_job_path.status_code, 404)
+            denied_job_resume_path = await client.post(
+                "/api/v1/collections/jobs/" + "d" * 32 + "/resume/extra",
+                json={}, headers=origin,
+            )
+            self.assertEqual(denied_job_resume_path.status_code, 404)
 
 
 if __name__ == "__main__":

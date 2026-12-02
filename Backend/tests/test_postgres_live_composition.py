@@ -419,6 +419,19 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                                 local_client.get("/api/v1/collections").json()["items"],
                                 [],
                             )
+                            local_capabilities = local_client.get(
+                                "/api/v1/capabilities"
+                            )
+                            self.assertEqual(
+                                local_capabilities.status_code, 200,
+                                local_capabilities.text,
+                            )
+                            self.assertTrue(
+                                local_capabilities.json()["fetch_enabled"]
+                            )
+                            self.assertIsNone(
+                                local_capabilities.json()["fetch_block_reason"]
+                            )
                             accepted_fetch = local_client.post(
                                 "/api/v1/fetches",
                                 json={"sources": [GOOGLE_SOURCE_ID]},

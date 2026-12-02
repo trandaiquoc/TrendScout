@@ -944,13 +944,13 @@ async def normal_google_live_composition(*, user_agent,
         account_client = None
         budget = None
         serpapi_credentials = credential_provider
-        paid_requested = (not youtube_manual_live and (
+        paid_requested = (
             config.paid_discovery_approved or config.paid_serp_approved
             or config.paid_bing_approved
-        ))
+        )
         account_check_requested = (
             paid_requested
-            or uses_postgres and config.account_api_approved and not youtube_manual_live
+            or uses_postgres and config.account_api_approved
         )
         if account_check_requested:
             try:
@@ -1041,15 +1041,14 @@ async def normal_google_live_composition(*, user_agent,
 
         trends_gateway = None
         serp_gateway = None
-        paid_ready = budget is not None
-        if paid_ready and config.trends_approved:
+        if config.trends_approved:
             trends_gateway = await LivePageGateway.controlled_network(
                 GOOGLE_SOURCE_ID, serpapi_credentials,
                 runtime_approval(GOOGLE_SOURCE_ID),
                 runner, clock=utcnow,
             )
             resources.append(trends_gateway)
-        if paid_ready and config.serp_approved:
+        if config.serp_approved:
             serp_gateway = await LivePageGateway.controlled_network(
                 GOOGLE_SOURCE_ID, serpapi_credentials,
                 runtime_approval(GOOGLE_SOURCE_ID),
@@ -1058,7 +1057,7 @@ async def normal_google_live_composition(*, user_agent,
             resources.append(serp_gateway)
 
         bing_gateway = None
-        if paid_ready and config.paid_bing_approved:
+        if config.paid_bing_approved:
             # The prior Bing timeout used a 15-second HTTP cap while the
             # 30-second fenced attempt and 75-second source deadline still had
             # room. Reserve 5 seconds for settlement and stay inside Vercel's
@@ -1185,11 +1184,9 @@ async def normal_google_live_composition(*, user_agent,
             collection_store=collection_store,
             atomic_store=store,
             policy_fingerprint=policy.plan_fingerprint,
-            # Every Bing call reserves the shared Firestore quota atomically
-            # through GuardedAttemptRunner. Vercel LIVE uses that durable gate
-            # directly so Account API availability cannot block the provider call.
-            ensure_paid_budget=(None if vercel_shared_live else
-                                budget.ensure_attempt_allowed),
+            # Account API reads are usage telemetry; provider search determines
+            # whether the current account quota permits each request.
+            ensure_paid_budget=None,
             utcnow=utcnow,
             allow_initial_acceptance=allow_initial_bing_acceptance,
             shared_cache=cache,
