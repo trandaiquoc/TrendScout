@@ -245,3 +245,11 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 **Local DEMO provisional score: 19/100** (A1 0/5, A2 5/10, A3 8/10, A4 0/15, A5 0/15, A6 0/15, A7 0/5, A8 0/10, A9 3/10, A10 3/5). The score reflects verified partial gates only; it is not a claim of workflow completion. Local end-to-end acceptance remains open and is not 100%.
 
 **Local commit:** `feat: replace AI provider routing and relax demo limits`; committed locally only, no push or deploy.
+
+## Local DEMO continuation (2026-12-02 19:59 ICT)
+
+- Read-only `git fetch origin` confirmed `origin/main` remains at `cc27857`; local `main` is one commit ahead at `1d3d0e6`, with no prior working-tree changes.
+- Fixed the local normal Google LIVE Fetch path to submit the authenticated on-demand refresh marker for Google, Bing, and YouTube selections. Previously that marker was limited to Vercel shared LIVE, so a local user Fetch could still fall back to the fixed source schedule. `DistributedPublicFetch` now accepts that marker for the normal local LIVE composition. Cache-only fetches remain distinct.
+- Added `test_local_live_fetch_requests_an_on_demand_source_refresh`. Targeted source/API regression: **70 passed, 6 subtests passed** (`test_public_fetch.py`, `test_google_trends.py`, `test_bing_handler.py`). Ruff and `git diff --check` passed.
+- This changes local Fetch admission metadata only; no provider request or database operation was made. It does not verify that Google/Bing/YouTube providers accept a live request or that PostgreSQL persistence works.
+- PostgreSQL and Chrome remain unavailable as recorded above. OpenRouter compatibility and legacy operator-probe cleanup remains incomplete. No Production access, deployment, or push was performed.

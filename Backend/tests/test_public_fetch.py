@@ -319,6 +319,43 @@ class PublicFetchApiTests(unittest.IsolatedAsyncioTestCase):
             {"source_ids": [GOOGLE_SOURCE_ID], "cache_only": True},
         )])
 
+    async def test_local_live_fetch_requests_an_on_demand_source_refresh(self):
+        class LocalLiveSubmissionFacade:
+            data_mode = "LIVE"
+            normal_google_live = True
+            available_sources = frozenset({GOOGLE_SOURCE_ID})
+            admission = SimpleNamespace(policy=SimpleNamespace(
+                enabled_sources=frozenset({GOOGLE_SOURCE_ID}),
+            ))
+
+            def __init__(self):
+                self.submissions = []
+
+            def submit(self, key, **options):
+                self.submissions.append((key, options))
+                return {"job_id": "a" * 32, "status": "COMPLETED",
+                        "result": "ACCEPTED", "created_at": "2026-12-02T00:00:00+00:00"}
+
+        facade = LocalLiveSubmissionFacade()
+        self.app.state.settings = Settings.from_environment({
+            **TEST_ENV,
+            "TREND_SCOUT_ENVIRONMENT": "local",
+            "TREND_SCOUT_RUN_MODE": "live",
+            "TREND_SCOUT_PUBLIC_FETCH_ENABLED": "false",
+        })
+        self.app.state.distributed_public_fetch = facade
+
+        response = await self.post_fetch(
+            key="local-live-on-demand-fetch",
+            body=json.dumps({"sources": [GOOGLE_SOURCE_ID], "mode": "LIVE"}),
+        )
+
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(facade.submissions, [(
+            "local-live-on-demand-fetch",
+            {"source_ids": [GOOGLE_SOURCE_ID], "manual_source_refresh": True},
+        )])
+
     async def test_cache_only_collection_processing_skips_provider_context_enrichment(self):
         calls = []
 

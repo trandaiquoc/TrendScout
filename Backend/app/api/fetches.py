@@ -515,7 +515,12 @@ async def create_fetch(
             and request.app.state.settings.environment_profile == "vercel"
             and getattr(distributed, "data_mode", None) == "LIVE"
         )
-        manual_source_refresh = not cache_only and vercel_shared_live and bool(
+        local_owner_live = (
+            request.app.state.settings.environment_profile == "local"
+            and getattr(distributed, "normal_google_live", False)
+            and getattr(distributed, "data_mode", None) == "LIVE"
+        )
+        manual_source_refresh = not cache_only and (vercel_shared_live or local_owner_live) and bool(
             effective_sources & {GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID}
         )
         # Vercel SSO Deployment Protection is the authentication boundary for

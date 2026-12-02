@@ -348,7 +348,8 @@ class DistributedPublicFetch:
             if cache_only:
                 request_metadata["cache_only"] = True
             if manual_source_refresh:
-                if (not (self.firestore_shared_live or self.vercel_postgres_live)
+                if (not (self.firestore_shared_live or self.vercel_postgres_live
+                         or self.normal_google_live)
                         or self.data_mode != "LIVE"):
                     raise AdmissionDenied("MANUAL_REFRESH_NOT_ALLOWED")
                 request_metadata["manual_source_refresh"] = MANUAL_SOURCE_REFRESH_MARKER
