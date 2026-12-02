@@ -162,6 +162,30 @@ class ProviderAdapterTests(unittest.TestCase):
              "error_code": "AI_PROVIDER_UNAVAILABLE", "transport_error": "TIMEOUT"},
         ])
 
+    def test_router_preserves_primary_retry_after_when_fallback_times_out(self):
+        def groq_rate_limited(_request):
+            return httpx.Response(429, headers={"Retry-After": "30"})
+
+        def cloudflare_timeout(request):
+            raise httpx.ReadTimeout("fallback timed out", request=request)
+
+        router = AIProviderRouter(
+            groq_api_key="fixture", cloudflare_account_id="account",
+            cloudflare_api_token="fixture", fallback_model_id="@cf/openai/gpt-oss-20b",
+            groq_client=httpx.Client(transport=httpx.MockTransport(groq_rate_limited)),
+            cloudflare_client=httpx.Client(transport=httpx.MockTransport(cloudflare_timeout)),
+        )
+        verified = router.verify_model("openai/gpt-oss-20b")
+        with self.assertRaises(AIProviderError) as caught:
+            router.complete(verified, messages=[], schema=SCHEMA, max_tokens=32)
+
+        self.assertEqual(caught.exception.code, "AI_PROVIDER_UNAVAILABLE")
+        self.assertIsNotNone(caught.exception.retry_at)
+        self.assertEqual(caught.exception.diagnostics["provider_attempts"][0]["error_code"],
+                         "AI_RATE_LIMITED")
+        self.assertEqual(caught.exception.diagnostics["provider_attempts"][1]["transport_error"],
+                         "TIMEOUT")
+
 
 if __name__ == "__main__":
     unittest.main()

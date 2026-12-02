@@ -151,7 +151,8 @@ class AIProviderRouter:
                             attempt[key] = diagnostic[key]
                     attempts.append(attempt)
                 raise AIProviderError(
-                    fallback_error.code, retry_at=fallback_error.retry_at,
+                    fallback_error.code,
+                    retry_at=fallback_error.retry_at or primary_error.retry_at,
                     usage=fallback_error.usage,
                     diagnostics={**fallback_diagnostics, "provider_attempts": attempts},
                 ) from None
