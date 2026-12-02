@@ -21,10 +21,11 @@ def test_probe_applies_and_reopens_a_model_assignment_in_postgres(monkeypatch, c
     if not dsn or not ca_path:
         pytest.skip("isolated loopback PostgreSQL URL and test CA are required")
 
-    from app.ai import openrouter
+    from app.ai import provider as provider_module
+    from app.ai.provider_contract import VerifiedModel
 
     class PreviewProvider:
-        data_profile = openrouter.PUBLIC_DEMO
+        data_profile = "PUBLIC_DEMO"
 
         def __init__(self, *_args, **_kwargs):
             self.last_generation_id = None
@@ -32,8 +33,8 @@ def test_probe_applies_and_reopens_a_model_assignment_in_postgres(monkeypatch, c
             self.completion_calls = 0
 
         def verify_model(self, model_id):
-            return openrouter.VerifiedModel(
-                model_id, "Particle AI", "particle-ai/us", 32_000, 4_000, True,
+            return VerifiedModel(
+                model_id, "groq", "GroqCloud", "groqcloud", 32_000, 4_000, True,
             )
 
         def complete(self, _verified, *, messages, schema, max_tokens):
@@ -58,13 +59,6 @@ def test_probe_applies_and_reopens_a_model_assignment_in_postgres(monkeypatch, c
                 "input_tokens": 320, "output_tokens": 42,
             }, None
 
-        def generation_metadata(self, generation_id):
-            return {
-                "id": generation_id, "model": probe.MODEL_ID,
-                "provider_name": "Particle AI", "total_cost": 0.0,
-                "tokens_prompt": 320, "tokens_completion": 42,
-            }
-
         def close(self):
             return None
 
@@ -75,14 +69,10 @@ def test_probe_applies_and_reopens_a_model_assignment_in_postgres(monkeypatch, c
         providers.append(provider)
         return provider
 
-    def load_fixture_key(_path, values):
-        values["OPENROUTER_API_KEY"] = "fixture-key"
-        return ("OPENROUTER_API_KEY",)
-
     monkeypatch.setenv("TRENDSCOUT_TEST_POSTGRES_URL", dsn)
     monkeypatch.setenv("TRENDSCOUT_TEST_POSTGRES_CA", ca_path)
-    monkeypatch.setattr(openrouter, "OpenRouterAdapter", provider_factory)
-    monkeypatch.setattr("app.local_environment.load_local_environment", load_fixture_key)
+    monkeypatch.setenv("GROQ_API_KEY", "fixture-key")
+    monkeypatch.setattr(provider_module, "AIProviderRouter", provider_factory)
 
     result = probe.main(["--authorize-live-inference"])
 
@@ -93,15 +83,15 @@ def test_probe_applies_and_reopens_a_model_assignment_in_postgres(monkeypatch, c
     assert output["assigned"] == 1
     assert output["membership_persisted_after_reopen"] is True
     assert output["reserved_requests"] == 1
-    assert output["tokens_prompt"] == 320
-    assert output["tokens_completion"] == 42
+    assert output["input_tokens"] == 320
+    assert output["output_tokens"] == 42
     assert len(providers) == 1
     assert providers[0].completion_calls == 1
 
 
 def test_probe_requires_loopback_database_before_loading_ai_key(monkeypatch, capsys):
     monkeypatch.delenv("TRENDSCOUT_TEST_POSTGRES_URL", raising=False)
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
 
     result = probe.main(["--authorize-live-inference"])
 

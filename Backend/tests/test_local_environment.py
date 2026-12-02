@@ -12,7 +12,9 @@ def test_local_env_loads_all_config_keys_and_keeps_process_precedence(tmp_path):
     path.write_text(
         "# Dummy-only fixture\n"
         "DATABASE_URL=file-database\n"
-        "OPENROUTER_API_KEY=dummy-openrouter-key\n"
+        "GROQ_API_KEY=dummy-groq-key\n"
+        "CLOUDFLARE_ACCOUNT_ID=dummy-cloudflare-account\n"
+        "CLOUDFLARE_API_TOKEN=dummy-cloudflare-token\n"
         "SERPAPI_API_KEY='dummy-serpapi-key' # fixture\n"
         "export TREND_SCOUT_DEMO_PORT=8123\n"
         "GOOGLE_CLOUD_PROJECT=demo-project\n",
@@ -20,7 +22,9 @@ def test_local_env_loads_all_config_keys_and_keeps_process_precedence(tmp_path):
     )
     environment = {
         "DATABASE_URL": "process-database",
-        "OPENROUTER_API_KEY": "",
+        "GROQ_API_KEY": "",
+        "CLOUDFLARE_ACCOUNT_ID": "dummy-cloudflare-account",
+        "CLOUDFLARE_API_TOKEN": "dummy-cloudflare-token",
     }
 
     with patch("app.local_environment.verify_private_file"):
@@ -28,7 +32,9 @@ def test_local_env_loads_all_config_keys_and_keeps_process_precedence(tmp_path):
 
     assert environment == {
         "DATABASE_URL": "process-database",
-        "OPENROUTER_API_KEY": "",
+        "GROQ_API_KEY": "",
+        "CLOUDFLARE_ACCOUNT_ID": "dummy-cloudflare-account",
+        "CLOUDFLARE_API_TOKEN": "dummy-cloudflare-token",
         "SERPAPI_API_KEY": "dummy-serpapi-key",
         "TREND_SCOUT_DEMO_PORT": "8123",
         "GOOGLE_CLOUD_PROJECT": "demo-project",
@@ -42,8 +48,8 @@ def test_local_env_loads_all_config_keys_and_keeps_process_precedence(tmp_path):
 @pytest.mark.parametrize(
     "contents",
     [
-        "OPENROUTER_API_KEY=dummy-one\nOPENROUTER_API_KEY=dummy-two\n",
-        "OPENROUTER_API_KEY='unterminated\n",
+        "GROQ_API_KEY=dummy-one\nGROQ_API_KEY=dummy-two\n",
+        "GROQ_API_KEY='unterminated\n",
         "not-an-assignment dummy-value\n",
     ],
 )

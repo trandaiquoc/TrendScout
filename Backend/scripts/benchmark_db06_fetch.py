@@ -1,7 +1,7 @@
 """Profile the real PostgreSQL CACHE_ONLY Fetch path for DB06.
 
 Only randomly named ``ts_test_db06_*`` schemas are created or removed. Provider
-Provider HTTP clients and OpenRouter calls are blocked while the app runs.
+Provider HTTP clients and AI provider calls are blocked while the app runs.
 The cached source fixture is synthetic and stored in the isolated PostgreSQL
 schema; fixture setup and migrations are excluded from Fetch timings.
 """
@@ -82,7 +82,7 @@ class Measurement:
         self.transaction_count = 0
         self.transaction_seconds = 0.0
         self.network_block_count = 0
-        self.openrouter_count = 0
+        self.ai_provider_count = 0
         self.counts: Counter[str] = Counter()
         self.diagnostics: list[dict[str, str]] = []
 
@@ -245,7 +245,7 @@ class Instrumentation:
                 "elapsed_ms": round(measurement.transaction_seconds * 1000, 2),
             },
             "provider_network_requests_blocked": measurement.network_block_count,
-            "openrouter_requests_blocked": measurement.openrouter_count,
+            "ai_provider_requests_blocked": measurement.ai_provider_count,
             "counts": dict(measurement.counts),
             "diagnostics": list(measurement.diagnostics),
         }
@@ -455,7 +455,8 @@ def install_instrumentation():
 
     import app.storage.postgres_runtime as postgres_runtime_module
     import app.taxonomy.classifier as classifier_module
-    from app.ai.openrouter import OpenRouterAdapter
+    from app.ai.cloudflare import CloudflareWorkersAIAdapter
+    from app.ai.groq import GroqAdapter
     from app.collections.service import CollectionService
     from app.jobs.shared_cache import SharedCache
     from app.storage.postgres_atomic_state import PostgresAtomicStateStore
@@ -614,14 +615,13 @@ def install_instrumentation():
                 item["max_seconds"] = max(float(item["max_seconds"]), elapsed)
     collection_service_module.keyword_record = measured_keyword_record
 
-    original_openrouter_request = OpenRouterAdapter._request
-
-    @wraps(original_openrouter_request)
-    def block_openrouter(self, *args, **kwargs):
+    def block_ai_provider(self, *args, **kwargs):
         if tracker.enabled and tracker.current is not None:
-            tracker.current.openrouter_count += 1
-        raise RuntimeError("DB06 benchmark blocks OpenRouter requests")
-    OpenRouterAdapter._request = block_openrouter
+            tracker.current.ai_provider_count += 1
+        raise RuntimeError("DB06 benchmark blocks AI provider requests")
+
+    GroqAdapter._request = block_ai_provider
+    CloudflareWorkersAIAdapter._request = block_ai_provider
 
     original_async_send = httpx.AsyncClient.send
     original_sync_send = httpx.Client.send
@@ -1022,8 +1022,8 @@ def _assert_result(measurement_result: dict, expected_count: int,
                 raise RuntimeError("metadata-only Fetch reran collection algorithms")
     if measurement_result["provider_network_requests_blocked"] != 0:
         raise RuntimeError("a provider network request was attempted")
-    if measurement_result["openrouter_requests_blocked"] != 0:
-        raise RuntimeError("an OpenRouter inference request was attempted")
+    if measurement_result["ai_provider_requests_blocked"] != 0:
+        raise RuntimeError("an AI provider inference request was attempted")
 
 
 def _run_fetch(client: TestClient, schema: str, expected_count: int, *, label: str,
@@ -1106,7 +1106,7 @@ def _run_fetch(client: TestClient, schema: str, expected_count: int, *, label: s
         "end_to_end_ms": end_to_end_ms,
         "data_ready": data_ready,
         "provider_network_requests_blocked": measurement.network_block_count,
-        "openrouter_requests_blocked": measurement.openrouter_count,
+        "ai_provider_requests_blocked": measurement.ai_provider_count,
         "fixture_input_digest": fixture_input_digest,
         "require_metadata_fast_path": require_metadata_fast_path,
     }
@@ -1197,7 +1197,7 @@ def _profile_mode(record_counts=(100, 1000, 2000, 5000)) -> dict:
                     "provider_network_requests_blocked": row[
                         "provider_network_requests_blocked"
                     ],
-                    "openrouter_requests_blocked": row["openrouter_requests_blocked"],
+                    "ai_provider_requests_blocked": row["ai_provider_requests_blocked"],
                     "instrumentation": {
                         "connections": row["instrumentation"]["connections"],
                         "sql_executions": row["instrumentation"]["sql"]["executions"],
@@ -1324,8 +1324,8 @@ def _acceptance_mode(*, skip_cold: bool = False, skip_changed: bool = False) -> 
                 row["instrumentation"]["provider_network_requests_blocked"]
                 for row in [*cold, *changed, *unchanged]
             ),
-            "openrouter_requests_blocked": sum(
-                row["instrumentation"]["openrouter_requests_blocked"]
+            "ai_provider_requests_blocked": sum(
+                row["instrumentation"]["ai_provider_requests_blocked"]
                 for row in [*cold, *changed, *unchanged]
             ),
             "warm_latency_ms": {
@@ -1428,7 +1428,7 @@ def _changed_input_case(count: int, change_percent: int) -> dict:
             "dataset_reused": result["dataset_reused"],
             "user_membership": {"before": membership, "after": membership_after},
             "provider_network_requests_blocked": result["provider_network_requests_blocked"],
-            "openrouter_requests_blocked": result["openrouter_requests_blocked"],
+            "ai_provider_requests_blocked": result["ai_provider_requests_blocked"],
             "application_startup": tracker.snapshot(startup_measurement),
             "instrumentation": result["instrumentation"],
             "sample": result,
@@ -1513,8 +1513,8 @@ def _warm_unchanged_case(count: int, sample_count: int, *, require_fast_path: bo
             "provider_network_requests_blocked": sum(
                 item["provider_network_requests_blocked"] for item in samples
             ),
-            "openrouter_requests_blocked": sum(
-                item["openrouter_requests_blocked"] for item in samples
+            "ai_provider_requests_blocked": sum(
+                item["ai_provider_requests_blocked"] for item in samples
             ),
             "processing_status_preserved": preserved_status,
             "user_membership": {"before": membership, "after": membership_after},
@@ -1552,8 +1552,8 @@ def _warm_unchanged_mode(*, require_fast_path: bool, warm_case: str,
         "provider_network_requests_blocked": sum(
             case["provider_network_requests_blocked"] for case in cases
         ),
-        "openrouter_requests_blocked": sum(
-            case["openrouter_requests_blocked"] for case in cases
+        "ai_provider_requests_blocked": sum(
+            case["ai_provider_requests_blocked"] for case in cases
         ),
     }
     emit({"event": "warm_unchanged_complete", **summary})
@@ -1688,15 +1688,15 @@ def main() -> int:
     _verify_test_url_targets_runtime_database(environment, test_url)
     emit({"event": "test_database_identity_verified"})
     install_instrumentation()
-    # Keep the in-process OpenRouter client deliberately credentialless. The
-    # value is never read from or written to a dotenv file.
-    os.environ["OPENROUTER_API_KEY"] = ""
+    os.environ["GROQ_API_KEY"] = ""
+    os.environ["CLOUDFLARE_ACCOUNT_ID"] = ""
+    os.environ["CLOUDFLARE_API_TOKEN"] = ""
     emit({"event": "benchmark_started", "mode": arguments.mode,
           "baseline_commit": "88e0ed452bb23a3921a2a7b0a0bf6a35e7fa04b0",
           "database_identity_validated": True,
           "schema_prefix": "ts_test_db06_",
           "provider_network": "blocked",
-          "openrouter": "blocked"})
+          "ai_providers": "blocked"})
     if arguments.mode == "profile":
         _profile_mode(arguments.profile_count or (100, 1000, 2000, 5000))
     elif arguments.mode == "acceptance":

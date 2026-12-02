@@ -366,7 +366,7 @@ function classificationRequestError(error) {
   const code = error?.body?.detail?.code || error?.body?.code;
   const known = {
     AI_INPUT_CHANGED: 'ai.reclassify.stale', AI_PREVIEW_EXPIRED: 'ai.reclassify.expired',
-    AI_QUOTA_EXHAUSTED: 'ai.error.quota', AI_RATE_LIMITED: 'ai.error.rate-limited',
+    AI_RATE_LIMITED: 'ai.error.rate-limited',
     AI_POLICY_DENIED: 'ai.error.restricted', AI_DISABLED: 'ai.error.unavailable',
   };
   if (known[code]) return labels(known[code], code);

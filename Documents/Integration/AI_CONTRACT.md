@@ -1,11 +1,11 @@
 # TrendScout AI Integration Contract
 
-**Version:** 1.7-draft
-**Status:** AI input contract, profile isolation, server-side `PUBLIC_DATA` transfer boundary, AI03 automatic Collection matching, AI04 proposal review, and AI05 preview/apply reclassification are implemented on `integration/demo-final`; AI01G synthetic acceptance passed on 2026-11-27. AI01H real-source acceptance is tracked separately in `Documents/Reports/AI01H_PUBLIC_DATA_ACCEPTANCE.md`. Production activation remains disabled by default.
+**Version:** 1.8-draft
+**Status:** Current local implementation uses GroqCloud as primary and Cloudflare Workers AI as fallback. AI transfer remains source-policy gated; the current live registry allows Wikimedia Pageviews only. Synthetic provider checks and PostgreSQL regressions are recorded in `Documents/Reports/DEMO_GOAL_PROGRESS_20261201.md`; this does not establish full live workflow acceptance or Production activation.
 **Owner:** AI goal
 **Updated:** 2026-12-01
 
-The AI boundary is implemented on `integration/demo-final` and reconciled with `Documents/Integration/DB_CONTRACT.md`. The checked-in PostgreSQL migration bundle ends at `0014_collection_proposal_lifecycle.sql`; migrations remain versioned and operator-applied, never applied by an application request. This does not prove the Production schema has applied them. AI03 adds `0013_fetch_job_ai_work.sql` for durable Fetch-to-AI batch linkage; AI04 adds `0014_collection_proposal_lifecycle.sql` for proposal expiry and idempotent acceptance.
+This document describes the current checked-in local implementation. PostgreSQL migrations remain versioned and operator-applied, never applied by an application request. Production schema or environment state is outside this local work.
 
 ## 1. Responsibilities and boundaries
 
@@ -20,53 +20,36 @@ The AI boundary is implemented on `integration/demo-final` and reconciled with `
 - When the server-side AI feature switch is enabled for `PUBLIC_DATA` or `STRICT_PRIVATE`, automatic Collection matching runs after Fetch through the existing Collection processing handoff. Source Fetch becomes terminal before inference; local processing continues after its response, while Vercel uses the subsequent retained-checkpoint Collection recovery request. This AI execution is represented by PostgreSQL-backed AI jobs, not a Vercel fire-and-forget task.
 - Automatic Fetch classification considers current active Collections and only writes to those with `auto_match=true`. The model's score is a heuristic compared with the configured assignment threshold. Valid model-produced new-Collection proposals are persisted as pending proposals from the same inference output; they are never auto-accepted or turned into Collections. Duplicate suppression, eligible source/evidence checks and proposal expiry still apply. Unmatched keywords without a valid proposal remain unassigned.
 
-## 2. OpenRouter and free-only admission
+## 2. Providers, data profiles, and admission
 
-The adapter uses https://openrouter.ai/api/v1 and a server-side OPENROUTER_API_KEY. Classification and recommendation model IDs are separate configuration; business logic does not select a model. Before every inference attempt, the adapter rechecks the exact model's `:free` catalog entry, zero model and endpoint pricing, active endpoint, required structured-output support, provider slug, context/output limits, and profile-specific provider policy. STRICT_PRIVATE additionally rechecks the current ZDR endpoint list.
+The runtime has separate GroqCloud and Cloudflare Workers AI adapters. Groq is the primary route; Cloudflare Workers AI is the fallback when Groq fails and the fallback is configured and policy-eligible. Classification and recommendation model IDs are explicit configuration. There is no OpenRouter adapter, model discovery, automatic model selection, or internal request-count ceiling.
 
-An inference is admitted only when:
+Each provider adapter verifies its configured model and supported request capabilities before inference. Groq's current documentation lists `openai/gpt-oss-20b` and `openai/gpt-oss-120b`, JSON Schema structured outputs, and organization/model rate limits. Cloudflare Workers AI documents JSON mode but says it cannot guarantee conformance to the requested schema, so TrendScout's application validation remains mandatory. Provider rate limits and account quota remain authoritative; TrendScout records attempts and token usage when returned without turning UNKNOWN usage into a local block. HTTP 429 `Retry-After` is retained as a shared provider cooldown when supplied. A reservation is for accounting/idempotency only.
 
-1. The configured ID ends in :free and appears in the current model catalog.
-2. Every listed model and selected-endpoint price field is present, numeric, and zero. Unknown or nonzero fields leave the job PENDING.
-3. The selected endpoint is active and supports the request's JSON Schema output, temperature, and token parameters.
-4. STRICT_PRIVATE requires a currently ZDR-listed endpoint and sends data_collection="deny", zdr=true. PUBLIC_DATA and PUBLIC_DEMO pin the reviewed Particle AI provider endpoint, send data_collection="allow", and do not require request-level ZDR. PUBLIC_DEMO is local/test-only synthetic data; PUBLIC_DATA is eligible for local and Vercel use only with a verified source grant and explicit source configuration.
-5. All profiles pin the endpoint and set allow_fallbacks=false, require_parameters=true, and max_price.prompt=0 / completion=0. No web-search plugin, tools, paid fallback, BYOK, credits, or key switching are used. PUBLIC_DATA does not permit public prompt/completion exposure; OpenRouter's current default API logging excludes prompt/completion text, and the selected Particle AI policy currently says no training and zero retention. Review these provider policies again before activation.
-6. A shared PostgreSQL quota reservation commits before the chat-completion request.
+Data profiles:
 
-### Data profiles
+- `PUBLIC_DATA` is the runtime default. Live records must pass the source registry, `TRENDSCOUT_AI_ALLOWED_SOURCES`, and `TRENDSCOUT_AI_TRANSFER_APPROVED_SOURCES`. Both environment allowlists default empty. Current live policy permits Wikimedia Pageviews only; Google, Bing, YouTube, and Wikimedia entity text remain excluded from AI input. These source restrictions are independent of provider approval.
+- The `PUBLIC_DATA` projection excludes raw provider payloads, credentials, user-removal feedback, unapproved Collection text, and unapproved request constraints. Only server-approved public Collection IDs may contribute names/descriptions. Expired or expiry-unknown evidence is omitted.
+- `STRICT_PRIVATE` preserves source allowlists and requires a provider route that meets the profile's stricter privacy requirements. It fails closed if the configured route cannot satisfy them.
+- `PUBLIC_DEMO` is local/test-only and synthetic-only, bound to a separate attested PostgreSQL schema. It cannot read the primary schema or accept LIVE records.
+- Profile, policy version, source approvals, field policy, and approved public Collection IDs are included in input identity so caches and idempotency cannot cross profiles.
 
-- `PUBLIC_DATA` is the runtime default profile proposed for TrendScout's public-source workflow and supports local/Vercel composition over the existing PostgreSQL Collection store. It accepts only source IDs present in the source-policy registry, the server allowlist, and the separate transfer-approval list. The checked-in policy currently allows only `wikimedia_pageviews_top_per_country` for live AI input. The AI feature remains disabled and both source lists remain empty by default.
-- PUBLIC_DATA sends only the source registry's field projection. It omits user removal feedback, existing Collection membership context, unapproved Collection names/descriptions, and raw provider payloads. Collection names/descriptions are eligible only when their durable IDs appear in server-side `TRENDSCOUT_AI_PUBLIC_DATA_COLLECTION_IDS`; the runtime screens those texts for private/confidential markers and common PII patterns. Non-empty `research_constraints` are rejected in PUBLIC_DATA because no server-side public classification exists for request-supplied constraints.
-- `STRICT_PRIVATE` is an opt-in private-data profile. It preserves the independent source allowlist, transfer approval, YouTube prohibition, and ZDR routing. An invalid profile fails closed; it does not switch profiles. PublicData source permissions never override STRICT_PRIVATE's ZDR requirements.
-- `PUBLIC_DEMO` requires an explicit server-side `TRENDSCOUT_AI_DATA_PROFILE=PUBLIC_DEMO`, local/test environment, and a distinct `ts_test_ai_demo_<hex>` schema configured through `TRENDSCOUT_AI_PUBLIC_DEMO_SCHEMA`. Vercel rejects this profile.
-- PUBLIC_DEMO AI routes are bound to a separate PostgreSQL store scoped to `data_mode=SYNTHETIC`; the store must contain the server-written `ai_synthetic_provenance` marker. The schema cannot equal the primary schema. Client request models have no profile selector and reject extra fields.
-- Only synthetic fixtures may be written to this profile. It cannot read the primary schema's keywords or Collections. Source IDs on fixture rows identify the data contract and do not enable source adapters or grant transfer of real provider data. A runtime check rejects LIVE rows.
-- The selected public-demo model is `particle-ai/particle-1:free`, pinned to `particle-ai/us`. OpenRouter's provider directory currently labels Particle AI as no-training and zero-retention; model pricing/endpoint metadata is verified separately for each inference. No public prompt/completion exposure is accepted for this profile.
-- Profile, profile version, transfer-policy version, source approvals, source field policy, and approved public Collection IDs are included in classification/recommendation digests. Cache and idempotency identity cannot cross STRICT_PRIVATE, PUBLIC_DATA, and PUBLIC_DEMO.
-- PUBLIC_DATA eligibility comes only from an explicit source license/policy review and does not approve unrelated records, user research, credentials, private Collection context, or confidential business constraints. PUBLIC_DEMO's provider-policy choice applies only to synthetic fixtures and grants no live-source permission.
+Provider request and data-use terms were checked against official documentation on 2026-12-03. Groq states inference inputs/outputs are not retained by default, but may be temporarily logged for reliability or abuse review; eligible customers can enable ZDR. Groq says it does not train on customer inputs/outputs unless explicitly permitted. Cloudflare states Workers AI processes customer content only as needed to provide the service and does not use it to train its models. These are provider disclosures, not a verification of account-level settings or a grant to transfer source data. The owner approved the current TrendScout Privacy Policy, Terms of Service, and YouTube Terms of Service for local YouTube LIVE use; that approval does not override YouTube API data restrictions or expand AI transfer eligibility.
 
-No application-level model fallback is implemented. Classification and recommendation may use different configured model IDs; the checked-in example pins the same reviewed free candidate for both while keeping AI disabled. Synthetic smoke acceptance establishes the structured contract only, not broad model quality.
+Official references (checked 2026-12-03): [Groq structured outputs](https://console.groq.com/docs/structured-outputs), [Groq rate limits](https://console.groq.com/docs/rate-limits), [Groq data use](https://console.groq.com/docs/your-data), [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement), [Cloudflare Workers AI JSON mode](https://developers.cloudflare.com/workers-ai/features/json-mode/), [Cloudflare Workers AI data use](https://developers.cloudflare.com/workers-ai/platform/data-usage/), [Cloudflare Workers AI limits](https://developers.cloudflare.com/workers-ai/platform/limits/).
 
-AI request reservations are stored in PostgreSQL for accounting and idempotency; they do not impose an application request-count ceiling. Verified provider quota evidence is enforced at the provider's reported limits. When the explicitly enabled owner demo setting allows PUBLIC_DATA from Wikimedia while provider quota is UNKNOWN, the zero-price route is revalidated before every attempt and only provider cooldown/Retry-After defers work. Cache hits do not call the provider.
-
-Quota admission is fail-closed by default. A missing AI scope is `UNINITIALIZED`; an existing ledger without reconciled account/window evidence is `UNKNOWN`. Both expose null provider usage. The explicit owner demo setting is the sole exception: with PUBLIC_DATA and Wikimedia as the only allowed and transfer-approved source, zero-price model and endpoint pricing are checked before each inference; quota remains reported UNKNOWN and OpenRouter's HTTP 429/Retry-After response controls deferral. A verified bootstrap must bind an exclusive provider account, provider daily/rolling-minute limits and usage, the next UTC reset, active cooldown, historical provider activity, and existing reservations. Evidence must be no more than five minutes old at commit. It records only fingerprints of the provider account identity and evidence reference, preserves all attempts/reservations/cooldown, and enforces the verified provider limits without an additional application cap. `provider_quota` counters are labeled as evidence observed at bootstrap; current combined provider-baseline and application usage is in `quota` and the `effective_*_used` fields. The operator entry point is `Backend/scripts/bootstrap_ai_quota.py`; it reads a private evidence file and the root `.env`, and writes only the explicitly named shared PostgreSQL AI state. Capability reads do not make provider requests. Synthetic test schemas and in-memory test stores are marked `SYNTHETIC_TEST` and cannot establish live account readiness.
-
-A provider HTTP 429 records a shared PostgreSQL `provider_retry_at` across classification and recommendation. Every AI task remains deferred until the normalized provider Retry-After/reset time; if the provider supplied no usable reset, the runtime waits one full rolling minute. Repeated submissions still consume internal reservations only when a physical inference is admitted.
-
-OpenRouter's free-model documentation was checked on 2026-12-01: free variants normally allow 20 requests/minute and 50/day, with a higher daily cap after an account has purchased credits; failed attempts count toward the daily cap. TrendScout does not impose a lower request-count ceiling in the owner-authorized demo mode. Provider limits and cooldowns can change and remain authoritative. [Free model limits](https://openrouter.ai/collections/free-models/) · [Pricing and plan limits](https://openrouter.ai/pricing)
-
-The ZDR list is mutable and endpoint-specific. OpenRouter's November 22, 2026 incident update says it removed 125 endpoints from ZDR eligibility; this supports checking the current endpoint list at each inference admission. ZDR controls provider retention; prompts still travel to and are processed by that provider, and OpenRouter describes legal/abuse-screening exceptions. Review the current OpenRouter and model-provider policies before enabling sources. [Incident update](https://openrouter.ai/blog/announcements/data-processing-incidents-on-inference-providers/) · [ZDR endpoint API](https://openrouter.ai/docs/api/api-reference/endpoints/list-endpoints-zdr) · [Privacy policy](https://openrouter.ai/privacy)
+Provider quota admission is not inferred from missing ledger evidence. `UNKNOWN` and `UNINITIALIZED` remain visible as unknown usage, not as zero; they do not block a request. The runtime tracks request attempts for reporting and enforces real provider Retry-After deadlines. Storage integrity, privacy policy, source transfer permission, provider model/context/output limits, and concurrency safety remain valid gates.
 
 ## 3. Persistence boundary
 
-AI runtime requires PostgreSQL Neon and does not use SQLite, Firestore, Redis, in-memory quota counters, or a local model as its authority.
+The configured AI runtime uses PostgreSQL-backed state for durable jobs and request accounting. A local PostgreSQL instance is supported for this demo; this contract does not require Neon. The runtime does not use SQLite, Firestore, Redis, in-memory quota counters, or a local model as its authority.
 
 - Collection assignments, proposals, review, and rollback use the existing PostgresCollectionStore business tables.
 - `fetch_jobs.ai_jobs` stores the stable AI job ID and keyword IDs for each automatic Fetch batch. Migration `0013_fetch_job_ai_work.sql` adds this JSONB field; the Local SQLite store has a corresponding additive column migration.
 - PostgreSQL proposals store their active-evidence expiry and accepted Collection ID. Local SQLite adds compatible proposal-edit, expiry, and accepted-ID columns additively.
-- Shared attempts, quota, jobs, idempotency records, model verification metadata, classification cache, and recommendation cache use AtomicStateStore through PostgresAtomicStateStore, under scope `trendscout-ai-engine-v1`.
+- Shared attempts, provider quota observations, jobs, idempotency records, model verification metadata, classification cache, and recommendation cache use AtomicStateStore through PostgresAtomicStateStore, under scope `trendscout-ai-engine-v1`. Request counts are reporting data and do not impose an application ceiling.
 - The current atomic state store reads/writes `coordination_fields`, `coordination_entries`, `coordination_checkpoints`, `source_payload_blobs`, and `source_payload_references`. This requires the bundled migrations `0003_coordination.sql`, `0004_source_payloads.sql`, and `0008_payload_references.sql`, as well as the business schema; this boundary is reconciled with `DB_CONTRACT.md`.
-- The atomic-state port serializes concurrent updates across hosts. **Admission gap:** a missing AI scope currently normalizes to an empty attempts list and is reported as zero use. That is not evidence of zero historical/provider usage. AI inference must remain disabled until a verified shared ledger/cooldown state exists; FINAL01 records this as a first-admission blocker. Local test doubles are not authoritative.
+- The atomic-state port serializes concurrent updates across hosts. A missing AI scope is `UNINITIALIZED`, and a present scope without provider evidence is `UNKNOWN`; provider usage is null in both cases. Neither state is treated as zero or used to block inference. Local test doubles do not establish live provider readiness.
 - PostgreSQL configuration failure blocks writes and inference. An ambiguous transaction outcome blocks the guarded external request.
 - Job and cache retention are bounded. Expired caches may trigger recomputation; old results are not presented as fresh.
 - The proposal acceptance transaction creates the Collection and selected memberships together. Rejection records name suppression. Reclassification membership changes are scoped to submitted keywords and can be rolled back through the existing reconciliation route.
@@ -77,10 +60,10 @@ Job/result statuses:
 
 | Status | Meaning |
 | --- | --- |
-| PENDING | Pricing or an eligible endpoint could not be verified; no inference was admitted. |
+| PENDING | Job is queued or can be resumed; provider verification has not yet completed. |
 | RUNNING | The job has a live lease and is being processed. |
 | COMPLETED | Validated output and resulting business records were saved, or a preview completed. |
-| DEFERRED | Shared quota, rate limit, provider availability, or persistence temporarily blocked work. |
+| DEFERRED | Provider availability/rate limit or persistence temporarily blocked work. |
 | MODEL_UNAVAILABLE | AI is disabled, the key is unavailable, or the selected model/endpoint cannot be used. |
 | POLICY_DENIED | Source allowlist or provider policy requirements are not met. |
 | INVALID_OUTPUT | JSON, schema, ID, evidence, or cross-reference validation failed. |
@@ -92,15 +75,15 @@ Fetch processing exposes separate source-ingestion, dataset-materialization, alg
 
 `POST /api/v1/collections/organize` processes only eligible, non-excluded keywords that have no Collection membership. It does not fetch providers or create a dataset snapshot. LIVE organization jobs use `organize-LIVE-*` IDs, persist policy-restricted counts on `fetch_jobs`, and resume the next stored AI batch through `POST /api/v1/collections/jobs/{fetch_id}/resume`. Migration 0021 adds the durable job-level policy count; apply it through the explicit migration workflow before deploying this backend revision.
 
-Public errors are sanitized: AI_DISABLED, AI_KEY_MISSING, AI_MODEL_UNAVAILABLE, AI_PRICING_UNVERIFIED, AI_POLICY_DENIED, AI_QUOTA_EXHAUSTED, AI_RATE_LIMITED, AI_INVALID_OUTPUT, AI_KEYWORD_NOT_FOUND, AI_COLLECTION_NOT_FOUND, AI_IDEMPOTENCY_REQUIRED, AI_JOB_NOT_RESUMABLE, AI_INPUT_CHANGED, and AI_STORAGE_UNAVAILABLE. Structured-output validation failures may include a safe machine-readable stage, reason, field path, expected constraint, and missing/unknown reference category; the persisted AI job GET response exposes only these sanitized diagnostics so invalid output can be investigated without exposing model text. Provider invalid-output diagnostics may also include an allowlisted `finish_reason` and response state such as `TRUNCATED`, `REFUSED`, or `MISSING_CONTENT`. Transport failures are classified as `TIMEOUT`, `NETWORK`, or `PROTOCOL`; these labels do not include exception text or request content. Attempt records retain validated input/output token counts when the provider reports them. Rate-limit diagnostics may include a bounded `limit_source` category and normalized `Retry-After` / `X-RateLimit-Reset` times. No automatic retry is performed after HTTP 429. Provider text, prompt contents, credentials, and raw responses are not included.
+Public errors are sanitized: AI_DISABLED, AI_KEY_MISSING, AI_MODEL_UNAVAILABLE, AI_POLICY_DENIED, AI_RATE_LIMITED, AI_PROVIDER_UNAVAILABLE, AI_INVALID_OUTPUT, AI_KEYWORD_NOT_FOUND, AI_COLLECTION_NOT_FOUND, AI_IDEMPOTENCY_REQUIRED, AI_JOB_NOT_RESUMABLE, AI_INPUT_CHANGED, and AI_STORAGE_UNAVAILABLE. Structured-output validation failures may include a safe machine-readable stage, reason, field path, expected constraint, and missing/unknown reference category; persisted job GET responses expose only sanitized diagnostics, not model text. Provider output diagnostics may include an allowlisted `finish_reason` and response state such as `TRUNCATED`, `REFUSED`, or `MISSING_CONTENT`. Transport failures are classified as `TIMEOUT`, `NETWORK`, or `PROTOCOL`; these labels do not include exception text or request content. Attempt records retain validated input/output token counts when the provider reports them. Rate-limit diagnostics may include a normalized `Retry-After` timestamp. Provider text, prompt contents, credentials, and raw responses are not included.
 
-`retry_at` is returned for a usable provider Retry-After/reset timestamp or when the shared rolling request window can identify the earliest reservation expiry that frees a slot. If neither supplies a bounded timestamp, it is null.
+`retry_at` is returned when a provider supplies a usable Retry-After timestamp; otherwise it is null. TrendScout does not impose a rolling application request window.
 
 ## 5. Capabilities and job API
 
 ### GET /api/v1/ai/capabilities
 
-Returns feature state, configured model IDs, last metadata verification, internal quota, safe provider quota counters when GET /api/v1/key succeeds, server-side source-policy eligibility/restrictions, and the shared provider retry timestamp when known. Key labels, hashes, profile secrets, and key values are never returned. The source policy and retry fields are read-only diagnostics; clients cannot choose a data profile.
+Returns feature state, configured model IDs, last metadata verification, usage-tracking counters, provider quota when available from inference responses, source-policy eligibility/restrictions, and the shared provider retry timestamp when known. Key values are never returned. Source policy and retry fields are read-only diagnostics; clients cannot choose a data profile.
 
     {
       "enabled": false,
@@ -122,7 +105,7 @@ Returns feature state, configured model IDs, last metadata verification, interna
       "error_code": "AI_DISABLED"
     }
 
-OpenRouter documents GET /api/v1/key as an authenticated route returning fields such as is_free_tier, limit, limit_remaining, usage, and reset window. The application returns only a safe subset. [Current API key metadata](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key)
+Provider usage and rate-limit metadata are recorded only when returned by Groq or Cloudflare. Missing provider quota details remain unknown and do not become a local admission gate.
 
 ### GET /api/v1/ai/jobs/{job_id}
 
@@ -212,14 +195,18 @@ Identical business-input digests reuse the stored recommendation. Manual regener
 
 ## 8. Environment
 
-Repository-root `.env.example` is the only local environment template. The checked-in defaults keep AI disabled, select PUBLIC_DATA as the proposed operating profile, leave source allowlist/transfer approval and public Collection context blank, and set classification and recommendation model IDs to the reviewed free candidate. Vercel must use equivalent server-side environment settings; this change does not modify Production ENV.
+Repository-root `.env.example` is the local environment template. The checked-in defaults keep AI disabled, select `PUBLIC_DATA`, leave source allowlists and public Collection context blank, and configure explicit Groq and Cloudflare model IDs. Credentials are server-side only. This local work does not modify Production ENV.
 
 | Variable | Purpose |
 | --- | --- |
-| OPENROUTER_API_KEY | Server-side key for current key metadata and inference. |
+| GROQ_API_KEY | Server-side GroqCloud API key. |
+| CLOUDFLARE_ACCOUNT_ID | Server-side Cloudflare account ID for Workers AI. |
+| CLOUDFLARE_API_TOKEN | Server-side token for Workers AI. |
 | TRENDSCOUT_AI_ENABLED | Explicit feature switch; defaults to false. |
-| TRENDSCOUT_AI_COLLECTION_MODEL | Exact currently verified :free model ID for classification; the checked-in example uses the reviewed Particle AI candidate while AI remains disabled. |
-| TRENDSCOUT_AI_RECOMMENDATION_MODEL | Exact currently verified :free recommendation model ID; the checked-in example uses the same reviewed Particle AI candidate. |
+| TRENDSCOUT_AI_COLLECTION_MODEL | Explicit Groq model ID for classification; example: `openai/gpt-oss-20b`. |
+| TRENDSCOUT_AI_RECOMMENDATION_MODEL | Explicit Groq model ID for product analysis; defaults to the classification model when blank. |
+| TRENDSCOUT_AI_CLOUDFLARE_COLLECTION_MODEL | Explicit Workers AI fallback model ID; example: `@cf/openai/gpt-oss-20b`. |
+| TRENDSCOUT_AI_CLOUDFLARE_RECOMMENDATION_MODEL | Explicit Workers AI fallback model for product analysis. |
 | TRENDSCOUT_AI_ALLOWED_SOURCES | Comma-separated source IDs; defaults to empty. Current live AI transfer policy permits only `wikimedia_pageviews_top_per_country`; other sources remain denied by policy even if configured. |
 | TRENDSCOUT_AI_TRANSFER_APPROVED_SOURCES | Separate transfer approval; defaults to empty and never grants extraction permission. Current live AI transfer policy permits only `wikimedia_pageviews_top_per_country`; YouTube is always denied. |
 | TRENDSCOUT_AI_DATA_PROFILE | Server-side `PUBLIC_DATA` runtime default; `STRICT_PRIVATE` is an explicit private-data profile requiring deny/ZDR; `PUBLIC_DEMO` is restricted to local/test synthetic data. Never a request-body field. |
@@ -228,13 +215,4 @@ Repository-root `.env.example` is the only local environment template. The check
 
 ## 9. Provider references
 
-Provider and source policy details below remain a **2026-11-27** snapshot, except Wikimedia Analytics Pageviews access policy, rechecked in AI01H on **2026-11-28**. Only `wikimedia_pageviews_top_per_country` is currently approved for live AI input. Google/Bing search and Google Trends, YouTube, and Wikimedia entity text remain denied. OpenRouter/Particle disclosures are not evidence of current account quota, cooldown, or ledger state. The AI01G synthetic smoke completed one expected classification and one recommendation with valid references; generation metadata confirmed Particle AI, the resolved free model, and zero cost for both. This is a narrow contract smoke, not a task-quality benchmark. PUBLIC_DATA real-source acceptance and production activation are tracked separately; provider/source policies can change.
-
-- [Models API and pricing fields](https://openrouter.ai/docs/api/api-reference/models/get-models)
-- [Per-model provider endpoints](https://openrouter.ai/docs/api/api-reference/endpoints/list-endpoints)
-- [ZDR endpoint list](https://openrouter.ai/docs/api/api-reference/endpoints/list-endpoints-zdr)
-- [Provider routing controls](https://openrouter.ai/docs/guides/routing/provider-selection)
-- [Rate-limit source and reset metadata](https://openrouter.ai/blog/llm-api-rate-limits/)
-- [Structured-output request mode](https://openrouter.ai/docs/guides/features/structured-outputs)
-- [Free model list and limits](https://openrouter.ai/collections/free-models/)
-- [OpenRouter privacy policy](https://openrouter.ai/privacy)
+The current local transfer policy permits only Wikimedia Pageviews as live AI input, subject to the source registry and empty-by-default server allowlists. Google, Bing, YouTube, and Wikimedia entity text remain excluded from AI input. Provider disclosures do not establish current account quota, account settings, source transfer rights, or live end-to-end acceptance. See `Documents/Integration/AI_SOURCE_POLICY_MATRIX.md` and the current local goal report. Provider and source policies can change and must be rechecked before any policy expansion.

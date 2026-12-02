@@ -427,11 +427,11 @@ function safeRecommendationError(error) {
       : label('ai.error.rate-limited', 'AI provider rate limited the request. Try again after the reported cooldown.');
   }
   const known = {
-    AI_QUOTA_EXHAUSTED: 'ai.error.quota', AI_PROVIDER_UNAVAILABLE: 'ai.error.unavailable',
+    AI_PROVIDER_UNAVAILABLE: 'ai.error.unavailable',
     AI_MODEL_UNAVAILABLE: 'ai.error.unavailable', AI_KEY_MISSING: 'ai.error.unavailable',
     AI_INVALID_OUTPUT: 'ai.error.invalid-output',
     AI_POLICY_DENIED: 'ai.error.restricted', AI_DISABLED: 'ai.error.unavailable',
-    AI_STORAGE_UNAVAILABLE: 'ai.error.storage', AI_INVALID_OUTPUT: 'ai.error.invalid-output',
+    AI_STORAGE_UNAVAILABLE: 'ai.error.storage',
   };
   if (known[code]) return label(known[code], code);
   return label('ai.error.request', 'The AI request could not be completed. Existing data was kept.');

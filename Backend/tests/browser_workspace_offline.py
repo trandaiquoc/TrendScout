@@ -516,7 +516,7 @@ CHECK = r"""<script>
     await until(()=>[...document.querySelectorAll('#product-library-records .product-idea-card h3')].some(node=>node.textContent==='Synthetic travel organizer'));
     const savedHypothesis=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
     check(testRequests.some(request=>request.path==='/api/v1/ai/product-ideas'&&request.method==='POST'&&JSON.parse(request.body).job_id==='synthetic-job-fixture'&&JSON.parse(request.body).recommendation_index===0),'Save sends only the completed recommendation job reference to the Product Library');
-    check(window.syntheticAiFixtureResponses===1&&!testRequests.some(request=>/openrouter|serpapi|googleapis/i.test(request.path)),'hypothesis rendering uses one in-page synthetic fixture and makes no provider calls');
+    check(window.syntheticAiFixtureResponses===1&&!testRequests.some(request=>/groq|cloudflare|serpapi|googleapis/i.test(request.path)),'hypothesis rendering uses one in-page synthetic fixture and makes no provider calls');
     let ideaCard=[...document.querySelectorAll('#product-library-records .product-idea-card')].find(node=>node.querySelector('h3')?.textContent==='Synthetic travel organizer');
     check(ideaCard.querySelector('.product-idea-related a[href="/collections?keyword_id='+('c'.repeat(64))+'"][data-deep-route]')?.textContent==='Synthetic travel keyword','saved idea links to its durable keyword detail');
     check(ideaCard.querySelector('.product-idea-related a[href="/collections/collection-a"][data-deep-route]')?.textContent==='Fixture Collection A','saved idea links to its related Collection detail');

@@ -19,7 +19,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-MODEL_ID = "particle-ai/particle-1:free"
+MODEL_ID = "openai/gpt-oss-20b"
 SOURCE_ID = "wikimedia_pageviews_top_per_country"
 COLLECTION_NAME = "Reusable water bottles"
 
@@ -60,8 +60,9 @@ def main(argv=None):
         import certifi
         from psycopg import sql
 
-        from app.ai.openrouter import PUBLIC_DEMO, OpenRouterAdapter
+        from app.ai.provider import AIProviderRouter
         from app.ai.runtime import (
+            PUBLIC_DEMO,
             SYNTHETIC_AI_PROVENANCE_KEY,
             SYNTHETIC_AI_PROVENANCE_VALUE,
             AIConfig,
@@ -81,14 +82,22 @@ def main(argv=None):
         # local test CA for this loopback-only disposable PostgreSQL cluster.
         certifi.where = lambda: str(ca_path)
         schema = "ts_test_ai_demo_" + uuid.uuid4().hex[:24]
-        api_environment = {}
-        load_local_environment(BACKEND.parent / ".env", api_environment)
-        api_key = api_environment.get("OPENROUTER_API_KEY")
-        if not isinstance(api_key, str) or not api_key.strip():
+        load_local_environment(BACKEND.parent / ".env")
+        groq_key = os.environ.get("GROQ_API_KEY")
+        cloudflare_ready = all(isinstance(os.environ.get(name), str)
+                               and os.environ[name].strip()
+                               for name in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"))
+        if not (isinstance(groq_key, str) and groq_key.strip()) and not cloudflare_ready:
             _emit({"status": "BLOCKED", "error_code": "AI_KEY_MISSING"})
             return 2
 
-        provider = OpenRouterAdapter(api_key, data_profile=PUBLIC_DEMO)
+        provider = AIProviderRouter(
+            groq_api_key=groq_key,
+            cloudflare_account_id=os.environ.get("CLOUDFLARE_ACCOUNT_ID"),
+            cloudflare_api_token=os.environ.get("CLOUDFLARE_API_TOKEN"),
+            fallback_model_id="@cf/openai/gpt-oss-20b",
+            data_profile=PUBLIC_DEMO,
+        )
         try:
             with postgres_connection(environment, direct=True) as connection:
                 connection.autocommit = True
@@ -146,9 +155,8 @@ def main(argv=None):
                     )
                     service = AIService(state_store, config=config, provider=provider)
                     verified = provider.verify_model(MODEL_ID)
-                    if (verified.provider_name != "Particle AI"
-                            or verified.provider_tag != "particle-ai/us"
-                            or not verified.supports_json_schema):
+                    if (not verified.supports_json_schema or verified.context_tokens < 1
+                            or verified.max_output_tokens < 1):
                         raise AIExecutionError("AI_MODEL_UNAVAILABLE", status="POLICY_DENIED")
 
                     preview = service.classify_keyword_ids(
@@ -206,13 +214,10 @@ def main(argv=None):
                     reopened_rows = reopened_store.keywords_for(collection_id)
                     persisted_ids = {item.get("id") for item in reopened_rows}
                     membership_persisted = keyword_id in persisted_ids
-                    metadata = None
                     generation_id = (lineage or {}).get("generation_id")
-                    if isinstance(generation_id, str):
-                        try:
-                            metadata = provider.generation_metadata(generation_id)
-                        except Exception:
-                            metadata = None
+                    attempt = next((item for item in attempts
+                                    if isinstance(item, dict)
+                                    and item.get("job_id") == preview.get("job_id")), {})
                     _emit({
                         "status": "PASS" if membership_persisted else "MEMBERSHIP_NOT_REOPENED",
                         "processed": preview["processed"],
@@ -222,9 +227,8 @@ def main(argv=None):
                         "generation_id": generation_id,
                         "resolved_model": (lineage or {}).get("resolved_model"),
                         "provider": (lineage or {}).get("provider_name"),
-                        "tokens_prompt": (metadata or {}).get("tokens_prompt"),
-                        "tokens_completion": (metadata or {}).get("tokens_completion"),
-                        "actual_cost": (metadata or {}).get("total_cost"),
+                        "input_tokens": attempt.get("input_tokens"),
+                        "output_tokens": attempt.get("output_tokens"),
                     })
                     return 0 if membership_persisted else 1
                 finally:

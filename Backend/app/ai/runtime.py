@@ -1,4 +1,4 @@
-"""PostgreSQL-backed AI jobs, free-only admission, cache, and quota accounting."""
+"""PostgreSQL-backed AI jobs, provider guards, cache, and usage accounting."""
 
 from __future__ import annotations
 
@@ -38,7 +38,6 @@ from app.sources.ai_transfer_policy import (
     project_public_data_payload,
     public_child_fields,
 )
-from app.sources.catalog import WIKIMEDIA_SOURCE_ID
 
 STATE_KEY = "trendscout-ai-engine-v1"
 PROMPT_VERSION = "trendscout-semantic-v8"
@@ -53,36 +52,10 @@ SYNTHETIC_AI_PROVENANCE_KEY = "ai_synthetic_provenance"
 SYNTHETIC_AI_PROVENANCE_VALUE = "trendscout-ai-public-demo-v1"
 ASSIGNMENT_THRESHOLD = 0.82
 # Synthetic quota fixture default only; production limits come from provider evidence.
-DAILY_REQUEST_LIMIT = 50
-ROLLING_MINUTE_LIMIT = 20
-_PARTICLE_FREE_ALIAS = "particle-ai/particle-1:free"
-_PARTICLE_FREE_VERSION = re.compile(r"^particle-ai/particle-1-\d{8}:free$")
-
-
-def resolved_model_matches_alias(requested_model, resolved_model):
-    """Accept an exact route or the dated implementation of the approved alias."""
-    return (
-        isinstance(requested_model, str) and isinstance(resolved_model, str)
-        and (requested_model == resolved_model
-             or requested_model == _PARTICLE_FREE_ALIAS
-             and bool(_PARTICLE_FREE_VERSION.fullmatch(resolved_model)))
-    )
-
-
-def _valid_particle_free_lineage(value):
-    return (
-        isinstance(value, dict)
-        and value.get("requested_model") == _PARTICLE_FREE_ALIAS
-        and resolved_model_matches_alias(_PARTICLE_FREE_ALIAS, value.get("resolved_model"))
-        and value.get("provider_name") == "Particle AI"
-        and value.get("provider_tag") == "particle-ai/us"
-        and isinstance(value.get("generation_id"), str)
-        and _SAFE_LINEAGE_GENERATION.fullmatch(value["generation_id"])
-    )
-# Classification output includes per-keyword decisions, collection proposals,
-# rationale, and evidence references. Reserve the provider's 8K output-token
-# minute budget across each request instead of sending oversized batches.
-CLASSIFICATION_OUTPUT_TOKENS_PER_KEYWORD = 2048
+# Classification responses contain a compact decision per keyword. This
+# estimate selects an initial batch; the model's verified output/context caps
+# remain authoritative and truncation feeds the adaptive batch profile.
+CLASSIFICATION_OUTPUT_TOKENS_PER_KEYWORD = 64
 ATTEMPT_RETENTION_SECONDS = 24 * 60 * 60
 _SAFE_LINEAGE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,249}$")
 _SAFE_LINEAGE_PROVIDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,79}$")
@@ -139,10 +112,6 @@ class AIConfig:
     data_profile: str = STRICT_PRIVATE
     synthetic_schema: str | None = None
     public_data_collection_ids: frozenset[str] = frozenset()
-    bounded_unknown_quota_enabled: bool = False
-    # Set only by the local owner-authorized demo probe command. This is not
-    # populated from environment variables and is never enabled by API routes.
-    operator_probe_enabled: bool = False
 
     @classmethod
     def from_environment(cls, environ=None):
@@ -152,12 +121,6 @@ class AIConfig:
         enabled_value = str(environ.get("TRENDSCOUT_AI_ENABLED", "false")).strip().casefold()
         enabled = enabled_value == "true"
         config_error = None if enabled_value in {"true", "false"} else "AI_POLICY_DENIED"
-        bounded_value = str(
-            environ.get("TRENDSCOUT_AI_BOUNDED_UNKNOWN_QUOTA", "false")
-        ).strip().casefold()
-        bounded_unknown_quota = bounded_value == "true"
-        if bounded_value not in {"true", "false"}:
-            config_error = "AI_POLICY_DENIED"
         profile_value = str(environ.get("TRENDSCOUT_AI_DATA_PROFILE", PUBLIC_DATA)).strip().upper()
         data_profile = profile_value if profile_value in {
             STRICT_PRIVATE, PUBLIC_DEMO, PUBLIC_DATA,
@@ -189,11 +152,6 @@ class AIConfig:
         if any(len(source) > 100 or any(ord(char) < 33 for char in source)
                or source not in _SUPPORTED_AI_SOURCES for source in transfer_sources):
             transfer_sources = frozenset()
-            config_error = "AI_POLICY_DENIED"
-        if bounded_unknown_quota and (
-                data_profile != PUBLIC_DATA
-                or sources != frozenset({WIKIMEDIA_SOURCE_ID})
-                or transfer_sources != frozenset({WIKIMEDIA_SOURCE_ID})):
             config_error = "AI_POLICY_DENIED"
         public_context_ids = frozenset(
             item.strip() for item in str(
@@ -235,7 +193,6 @@ class AIConfig:
             data_profile=data_profile,
             synthetic_schema=synthetic_schema,
             public_data_collection_ids=public_context_ids,
-            bounded_unknown_quota_enabled=bounded_unknown_quota,
         )
 
 
@@ -340,34 +297,6 @@ _QUOTA_ADMISSION_STATUSES = frozenset({
 })
 
 
-def _parse_utc_evidence(value, field):
-    if not isinstance(value, str) or len(value) > 64:
-        raise ValueError(f"{field} must be a UTC timestamp")
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        raise ValueError(f"{field} must be a UTC timestamp") from None
-    if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
-        raise ValueError(f"{field} must be a UTC timestamp")
-    return parsed.astimezone(timezone.utc)
-
-
-def _synthetic_quota_admission(now):
-    observed_at = _iso_now(now)
-    next_reset = datetime(now.year, now.month, now.day, tzinfo=timezone.utc) + timedelta(days=1)
-    return {
-        "status": "VERIFIED", "provenance": "SYNTHETIC_TEST",
-        "provider_account_fingerprint": sha256(b"trendscout-synthetic-test-provider").hexdigest(),
-        "provider_daily_limit": DAILY_REQUEST_LIMIT, "provider_daily_used": 0,
-        "provider_daily_window_seconds": 86_400,
-        "provider_minute_limit": ROLLING_MINUTE_LIMIT, "provider_minute_used": 0,
-        "observed_at": observed_at, "provider_daily_reset_at": next_reset.isoformat(),
-        "evidence_ref": "synthetic-test-fixture", "evidence_digest": "synthetic-test-fixture",
-        "baseline_attempt_ids": [],
-        "historical_attempts_reconciled": True, "existing_reservations_reconciled": True,
-    }
-
-
 def _ensure_state(state):
     state_was_empty = not state
     had_attempts = "attempts" in state
@@ -456,14 +385,6 @@ class AIService:
         return (self.config.allowed_sources & self.config.transfer_approved_sources
                 & eligible)
 
-    @property
-    def _bounded_unknown_quota_available(self):
-        return (
-            self.config.bounded_unknown_quota_enabled
-            and self.config.data_profile == PUBLIC_DATA
-            and self._allowed_sources == {WIKIMEDIA_SOURCE_ID}
-        )
-
     def _source_allowed_for_item(self, item):
         source_id, data_mode = item.get("source"), item.get("data_mode")
         if source_id not in self._allowed_sources or not supported_ai_data_mode(
@@ -545,19 +466,8 @@ class AIService:
             if self.config.data_profile == PUBLIC_DATA else [],
         })
 
-    def _is_synthetic_test_store(self):
-        schema = getattr(self.state_store, "schema", None)
-        return (
-            getattr(self.state_store, "synthetic_test_mode", False) is True
-            or (isinstance(schema, str)
-                and re.fullmatch(r"ts_test_(?:ai_demo_)?[a-f0-9]{8,32}", schema) is not None)
-        )
-
     def _prepare_state(self, current):
         current = _ensure_state(current)
-        if (self._is_synthetic_test_store()
-                and current["quota_admission"].get("status") == "UNINITIALIZED"):
-            current["quota_admission"] = _synthetic_quota_admission(self._now())
         return current
 
     def _transact(self, operation):
@@ -598,132 +508,8 @@ class AIService:
                 raise
             state = _ensure_state(state)
             self._last_state_size_bytes = _safe_state_size(state)
-            if (self._is_synthetic_test_store()
-                    and state["quota_admission"].get("status") == "UNINITIALIZED"):
-                self._transact(lambda current: (current, None))
-                state = read_many([STATE_KEY])[STATE_KEY]
             return _ensure_state(state)
         return self._transact(lambda state: (state, state))
-
-    def bootstrap_quota(self, evidence):
-        """Atomically reconcile quota evidence without deleting attempts or reservations."""
-        bootstrap_now = self._now()
-        required = {
-            "provider_account_identity", "provider_daily_limit", "provider_daily_used",
-            "provider_daily_window_seconds",
-            "provider_minute_limit", "provider_minute_used", "observed_at",
-            "provider_daily_reset_at", "cooldown_verified", "provider_retry_at",
-            "historical_attempts_reconciled", "existing_reservations_reconciled",
-            "provider_account_exclusive", "evidence_ref",
-        }
-        if not isinstance(evidence, dict) or set(evidence) != required:
-            raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-        account_identity = evidence.get("provider_account_identity")
-        evidence_ref = evidence.get("evidence_ref")
-        if (not isinstance(account_identity, str) or not account_identity.strip()
-                or len(account_identity) > 255 or any(ord(char) < 32 for char in account_identity)
-                or not isinstance(evidence_ref, str) or not evidence_ref.strip()
-                or len(evidence_ref) > 160 or any(ord(char) < 32 for char in evidence_ref)):
-            raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-        for field in ("provider_daily_limit", "provider_daily_used",
-                      "provider_daily_window_seconds",
-                      "provider_minute_limit", "provider_minute_used"):
-            value = evidence.get(field)
-            if type(value) is not int or value < 0 or value > 1_000_000_000:
-                raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-        if (evidence["provider_daily_limit"] < 1
-                or evidence["provider_daily_window_seconds"] != 86_400
-                or evidence["provider_minute_limit"] < 1
-                or evidence["provider_daily_used"] > 1_000_000_000
-                or evidence["provider_minute_used"] > 1_000_000_000
-                or evidence.get("cooldown_verified") is not True
-                or evidence.get("historical_attempts_reconciled") is not True
-                or evidence.get("existing_reservations_reconciled") is not True
-                or evidence.get("provider_account_exclusive") is not True):
-            raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-        try:
-            observed_at = _parse_utc_evidence(evidence.get("observed_at"), "observed_at")
-            reset_at = _parse_utc_evidence(
-                evidence.get("provider_daily_reset_at"), "provider_daily_reset_at",
-            )
-            retry_at = (_parse_utc_evidence(evidence["provider_retry_at"], "provider_retry_at")
-                        if evidence["provider_retry_at"] is not None else None)
-        except ValueError:
-            raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED") from None
-        if (reset_at <= observed_at or reset_at > observed_at + timedelta(days=1)
-                or observed_at > bootstrap_now + timedelta(seconds=60)
-                or bootstrap_now - observed_at > timedelta(minutes=5)):
-            raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-        if retry_at is not None and retry_at <= observed_at:
-            raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-
-        account_fingerprint = sha256(account_identity.strip().encode("utf-8")).hexdigest()
-        record = {
-            "status": "VERIFIED", "provenance": "OPERATOR_RECONCILED",
-            "provider_account_fingerprint": account_fingerprint,
-            "provider_daily_limit": evidence["provider_daily_limit"],
-            "provider_daily_used": evidence["provider_daily_used"],
-            "provider_daily_window_seconds": evidence["provider_daily_window_seconds"],
-            "provider_minute_limit": evidence["provider_minute_limit"],
-            "provider_minute_used": evidence["provider_minute_used"],
-            "observed_at": observed_at.isoformat(),
-            "provider_daily_reset_at": reset_at.isoformat(),
-            "provider_retry_at": retry_at.isoformat() if retry_at else None,
-            "cooldown_verified": True,
-            "evidence_ref_fingerprint": sha256(evidence_ref.strip().encode("utf-8")).hexdigest(),
-            "historical_attempts_reconciled": True,
-            "existing_reservations_reconciled": True,
-            "provider_account_exclusive": True,
-        }
-        evidence_digest = _digest(record)
-        record["evidence_digest"] = evidence_digest
-        observed_epoch = observed_at.timestamp()
-
-        def operation(state):
-            admission = state["quota_admission"]
-            if admission.get("status") == "VERIFIED":
-                if admission.get("evidence_digest") == evidence_digest:
-                    return state, {"status": "VERIFIED", "changed": False}
-                raise AIExecutionError("AI_QUOTA_ALREADY_VERIFIED", status="POLICY_DENIED")
-            if admission.get("status") not in {"UNINITIALIZED", "UNKNOWN"}:
-                raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-            existing_retry = _parse_time(state.get("provider_retry_at"))
-            if state.get("provider_retry_at") is not None and existing_retry is None:
-                raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-            effective_retry = max(
-                (item for item in (existing_retry, retry_at) if item is not None),
-                default=None,
-            )
-            raw_attempts = state["attempts"]
-            if any(
-                not isinstance(item, dict)
-                or not isinstance(item.get("id"), str) or not item["id"]
-                or type(item.get("epoch")) not in (int, float)
-                or not math.isfinite(item["epoch"])
-                for item in raw_attempts
-            ):
-                raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-            all_attempt_ids = [item["id"] for item in raw_attempts]
-            if len(all_attempt_ids) != len(set(all_attempt_ids)):
-                raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-            reconciled_attempts = [item for item in raw_attempts
-                                   if item["epoch"] <= bootstrap_now.timestamp() + 60]
-            attempt_ids = [item.get("id") for item in reconciled_attempts]
-            if len(attempt_ids) != len(set(attempt_ids)):
-                raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-            baseline_attempt_ids = sorted({
-                item["id"] for item in reconciled_attempts
-                if item["epoch"] <= observed_epoch
-            })
-            if len(baseline_attempt_ids) > 10_000:
-                raise AIExecutionError("AI_QUOTA_EVIDENCE_INVALID", status="POLICY_DENIED")
-            state["quota_admission"] = {
-                **record, "baseline_attempt_ids": baseline_attempt_ids,
-            }
-            state["provider_retry_at"] = effective_retry.isoformat() if effective_retry else None
-            return state, {"status": "VERIFIED", "changed": True}
-
-        return self._transact(operation)
 
     @staticmethod
     def _application_request_usage(attempts, now):
@@ -748,284 +534,6 @@ class AIService:
             if epoch - 60 < attempt_epoch <= epoch:
                 minute += 1
         return {"daily_used": daily, "minute_used": minute}
-
-    @staticmethod
-    def _application_request_retry_at(attempts, now, *, minute_limit=ROLLING_MINUTE_LIMIT):
-        """Return when the oldest rolling-window reservations free one slot."""
-        if not isinstance(attempts, list) or type(minute_limit) is not int or minute_limit < 1:
-            return None
-        epoch = now.timestamp()
-        active = []
-        for item in attempts:
-            if (not isinstance(item, dict) or type(item.get("epoch")) not in (int, float)
-                    or not math.isfinite(item["epoch"]) or item["epoch"] > epoch + 60):
-                return None
-            if epoch - 60 < item["epoch"] <= epoch:
-                active.append(item["epoch"])
-        if len(active) < minute_limit:
-            return None
-        next_slot_epoch = sorted(active)[len(active) - minute_limit] + 60
-        return datetime.fromtimestamp(next_slot_epoch, timezone.utc).isoformat()
-
-    def authorize_bounded_operator_probe(self, *, authorized: bool):
-        """Record a one-time, two-request owner authorization while provider quota is unknown.
-
-        This does not bootstrap or verify provider quota. The mode is available
-        only to the local operator command, and the ordinary API runtime never
-        reads an environment switch that could enable it.
-        """
-        if (authorized is not True or not self.config.operator_probe_enabled
-                or self.config.data_profile != PUBLIC_DATA
-                or self._allowed_sources != {WIKIMEDIA_SOURCE_ID}):
-            raise AIExecutionError("AI_OPERATOR_PROBE_NOT_AUTHORIZED", status="POLICY_DENIED")
-        now = self._now()
-        expires_at = now + timedelta(minutes=15)
-        probe_id = "op_" + uuid.uuid4().hex
-
-        def operation(raw_state):
-            state = self._prepare_state(raw_state)
-            admission_status = state["quota_admission"].get("status")
-            if admission_status not in {"UNINITIALIZED", "UNKNOWN"}:
-                return raw_state, {"error": "AI_OPERATOR_PROBE_NOT_AUTHORIZED"}
-            if state.get("operator_probe") is not None:
-                # A prior authorization is never renewed or reset, even if it expired.
-                return raw_state, {"error": "AI_OPERATOR_PROBE_ALREADY_USED"}
-            retry_value = state.get("provider_retry_at")
-            retry_at = _parse_time(retry_value)
-            if retry_value is not None and retry_at is None:
-                return raw_state, {"error": "AI_QUOTA_UNKNOWN"}
-            if retry_at is not None and retry_at > now:
-                return raw_state, {"error": "AI_RATE_LIMITED", "retry_at": retry_at.isoformat()}
-            usage = self._application_request_usage(state["attempts"], now)
-            if usage is None:
-                return raw_state, {"error": "AI_QUOTA_UNKNOWN"}
-            # Reserve room for both authorized calls under the tighter internal
-            # limits; all outcomes, including failed attempts, count.
-            if usage["minute_used"] + 2 > ROLLING_MINUTE_LIMIT:
-                return raw_state, {"error": "AI_QUOTA_EXHAUSTED"}
-            state["operator_probe"] = {
-                "id": probe_id,
-                "status": "CLASSIFICATION_PENDING",
-                "authorization": "OWNER_BOUNDED_DEMO",
-                "provider_quota_status": "UNKNOWN",
-                "authorized_at": _iso_now(now),
-                "expires_at": expires_at.isoformat(),
-                "requests_authorized": 2,
-                "requests_reserved": 0,
-                "attempt_ids": [],
-                "internal_daily_limit": None,
-                "internal_daily_used_at_authorization": usage["daily_used"],
-                "internal_minute_limit": ROLLING_MINUTE_LIMIT,
-                "internal_minute_used_at_authorization": usage["minute_used"],
-            }
-            return state, {
-                "status": "AUTHORIZED", "provider_quota_status": "UNKNOWN",
-                "requests_authorized": 2, "requests_reserved": 0,
-                "internal_daily_limit": None,
-                "internal_daily_used": usage["daily_used"],
-                "internal_minute_limit": ROLLING_MINUTE_LIMIT,
-                "internal_minute_used": usage["minute_used"],
-                "expires_at": expires_at.isoformat(),
-            }
-
-        try:
-            result = self.state_store.transact(STATE_KEY, operation)
-        except Exception:
-            raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
-        if "error" in result:
-            raise AIExecutionError(result["error"], status="DEFERRED",
-                                   retry_at=result.get("retry_at"))
-        return result
-
-    @staticmethod
-    def _demo_generation_is_zero_cost(metadata):
-        if not isinstance(metadata, dict):
-            return False
-        generation_id = metadata.get("id")
-        model_id = metadata.get("model")
-        provider_name = metadata.get("provider_name")
-        total_cost = metadata.get("total_cost")
-        return (
-            isinstance(generation_id, str) and _SAFE_LINEAGE_GENERATION.fullmatch(generation_id)
-            and isinstance(model_id, str)
-            and (model_id == _PARTICLE_FREE_ALIAS
-                 or bool(_PARTICLE_FREE_VERSION.fullmatch(model_id)))
-            and provider_name == "Particle AI"
-            and type(total_cost) in (int, float) and math.isfinite(total_cost)
-            and total_cost == 0
-        )
-
-    def authorize_operator_recommendation(self, *, classification_job,
-                                          generation_metadata=None):
-        """Resume the authorized second call after a valid classification preview.
-
-        Generation metadata is recorded when available. Its absence leaves cost
-        UNKNOWN; the verified free-only model route remains the pre-call guard.
-        """
-        if not self.config.operator_probe_enabled:
-            raise AIExecutionError("AI_OPERATOR_PROBE_NOT_AUTHORIZED", status="POLICY_DENIED")
-        if (generation_metadata is not None
-                and not self._demo_generation_is_zero_cost(generation_metadata)):
-            raise AIExecutionError("AI_OPERATOR_PROBE_ACCEPTANCE_INVALID", status="POLICY_DENIED")
-        if not isinstance(classification_job, dict):
-            raise AIExecutionError("AI_OPERATOR_PROBE_ACCEPTANCE_INVALID", status="POLICY_DENIED")
-        job_id = classification_job.get("job_id")
-        preview = classification_job.get("preview_result")
-        lineage = classification_job.get("lineage")
-        model_lineage = lineage.get("model_provider") if isinstance(lineage, dict) else None
-        if (not isinstance(job_id, str) or classification_job.get("status") != "COMPLETED"
-                or not isinstance(preview, dict) or preview.get("mode") != "PREVIEW"
-                or type(preview.get("processed")) is not int or preview["processed"] < 1
-                or not _valid_particle_free_lineage(model_lineage)
-                or generation_metadata is not None
-                and (model_lineage.get("generation_id") != generation_metadata.get("id")
-                     or model_lineage.get("resolved_model") != generation_metadata.get("model"))):
-            raise AIExecutionError("AI_OPERATOR_PROBE_ACCEPTANCE_INVALID", status="POLICY_DENIED")
-        now = self._now()
-
-        def operation(raw_state):
-            state = self._prepare_state(raw_state)
-            probe = state.get("operator_probe")
-            if (not isinstance(probe, dict) or probe.get("status") != "CLASSIFICATION_COMPLETE"
-                    or probe.get("requests_reserved") != 1 or len(probe.get("attempt_ids", [])) != 1
-                    or _parse_time(probe.get("expires_at")) is None):
-                return raw_state, {"error": "AI_OPERATOR_PROBE_ACCEPTANCE_INVALID"}
-            retry_at = _parse_time(state.get("provider_retry_at"))
-            if retry_at is not None and retry_at > now:
-                return raw_state, {"error": "AI_RATE_LIMITED", "retry_at": retry_at.isoformat()}
-            attempt = next((item for item in state["attempts"]
-                            if item.get("id") == probe["attempt_ids"][0]), None)
-            stored_job = state["jobs"].get(job_id)
-            stored_lineage = (stored_job.get("lineage", {}).get("model_provider")
-                              if isinstance(stored_job, dict)
-                              and isinstance(stored_job.get("lineage"), dict) else None)
-            stored_result = stored_job.get("result") if isinstance(stored_job, dict) else None
-            if (not isinstance(attempt, dict) or attempt.get("task") != "classification"
-                    or attempt.get("job_id") != job_id or attempt.get("outcome") != "COMPLETED"
-                    or attempt.get("operator_probe_id") != probe.get("id")
-                    or not isinstance(stored_job, dict) or stored_job.get("status") != "COMPLETED"
-                    or not isinstance(stored_result, dict) or stored_result.get("mode") != "PREVIEW"
-                    or stored_result.get("processed", 0) < 1
-                    or not _valid_particle_free_lineage(stored_lineage)
-                    or stored_lineage.get("generation_id") != model_lineage.get("generation_id")
-                    or stored_lineage.get("resolved_model") != model_lineage.get("resolved_model")
-                    or generation_metadata is not None
-                    and (stored_lineage.get("generation_id") != generation_metadata.get("id")
-                         or stored_lineage.get("resolved_model") != generation_metadata.get("model"))):
-                return raw_state, {"error": "AI_OPERATOR_PROBE_ACCEPTANCE_INVALID"}
-            probe["classification_acceptance"] = {
-                "generation_id": model_lineage["generation_id"],
-                "resolved_model": model_lineage["resolved_model"],
-                "provider_name": model_lineage["provider_name"],
-                "actual_cost": (generation_metadata.get("total_cost")
-                                if generation_metadata is not None else None),
-                "cost_status": "VERIFIED_ZERO" if generation_metadata is not None else "UNKNOWN",
-                "schema_validated": True,
-                "evidence_validated": True,
-                "accepted_at": _iso_now(now),
-            }
-            probe["status"] = "RECOMMENDATION_AUTHORIZED"
-            return state, {"status": probe["status"], "provider_quota_status": "UNKNOWN",
-                           "requests_reserved": probe["requests_reserved"]}
-
-        try:
-            result = self.state_store.transact(STATE_KEY, operation)
-        except Exception:
-            raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
-        if "error" in result:
-            raise AIExecutionError(result["error"], status="DEFERRED",
-                                   retry_at=result.get("retry_at"))
-        return result
-
-    def complete_bounded_operator_probe(self, *, recommendation_result,
-                                        generation_metadata=None):
-        """Close the probe after result validation, retaining UNKNOWN cost if needed."""
-        if (not self.config.operator_probe_enabled
-                or generation_metadata is not None
-                and not self._demo_generation_is_zero_cost(generation_metadata)):
-            raise AIExecutionError("AI_OPERATOR_PROBE_ACCEPTANCE_INVALID", status="POLICY_DENIED")
-        if not isinstance(recommendation_result, dict):
-            raise AIExecutionError("AI_OPERATOR_PROBE_ACCEPTANCE_INVALID", status="POLICY_DENIED")
-        job_id = recommendation_result.get("job_id")
-        recommendations = recommendation_result.get("recommendations")
-        evidence_scope = recommendation_result.get("evidence_scope")
-        lineage = recommendation_result.get("lineage")
-        model_lineage = lineage.get("model_provider") if isinstance(lineage, dict) else None
-        evidence_ids = set()
-        if isinstance(evidence_scope, list):
-            for item in evidence_scope:
-                if (not isinstance(item, dict) or item.get("source_id") != WIKIMEDIA_SOURCE_ID
-                        or item.get("data_mode") != "LIVE"):
-                    raise AIExecutionError("AI_OPERATOR_PROBE_ACCEPTANCE_INVALID", status="POLICY_DENIED")
-                for reference in item.get("evidence_context", []):
-                    if isinstance(reference, dict) and isinstance(reference.get("evidence_id"), str):
-                        evidence_ids.add(reference["evidence_id"])
-        if (not isinstance(job_id, str) or recommendation_result.get("status") != "COMPLETED"
-                or not isinstance(recommendations, list) or not recommendations
-                or not evidence_ids or not isinstance(model_lineage, dict)
-                or model_lineage.get("status") != "RECORDED"
-                or not _valid_particle_free_lineage(model_lineage)
-                or generation_metadata is not None
-                and (model_lineage.get("generation_id") != generation_metadata.get("id")
-                     or model_lineage.get("resolved_model") != generation_metadata.get("model"))):
-            raise AIExecutionError("AI_OPERATOR_PROBE_ACCEPTANCE_INVALID", status="POLICY_DENIED")
-        for recommendation in recommendations:
-            referenced = recommendation.get("supporting_evidence_ids") if isinstance(
-                recommendation, dict) else None
-            if (not isinstance(referenced, list) or not referenced
-                    or not set(referenced).issubset(evidence_ids)):
-                raise AIExecutionError("AI_OPERATOR_PROBE_ACCEPTANCE_INVALID", status="POLICY_DENIED")
-        now = self._now()
-
-        def operation(raw_state):
-            state = self._prepare_state(raw_state)
-            probe = state.get("operator_probe")
-            if (not isinstance(probe, dict) or probe.get("status") != "RECOMMENDATION_RESPONSE_RECEIVED"
-                    or probe.get("requests_reserved") != 2 or len(probe.get("attempt_ids", [])) != 2):
-                return raw_state, {"error": "AI_OPERATOR_PROBE_ACCEPTANCE_INVALID"}
-            attempt = next((item for item in state["attempts"]
-                            if item.get("id") == probe["attempt_ids"][1]), None)
-            stored_job = state["jobs"].get(job_id)
-            stored_lineage = (stored_job.get("lineage", {}).get("model_provider")
-                              if isinstance(stored_job, dict)
-                              and isinstance(stored_job.get("lineage"), dict) else None)
-            stored_result = stored_job.get("result") if isinstance(stored_job, dict) else None
-            if (not isinstance(attempt, dict) or attempt.get("task") != "recommendations"
-                    or attempt.get("job_id") != job_id or attempt.get("outcome") != "COMPLETED"
-                    or attempt.get("operator_probe_id") != probe.get("id")
-                    or not isinstance(stored_job, dict) or stored_job.get("status") != "COMPLETED"
-                    or not isinstance(stored_result, dict)
-                    or not isinstance(stored_result.get("recommendations"), list)
-                    or not _valid_particle_free_lineage(stored_lineage)
-                    or stored_lineage.get("generation_id") != model_lineage.get("generation_id")
-                    or stored_lineage.get("resolved_model") != model_lineage.get("resolved_model")
-                    or generation_metadata is not None
-                    and (stored_lineage.get("generation_id") != generation_metadata.get("id")
-                         or stored_lineage.get("resolved_model") != generation_metadata.get("model"))):
-                return raw_state, {"error": "AI_OPERATOR_PROBE_ACCEPTANCE_INVALID"}
-            probe["recommendation_acceptance"] = {
-                "generation_id": model_lineage["generation_id"],
-                "resolved_model": model_lineage["resolved_model"],
-                "provider_name": model_lineage["provider_name"],
-                "actual_cost": (generation_metadata.get("total_cost")
-                                if generation_metadata is not None else None),
-                "cost_status": "VERIFIED_ZERO" if generation_metadata is not None else "UNKNOWN",
-                "schema_validated": True,
-                "evidence_validated": True,
-                "accepted_at": _iso_now(now),
-            }
-            probe["status"] = "COMPLETE"
-            return state, {"status": "COMPLETE", "provider_quota_status": "UNKNOWN",
-                           "requests_reserved": probe["requests_reserved"]}
-
-        try:
-            result = self.state_store.transact(STATE_KEY, operation)
-        except Exception:
-            raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
-        if "error" in result:
-            raise AIExecutionError(result["error"], status="DEFERRED",
-                                   retry_at=result.get("retry_at"))
-        return result
 
     @staticmethod
     def _quota_usage(state, now):
@@ -1146,7 +654,6 @@ class AIService:
             return exc.code, exc.status, exc.retry_at
         if isinstance(exc, AIProviderError):
             status = ("DEFERRED" if exc.code in {"AI_RATE_LIMITED", "AI_PROVIDER_UNAVAILABLE"}
-                      else "PENDING" if exc.code == "AI_PRICING_UNVERIFIED"
                       else "POLICY_DENIED" if exc.code == "AI_POLICY_DENIED"
                       else "MODEL_UNAVAILABLE")
             return exc.code, status, exc.retry_at
@@ -1525,15 +1032,6 @@ class AIService:
                 target["provider_diagnostics"] = safe_diagnostics
             if isinstance(model_lineage, dict) and model_lineage:
                 target["model_lineage"] = dict(model_lineage)
-            probe = state.get("operator_probe")
-            if (isinstance(probe, dict)
-                    and target.get("operator_probe_id") == probe.get("id")):
-                if target.get("operator_probe_index") == 0:
-                    probe["status"] = ("CLASSIFICATION_COMPLETE" if outcome == "COMPLETED"
-                                       else "CLOSED")
-                elif target.get("operator_probe_index") == 1:
-                    probe["status"] = ("RECOMMENDATION_RESPONSE_RECEIVED"
-                                       if outcome == "COMPLETED" else "CLOSED")
             job = state["jobs"].get(target.get("job_id"))
             if isinstance(job, dict):
                 job["input_tokens"] = int(job.get("input_tokens", 0)) + target["input_tokens"]

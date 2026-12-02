@@ -96,7 +96,14 @@ class LiveGatewayTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         for gateway in self.gateways:
             await gateway.aclose()
-        self.directory.cleanup()
+        for attempt in range(10):
+            try:
+                self.directory.cleanup()
+                break
+            except PermissionError:
+                if attempt == 9:
+                    raise
+                await asyncio.sleep(0.02)
 
     def gateway(self, source, handler, approvals=None):
         gateway = LivePageGateway.offline_fixture(source, Credentials(), approvals or Approvals(source),

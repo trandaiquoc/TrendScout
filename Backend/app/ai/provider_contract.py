@@ -27,7 +27,7 @@ class AIProviderError(RuntimeError):
         allowed = {
             "AI_KEY_MISSING", "AI_MODEL_UNAVAILABLE", "AI_PROVIDER_ACCESS_DENIED",
             "AI_POLICY_DENIED", "AI_RATE_LIMITED", "AI_PROVIDER_UNAVAILABLE",
-            "AI_INVALID_OUTPUT", "AI_PRICING_UNVERIFIED",
+            "AI_INVALID_OUTPUT",
         }
         safe = code if code in allowed else "AI_PROVIDER_UNAVAILABLE"
         super().__init__(safe)

@@ -2023,7 +2023,6 @@ export const en = {
   "ai.error.rate-limited": "AI provider rate limited the request. Try again after the reported cooldown.",
   "ai.error.rate-limited-retry": "AI provider rate limited the request. Retry after about {seconds} seconds.",
   "ai.error.request": "The AI request could not be completed. Existing data was kept.",
-  "ai.error.quota": "The shared AI quota is exhausted. Existing data was kept.",
   "ai.error.restricted": "The selected data is restricted from AI processing.",
   "ai.error.unavailable": "AI is disabled or unavailable.",
   "ai.error.storage": "AI storage is unavailable. Existing data was kept.",

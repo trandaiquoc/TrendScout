@@ -13,11 +13,10 @@ import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from app.ai.openrouter import VerifiedModel
+from app.ai.provider_contract import VerifiedModel
 from app.ai.runtime import (
     PUBLIC_DATA,
     PUBLIC_DEMO,
-    ROLLING_MINUTE_LIMIT,
     STRICT_PRIVATE,
     SYNTHETIC_AI_PROVENANCE_KEY,
     SYNTHETIC_AI_PROVENANCE_VALUE,
@@ -32,7 +31,7 @@ from app.storage.postgres_connection import postgres_connection
 from app.storage.postgres_migrations import apply_migrations
 
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
-MODEL_ID = "liquid/lfm-3-1.7b:free"
+MODEL_ID = "openai/gpt-oss-20b"
 
 
 @contextmanager
@@ -62,7 +61,7 @@ class ProposalThenAssignProvider:
 
     def verify_model(self, model_id):
         assert model_id == MODEL_ID
-        return VerifiedModel(MODEL_ID, "Liquid", "liquid", 262_144, 8192, True)
+        return VerifiedModel(MODEL_ID, "test", "GroqCloud", "groqcloud", 131_072, 65_536, True)
 
     def complete(self, verified, *, messages, schema, max_tokens):
         self.calls += 1
@@ -96,7 +95,7 @@ class PublicDataProposalProvider(ProposalThenAssignProvider):
 
     def verify_model(self, model_id):
         assert model_id == MODEL_ID
-        return VerifiedModel(MODEL_ID, "Particle AI", "particle-ai/us", 262_144, 8192, True)
+        return VerifiedModel(MODEL_ID, "test", "GroqCloud", "groqcloud", 131_072, 65_536, True)
 
 
 class CountingProvider:
@@ -107,16 +106,11 @@ class CountingProvider:
 
     def verify_model(self, model_id):
         self.calls.append("verify_model")
-        return VerifiedModel(model_id, "Test", "test", 8192, 2048, True)
+        return VerifiedModel(model_id, "test", "Test", "test", 8192, 2048, True)
 
     def complete(self, verified, **_kwargs):
         self.calls.append("complete")
         return "{}", {"input_tokens": 1, "output_tokens": 1}, None
-
-    def key_quota_metadata(self):
-        self.calls.append("key_quota_metadata")
-        raise AssertionError("capabilities must not call the provider")
-
 
 def _ai_config(*, data_profile=STRICT_PRIVATE):
     return AIConfig(
@@ -138,7 +132,7 @@ class RecommendationCaptureProvider:
 
     def verify_model(self, model_id):
         assert model_id == MODEL_ID
-        return VerifiedModel(MODEL_ID, "Liquid", "liquid", 262_144, 8192, True)
+        return VerifiedModel(MODEL_ID, "test", "GroqCloud", "groqcloud", 131_072, 65_536, True)
 
     def complete(self, verified, *, messages, schema, max_tokens):
         self.last_generation_id = None
@@ -164,7 +158,7 @@ class RecommendationCaptureProvider:
             "research_steps": ["Review current US marketplace listings."],
         }]}
         self.last_generation_id = f"gen-pg-recommendation-{len(self.inputs)}"
-        self.last_resolved_model = "liquid/lfm-3-1.7b-revision:free"
+        self.last_resolved_model = MODEL_ID
         return json.dumps(response), {"input_tokens": 12, "output_tokens": 9}, None
 
 
@@ -470,7 +464,6 @@ def test_public_data_ai_context_includes_only_approved_auto_match_taxonomy():
             api_key_present=True,
             data_profile=PUBLIC_DATA,
             public_data_collection_ids=frozenset({approved_id}),
-            bounded_unknown_quota_enabled=True,
         )
         provider = PublicDataProposalProvider()
         store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
@@ -755,7 +748,7 @@ def test_postgres_ai_assignment_revalidates_a_concurrent_user_pin():
 
             def verify_model(self, model_id):
                 assert model_id == MODEL_ID
-                return VerifiedModel(MODEL_ID, "Liquid", "liquid", 262_144, 8192, True)
+                return VerifiedModel(MODEL_ID, "test", "GroqCloud", "groqcloud", 131_072, 65_536, True)
 
             def complete(self, verified, *, messages, schema, max_tokens):
                 self.calls += 1
@@ -768,10 +761,6 @@ def test_postgres_ai_assignment_revalidates_a_concurrent_user_pin():
                     "keyword_id": keyword["id"], "collection_id": collection["id"],
                     "score": 0.94, "reason": "The keyword fits this topic.",
                 }], "proposals": []}), {"input_tokens": 12, "output_tokens": 9}, None
-
-            @staticmethod
-            def key_quota_metadata():
-                return {"is_free_tier": True, "limit_remaining": 40.0}
 
         provider = ConcurrentPinProvider()
         service = AIService(PostgresAtomicStateStore(environment, schema=schema),
@@ -902,7 +891,7 @@ def test_postgres_ai_recommendation_uses_active_lineage_and_bounded_algorithm_pr
         assert regenerated["lineage"]["input_digest"] == result["lineage"]["input_digest"]
         assert regenerated["lineage"]["model_provider"]["generation_id"] == "gen-pg-recommendation-2"
         assert len(provider.inputs) == 2
-        assert resumed_service._quota()["daily_used"] == 2
+        assert resumed_service.capabilities()["application_budget"]["daily_used"] == 2
         payload_keyword = provider.inputs[0]["keywords"][0]
         assert payload_keyword["durable_keyword_ids"] == [keyword_id]
         assert payload_keyword["categories"] == ["products_brands"]
@@ -932,20 +921,20 @@ def test_postgres_ai_usage_ledger_does_not_impose_an_internal_minute_cap():
                 return exc.code
 
         with ThreadPoolExecutor(max_workers=8) as executor:
-            outcomes = list(executor.map(reserve, range(ROLLING_MINUTE_LIMIT + 4)))
+            outcomes = list(executor.map(reserve, range(24)))
 
         assert sum(isinstance(value, str) and value.startswith("att_")
-                   for value in outcomes) == ROLLING_MINUTE_LIMIT + 4
+                   for value in outcomes) == 24
         assert outcomes.count("AI_RATE_LIMITED") == 0
         state = services[0]._transact(lambda current: (current, current))
-        assert len(state["attempts"]) == ROLLING_MINUTE_LIMIT + 4
+        assert len(state["attempts"]) == 24
         assert services[0]._application_request_usage(
             state["attempts"], NOW,
-        )["minute_used"] == ROLLING_MINUTE_LIMIT + 4
+        )["minute_used"] == 24
         quota_state = services[0]._transact(
             lambda current: (current, current["quota_admission"]),
         )
-        assert quota_state["provenance"] == "SYNTHETIC_TEST"
+        assert quota_state["status"] == "UNINITIALIZED"
 
 
 def test_postgres_provider_rate_limit_cooldown_is_shared_across_tasks():
@@ -966,187 +955,39 @@ def test_postgres_provider_rate_limit_cooldown_is_shared_across_tasks():
 
         assert caught.value.code == "AI_RATE_LIMITED"
         assert caught.value.retry_at == retry_at
-        assert services[0]._quota()["daily_used"] == 1
+        assert services[0].capabilities()["application_budget"]["daily_used"] == 1
 
         clock["now"] = datetime.fromisoformat(retry_at) + timedelta(seconds=1)
         recovered = services[1]._reserve("after-shared-provider-cooldown", "recommendations")
         assert recovered.startswith("att_")
         state = services[0]._transact(lambda current: (current, current))
         assert state["provider_retry_at"] is None
-        assert services[0]._quota()["daily_used"] == 2
+        assert services[0].capabilities()["application_budget"]["daily_used"] == 2
 
 
-def test_postgres_owner_probe_is_atomic_two_calls_and_keeps_provider_quota_unknown():
+def test_postgres_unknown_provider_quota_does_not_gate_concurrent_requests():
     with isolated_schema() as (environment, schema, _connection):
-        model_lineage = {
-            "requested_model": "particle-ai/particle-1:free",
-            "resolved_model": "particle-ai/particle-1-20261027:free",
-            "provider_name": "Particle AI",
-            "provider_tag": "particle-ai/us",
-            "generation_id": "gen-classification001",
-        }
-        config = AIConfig(
-            enabled=True,
-            collection_model="particle-ai/particle-1:free",
-            recommendation_model="particle-ai/particle-1:free",
-            allowed_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
-            transfer_approved_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
-            api_key_present=True,
-            data_profile=PUBLIC_DATA,
-            operator_probe_enabled=True,
-        )
-        services = [AIService(
-            PostgresAtomicStateStore(environment, schema=schema),
-            config=config, provider=ProposalThenAssignProvider(), utcnow=lambda: NOW,
-        ) for _ in range(2)]
-        first = services[0]
-        # The migration fixture seeds a synthetic VERIFIED quota. This test
-        # exercises the unknown-provider-quota admission path explicitly.
-        first._transact(lambda state: (
-            state,
-            state.__setitem__("quota_admission", {"status": "UNKNOWN"}) or True,
-        ))
-        ordinary_config = AIConfig(
-            enabled=True,
-            collection_model="particle-ai/particle-1:free",
-            recommendation_model="particle-ai/particle-1:free",
-            allowed_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
-            transfer_approved_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
-            api_key_present=True,
-            data_profile=PUBLIC_DATA,
-        )
-        ordinary = AIService(
-            PostgresAtomicStateStore(environment, schema=schema),
-            config=ordinary_config, provider=ProposalThenAssignProvider(), utcnow=lambda: NOW,
-        )
-        with pytest.raises(AIExecutionError) as automatic_blocked:
-            ordinary._reserve("ordinary-inference", "classification")
-        assert automatic_blocked.value.code == "AI_QUOTA_UNKNOWN"
-
-        first._transact(lambda state: (
-            state,
-            state.__setitem__("provider_retry_at", (NOW + timedelta(minutes=1)).isoformat()) or True,
-        ))
-        with pytest.raises(AIExecutionError) as cooldown_blocked:
-            first.authorize_bounded_operator_probe(authorized=True)
-        assert cooldown_blocked.value.code == "AI_RATE_LIMITED"
-        first._transact(lambda state: (
-            state, state.__setitem__("provider_retry_at", None) or True,
-        ))
-
-        authorization = first.authorize_bounded_operator_probe(authorized=True)
-        assert authorization["provider_quota_status"] == "UNKNOWN"
-        assert authorization["requests_authorized"] == 2
-        assert first.capabilities()["enabled"] is False
-        assert first.capabilities()["provider_quota"] is None
-
-        with pytest.raises(AIExecutionError) as wrong_order:
-            services[1]._reserve("recommendation-before-classification", "recommendations")
-        assert wrong_order.value.code == "AI_OPERATOR_PROBE_NOT_AUTHORIZED"
-
-        classification_job_id = "demo-classification-job"
-        classification_attempt = first._reserve(classification_job_id, "classification")
-        first._finish_attempt(classification_attempt, outcome="COMPLETED",
-                              model_lineage=model_lineage)
-        first._transact(lambda state: (
-            state,
-            state["jobs"].__setitem__(classification_job_id, {
-                "status": "COMPLETED",
-                "result": {"mode": "PREVIEW", "processed": 1},
-                "lineage": {"model_provider": model_lineage},
-            }) or True,
-        ))
-        classification_job = {
-            "job_id": classification_job_id,
-            "status": "COMPLETED",
-            "preview_result": {"mode": "PREVIEW", "processed": 1},
-            "lineage": {"model_provider": model_lineage},
-        }
-        generation_metadata = {
-            "id": "gen-classification001",
-            "model": "particle-ai/particle-1-20261027:free",
-            "provider_name": "Particle AI",
-            "total_cost": 0.0,
-        }
-        with pytest.raises(AIExecutionError) as nonzero_cost:
-            first.authorize_operator_recommendation(
-                classification_job=classification_job,
-                generation_metadata={**generation_metadata, "total_cost": 0.01},
-            )
-        assert nonzero_cost.value.code == "AI_OPERATOR_PROBE_ACCEPTANCE_INVALID"
-        first.authorize_operator_recommendation(
-            classification_job=classification_job,
-            generation_metadata=generation_metadata,
-        )
-
-        def reserve_recommendation(index):
-            try:
-                return services[index % 2]._reserve(
-                    f"demo-recommendation-job-{index}", "recommendations",
-                )
-            except AIExecutionError:
-                return None
-
-        with ThreadPoolExecutor(max_workers=6) as executor:
-            reserved = list(executor.map(reserve_recommendation, range(6)))
-        successful = [attempt_id for attempt_id in reserved if attempt_id]
-        assert len(successful) == 1
-        recommendation_attempt = successful[0]
-        recommendation_job_id = next(
-            item["job_id"] for item in first._read_state()["attempts"]
-            if item["id"] == recommendation_attempt
-        )
-        recommendation_lineage = {
-            **model_lineage,
-            "status": "RECORDED",
-            "generation_id": "gen-recommendation001",
-        }
-        first._finish_attempt(recommendation_attempt, outcome="COMPLETED",
-                              model_lineage=recommendation_lineage)
-        recommendation_result = {
-            "job_id": recommendation_job_id,
-            "status": "COMPLETED",
-            "processed": 1,
-            "recommendations": [{"supporting_evidence_ids": ["live-evidence-1"]}],
-            "evidence_scope": [{
-                "source_id": WIKIMEDIA_SOURCE_ID,
-                "data_mode": "LIVE",
-                "evidence_context": [{"evidence_id": "live-evidence-1"}],
-            }],
-            "lineage": {"model_provider": recommendation_lineage},
-        }
-        first._transact(lambda state: (
-            state,
-            state["jobs"].__setitem__(recommendation_job_id, {
-                "status": "COMPLETED",
-                "result": recommendation_result,
-                "lineage": {"model_provider": recommendation_lineage},
-            }) or True,
-        ))
-        final = first.complete_bounded_operator_probe(
-            recommendation_result=recommendation_result,
-            generation_metadata={
-                "id": "gen-recommendation001",
-                "model": "particle-ai/particle-1-20261027:free",
-                "provider_name": "Particle AI",
-                "total_cost": 0.0,
-            },
-        )
-        assert final == {"status": "COMPLETE", "provider_quota_status": "UNKNOWN",
-                         "requests_reserved": 2}
-        state = first._read_state()
-        assert state["operator_probe"]["status"] == "COMPLETE"
-        assert state["quota_admission"]["status"] == "UNKNOWN"
-        assert [item["admission_mode"] for item in state["attempts"]] == [
-            "OPERATOR_BOUNDED", "OPERATOR_BOUNDED",
+        services = [
+            AIService(PostgresAtomicStateStore(environment, schema=schema),
+                      config=_ai_config(), provider=ProposalThenAssignProvider(),
+                      utcnow=lambda: NOW)
+            for _ in range(2)
         ]
-        with pytest.raises(AIExecutionError) as exhausted:
-            first._reserve("third-request", "classification")
-        assert exhausted.value.code == "AI_OPERATOR_PROBE_NOT_AUTHORIZED"
-        assert AIConfig.from_environment({
-            "TRENDSCOUT_AI_OPERATOR_PROBE_ENABLED": "true",
-        }).operator_probe_enabled is False
+        services[0]._transact(lambda state: (
+            state, state.__setitem__("quota_admission", {"status": "UNKNOWN"}) or True,
+        ))
 
+        def reserve(index):
+            return services[index % 2]._reserve(f"ordinary-job-{index}", "classification")
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            attempts = list(executor.map(reserve, range(4)))
+
+        assert len(set(attempts)) == 4
+        state = services[0]._read_state()
+        assert len(state["attempts"]) == 4
+        assert state["quota_admission"]["status"] == "UNKNOWN"
+        assert state["operator_probe"] is None
 
 def test_public_demo_profile_is_bound_to_attested_synthetic_postgres_schema():
     with isolated_schema("ts_test_ai_demo_") as (environment, schema, connection):
@@ -1237,76 +1078,6 @@ def test_postgres_missing_or_legacy_quota_ledger_does_not_block_provider_request
         assert legacy["minute_used"] is None
         assert provider.calls == ["verify_model", "complete"]
         assert service._reserve("legacy-ledger", "classification").startswith("att_")
-
-
-def test_postgres_quota_bootstrap_is_idempotent_and_preserves_reservations():
-    with isolated_schema("ts_quota_bootstrap_") as (environment, schema, _connection):
-        clock = {"now": NOW}
-        atomic = PostgresAtomicStateStore(environment, schema=schema)
-        provider = CountingProvider()
-        services = [
-            AIService(atomic, config=_ai_config(), provider=provider,
-                      utcnow=lambda: clock["now"]),
-            AIService(PostgresAtomicStateStore(environment, schema=schema),
-                      config=_ai_config(), provider=provider,
-                      utcnow=lambda: clock["now"]),
-        ]
-        reservation = {"id": "preexisting-reservation", "job_id": "old-job",
-                       "task": "classification", "epoch": (NOW + timedelta(seconds=5)).timestamp(),
-                       "outcome": "RESERVED"}
-        old_retry = (NOW + timedelta(seconds=30)).isoformat()
-        atomic.transact("trendscout-ai-engine-v1", lambda state: (
-            {**state, "attempts": [reservation], "provider_retry_at": old_retry}, True,
-        ))
-        clock["now"] = NOW + timedelta(seconds=10)
-        evidence = {
-            "provider_account_identity": "owner-account-reference",
-            "provider_daily_limit": 5, "provider_daily_used": 3,
-            "provider_daily_window_seconds": 86_400,
-            "provider_minute_limit": 2, "provider_minute_used": 1,
-            "observed_at": NOW.isoformat(),
-            "provider_daily_reset_at": "2026-11-27T00:00:00+00:00",
-            "cooldown_verified": True, "provider_retry_at": None,
-            "historical_attempts_reconciled": True,
-            "existing_reservations_reconciled": True,
-            "provider_account_exclusive": True,
-            "evidence_ref": "provider dashboard observation 2026-11-26T12:00Z",
-        }
-        invalid_evidence = {**evidence, "provider_account_exclusive": False}
-        with pytest.raises(AIExecutionError) as caught:
-            services[0].bootstrap_quota(invalid_evidence)
-        assert caught.value.code == "AI_QUOTA_EVIDENCE_INVALID"
-        assert services[0]._quota()["status"] == "UNKNOWN"
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            outcomes = list(executor.map(lambda service: service.bootstrap_quota(evidence), services))
-        assert sorted(item["changed"] for item in outcomes) == [False, True]
-
-        state = services[0]._transact(lambda current: (current, current))
-        assert state["attempts"] == [reservation]
-        assert state["provider_retry_at"] == old_retry
-        assert state["quota_admission"]["provider_account_fingerprint"]
-        quota = services[0]._quota()
-        assert quota["status"] == "COOLDOWN"
-        assert quota["daily_limit"] == 5
-        assert quota["minute_limit"] == 2
-        assert quota["daily_used"] == 4
-        assert quota["minute_used"] == 2
-        assert provider.calls == []
-
-        clock["now"] = NOW + timedelta(seconds=61)
-        attempt = services[1]._reserve("post-bootstrap", "classification")
-        assert attempt.startswith("att_")
-        quota = services[0]._quota()
-        assert quota["daily_used"] == 5
-        assert quota["minute_used"] == 2
-        assert quota["status"] == "EXHAUSTED"
-        assert provider.calls == []
-
-        clock["now"] = datetime(2026, 11, 27, 0, 0, 1, tzinfo=timezone.utc)
-        quota = services[0]._quota()
-        assert quota["status"] == "VERIFIED"
-        assert quota["daily_used"] == 0
-        assert quota["minute_used"] == 0
 
 
 def test_postgres_ambiguous_quota_transaction_fails_closed_without_provider_call():

@@ -2023,7 +2023,6 @@ export const vi = {
   "ai.error.rate-limited": "Nhà cung cấp AI giới hạn tần suất. Hãy thử lại sau thời gian chờ được báo.",
   "ai.error.rate-limited-retry": "Nhà cung cấp AI giới hạn tần suất. Có thể thử lại sau khoảng {seconds} giây.",
   "ai.error.request": "Không thể hoàn tất yêu cầu AI. Dữ liệu hiện có được giữ nguyên.",
-  "ai.error.quota": "Quota AI dùng chung đã hết. Dữ liệu hiện có được giữ nguyên.",
   "ai.error.restricted": "Dữ liệu đã chọn bị hạn chế xử lý bằng AI.",
   "ai.error.unavailable": "AI đã tắt hoặc không khả dụng.",
   "ai.error.storage": "Kho dữ liệu AI không khả dụng. Dữ liệu hiện có được giữ nguyên.",

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import pytest
 from psycopg import sql
 
-from app.ai.openrouter import VerifiedModel
+from app.ai.provider_contract import VerifiedModel
 from app.ai.runtime import (
     PUBLIC_DEMO,
     SYNTHETIC_AI_PROVENANCE_KEY,
@@ -25,7 +25,7 @@ from app.storage.postgres_atomic_state import PostgresAtomicStateStore
 from app.storage.postgres_connection import postgres_connection
 from app.storage.postgres_migrations import apply_migrations
 
-MODEL_ID = "liquid/lfm-3-1.7b:free"
+MODEL_ID = "openai/gpt-oss-20b"
 ACCEPTED_COLLECTION_NAME = "AI08 reviewed synthetic collection"
 
 
@@ -41,7 +41,7 @@ class ConsolidatedAcceptanceProvider:
 
     def verify_model(self, model_id):
         assert model_id == MODEL_ID
-        return VerifiedModel(MODEL_ID, "Liquid", "liquid", 262_144, 8192, True)
+        return VerifiedModel(MODEL_ID, "test", "GroqCloud", "groqcloud", 131_072, 65_536, True)
 
     def complete(self, _verified, *, messages, schema, max_tokens):
         del schema, max_tokens
@@ -87,7 +87,32 @@ class ConsolidatedAcceptanceProvider:
         } for item in keywords]
 
         proposals = []
-        if not is_preview:
+        if not is_preview and len(keywords) == 6 and all(
+                any(term in text for term in ("accepted", "reject", "preview"))
+                for text in texts):
+            reviewable_ids = [
+                item["id"] for item, text in zip(keywords, texts)
+                if "accepted" in text or "preview" in text
+            ]
+            rejected_ids = [
+                item["id"] for item, text in zip(keywords, texts) if "reject" in text
+            ]
+            proposals.extend(({
+                "name": "AI08 initial synthetic candidate",
+                "description": "A synthetic proposal used only to exercise review state.",
+                "keyword_ids": reviewable_ids,
+                "reason": "A bounded mock proposal that requires user review.",
+                "score": 0.81,
+                "uncertainty": "Fixture output; no market or model-quality claim.",
+            }, {
+                "name": "AI08 rejected synthetic candidate",
+                "description": "A synthetic proposal used only to exercise review state.",
+                "keyword_ids": rejected_ids,
+                "reason": "A bounded mock proposal that requires user review.",
+                "score": 0.81,
+                "uncertainty": "Fixture output; no market or model-quality claim.",
+            }))
+        elif not is_preview:
             proposals.append({
                 "name": "AI08 rejected synthetic candidate" if is_rejection
                         else "AI08 initial synthetic candidate",
@@ -169,8 +194,8 @@ def test_ai08_fetch_to_recommendation_acceptance_in_isolated_postgres():
                 len(payload["keywords"]) for task, payload in provider.requests
                 if task == "classification"
             ]
-            assert provider.classification_calls == 2
-            assert classification_batch_sizes == [4, 2]
+            assert provider.classification_calls == 1
+            assert classification_batch_sizes == [len(labels)]
 
             keyword_rows = connection.execute(sql.SQL(
                 "SELECT id,keyword,data_mode FROM {} WHERE keyword LIKE 'AI08 %' ORDER BY keyword"
@@ -254,7 +279,10 @@ def test_ai08_fetch_to_recommendation_acceptance_in_isolated_postgres():
             assert recommendation["recommendations"][0]["label"] == "AI hypothesis"
             assert recommendation["lineage"]["data_profile"] == PUBLIC_DEMO
             assert provider.recommendation_calls == 1
-            assert ai_service._quota()["daily_used"] == 5
+            assert ai_service._quota()["status"] == "UNINITIALIZED"
+            assert ai_service._quota()["daily_used"] is None
+            usage = ai_service._application_request_usage(ai_service._read_state()["attempts"], now)
+            assert usage["daily_used"] == 4
             assert all(item.get("data_mode") == "SYNTHETIC"
                        for task, payload in provider.requests if task == "classification"
                        for item in payload["keywords"])
