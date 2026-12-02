@@ -34,7 +34,7 @@ CLASSIFICATION_SCHEMA = {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["name", "description", "keyword_ids", "reason", "score",
-                             "uncertainty", "evidence_ids"],
+                             "uncertainty"],
                 "properties": {
                     "name": {"type": "string", "minLength": 3, "maxLength": 80},
                     "description": {"type": "string", "maxLength": 1200},
@@ -43,8 +43,6 @@ CLASSIFICATION_SCHEMA = {
                     "reason": {"type": "string", "minLength": 1, "maxLength": 500},
                     "score": {"type": "number", "minimum": 0, "maximum": 1},
                     "uncertainty": {"type": "string", "minLength": 1, "maxLength": 500},
-                    "evidence_ids": {"type": "array", "minItems": 1,
-                                      "uniqueItems": True, "items": {"type": "string"}},
                 },
             },
         },
@@ -146,7 +144,6 @@ def classification_schema_for(*, keyword_ids, collection_ids, evidence_ids):
     schema = deepcopy(CLASSIFICATION_SCHEMA)
     keyword_ids = sorted(set(keyword_ids))
     collection_ids = sorted(set(collection_ids))
-    evidence_ids = sorted(set(evidence_ids))
     rows = schema["properties"]["classifications"]
     rows.update(minItems=len(keyword_ids), maxItems=len(keyword_ids))
     row_properties = rows["items"]["properties"]
@@ -158,8 +155,6 @@ def classification_schema_for(*, keyword_ids, collection_ids, evidence_ids):
         proposal = proposal_array["items"]["properties"]
         proposal["keyword_ids"].update(maxItems=len(keyword_ids), uniqueItems=True)
         proposal["keyword_ids"]["items"]["enum"] = keyword_ids
-        proposal["evidence_ids"].update(minItems=1, maxItems=len(evidence_ids), uniqueItems=True)
-        proposal["evidence_ids"]["items"]["enum"] = evidence_ids
     return schema
 
 
@@ -307,13 +302,13 @@ def validate_classification(value, *, keyword_ids, collection_ids, evidence_ids,
         }
 
     checked_proposals, proposed_ids = [], set()
-    proposal_fields = {"name", "description", "keyword_ids", "reason", "score", "uncertainty", "evidence_ids"}
+    proposal_fields = {"name", "description", "keyword_ids", "reason", "score", "uncertainty"}
     for index, proposal in enumerate(proposals):
         base_path = f"proposals[{index}]"
         if not isinstance(proposal, dict) or set(proposal) != proposal_fields:
             raise InvalidAIOutput("INVALID_OBJECT_FIELDS", field_path=base_path,
                                   expected_constraint="proposal_contract")
-        members, refs = proposal["keyword_ids"], proposal["evidence_ids"]
+        members = proposal["keyword_ids"]
         if not isinstance(members, list) or len(members) < 2 or len(members) > len(expected):
             raise InvalidAIOutput("LIST_LENGTH_OUT_OF_RANGE", field_path=f"{base_path}.keyword_ids",
                                   expected_constraint="two_to_keyword_count_items")
@@ -333,29 +328,6 @@ def validate_classification(value, *, keyword_ids, collection_ids, evidence_ids,
             raise InvalidAIOutput("UNSUPPORTED_REFERENCE", field_path=f"{base_path}.keyword_ids",
                                   expected_constraint="unassigned_nonoverlapping_keyword_ids",
                                   reference_category="KEYWORD_ID", reference_status="UNSUPPORTED")
-        if not isinstance(refs, list) or not refs:
-            raise InvalidAIOutput("MISSING_REFERENCE", field_path=f"{base_path}.evidence_ids",
-                                  expected_constraint="one_or_more_known_evidence_ids",
-                                  reference_category="EVIDENCE_ID", reference_status="MISSING")
-        if any(not isinstance(item, str) for item in refs):
-            raise InvalidAIOutput("INVALID_REFERENCE_TYPE", field_path=f"{base_path}.evidence_ids",
-                                  expected_constraint="string_evidence_ids",
-                                  reference_category="EVIDENCE_ID", reference_status="UNKNOWN")
-        if len(refs) != len(set(refs)):
-            raise InvalidAIOutput("DUPLICATE_REFERENCE", field_path=f"{base_path}.evidence_ids",
-                                  expected_constraint="unique_evidence_ids",
-                                  reference_category="EVIDENCE_ID", reference_status="DUPLICATE")
-        if any(item not in evidence_ids for item in refs):
-            raise InvalidAIOutput("UNKNOWN_REFERENCE", field_path=f"{base_path}.evidence_ids",
-                                  expected_constraint="known_evidence_ids_only",
-                                  reference_category="EVIDENCE_ID", reference_status="UNKNOWN")
-        if evidence_by_keyword is not None:
-            supported_refs = {reference for keyword_id in members
-                              for reference in evidence_by_keyword.get(keyword_id, ())}
-            if any(reference not in supported_refs for reference in refs):
-                raise InvalidAIOutput("UNSUPPORTED_REFERENCE", field_path=f"{base_path}.evidence_ids",
-                                      expected_constraint="evidence_belongs_to_proposed_keywords",
-                                      reference_category="EVIDENCE_ID", reference_status="UNSUPPORTED")
         text_constraints = {
             "name": (80, 3), "description": (1200, 0),
             "reason": (500, 1), "uncertainty": (500, 1),
@@ -370,7 +342,7 @@ def validate_classification(value, *, keyword_ids, collection_ids, evidence_ids,
                                   expected_constraint="finite_number_between_0_and_1")
         for field in ("name", "description", "reason", "uncertainty"):
             allowed_numeric_literals = ()
-            if field == "name" and isinstance(keyword_text_by_id, dict):
+            if isinstance(keyword_text_by_id, dict):
                 support_text = " ".join(keyword_text_by_id.get(item, "") for item in members)
                 allowed_numeric_literals = _NUMERIC_LITERAL.findall(support_text)
             claim_reason = _unsupported_claim_reason(
@@ -384,7 +356,6 @@ def validate_classification(value, *, keyword_ids, collection_ids, evidence_ids,
             "name": proposal["name"].strip(), "description": proposal["description"].strip(),
             "keyword_ids": list(members), "reason": proposal["reason"].strip(),
             "score": float(proposal["score"]), "uncertainty": proposal["uncertainty"].strip(),
-            "evidence_ids": list(refs),
         })
     return {"classifications": list(normalized.values()), "proposals": checked_proposals}
 

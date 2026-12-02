@@ -62,6 +62,16 @@ def _invalid_output_retry_exhausted(state):
             and type(state.get("attempt_count")) is int
             and state["attempt_count"] >= MAX_INVALID_OUTPUT_ATTEMPTS)
 
+
+def _created_collection_ids(result):
+    if not isinstance(result, dict):
+        return []
+    identifiers = result.get("created_collection_ids")
+    if not isinstance(identifiers, list):
+        apply_result = result.get("apply_result")
+        identifiers = apply_result.get("created_collection_ids") if isinstance(apply_result, dict) else []
+    return sorted({value for value in identifiers if isinstance(value, str) and value})
+
 _COHORT_MARKER = {"__trendscout_cohort_payload__": True}
 _COHORT_MARKER_JSON = b'{"__trendscout_cohort_payload__":true}'
 
@@ -812,6 +822,8 @@ class CollectionService:
                 elif isinstance(state, dict) and state.get("status") == "COMPLETED":
                     item["status"] = "COMPLETED"
                     item["processed"] = max(0, state.get("processed", 0))
+                    item.pop("error_code", None)
+                    item["created_collection_ids"] = _created_collection_ids(state)
                     self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
                     processed += item["processed"]
                     continue
@@ -847,6 +859,8 @@ class CollectionService:
                 # re-read every completed provider job to find the next batch.
                 item["status"] = "COMPLETED"
                 item["processed"] = max(0, result.get("processed", 0))
+                item.pop("error_code", None)
+                item["created_collection_ids"] = _created_collection_ids(result)
                 self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
                 processed += item["processed"]
                 remaining = any(
@@ -939,9 +953,13 @@ class CollectionService:
             ai_classification_status=ai_status,
             policy_restricted_keyword_count=restricted,
         )
+        created_collection_ids = {
+            collection_id for item in entries if isinstance(item, dict)
+            for collection_id in _created_collection_ids(item)
+        }
         self._update_job(fetch_id, status="COMPLETED", stage="COMPLETED",
                          processed=processed, assigned=assigned, unassigned=unassigned,
-                         created_collections=len(created), error_code=None)
+                         created_collections=len(created_collection_ids), error_code=None)
         return {"fetch_id": fetch_id, "status": "COMPLETED", "processed": processed,
                 "assigned": assigned, "unassigned": unassigned,
                 "policy_restricted_keyword_count": restricted, "ai_job_ids": ids}

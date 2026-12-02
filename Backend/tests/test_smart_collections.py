@@ -299,6 +299,8 @@ class SmartCollectionsTests(unittest.TestCase):
             def classify_keyword_ids(self, _store, keyword_ids, *, job_id, automatic):
                 self.calls.append((job_id, list(keyword_ids), automatic))
                 state = {"job_id": job_id, "status": "COMPLETED", "processed": len(keyword_ids)}
+                if job_id == "ai_batch_first":
+                    state["created_collection_ids"] = ["collection-created-by-first-batch"]
                 self.states[job_id] = state
                 return state
 
@@ -313,7 +315,8 @@ class SmartCollectionsTests(unittest.TestCase):
             created_at=stamp,
         )
         self.store.persist_fetch_ai_jobs(fetch_id, [
-            {"job_id": "ai_batch_first", "keyword_ids": ["keyword-a"]},
+            {"job_id": "ai_batch_first", "keyword_ids": ["keyword-a"],
+             "error_code": "AI_INVALID_OUTPUT"},
             {"job_id": "ai_batch_second", "keyword_ids": ["keyword-b"]},
         ])
         engine = BatchAI()
@@ -323,12 +326,17 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(first["status"], "PROCESSING")
         self.assertTrue(first["continuation_required"])
         self.assertEqual(len(engine.calls), 1)
+        job, _created = self.store.collection_job(fetch_id)
+        entries = json.loads(job["ai_jobs"]) if isinstance(job["ai_jobs"], str) else job["ai_jobs"]
+        self.assertEqual(entries[0]["status"], "COMPLETED")
+        self.assertNotIn("error_code", entries[0])
 
         second = service.resume_fetch_ai_batch(fetch_id)
         self.assertEqual(second["status"], "COMPLETED")
         self.assertEqual(len(engine.calls), 2)
         job, _created = self.store.collection_job(fetch_id)
         self.assertEqual(job["status"], "COMPLETED")
+        self.assertEqual(job["created_collections"], 1)
 
     def test_ai_fetch_recovery_checks_only_the_first_running_batch(self):
         class RunningAI:

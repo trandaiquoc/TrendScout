@@ -96,8 +96,6 @@ class ConsolidatedAcceptanceProvider:
                 "reason": "A bounded mock proposal that requires user review.",
                 "score": 0.81,
                 "uncertainty": "Fixture output; no market or model-quality claim.",
-                "evidence_ids": sorted({evidence_id for item in keywords
-                                         for evidence_id in item["evidence_ids"]}),
             })
         return json.dumps({"classifications": classifications, "proposals": proposals}), {
             "input_tokens": 12, "output_tokens": 9,
@@ -118,6 +116,7 @@ def test_ai08_fetch_to_recommendation_acceptance_in_isolated_postgres():
         try:
             apply_migrations(connection, schema=schema)
             store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="SYNTHETIC")
+            store.set_setting("creation_mode", "SUGGEST_ONLY")
             store.set_setting(SYNTHETIC_AI_PROVENANCE_KEY, SYNTHETIC_AI_PROVENANCE_VALUE)
             config = AIConfig(
                 enabled=True,

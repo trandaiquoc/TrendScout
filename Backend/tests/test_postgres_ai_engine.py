@@ -87,7 +87,6 @@ class ProposalThenAssignProvider:
                 "reason": "The terms describe a coherent outdoor activity topic.",
                 "score": 0.81,
                 "uncertainty": "This is a suggestion that needs user review.",
-                "evidence_ids": sorted({ref for item in keywords for ref in item["evidence_ids"]}),
             })
         return json.dumps(payload), {"input_tokens": 12, "output_tokens": 9}, None
 
@@ -319,6 +318,7 @@ def test_postgres_reclassification_preview_rejects_scope_membership_change():
 def test_postgres_ai_proposal_acceptance_and_targeted_reclassification():
     with isolated_schema() as (environment, schema, connection):
         store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
+        store.set_setting("creation_mode", "SUGGEST_ONLY")
         tables = {name: sql.Identifier(schema, name) for name in (
             "sources", "keywords", "source_evidence", "evidence_keywords",
         )}
@@ -413,6 +413,34 @@ def test_postgres_ai_proposal_acceptance_and_targeted_reclassification():
         assert tuple(manual) == ("USER", 1)
 
 
+def test_postgres_auto_create_mode_persists_collection_and_memberships():
+    with isolated_schema() as (environment, schema, connection):
+        keyword_ids = _seed_proposal_keywords(connection, schema, count=2)
+        store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
+        store.set_setting("creation_mode", "AUTO_CREATE")
+        provider = ProposalThenAssignProvider()
+        service = AIService(
+            PostgresAtomicStateStore(environment, schema=schema),
+            config=_ai_config(), provider=provider, utcnow=lambda: NOW,
+        )
+
+        result = service.classify_keyword_ids(
+            store, keyword_ids, idempotency_key="pg-auto-create-proposal",
+        )
+
+        assert result["status"] == "COMPLETED"
+        assert result["proposal_ids"] == []
+        assert len(result["accepted_proposal_ids"]) == 1
+        assert len(result["created_collection_ids"]) == 1
+        assert {item["keyword_id"] for item in result["assigned"]} == set(keyword_ids)
+        assert result["unassigned_keyword_ids"] == []
+        assert store.suggestions() == []
+        created = next(item for item in store.list_collections()
+                       if item["id"] == result["created_collection_ids"][0])
+        assert created["name"] == "Outdoor recreation"
+        assert {item["id"] for item in store.keywords_for(created["id"])} == set(keyword_ids)
+
+
 def test_public_data_ai_context_includes_only_approved_auto_match_taxonomy():
     with isolated_schema() as (environment, schema, connection):
         keyword_ids = _seed_proposal_keywords(connection, schema, count=1)
@@ -482,6 +510,7 @@ def test_postgres_proposal_edit_and_concurrent_accept_are_atomic_and_idempotent(
     with isolated_schema() as (environment, schema, connection):
         keyword_ids = _seed_proposal_keywords(connection, schema, count=3)
         store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
+        store.set_setting("creation_mode", "SUGGEST_ONLY")
         provider = ProposalThenAssignProvider()
         _service, _result, proposal = _propose(
             store, environment, provider, keyword_ids, "pg-proposal-edit-accept",
@@ -561,6 +590,7 @@ def test_postgres_expired_proposal_and_new_user_membership_block_acceptance():
     with isolated_schema() as (environment, schema, connection):
         keyword_ids = _seed_proposal_keywords(connection, schema, count=2)
         store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
+        store.set_setting("creation_mode", "SUGGEST_ONLY")
         provider = ProposalThenAssignProvider()
         _service, _result, proposal = _propose(
             store, environment, provider, keyword_ids, "pg-proposal-expiry",
@@ -578,6 +608,7 @@ def test_postgres_expired_proposal_and_new_user_membership_block_acceptance():
     with isolated_schema() as (environment, schema, connection):
         keyword_ids = _seed_proposal_keywords(connection, schema, count=2)
         store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
+        store.set_setting("creation_mode", "SUGGEST_ONLY")
         provider = ProposalThenAssignProvider()
         _service, _result, proposal = _propose(
             store, environment, provider, keyword_ids, "pg-proposal-user-edit",
@@ -599,6 +630,7 @@ def test_postgres_expired_proposal_and_new_user_membership_block_acceptance():
     with isolated_schema() as (environment, schema, connection):
         keyword_ids = _seed_proposal_keywords(connection, schema, count=2)
         store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
+        store.set_setting("creation_mode", "SUGGEST_ONLY")
         provider = ProposalThenAssignProvider()
         _service, _result, proposal = _propose(
             store, environment, provider, keyword_ids, "pg-proposal-expired-evidence",
@@ -617,6 +649,7 @@ def test_postgres_rejected_proposal_suppresses_same_keyword_content():
     with isolated_schema() as (environment, schema, connection):
         keyword_ids = _seed_proposal_keywords(connection, schema, count=2)
         store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
+        store.set_setting("creation_mode", "SUGGEST_ONLY")
         provider = ProposalThenAssignProvider()
         service, _result, proposal = _propose(
             store, environment, provider, keyword_ids, "pg-proposal-reject",
@@ -642,6 +675,7 @@ def test_postgres_pending_proposal_deduplicates_identical_keyword_content():
     with isolated_schema() as (environment, schema, connection):
         keyword_ids = _seed_proposal_keywords(connection, schema, count=2)
         store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
+        store.set_setting("creation_mode", "SUGGEST_ONLY")
         provider = ProposalThenAssignProvider()
         service, _first, proposal = _propose(
             store, environment, provider, keyword_ids, "pg-proposal-pending-dedupe-one",
@@ -665,6 +699,7 @@ def test_postgres_proposal_accept_rolls_back_on_membership_insert_failure():
     with isolated_schema() as (environment, schema, connection):
         keyword_ids = _seed_proposal_keywords(connection, schema, count=2)
         store = PostgresCollectionStore(environment, schema=schema, data_mode_scope="LIVE")
+        store.set_setting("creation_mode", "SUGGEST_ONLY")
         provider = ProposalThenAssignProvider()
         _service, _result, proposal = _propose(
             store, environment, provider, keyword_ids, "pg-proposal-rollback",

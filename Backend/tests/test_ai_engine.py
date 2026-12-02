@@ -179,6 +179,27 @@ class FakeCollectionStore:
         self.applied_reconciliation_ids = set()
         self.recommendation_reads = 0
         self.raw_payload = "PRIVATE_RAW_PAYLOAD_SENTINEL"
+        self.creation_mode = "SUGGEST_ONLY"
+        self.persisted_proposals = {}
+        self.created_collections = []
+
+    def get_setting(self, key, default=None):
+        return self.creation_mode if key == "creation_mode" else default
+
+    def resolve_proposal(self, proposal_id, accept, *, allowed_sources=None):
+        proposal = self.persisted_proposals.get(proposal_id)
+        if not proposal or not accept:
+            return None
+        if (not allowed_sources or any(self.keywords[key].get("source") not in allowed_sources
+                                       for key in proposal["support_ids"])):
+            raise ValueError("AI_POLICY_DENIED")
+        collection_id = "collection-created-" + proposal_id
+        self.created_collections.append({"id": collection_id, "name": proposal["name"]})
+        for keyword_id in proposal["support_ids"]:
+            self.keywords[keyword_id].setdefault("current_memberships", []).append({
+                "collection_id": collection_id, "origin": "LOCAL_AI", "pinned": False,
+            })
+        return collection_id
 
     def ai_classification_context(self, identifiers, *, allowed_sources, public_collection_ids=()):
         self.context_reads += 1
@@ -214,6 +235,7 @@ class FakeCollectionStore:
             "kwargs": deepcopy(kwargs),
         })
         proposal_ids = [proposal["id"] for proposal in proposals]
+        self.persisted_proposals.update({proposal["id"]: deepcopy(proposal) for proposal in proposals})
         return {
             "assigned": len(assignments),
             "assignments": [{"collection_id": row[0], "keyword_id": row[1],
@@ -327,7 +349,7 @@ def recommendation_response(messages):
 
 
 class OutputContractTests(unittest.TestCase):
-    def test_classification_prompt_binds_proposal_evidence_to_member_keywords(self):
+    def test_classification_prompt_leaves_evidence_linkage_to_backend(self):
         prompt = AIService._classification_messages([{
             "id": "group-1", "canonical_keyword_identity": "water bottle",
             "display_keyword": "water bottle", "durable_keyword_ids": ["keyword-1"],
@@ -336,7 +358,9 @@ class OutputContractTests(unittest.TestCase):
             "evidence_ids": ["evidence-1"], "evidence_references": [],
             "evidence_coverage": [], "removed_collection_ids": [],
         }], [], public_data=False)
-        self.assertIn("Every proposal evidence_id must belong to at least one keyword_id in that same proposal",
+        self.assertIn("do not return evidence IDs; the backend will attach current source evidence",
+                      prompt[0]["content"])
+        self.assertIn("In proposal descriptions and uncertainty fields, repeat digits only when they occur in a member keyword",
                       prompt[0]["content"])
         self.assertIn("A classification reason may repeat a number only when that exact number is part of the keyword text",
                       prompt[0]["content"])
@@ -366,7 +390,6 @@ class OutputContractTests(unittest.TestCase):
                 "keyword_ids": ["keyword-a", "keyword-b"],
                 "reason": "The supplied terms share a topic.", "score": 0.5,
                 "uncertainty": "This grouping does not establish demand.",
-                "evidence_ids": ["evidence-a", "evidence-b"],
             }],
         }
         accepted = validate_classification(
@@ -376,6 +399,35 @@ class OutputContractTests(unittest.TestCase):
             keyword_text_by_id={"keyword-a": "2026 home decor", "keyword-b": "home accessories"},
         )
         self.assertEqual(accepted["proposals"][0]["name"], "2026 home decor")
+
+        value["proposals"][0]["description"] = "Related 2026 home decor topics."
+        accepted = validate_classification(
+            value, keyword_ids={"keyword-a", "keyword-b"}, collection_ids=set(),
+            evidence_ids={"evidence-a", "evidence-b"},
+            keyword_text_by_id={"keyword-a": "2026 home decor", "keyword-b": "home accessories"},
+        )
+        self.assertIn("2026", accepted["proposals"][0]["description"])
+        value["proposals"][0]["description"] = "Related 2027 home decor topics."
+        with self.assertRaises(InvalidAIOutput) as unsupported_description:
+            validate_classification(
+                value, keyword_ids={"keyword-a", "keyword-b"}, collection_ids=set(),
+                evidence_ids={"evidence-a", "evidence-b"},
+                keyword_text_by_id={"keyword-a": "2026 home decor", "keyword-b": "home accessories"},
+            )
+        self.assertEqual(unsupported_description.exception.diagnostics["reason_code"],
+                         "UNSUPPORTED_NUMERIC_CLAIM")
+        value["proposals"][0]["description"] = "Related home decor topics."
+
+        value["proposals"][0]["evidence_ids"] = ["evidence-not-in-request"]
+        with self.assertRaises(InvalidAIOutput) as extra_field:
+            validate_classification(
+                value, keyword_ids={"keyword-a", "keyword-b"}, collection_ids=set(),
+                evidence_ids={"evidence-a", "evidence-b"},
+                evidence_by_keyword={"keyword-a": {"evidence-a"}, "keyword-b": {"evidence-b"}},
+                keyword_text_by_id={"keyword-a": "2026 home decor", "keyword-b": "home accessories"},
+            )
+        self.assertEqual(extra_field.exception.diagnostics["reason_code"], "INVALID_OBJECT_FIELDS")
+        del value["proposals"][0]["evidence_ids"]
 
         value["proposals"][0]["name"] = "2027 home decor"
         with self.assertRaises(InvalidAIOutput) as caught:
@@ -483,7 +535,7 @@ class OutputContractTests(unittest.TestCase):
         proposal = class_props["proposals"]["items"]["properties"]
         self.assertEqual(proposal["keyword_ids"]["minItems"], 2)
         self.assertTrue(proposal["keyword_ids"]["uniqueItems"])
-        self.assertEqual(proposal["evidence_ids"]["items"]["enum"], ["evidence-a", "evidence-b"])
+        self.assertNotIn("evidence_ids", proposal)
         one_keyword = classification_schema_for(
             keyword_ids={"keyword-a"}, collection_ids={"collection-a"},
             evidence_ids={"evidence-a"},
@@ -1261,7 +1313,7 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(result["changed_assignments"][0]["collection_id"], None)
         self.assertEqual(store.persist_calls, [])
 
-    def test_new_collection_proposal_is_evidence_bound_and_not_created(self):
+    def test_new_collection_proposal_gets_backend_evidence_and_is_not_created(self):
         def proposal(messages):
             groups = json.loads(messages[1]["content"])["keywords"]
             return {
@@ -1269,7 +1321,6 @@ class AIServiceTests(unittest.TestCase):
                 "keyword_ids": [item["id"] for item in groups],
                 "reason": "The two terms form a coherent outdoor topic.", "score": 0.81,
                 "uncertainty": "More review may change the suggested grouping.",
-                "evidence_ids": sorted({value for item in groups for value in item["evidence_ids"]}),
             }
         provider = FakeProvider([lambda messages: classification_response(
             messages, collection_id=None, score=0.4, proposal=proposal)])
@@ -1289,6 +1340,67 @@ class AIServiceTests(unittest.TestCase):
                          ["evidence-keyword-1", "evidence-keyword-2"])
         self.assertEqual(result["assigned"], [])
 
+    def test_auto_create_mode_accepts_validated_proposal_and_assigns_memberships(self):
+        def proposal(messages):
+            groups = json.loads(messages[1]["content"])["keywords"]
+            return {
+                "name": "Outdoor recreation", "description": "Activities involving outdoor equipment",
+                "keyword_ids": [item["id"] for item in groups],
+                "reason": "The terms form a coherent outdoor topic.", "score": 0.81,
+                "uncertainty": "More review may change the suggested grouping.",
+            }
+
+        provider = FakeProvider([lambda messages: classification_response(
+            messages, collection_id=None, score=0.4, proposal=proposal)])
+        service = AIService(MemoryAtomicState(), config=config(), provider=provider,
+                            utcnow=lambda: NOW)
+        store = FakeCollectionStore(keywords=[
+            {"id": "keyword-1", "keyword": "Hiking gear"},
+            {"id": "keyword-2", "keyword": "Camping equipment"},
+        ])
+        store.creation_mode = "AUTO_CREATE"
+
+        result = service.classify_keyword_ids(store, ["keyword-1", "keyword-2"],
+                                              idempotency_key="auto-create-proposal")
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["proposal_ids"], [])
+        self.assertEqual(len(result["accepted_proposal_ids"]), 1)
+        self.assertEqual(len(result["created_collection_ids"]), 1)
+        self.assertEqual({item["keyword_id"] for item in result["assigned"]},
+                         {"keyword-1", "keyword-2"})
+        self.assertEqual(result["unassigned_keyword_ids"], [])
+        self.assertEqual(result["proposal_creation_errors"], [])
+        self.assertEqual(len(store.created_collections), 1)
+
+    def test_collection_creation_off_skips_proposals_and_keeps_keywords_unassigned(self):
+        def proposal(messages):
+            groups = json.loads(messages[1]["content"])["keywords"]
+            return {
+                "name": "Outdoor recreation", "description": "Activities involving outdoor equipment",
+                "keyword_ids": [item["id"] for item in groups],
+                "reason": "The terms form a coherent outdoor topic.", "score": 0.81,
+                "uncertainty": "More review may change the suggested grouping.",
+            }
+
+        provider = FakeProvider([lambda messages: classification_response(
+            messages, collection_id=None, score=0.4, proposal=proposal)])
+        service = AIService(MemoryAtomicState(), config=config(), provider=provider,
+                            utcnow=lambda: NOW)
+        store = FakeCollectionStore(keywords=[
+            {"id": "keyword-1", "keyword": "Hiking gear"},
+            {"id": "keyword-2", "keyword": "Camping equipment"},
+        ])
+        store.creation_mode = "OFF"
+
+        result = service.classify_keyword_ids(store, ["keyword-1", "keyword-2"],
+                                              idempotency_key="no-proposal-creation")
+
+        self.assertEqual(store.persist_calls[0]["proposals"], [])
+        self.assertEqual(result["proposal_ids"], [])
+        self.assertEqual(result["assigned"], [])
+        self.assertEqual(set(result["unassigned_keyword_ids"]), {"keyword-1", "keyword-2"})
+
     def test_automatic_fetch_keeps_unmatched_keywords_unassigned_and_invalid_output_resumable(self):
         def proposal(messages):
             groups = json.loads(messages[1]["content"])["keywords"]
@@ -1297,7 +1409,6 @@ class AIServiceTests(unittest.TestCase):
                 "keyword_ids": [item["id"] for item in groups],
                 "reason": "The terms form a coherent outdoor topic.", "score": 0.81,
                 "uncertainty": "More review may change the suggested grouping.",
-                "evidence_ids": sorted({value for item in groups for value in item["evidence_ids"]}),
             }
 
         provider = FakeProvider([

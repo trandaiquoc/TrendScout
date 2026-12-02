@@ -41,7 +41,7 @@ from app.sources.ai_transfer_policy import (
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID
 
 STATE_KEY = "trendscout-ai-engine-v1"
-PROMPT_VERSION = "trendscout-semantic-v6"
+PROMPT_VERSION = "trendscout-semantic-v8"
 RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v5"
 SCHEMA_VERSION = "trendscout-ai-json-v3"
 POLICY_VERSION = "free-source-transfer-public-data-v1"
@@ -1747,11 +1747,13 @@ class AIService:
             "Only choose a Collection marked auto_match=true for automatic assignment; treat other Collections as context. "
             "Do not infer demand, search volume, purchase intent, or profitability. Scores are your own review estimates, "
             "not probabilities or validated accuracy. Propose a new Collection only for a coherent group of at least two "
-            "unassigned keywords. Every proposal evidence_id must belong to at least one keyword_id in that same "
-            "proposal; never cite evidence belonging only to a different keyword. Use only supplied evidence IDs. "
+            "unassigned keywords. Return keyword IDs for proposal members, but do not return evidence IDs; the "
+            "backend will attach current source evidence from those exact member keywords. "
             "Do not add numeric metrics, dates, percentages, prices, volumes, sales, or demand claims. "
             "A classification reason may repeat a number only when that exact number is part of the keyword text. "
             "A digit may appear in a Collection name only when that same number is part of a supporting keyword. "
+            "In proposal descriptions and uncertainty fields, repeat digits only when they occur in a member keyword; "
+            "do not invent years, decades, counts, or measurements. "
             "Use a concise qualitative name and omit unsupported claims. "
             "Qualitative mentions of "
             "demand, prices, sales, buyers, or certification are allowed only as research questions or verification steps; "
@@ -2304,19 +2306,16 @@ class AIService:
                     continue
                 if any(_name_overlap(name, label) >= 0.70 for label in duplicate_check.get("labels", [])):
                     continue
-                evidence = [value for value in proposal.get("evidence_ids", []) if value in evidence_ids]
-                support_evidence = {value for item in eligible if item["id"] in support_ids
-                                    for value in item.get("evidence_ids", [])}
-                evidence = [value for value in evidence if value in support_evidence]
-                if not evidence:
-                    continue
-                selected_evidence = set(evidence)
                 support_evidence_by_keyword = {
-                    item["id"]: set(item.get("evidence_ids", [])) & selected_evidence
+                    item["id"]: set(item.get("evidence_ids", [])) & evidence_ids
                     for item in eligible if item["id"] in support_ids
                 }
                 if (set(support_evidence_by_keyword) != set(support_ids)
                         or any(not values for values in support_evidence_by_keyword.values())):
+                    continue
+                evidence = sorted({value for values in support_evidence_by_keyword.values()
+                                   for value in values})
+                if not evidence:
                     continue
                 expiry_values = [
                     _parse_time((item.get("evidence_expiry") or {}).get(evidence_id))
@@ -2343,6 +2342,25 @@ class AIService:
                     "job_id": job_id,
                     "expires_at": proposal_expires_at.isoformat(),
                 })
+            setting_reader = getattr(store, "get_setting", None)
+            if callable(setting_reader):
+                try:
+                    creation_mode = setting_reader("creation_mode", "AUTO_CREATE")
+                except TypeError:
+                    try:
+                        creation_mode = setting_reader("creation_mode")
+                    except Exception:
+                        raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
+                except Exception:
+                    raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
+            else:
+                creation_mode = "SUGGEST_ONLY"
+            if creation_mode == "SUGGEST":
+                creation_mode = "SUGGEST_ONLY"
+            if creation_mode not in {"AUTO_CREATE", "SUGGEST_ONLY", "OFF"}:
+                creation_mode = "SUGGEST_ONLY"
+            if not preview and creation_mode == "OFF":
+                valid_proposals = []
             expected_input_states = input_state_by_id
             expected_keyword_states = {item["id"]: dict(expected_input_states[item["id"]])
                                        for item in eligible}
@@ -2481,6 +2499,42 @@ class AIService:
                         for item in persisted_assignments if isinstance(item, dict)]
             actual_assigned_ids = {item["keyword_id"] for item in assigned}
             proposal_ids = persisted.get("proposal_ids", [])
+            accepted_proposal_ids = []
+            created_collection_ids = []
+            proposal_creation_errors = []
+            if creation_mode == "AUTO_CREATE":
+                resolve_proposal = getattr(store, "resolve_proposal", None)
+                if not callable(resolve_proposal):
+                    raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED")
+                for proposal in valid_proposals:
+                    proposal_id = proposal.get("id")
+                    if proposal_id not in proposal_ids:
+                        continue
+                    try:
+                        collection_id = resolve_proposal(
+                            proposal_id, True, allowed_sources=self._allowed_sources,
+                        )
+                    except ValueError as exc:
+                        code = str(exc)
+                        if code not in {"AI_POLICY_DENIED", "AI_INPUT_CHANGED", "AI_PROPOSAL_EXPIRED",
+                                        "COLLECTION_NAME_CONFLICT", "COLLECTION_CONTENT_CONFLICT"}:
+                            code = "AI_STORAGE_UNAVAILABLE"
+                        proposal_creation_errors.append({"proposal_id": proposal_id, "error_code": code})
+                        continue
+                    if not isinstance(collection_id, str) or not collection_id:
+                        proposal_creation_errors.append({
+                            "proposal_id": proposal_id, "error_code": "AI_PROPOSAL_NOT_CREATED",
+                        })
+                        continue
+                    accepted_proposal_ids.append(proposal_id)
+                    created_collection_ids.append(collection_id)
+                    actual_assigned_ids.update(proposal["support_ids"])
+                    assigned.extend({
+                        "keyword_id": keyword_id, "collection_id": collection_id,
+                        "score": None, "reason": "AI-proposed Collection membership",
+                    } for keyword_id in proposal["support_ids"])
+            proposal_ids = [proposal_id for proposal_id in proposal_ids
+                            if proposal_id not in set(accepted_proposal_ids)]
             proposed_ids = {keyword_id for proposal in valid_proposals
                             if proposal["id"] in proposal_ids for keyword_id in proposal["support_ids"]}
             unassigned = [item["id"] for item in eligible
@@ -2489,6 +2543,9 @@ class AIService:
                 "job_id": job_id, "status": "COMPLETED", "processed": len(eligible),
                 "assigned": assigned, "unassigned_keyword_ids": unassigned,
                 "proposal_ids": proposal_ids, "skipped_keyword_ids": skipped,
+                "accepted_proposal_ids": accepted_proposal_ids,
+                "created_collection_ids": created_collection_ids,
+                "proposal_creation_errors": proposal_creation_errors,
                 "membership_reconciliation_id": persisted.get("membership_reconciliation_id"),
                 "retry_at": None, "error_code": None,
             }
