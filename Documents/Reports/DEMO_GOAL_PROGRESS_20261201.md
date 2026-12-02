@@ -290,4 +290,4 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 - AI Collection classification chưa hoàn thành; Top Hot per Collection, AI Product Analysis, report persistence và hậu kiểm dashboard cho các kết quả này chưa chạy. YouTube record fetch thành công một phần, nhưng pagination tiếp theo chưa được lưu và extraction bị chặn bởi public Terms. Không nghiệm thu pipeline đủ bốn nguồn.
 - Production acceptance giữ **57%** và không bị thay đổi.
 - **Local DEMO provisional score: 45/100** (A1 5/5, A2 7/10, A3 6/10, A4 11/15, A5 7/15, A6 0/15, A7 0/5, A8 0/10, A9 5/10, A10 4/5). Điểm tăng dựa trên bằng chứng runtime PostgreSQL, bốn LIVE source calls, keyword persistence, thuật toán và Chrome local acceptance; các điểm AI/Top Hot/Product vẫn bằng 0 vì chưa PASS. Không phải acceptance 100%.
-- Chưa tạo commit cho thay đổi đang rà soát. Tiếp tục mục tiêu local; không push hoặc deploy.
+- Implementation đã commit local: `fa33c54` (`fix: unblock local live demo processing`). Tiếp tục mục tiêu local; không push hoặc deploy.
