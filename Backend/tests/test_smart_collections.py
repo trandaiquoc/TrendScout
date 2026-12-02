@@ -465,6 +465,7 @@ class SmartCollectionsTests(unittest.TestCase):
             def get_job(self, job_id):
                 return {"job_id": job_id, "status": "INVALID_OUTPUT",
                         "error_code": "AI_INVALID_OUTPUT", "attempt_count": self.attempt_count,
+                        "invalid_output_attempt_count": self.attempt_count,
                         "processed": 1}
 
             def resume_job(self, _store, job_id):
@@ -522,7 +523,8 @@ class SmartCollectionsTests(unittest.TestCase):
             @staticmethod
             def get_job(job_id):
                 return {"job_id": job_id, "status": "INVALID_OUTPUT",
-                        "error_code": "AI_INVALID_OUTPUT", "attempt_count": 4,
+                        "error_code": "AI_INVALID_OUTPUT", "attempt_count": 56,
+                        "invalid_output_attempt_count": 4,
                         "processed": 12}
 
         fetch_id = "ai-fetch-partial-progress-on-failure"
@@ -557,6 +559,7 @@ class SmartCollectionsTests(unittest.TestCase):
                 if job_id == "ai_exhausted_first":
                     return {"job_id": job_id, "status": "INVALID_OUTPUT",
                             "error_code": "AI_INVALID_OUTPUT", "attempt_count": 2,
+                            "invalid_output_attempt_count": 2,
                             "processed": 12}
                 return None
 

@@ -627,6 +627,8 @@ def get_job(fetch_id: str, request: Request):
             "processed": (state.get("processed", 0) if isinstance(state, dict)
                           else item.get("processed", 0)),
             "attempt_count": state.get("attempt_count", 0) if isinstance(state, dict) else 0,
+            "invalid_output_attempt_count": (state.get("invalid_output_attempt_count", 0)
+                                              if isinstance(state, dict) else 0),
             "retry_at": state.get("retry_at") if isinstance(state, dict) else None,
             "error_code": (state.get("error_code") if isinstance(state, dict)
                            else item.get("error_code")),
@@ -641,8 +643,8 @@ def get_job(fetch_id: str, request: Request):
     result["retry_available"] = any(
         item.get("status") == "INVALID_OUTPUT"
         and item.get("error_code") == "AI_INVALID_OUTPUT"
-        and type(item.get("attempt_count")) is int
-        and item["attempt_count"] < MAX_INVALID_OUTPUT_ATTEMPTS
+        and type(item.get("invalid_output_attempt_count")) is int
+        and item["invalid_output_attempt_count"] < MAX_INVALID_OUTPUT_ATTEMPTS
         for item in statuses
     )
     result["created_collection_names"] = [item["name"] for item in created]

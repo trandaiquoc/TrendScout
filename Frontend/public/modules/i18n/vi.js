@@ -717,7 +717,7 @@ export const vi = {
   'fetch.source-unavailable': 'Không có nguồn nào được phép cho thao tác hiện tại.',
   'fetch.capability-unavailable': 'Không xác nhận được trạng thái Fetch. Thao tác vẫn bị tắt.',
   'fetch.ready': 'Môi trường này cho phép chạy fixture tổng hợp ngoại tuyến.',
-  'fetch.live-ready': 'Có thể cập nhật dữ liệu từ các nguồn đã chọn trong giới hạn cấu hình.',
+  'fetch.live-ready': 'Dữ liệu sẽ được lấy trực tiếp từ các nguồn đã chọn khi nhà cung cấp và chính sách cho phép.',
   'fetch.youtube-policy-pending': 'Chưa thể Fetch YouTube cho đến khi runtime LIVE được duyệt riêng và cấu hình phù hợp.',
   'fetch.youtube-consent-required': 'Hãy đọc Chính sách riêng tư và đồng ý trước khi dùng Fetch YouTube.',
   'fetch.youtube-consent-storage-error': 'Trình duyệt không lưu được thỏa thuận. Fetch YouTube vẫn bị chặn.',

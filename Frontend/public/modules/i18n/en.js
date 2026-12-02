@@ -717,7 +717,7 @@ export const en = {
   'fetch.source-unavailable': 'No source is allowed for the current operation.',
   'fetch.capability-unavailable': 'Fetch readiness could not be confirmed. The action stays disabled.',
   'fetch.ready': 'Offline synthetic fixture is available for this environment.',
-  'fetch.live-ready': 'Data can be updated from the selected sources within configured limits.',
+  'fetch.live-ready': 'Data will be fetched from selected sources when providers and usage policies allow it.',
   'fetch.youtube-policy-pending': 'YouTube Fetch is unavailable until a supported LIVE runtime is separately approved and configured.',
   'fetch.youtube-consent-required': 'Review the Privacy Policy and agree before using YouTube Fetch.',
   'fetch.youtube-consent-storage-error': 'This browser could not save your agreement. YouTube Fetch remains blocked.',

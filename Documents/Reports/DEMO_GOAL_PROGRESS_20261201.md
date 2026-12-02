@@ -2,7 +2,7 @@
 
 Updated: 2026-12-03
 
-Local acceptance: incomplete; provisional progress score is 53/100. Real-AI classification, full Collection persistence, Product/report persistence, and the complete four-source pipeline remain unverified.
+Local acceptance: incomplete; provisional progress score is 53/100. The persisted real-AI job has partially advanced, but full classification/Collection persistence, Product/report persistence, and the complete four-source pipeline remain unverified.
 
 ## Completed
 
@@ -468,3 +468,15 @@ Local acceptance: incomplete; provisional progress score is 53/100. Real-AI clas
 - The first attempt used the root CA file without adding it to the active Python CA bundle and produced five PostgreSQL connection setup errors (`tls_validation_failed`). No assertion failures occurred in those tests. After using the existing combined local test CA bundle in the test process, the rerun completed: **1,365 tests, OK, 2 skipped**, 104.569 seconds. The two skipped tests are platform-specific and require Linux. Starlette/httpx emitted its existing deprecation warning.
 - A read-only PostgreSQL check after the suite found **0 remaining `ts_test_*` schemas**. The application schema and acceptance data were left intact.
 - Local provisional score remains **53/100** (A1 5/5, A2 7/10, A3 9/10, A4 11/15, A5 7/15, A6 2/15, A7 2/5, A8 1/10, A9 5/10, A10 4/5). This suite result does not change the unresolved live AI classification, Collection completion, full Top Hot coverage, Product/report persistence, dashboard reports, or four-source completion. Production acceptance remains 57%; no push or deployment.
+
+## Tiếp tục AI và kiểm tra UI local (2026-12-03)
+
+- Job AI đã lưu `ai_41f708b3fc1953f1a0ea2d23ba5264cc` tiếp tục trên cùng parent Fetch `385f1d322c2c2c3a7b50c64332a058d7`, không gọi lại nguồn. Tiến độ tăng từ 74/945 lên **135/945**; job hiện `DEFERRED`, chưa apply kết quả phân loại/membership của job này.
+- Các lần inference ghi nhận Groq HTTP 429 với `type=tokens`, `code=rate_limit_exceeded`; Cloudflare có lần trả JSON bị cắt (`finish_reason=length`) và lần sau timeout. Counter tổng lần thử đã từng chạm 56 nhưng chỉ có hai lỗi output-invalid; trước đó code dùng nhầm counter tổng để chặn retry. Thêm `invalid_output_attempt_count` riêng; retry tối đa 4 lỗi output thực sự, không tính quota/provider attempts. Job cũ được đọc với mặc định 0 để có thể recovery.
+- Cloudflare GPT-OSS 20B mặc định `reasoning=medium`; adapter nay gửi `reasoning_effort=low` như Groq. Request vẫn giới hạn theo output tối đa và context đã xác minh của model, không đặt app-level token cap cho classification. Tài liệu Cloudflare ghi model hỗ trợ reasoning `low`/`medium` và 128K context; Groq mô tả TPM/TPD/ITPM/OTPM và khuyến nghị đọc retry/rate-limit headers. Đối chiếu 2026-12-03: [Cloudflare GPT-OSS-20B](https://developers.cloudflare.com/workers-ai/models/gpt-oss-20b/), [Groq rate limits](https://console.groq.com/docs/rate-limits).
+- Mốc retry của provider được giữ từ header Groq khi fallback timeout; vào lần kiểm tra cuối, `retry_at` là **2026-12-03 03:51 +07:00**, sau hiện tại. Không gửi thêm inference trước mốc đó. Tình trạng account-specific reset/quota chưa độc lập xác nhận ngoài header của request lỗi.
+- Cập nhật bản dịch tooltip Fetch VI/EN để mô tả provider và chính sách dữ liệu, bỏ câu khiến người dùng hiểu nhầm có quota nội bộ cấu hình. Thêm regression cho chuỗi UI này.
+- Chrome DevTools local sau reload: Dashboard kết nối PostgreSQL, không có console error/warning; viewport 390px không tràn ngang; VI/EN và sáng/tối hoạt động, sau test đã khôi phục về VI/sáng. Câu trạng thái Fetch mới hiển thị đúng trong cả hai locale.
+- Kiểm tra backend tập trung: **150 test OK** (AI runtime, Collections và provider adapters); Ruff và diff-check đạt. Frontend Node suite: **124/124**, `node --check public/app.js` đạt. Backend full suite trên PostgreSQL local: **1.366 tests, OK, 2 skipped**, 98.859 giây; sau suite còn 0 schema `ts_test_*`.
+- Dashboard vẫn cho thấy dataset YouTube gần nhất `PARTIAL` (50 video evidence mới, 0 keyword từ YouTube), 1.409 keyword lưu tổng, 72 CLASSIFIED, 1 AMBIGUOUS và 1.336 UNKNOWN. AI-eligible set hiện 945 Wikimedia; source policy vẫn loại 464 Google khỏi transfer. Product ideas và analysis reports lưu: 0; Top Hot đã xác minh trước đó chỉ cho Collection Movies, `INSUFFICIENT_BASELINE`.
+- Local score giữ **53/100**; A6/A8 và bốn-source E2E chưa PASS. Các gate còn thiếu: resume AI đủ 945 và Collection persistence; Top Hot coverage toàn bộ; AI Product Analysis/report; chứng minh dashboard charts/reports từ output đầy đủ; Google/Bing/YouTube keyword pipeline theo đúng quyền sử dụng; hoàn tất recovery/regression sau các lần sửa mới. Production acceptance vẫn 57%; không deploy, push hay chạm Production database/environment.

@@ -158,6 +158,7 @@ class CloudflareWorkersAIAdapter:
             "model": verified.model_id,
             "messages": messages,
             "temperature": 0,
+            "reasoning_effort": "low",
             "max_tokens": max_tokens,
             "response_format": {
                 "type": "json_schema",

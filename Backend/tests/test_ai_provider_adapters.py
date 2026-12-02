@@ -27,6 +27,8 @@ class ProviderAdapterTests(unittest.TestCase):
     def test_groq_model_verification_and_structured_completion(self):
         def respond(request):
             body = json.loads(request.content)
+            self.assertEqual(body["reasoning_effort"], "low")
+            self.assertEqual(body["max_tokens"], 32)
             self.assertEqual(body["response_format"]["type"], "json_schema")
             self.assertTrue(body["response_format"]["json_schema"]["strict"])
             self.assertEqual(body["response_format"]["json_schema"]["schema"], SCHEMA)
@@ -68,6 +70,8 @@ class ProviderAdapterTests(unittest.TestCase):
     def test_cloudflare_model_verification_and_usage_mapping(self):
         def respond(request):
             body = json.loads(request.content)
+            self.assertEqual(body["reasoning_effort"], "low")
+            self.assertEqual(body["max_tokens"], 32)
             projected_schema = {
                 "type": "object", "properties": {"ids": {"type": "array", "items": {"type": "string"}}},
                 "required": ["ids"], "additionalProperties": False,

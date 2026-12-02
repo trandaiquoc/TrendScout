@@ -58,8 +58,8 @@ COLLECTION_ANALYSIS_BATCH_SIZE = 500
 def _invalid_output_retry_exhausted(state):
     return (isinstance(state, dict) and state.get("status") == "INVALID_OUTPUT"
             and state.get("error_code") == "AI_INVALID_OUTPUT"
-            and type(state.get("attempt_count")) is int
-            and state["attempt_count"] >= MAX_INVALID_OUTPUT_ATTEMPTS)
+            and type(state.get("invalid_output_attempt_count")) is int
+            and state["invalid_output_attempt_count"] >= MAX_INVALID_OUTPUT_ATTEMPTS)
 
 
 def _created_collection_ids(result):

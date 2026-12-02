@@ -80,8 +80,9 @@ class MemoryAtomicState:
 
 
 class FakeProvider:
-    def __init__(self, responses=()):
+    def __init__(self, responses=(), *, max_output_tokens=8192):
         self.responses = list(responses)
+        self.max_output_tokens = max_output_tokens
         self.calls = []
         self.verifications = []
         self.last_generation_id = None
@@ -94,7 +95,8 @@ class FakeProvider:
         return VerifiedModel(
             model_id=model_id, provider_id="test", provider_name="GroqCloud",
             provider_tag="groqcloud",
-            context_tokens=262_144, max_output_tokens=8192, supports_json_schema=True,
+            context_tokens=262_144, max_output_tokens=self.max_output_tokens,
+            supports_json_schema=True,
         )
 
     def complete(self, verified, *, messages, schema, max_tokens):
@@ -650,6 +652,20 @@ class AIServiceTests(unittest.TestCase):
         )
         self.assertEqual(_available_output_tokens(provider_limited, short_prompt, schema), 65_536)
         self.assertEqual(_available_output_tokens(context_limited, short_prompt, schema), 711)
+
+    def test_classification_request_uses_verified_model_output_bound(self):
+        provider = FakeProvider([classification_response], max_output_tokens=65_536)
+        service = AIService(MemoryAtomicState(), config=config(), provider=provider,
+                            utcnow=lambda: NOW)
+        store = FakeCollectionStore(keywords=[{"id": "keyword-1", "keyword": "Outdoor topic"}])
+
+        result = service.classify_keyword_ids(
+            store, ["keyword-1"], idempotency_key="batch-output-reservation",
+        )
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(provider.calls[0]["max_tokens"], 65_536)
+        self.assertLessEqual(provider.calls[0]["max_tokens"], provider.max_output_tokens)
 
     def test_slow_profile_and_truncation_adapt_to_context_fit(self):
         service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),

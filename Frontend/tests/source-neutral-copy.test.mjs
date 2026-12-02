@@ -26,5 +26,7 @@ test('general Fetch and research copy stays source and runtime neutral in both l
       assert.equal(typeof catalog[key], 'string', `${key} should be translated`);
       assert.doesNotMatch(catalog[key], /Firestore|Vercel|Wikimedia|LOCAL\s*[·|]/i, key);
     }
+    assert.match(catalog['fetch.live-ready'], /provider|nhà cung cấp/i);
+    assert.doesNotMatch(catalog['fetch.live-ready'], /configured limits|giới hạn cấu hình/i);
   }
 });

@@ -52,8 +52,8 @@ SYNTHETIC_AI_PROVENANCE_KEY = "ai_synthetic_provenance"
 SYNTHETIC_AI_PROVENANCE_VALUE = "trendscout-ai-public-demo-v1"
 ASSIGNMENT_THRESHOLD = 0.82
 # Synthetic quota fixture default only; production limits come from provider evidence.
-# Batch planning reserves an estimate per classification group; the request
-# output cap still uses the provider's full verified window and remaining context.
+# The per-group estimate sizes batches; requests remain bounded by verified
+# model output and remaining context instead of an application token quota.
 CLASSIFICATION_OUTPUT_ESTIMATE_PER_GROUP = 256
 ATTEMPT_RETENTION_SECONDS = 24 * 60 * 60
 _SAFE_LINEAGE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,249}$")
@@ -819,7 +819,8 @@ class AIService:
         initial = {
             "job_id": job_id, "task": task, "status": "RUNNING", "created_at": now,
             "updated_at": now, "input_ids": list(ids), "request_digest": request_digest,
-            "processed": 0, "attempt_count": 0, "provider_request_count": 0,
+            "processed": 0, "attempt_count": 0, "invalid_output_attempt_count": 0,
+            "provider_request_count": 0,
             "input_tokens": 0, "output_tokens": 0,
             "error_code": None, "retry_at": None, "result": None,
             "constraints": constraints or {}, "expires_at": (now_dt + JOB_RETENTION).isoformat(),
@@ -1052,6 +1053,10 @@ class AIService:
                 job["output_tokens"] = int(job.get("output_tokens", 0)) + target["output_tokens"]
                 job["provider_request_count"] = int(job.get("provider_request_count", 0)) + target[
                     "provider_request_count"]
+                if error_code == "AI_INVALID_OUTPUT":
+                    job["invalid_output_attempt_count"] = int(
+                        job.get("invalid_output_attempt_count", 0),
+                    ) + 1
                 if isinstance(model_lineage, dict) and model_lineage:
                     lineage = job.get("lineage")
                     if not isinstance(lineage, dict):
@@ -3063,8 +3068,13 @@ class AIService:
                       and (lease_until is None or lease_until <= self._now()))
         return {
             **{key: job.get(key) for key in ("job_id", "task", "status", "created_at", "updated_at",
-                "processed", "attempt_count", "provider_request_count", "input_tokens",
+                "processed", "attempt_count", "invalid_output_attempt_count",
+                "provider_request_count", "input_tokens",
                 "output_tokens", "error_code", "retry_at")},
+            "invalid_output_attempt_count": (
+                job.get("invalid_output_attempt_count")
+                if type(job.get("invalid_output_attempt_count")) is int else 0
+            ),
             **({"provider_diagnostics": safe_provider_diagnostics}
                if (safe_provider_diagnostics := sanitize_provider_diagnostics(
                    result.get("provider_diagnostics") if result else None)) else {}),
