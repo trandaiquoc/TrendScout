@@ -343,6 +343,11 @@ class OutputContractTests(unittest.TestCase):
                       prompt[0]["content"])
         self.assertIn("A digit may appear in a Collection name only when that same number is part of a supporting keyword",
                       prompt[0]["content"])
+        keyword = json.loads(prompt[1]["content"])["keywords"][0]
+        self.assertEqual(set(keyword), {
+            "id", "display_keyword", "categories", "source_ids", "data_mode",
+            "excluded_collection_ids",
+        })
 
     def test_recommendation_prompt_disallows_numeric_narrative_claims(self):
         service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
@@ -1221,8 +1226,8 @@ class AIServiceTests(unittest.TestCase):
         self.assertLess(len(provider.calls[0]["messages"][1]["content"].encode("utf-8")), 48_000)
         self.assertNotIn("source_specific_results", repr(payload))
         group = next(item for item in payload["keywords"]
-                     if item["canonical_keyword_identity"] == "café & tea")
-        self.assertEqual(set(group["durable_keyword_ids"]), {"wiki-cafe", "google-cafe"})
+                     if set(item["source_ids"]) == {WIKIMEDIA_SOURCE_ID, "google_web_serp"})
+        self.assertNotIn("durable_keyword_ids", group)
         self.assertEqual(set(group["source_ids"]), {WIKIMEDIA_SOURCE_ID, "google_web_serp"})
         self.assertEqual(group["categories"], ["food"])
         self.assertEqual({item["keyword_id"] for item in result["assigned"]},
@@ -1439,8 +1444,9 @@ class AIServiceTests(unittest.TestCase):
         self.assertNotIn("private@example.com", json.dumps(payload))
         self.assertNotIn("private-removal-feedback", json.dumps(payload))
         keyword = payload["keywords"][0]
-        self.assertIn("durable_keyword_ids", keyword)
-        self.assertIn("evidence_ids", keyword)
+        self.assertEqual(set(keyword), {
+            "id", "display_keyword", "categories", "source_ids", "data_mode",
+        })
         self.assertNotIn("excluded_collection_ids", keyword)
         self.assertNotIn("content_digest", json.dumps(payload))
         self.assertNotIn(store.raw_payload, json.dumps(payload))

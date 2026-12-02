@@ -1277,28 +1277,22 @@ class AIService:
         data = {
             "keywords": [{
                 "id": row["id"],
-                "canonical_keyword_identity": row["canonical_keyword_identity"],
                 "display_keyword": _clean_text(row.get("display_keyword"), 256),
-                "durable_keyword_ids": row["durable_keyword_ids"],
                 "categories": row["categories"],
                 "source_ids": row["source_ids"],
-                "source_records": row["source_records"],
                 "data_mode": row["data_mode"],
-                "entity_identity": row["entity_identity"],
-                "evidence_ids": row["evidence_ids"],
-                "evidence_references": row["evidence_references"],
-                "evidence_coverage": row["evidence_coverage"],
                 "excluded_collection_ids": row["removed_collection_ids"],
             } for row in keyword_groups],
             "collections": [{"id": row["id"], "name": _clean_text(row.get("name"), 80),
                              "description": _clean_text(row.get("description"), 1200),
-                             "version": row.get("version"),
                              "auto_match": bool(row.get("auto_match"))} for row in collections],
         }
         if public_data:
-            data["keywords"] = [project_public_data_payload(
+            compact_keywords = data["keywords"]
+            projected_keywords = [project_public_data_payload(
                 row, row.get("source_ids", []), task="classification",
-            ) for row in data["keywords"]]
+            ) for row in compact_keywords]
+            data["keywords"] = projected_keywords
             source_ids = {source_id for row in keyword_groups
                           for source_id in row.get("source_ids", [])}
             collection_fields = public_child_fields(source_ids, field="collection")

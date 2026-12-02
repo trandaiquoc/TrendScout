@@ -755,6 +755,7 @@ export const en = {
   'fetch.youtube-query-coverage': 'Videos received: {accepted} · Rejected: {rejected}',
   'fetch.youtube-evidence-storage-limit': '{count} additional video records were omitted to fit the saved-result limit.',
   'fetch.youtube-evidence-page-cap': 'The page limit was reached; more results are available, but another page was not requested.',
+  'fetch.youtube-evidence-sample-limit': 'The 50-video sample limit was reached; additional results were not requested.',
   'fetch.google-summary': 'US Google Trends: {candidates} candidates, {verified} SERP verified, {keywords} distinct keywords; {mode}; source data {source_time}; fetched {fetched_at}; {delivery}',
   'fetch.google-counts': '{candidates} candidates, {verified} SERP verified',
   'runs.google-summary': 'Google discovery coverage',

@@ -103,6 +103,12 @@ export function extractRunSourceCoverage(item) {
       marketFilter: typeof coverage.market_filter === 'string' ? coverage.market_filter : null,
       languageFilter: typeof coverage.language_filter === 'string' ? coverage.language_filter : null,
     };
+    if (sourceId === 'youtube_video_search'
+        && (coverage.sample_limit_reached === true
+          || Array.isArray(coverage.queries)
+            && coverage.queries.some(query => query?.sample_limit_reached === true))) {
+      sourceCoverage.youtubeSampleLimitReached = true;
+    }
     if (sourceId === 'youtube_video_search' && coverage.stop_reason === 'PAGE_CAP_REACHED') {
       sourceCoverage.youtubePageCapReached = true;
     }

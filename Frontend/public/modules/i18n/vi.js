@@ -755,6 +755,7 @@ export const vi = {
   'fetch.youtube-query-coverage': 'Video nhận: {accepted} · Bị từ chối: {rejected}',
   'fetch.youtube-evidence-storage-limit': '{count} video bổ sung đã được lược bỏ để vừa giới hạn lưu kết quả.',
   'fetch.youtube-evidence-page-cap': 'Đã đạt giới hạn số trang; còn kết quả ở trang tiếp theo nhưng hệ thống chưa yêu cầu thêm trang.',
+  'fetch.youtube-evidence-sample-limit': 'Đã đạt giới hạn mẫu 50 video; hệ thống không yêu cầu thêm kết quả.',
   'fetch.google-summary': 'Google Trends, phạm vi mục tiêu Hoa Kỳ: {candidates} từ khóa xu hướng, {verified} đã đối chiếu SERP, {keywords} từ khóa riêng biệt; {mode}; dữ liệu nguồn {source_time}; tải lúc {fetched_at}; {delivery}',
   'fetch.google-counts': '{candidates} từ khóa xu hướng, {verified} đã đối chiếu SERP',
   'runs.google-summary': 'Độ phủ khám phá Google',

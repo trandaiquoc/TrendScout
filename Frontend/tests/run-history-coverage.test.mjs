@@ -234,6 +234,17 @@ test('explains a capped YouTube sample and preserves zero rejections', () => {
   assert.equal(result.sources[0].youtubePageCapReached, true);
   assert.equal(result.sources[0].rejectedRecords, 0);
   assert.equal(result.sources[0].omittedRecords, 0);
+
+  const boundedSample = extractRunSourceCoverage({ source_manifest: [{
+    source_id: 'youtube_video_search', status: 'SUCCESS', record_count: 50,
+    coverage: { complete: true, records_omitted_storage_limit: 0,
+      queries: [{ accepted: 50, rejected: 0, sample_limit_reached: true,
+        next_page_available: true }] },
+  }] });
+  assert.equal(boundedSample.sources[0].youtubeSampleLimitReached, true);
+  assert.equal(boundedSample.sources[0].youtubePageCapReached, undefined);
+  assert.equal(vi['fetch.youtube-evidence-sample-limit'], 'Đã đạt giới hạn mẫu 50 video; hệ thống không yêu cầu thêm kết quả.');
+  assert.equal(en['fetch.youtube-evidence-sample-limit'], 'The 50-video sample limit was reached; additional results were not requested.');
 });
 
 test('does not label a failed source as fresh or cached delivery', () => {
