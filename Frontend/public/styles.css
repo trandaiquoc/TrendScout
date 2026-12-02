@@ -647,6 +647,12 @@ html.keyword-discovery-route #dashboard-overview-panel > .keyword-page-heading {
 .workbench-context-button { flex: 0 0 32px; width: 32px; height: 32px; border: 0; border-radius: 7px; color: var(--muted); background: transparent; cursor: pointer; }
 .workbench-context-button:hover { color: var(--ink); background: var(--surface-soft); }
 .workbench-main { min-width: 0; }
+.collection-top-hot { margin: 0 0 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.collection-top-hot h3, .collection-top-hot h4 { margin: 0 0 7px; }
+.collection-top-hot-status, .collection-top-hot-results > p, .collection-top-hot-cohort > p { color: var(--muted); font-size: 11px; }
+.collection-top-hot-cohort { margin: 10px 0; }
+.collection-top-hot-cohort ol { display: grid; gap: 4px; margin: 0; padding-left: 24px; font-size: 12px; }
+.collection-top-hot-cohort li span { color: var(--muted); }
 .workbench-summary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; margin-bottom: 11px; }
 .workbench-stat { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .workbench-stat span { display: block; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }

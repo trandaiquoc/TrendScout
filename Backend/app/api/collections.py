@@ -13,6 +13,7 @@ from app.api.fetches import validate_public_request_origin
 from app.collections.processing_lease import fetch_job_recovery_available
 from app.collections.service import MAX_INVALID_OUTPUT_ATTEMPTS
 from app.collections.store import saved_source_record
+from app.collections.top_hot import build_collection_top_hot
 
 router = APIRouter()
 
@@ -275,6 +276,47 @@ def list_keywords(collection_id: str, request: Request):
     if not service.store.collection_exists(collection_id):
         raise HTTPException(404, {"code": "COLLECTION_NOT_FOUND"})
     return {"items": service.store.keywords_for(collection_id)}
+
+
+def _top_hot_setting_key(collection_id):
+    return f"collection_top_hot_v1:{collection_id}"
+
+
+@router.post("/collections/{collection_id}/top-hot")
+def generate_collection_top_hot(collection_id: str, request: Request):
+    _mutating(request)
+    service = _service(request)
+    if not service.store.collection_exists(collection_id):
+        raise HTTPException(404, {"code": "COLLECTION_NOT_FOUND"})
+    collection = next((item for item in service.store.list_collections()
+                       if item.get("id") == collection_id), {})
+    result = build_collection_top_hot(
+        service.store.keywords_for(collection_id),
+        collection_id=collection_id,
+        collection_name=collection.get("name") or collection_id,
+    )
+    service.store.set_setting(
+        _top_hot_setting_key(collection_id),
+        json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+    )
+    return result
+
+
+@router.get("/collections/{collection_id}/top-hot")
+def get_collection_top_hot(collection_id: str, request: Request):
+    service = _service(request)
+    if not service.store.collection_exists(collection_id):
+        raise HTTPException(404, {"code": "COLLECTION_NOT_FOUND"})
+    saved = service.store.get_setting(_top_hot_setting_key(collection_id))
+    if not isinstance(saved, str):
+        raise HTTPException(404, {"code": "TOP_HOT_NOT_GENERATED"})
+    try:
+        result = json.loads(saved)
+    except (TypeError, ValueError):
+        raise HTTPException(500, {"code": "TOP_HOT_SNAPSHOT_INVALID"}) from None
+    if not isinstance(result, dict) or result.get("collection_id") != collection_id:
+        raise HTTPException(500, {"code": "TOP_HOT_SNAPSHOT_INVALID"})
+    return result
 
 
 @router.get("/collections/inbox")

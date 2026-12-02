@@ -21,7 +21,8 @@ const date = (value) => value ? formatDate(value, getLocale()) : labels('common.
 const state = { items: [], suggestions: [], summary: null, rows: [], total: null, offset: 0, limit: 25, sequence: 0, treeRenderSequence: 0,
   selected: new Set(), allFiltered: false, mode: 'AUTO_CREATE', expanded: new Set(), query: '',
   collectionId: '', filterState: 'all', classification: 'all', source: '', evidence: 'all', sort: 'recent',
-  dateFrom: '', dateTo: '', pendingKeywordId: '', detailSequence: 0, detailTrigger: null, detailId: null, collectionSequence: 0, mobileOpen: false };
+  dateFrom: '', dateTo: '', pendingKeywordId: '', detailSequence: 0, detailTrigger: null, detailId: null, collectionSequence: 0,
+  topHotSequence: 0, mobileOpen: false };
 let aiPreview = null;
 let aiPreviewRequestDigest = null;
 let aiPreviewRequestKey = null;
@@ -553,6 +554,14 @@ function build() {
   });
   contextActions.append(contextCount, productIdeas);
   context.append(contextTitle, contextActions); main.append(context);
+  const topHotPanel = make('section', '', 'collection-top-hot'); topHotPanel.id = 'collection-top-hot'; topHotPanel.hidden = true;
+  const topHotHeading = make('h3', labels('workbench.top-hot-title', 'Top observed keywords'));
+  const topHotStatus = make('p', '', 'collection-top-hot-status'); topHotStatus.id = 'collection-top-hot-status'; topHotStatus.setAttribute('aria-live', 'polite');
+  const topHotGenerate = button(labels('workbench.top-hot-generate', 'Calculate Top Hot'), 'button button-secondary');
+  topHotGenerate.id = 'collection-top-hot-generate'; topHotGenerate.addEventListener('click', generateTopHot);
+  const topHotResults = make('div', '', 'collection-top-hot-results'); topHotResults.id = 'collection-top-hot-results';
+  const topHotLimits = make('p', labels('workbench.top-hot-limit', 'One snapshot describes observed volume; it does not establish growth.'));
+  topHotPanel.append(topHotHeading, topHotStatus, topHotGenerate, topHotResults, topHotLimits); main.append(topHotPanel);
   const filters = make('form', '', 'workbench-filters'); filters.addEventListener('submit', (event) => event.preventDefault());
   const query = make('input'); query.type = 'search'; query.maxLength = 100; query.placeholder = labels('keywords.search-placeholder', 'Search keywords'); query.setAttribute('aria-label', labels('keywords.search-label', 'Search keywords')); query.id = 'workbench-query';
   query.addEventListener('input', debounce(() => { state.query = query.value.trim(); state.offset = 0; changedFilters(); }, 250));
@@ -679,13 +688,88 @@ function renderActiveFilters() {
   root.hidden=!root.childElementCount;
   if(focusedKey)[...root.querySelectorAll('.workbench-filter-chip')].find(chip=>chip.dataset.filterKey===focusedKey)?.focus();
 }
-function selectView(id, filter) { state.collectionId=id; state.filterState=filter; state.offset=0; $('#workbench-state').value=filter; state.selected.clear(); state.allFiltered=false; if(window.innerWidth<=900&&state.mobileOpen)setMobileOpen(false); renderTree(); updateRoute(); loadRows(); }
+function selectView(id, filter) { state.collectionId=id; state.filterState=filter; state.offset=0; $('#workbench-state').value=filter; state.selected.clear(); state.allFiltered=false; if(window.innerWidth<=900&&state.mobileOpen)setMobileOpen(false); renderTree(); updateRoute(); loadRows(); loadTopHot(); }
+function renderTopHot(result) {
+  const statusNode=$('#collection-top-hot-status'), resultsNode=$('#collection-top-hot-results');
+  if(!statusNode||!resultsNode)return;
+  resultsNode.replaceChildren();
+  if(!result){statusNode.textContent=labels('workbench.top-hot-not-generated','No saved ranking yet. Calculate one to create a snapshot.');return;}
+  statusNode.textContent=result.status==='UNAVAILABLE'
+    ?labels('workbench.top-hot-unavailable','The saved ranking is unavailable.')
+    :result.status==='AVAILABLE'
+    ?formatted('workbench.top-hot-support',{count:number(result.counts?.rankable_keywords??0)},'{count} comparable observations · ranked by observed volume')
+    :labels('workbench.top-hot-insufficient','There is not enough comparable data to rank this Collection.');
+  for(const cohort of Array.isArray(result.cohorts)?result.cohorts:[]){
+    const section=make('section','','collection-top-hot-cohort');
+    const scope=cohort.scope||{};
+    const providerScope=scope.country
+      ?formatted('workbench.top-hot-provider-scope',{country:scope.country},'Provider scope: {country}')
+      :null;
+    const label=[sourceName(scope.source_id),providerScope,scope.project,scope.observation_date].filter(Boolean).join(' · ');
+    const unit=scope.unit==='approx_pageviews_upper_bound'
+      ?labels('workbench.top-hot-unit-pageviews','approximate pageviews (upper bound)')
+      :scope.unit||'';
+    section.append(make('h4',label||labels('workbench.top-hot-scope','Observation scope')));
+    if(cohort.status!=='AVAILABLE'){
+      section.append(make('p',formatted('workbench.top-hot-minimum',{
+        minimum:number(cohort.minimum_support),count:number(cohort.support_count),
+      },'At least {minimum} comparable keywords are needed; this group has {count}.')));
+    }else{
+      const list=make('ol');
+      for(const item of Array.isArray(cohort.items)?cohort.items:[]){
+        const row=make('li');row.append(make('strong',item.keyword||labels('common.unavailable','—')));
+        row.append(make('span',` · ${number(item.observed_value)} ${unit}`));list.append(row);
+      }
+      section.append(list);
+    }
+    resultsNode.append(section);
+  }
+  const baseline=make('p',labels('workbench.top-hot-baseline','Trend status: insufficient baseline. A single snapshot cannot show growth.'));
+  resultsNode.append(baseline);
+}
+async function loadTopHot(){
+  const panel=$('#collection-top-hot');if(!panel)return;
+  const buttonNode=$('#collection-top-hot-generate');
+  const sequence=++state.topHotSequence;
+  if(!state.collectionId){panel.hidden=true;return;}
+  panel.hidden=false;
+  try{
+    const result=await getJson(`/api/v1/collections/${encodeURIComponent(state.collectionId)}/top-hot`,{locale:getLocale()});
+    if(sequence===state.topHotSequence)renderTopHot(result);
+  }catch(error){
+    if(sequence!==state.topHotSequence)return;
+    const code=error?.body?.detail?.code||error?.body?.code;
+    if(error?.status===404&&code==='TOP_HOT_NOT_GENERATED')renderTopHot(null);
+    else renderTopHot({status:'UNAVAILABLE',cohorts:[],counts:{rankable_keywords:0}});
+    if(!(error?.status===404&&code==='TOP_HOT_NOT_GENERATED'))status(error.message||labels('workbench.top-hot-load-error','Could not load the saved Top Hot snapshot.'),true);
+  }
+  if(buttonNode)buttonNode.disabled=false;
+}
+async function generateTopHot(){
+  if(!state.collectionId)return;
+  const buttonNode=$('#collection-top-hot-generate'), statusNode=$('#collection-top-hot-status');
+  const sequence=++state.topHotSequence;
+  if(buttonNode)buttonNode.disabled=true;
+  if(statusNode)statusNode.textContent=labels('workbench.top-hot-calculating','Calculating comparable rankings…');
+  try{
+    const result=await requestJson(`/api/v1/collections/${encodeURIComponent(state.collectionId)}/top-hot`,{
+      method:'POST',locale:getLocale(),
+    });
+    if(sequence===state.topHotSequence)renderTopHot(result);
+  }catch(error){
+    if(sequence===state.topHotSequence){
+      renderTopHot({status:'UNAVAILABLE',cohorts:[],counts:{rankable_keywords:0}});
+      status(error.message||labels('workbench.top-hot-load-error','Could not calculate Top Hot.'),true);
+    }
+  }finally{if(buttonNode&&sequence===state.topHotSequence)buttonNode.disabled=false;}
+}
 function nameOf(item) { const local=t(`topic.${item.category_id}`); return item.category_id&&local!==`topic.${item.category_id}`?local:item.name; }
 function renderTree() {
   const tree=$('#workbench-tree'); if(!tree) return;
   const contextTitle=$('#workbench-context-title');
   if(contextTitle) contextTitle.textContent=state.collectionId ? nameOf(state.items.find(item=>item.id===state.collectionId)||{name:labels('workbench.collections','Collections')}) : state.filterState==='unassigned' ? labels('workbench.unclassified','Not in a Collection') : labels('workbench.all-keywords','All keywords');
   const productIdeas=$('#workbench-product-ideas'); if(productIdeas) productIdeas.hidden=!state.collectionId;
+  const topHotPanel=$('#collection-top-hot'); if(topHotPanel) topHotPanel.hidden=!state.collectionId;
   const sidebar=tree.closest('.workbench-sidebar');const scrollTop=sidebar?.scrollTop??0;const pageX=window.scrollX,pageY=window.scrollY;const renderSequence=++state.treeRenderSequence;
   const focused=document.activeElement;const focusedRow=focused?.closest?.('[data-collection-node]');const focusId=focusedRow?.dataset.collectionId;const focusClass=focused?.classList.contains('workbench-disclosure')?'workbench-disclosure':focused?.classList.contains('workbench-tree-item')?'workbench-tree-item':focused?.classList.contains('workbench-context-button')?'workbench-context-button':'';
   const search=$('input[type="search"]',tree.parentElement)?.value.trim().toLocaleLowerCase()||'';
@@ -725,7 +809,10 @@ async function refresh() {
     const aiTarget=$('#workbench-ai-collection');if(aiTarget){const current=aiTarget.value;aiTarget.replaceChildren();option(aiTarget,'','dataset.choose-collection','Choose Collection');for(const item of state.items){const op=make('option',nameOf(item));op.value=item.id;aiTarget.append(op);}if(state.items.some(item=>item.id===current))aiTarget.value=current;}
     if(moveSource){moveSource.replaceChildren();option(moveSource,'','workbench.source-collection','Source Collection');for(const item of state.items){const op=make('option',nameOf(item));op.value=item.id;moveSource.append(op);}}
     renderTree();renderSuggestions();renderSummary();renderAiPreview();
-    await loadRows(usesDefaultKeywordPage() ? response.keyword_page : null);
+    await Promise.all([
+      loadRows(usesDefaultKeywordPage() ? response.keyword_page : null),
+      loadTopHot(),
+    ]);
   } catch(error){state.items=[];state.suggestions=[];state.summary=null;state.rows=[];state.total=null;state.selected.clear();state.allFiltered=false;renderTree();renderSuggestions();renderSummary();renderAiPreview();renderTable();status(error.message||labels('collections.error','Could not load Collections'),true);}
 }
 async function loadRows(preloadedResult = null) {

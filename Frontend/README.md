@@ -16,6 +16,8 @@ To use a different port, set `$env:TREND_SCOUT_DEMO_PORT = '8123'` before runnin
 
 Collection counts show keywords placed directly in a Collection; parent counts include unique keywords in subcollections. Missing counts display as unavailable, not zero. Keyword details keep source records, analysis results and data limitations collapsed until opened. Wikimedia pageviews are approximate observed pageviews; they do not measure search volume or purchase intent.
 
+Collection detail can calculate and save a **Top observed keywords** snapshot. It ranks only records with a recognized numeric metric inside the same source, unit, observation date, and provider scope, and requires at least three comparable keywords. The ranking is descriptive, not a growth score; a single observation remains `INSUFFICIENT_BASELINE`. A provider country scope such as `US` does not prove that the audience is located there or represent US demand. Source metrics without a compatible numeric measure remain unranked.
+
 After a Fetch, source progress is shown separately from dataset materialization, algorithm processing, AI classification, and Collection updates. AI jobs can remain pending, be policy-restricted, rate-limited, or deferred; the UI shows counts and retry time when the server reports them. Product recommendations can start from saved keywords or a Collection. Opening the Products view does not request inference. Regeneration is a deliberate action and consumes shared quota; cached results are labeled. Product output is an evidence-linked hypothesis, not a validated sales or market claim.
 
 ## Frontend structure

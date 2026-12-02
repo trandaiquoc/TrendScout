@@ -44,7 +44,7 @@ class LocalLiveGuard:
         ) or (method == "GET" and re.fullmatch(
             r"/api/v1/collections/keywords/[a-f0-9]{64}", path
         )) or (method == "GET" and re.fullmatch(
-            rf"/api/v1/collections/(?:jobs/[^/]{{1,64}}|{collection_id}/keywords|classifications/[a-f0-9]{{64}})", path
+            rf"/api/v1/collections/(?:jobs/[^/]{{1,64}}|{collection_id}/(?:keywords|top-hot)|classifications/[a-f0-9]{{64}})", path
         )) or (method == "GET" and re.fullmatch(
             r"/api/v1/collections/suggestions/(?:[0-9a-f-]{36}|prop_[0-9a-f]{32})", path
         ))
@@ -87,7 +87,7 @@ class LocalLiveGuard:
                 "/api/v1/collections/reclassify-cached",
             }
         ) or (method == "POST" and re.fullmatch(
-            rf"/api/v1/collections/(?:jobs/[^/]{{1,64}}/resume|reconciliation/reconcile-[0-9a-f-]{{36}}/rollback|[^/]{{1,64}}/merge|{collection_id}/keywords|suggestions/(?:[0-9a-f-]{{36}}|prop_[0-9a-f]{{32}})/(?:accept|reject))", path
+            rf"/api/v1/collections/(?:jobs/[^/]{{1,64}}/resume|reconciliation/reconcile-[0-9a-f-]{{36}}/rollback|[^/]{{1,64}}/merge|{collection_id}/(?:keywords|top-hot)|suggestions/(?:[0-9a-f-]{{36}}|prop_[0-9a-f]{{32}})/(?:accept|reject))", path
         )) or (method == "PATCH" and re.fullmatch(
             rf"/api/v1/collections/{collection_id}", path
         )) or (method == "DELETE" and re.fullmatch(

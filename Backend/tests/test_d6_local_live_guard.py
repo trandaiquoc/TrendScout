@@ -18,6 +18,14 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
         async def collection_keywords(collection_id: str):
             return {"collection_id": collection_id}
 
+        @app.get("/api/v1/collections/{collection_id}/top-hot")
+        async def collection_top_hot(collection_id: str):
+            return {"collection_id": collection_id}
+
+        @app.post("/api/v1/collections/{collection_id}/top-hot")
+        async def generate_collection_top_hot(collection_id: str):
+            return {"collection_id": collection_id}
+
         @app.get("/api/v1/collections/classifications/{keyword_id}")
         async def classification(keyword_id: str):
             return {"keyword_id": keyword_id}
@@ -90,6 +98,17 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
         response = await self.request(url=f"http://localhost/api/v1/collections/{topic_id}/keywords")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["collection_id"], topic_id)
+
+    async def test_collection_top_hot_json_read_and_generation_routes_are_allowed(self):
+        collection_id = "12345678-1234-1234-1234-123456789abc"
+        for method in ("GET", "POST"):
+            with self.subTest(method=method):
+                response = await self.request(
+                    url=f"http://localhost/api/v1/collections/{collection_id}/top-hot",
+                    method=method,
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["collection_id"], collection_id)
 
     async def test_bulk_collection_actions_are_allowed(self):
         response = await self.request(url="http://localhost/api/v1/collections/bulk", method="POST")
