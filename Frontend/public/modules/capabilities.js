@@ -503,6 +503,13 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
           : status;
         const row=document.createElement('div'); row.append(label,value); list.append(row);
       }
+      if (descriptor.source_id === 'wikimedia_pageviews_top_per_country') {
+        const saved = descriptor.last_saved_fetch || {};
+        const delivered = ['SUCCESS', 'PARTIAL'].includes(saved.status)
+          ? saved.delivery_state : null;
+        capabilityRow(list, translate('source.latest-delivery'),
+          delivered ? translate(`fetch.delivery.${delivered}`) : translate('common.unavailable'));
+      }
       if (descriptor.source_id === 'google_web_serp') {
         const workflow = capabilities?.google_workflow || {};
         const quota = capabilities?.google_quota || {};
@@ -718,6 +725,12 @@ export function showSourceDetail(sourceId, translate = (key) => key) {
     ? currentOrLastKnownStatus(readiness, sourceCapabilitiesStale, translate)
     : translate('common.unavailable'));
   capabilityRow(rows, translate('sources.latest-fetch'), savedFetchSummary(saved, translate));
+  if (sourceId === 'wikimedia_pageviews_top_per_country') {
+    const delivered = ['SUCCESS', 'PARTIAL'].includes(saved.status)
+      ? saved.delivery_state : null;
+    capabilityRow(rows, translate('source.latest-delivery'),
+      delivered ? translate(`fetch.delivery.${delivered}`) : translate('common.unavailable'));
+  }
   const recordCount = Number.isInteger(saved.record_count) && saved.record_count >= 0
     ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(saved.record_count)
     : translate('common.unavailable');

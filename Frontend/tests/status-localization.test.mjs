@@ -23,3 +23,20 @@ test('policy-limited AI completion is translated in both supported locales', () 
   assert.notEqual(en['ai.fetch.status.PARTIAL_POLICY_RESTRICTED'],
     'ai.fetch.status.PARTIAL_POLICY_RESTRICTED');
 });
+
+test('source delivery state is translated in both supported locales', () => {
+  assert.equal(vi['source.latest-delivery'], 'Trạng thái phân phối gần nhất');
+  assert.equal(en['source.latest-delivery'], 'Latest delivery state');
+  for (const catalog of [vi, en]) {
+    for (const state of ['FRESH', 'CACHED', 'STALE_CACHE']) {
+      assert.equal(typeof catalog[`fetch.delivery.${state}`], 'string');
+    }
+  }
+});
+
+test('provider-only AI admission mode does not render as blocked', () => {
+  assert.equal(vi['ai.settings.admission-provider-guards'],
+    'Chỉ áp dụng giới hạn nhà cung cấp và chính sách dữ liệu');
+  assert.equal(en['ai.settings.admission-provider-guards'],
+    'Provider limits and data policy only');
+});

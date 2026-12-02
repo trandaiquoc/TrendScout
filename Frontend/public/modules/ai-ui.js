@@ -75,7 +75,13 @@ function renderCapabilityPanel() {
     [label('ai.settings.application-budget', 'Application requests tracked'), applicationBudget.daily_limit == null && applicationBudget.minute_limit == null
       ? `${number(applicationBudget.daily_used)} ${label('ai.settings.tracked-today', 'tracked today')} · ${number(applicationBudget.minute_used)} ${label('ai.settings.tracked-this-minute', 'tracked in the last minute')}`
       : `${number(applicationBudget.daily_used)} / ${number(applicationBudget.daily_limit)} daily · ${number(applicationBudget.minute_used)} / ${number(applicationBudget.minute_limit)} per minute`],
-    [label('ai.settings.admission', 'Admission mode'), capabilities.admission_mode === 'BOUNDED_PROVIDER_QUOTA_UNKNOWN' ? label('ai.settings.admission-bounded', 'Owner-authorized zero-price model; provider quota unknown') : capabilities.admission_mode === 'PROVIDER_QUOTA_VERIFIED' ? label('ai.settings.admission-verified', 'Provider quota verified') : label('ai.settings.admission-blocked', 'Blocked')],
+    [label('ai.settings.admission', 'Admission mode'), capabilities.admission_mode === 'PROVIDER_GUARDS_ONLY'
+      ? label('ai.settings.admission-provider-guards', 'Provider limits and data policy only')
+      : capabilities.admission_mode === 'BOUNDED_PROVIDER_QUOTA_UNKNOWN'
+        ? label('ai.settings.admission-bounded', 'Owner-authorized zero-price model; provider quota unknown')
+        : capabilities.admission_mode === 'PROVIDER_QUOTA_VERIFIED'
+          ? label('ai.settings.admission-verified', 'Provider quota verified')
+          : label('ai.settings.admission-blocked', 'Blocked')],
     [label('ai.settings.provider-quota', 'Provider quota status'), capabilities.provider_quota_status || 'UNKNOWN'],
     [label('ai.settings.cooldown', 'Provider cooldown / retry'), capabilities.provider_retry_at ? formatTimestamp(capabilities.provider_retry_at, getLocale()) : label('common.unavailable', 'Unavailable')],
     [label('ai.settings.eligible-sources', 'AI-eligible sources'), Array.isArray(policy.eligible_sources) ? policy.eligible_sources.map(localeSource).join(', ') || label('common.none', 'None') : label('common.unavailable', 'Unavailable')],
