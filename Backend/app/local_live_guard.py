@@ -45,6 +45,8 @@ class LocalLiveGuard:
             r"/api/v1/collections/keywords/[a-f0-9]{64}", path
         )) or (method == "GET" and re.fullmatch(
             rf"/api/v1/collections/(?:jobs/[^/]{{1,64}}|{collection_id}/keywords|classifications/[a-f0-9]{{64}})", path
+        )) or (method == "GET" and re.fullmatch(
+            r"/api/v1/collections/suggestions/(?:[0-9a-f-]{36}|prop_[0-9a-f]{32})", path
         ))
         algorithm_read = method == "GET" and path in {
             "/api/v1/algorithms", "/api/v1/algorithms/results",
@@ -64,6 +66,7 @@ class LocalLiveGuard:
         ai_write = (
             method == "POST" and path in {
                 "/api/v1/ai/classifications/reclassify", "/api/v1/ai/recommendations",
+                "/api/v1/ai/product-ideas",
             }
         ) or (method == "POST" and re.fullmatch(
             r"/api/v1/ai/jobs/[A-Za-z0-9_-]{1,80}/resume", path

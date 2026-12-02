@@ -137,6 +137,31 @@ class ProviderAdapterTests(unittest.TestCase):
         self.assertEqual(json.loads(content), {"ok": True})
         self.assertEqual(usage, {"input_tokens": 8, "output_tokens": 2})
 
+    def test_router_records_both_provider_timeouts_without_response_content(self):
+        def timeout(request):
+            raise httpx.ReadTimeout("provider timed out", request=request)
+
+        router = AIProviderRouter(
+            groq_api_key="fixture", cloudflare_account_id="account",
+            cloudflare_api_token="fixture", fallback_model_id="@cf/openai/gpt-oss-20b",
+            groq_client=httpx.Client(transport=httpx.MockTransport(timeout)),
+            cloudflare_client=httpx.Client(transport=httpx.MockTransport(timeout)),
+        )
+        verified = router.verify_model("openai/gpt-oss-20b")
+        with self.assertRaises(AIProviderError) as caught:
+            router.complete(verified, messages=[], schema=SCHEMA, max_tokens=32)
+
+        self.assertEqual(caught.exception.code, "AI_PROVIDER_UNAVAILABLE")
+        self.assertEqual(router.last_request_count, 2)
+        self.assertEqual(caught.exception.diagnostics["provider"], "cloudflare_workers_ai")
+        self.assertEqual(caught.exception.diagnostics["transport_error"], "TIMEOUT")
+        self.assertEqual(caught.exception.diagnostics["provider_attempts"], [
+            {"provider": "groq", "model": "openai/gpt-oss-20b",
+             "error_code": "AI_PROVIDER_UNAVAILABLE", "transport_error": "TIMEOUT"},
+            {"provider": "cloudflare_workers_ai", "model": "@cf/openai/gpt-oss-20b",
+             "error_code": "AI_PROVIDER_UNAVAILABLE", "transport_error": "TIMEOUT"},
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,30 @@ def sanitize_provider_diagnostics(value):
     step = value.get("failed_routing_step")
     if isinstance(step, str) and re.fullmatch(r"[A-Za-z0-9 _./:-]{1,80}", step):
         result["failed_routing_step"] = step
+    provider_attempts = value.get("provider_attempts")
+    if isinstance(provider_attempts, list):
+        safe_attempts = []
+        for item in provider_attempts[:2]:
+            if not isinstance(item, dict):
+                continue
+            safe_item = {}
+            for key in ("provider", "model"):
+                candidate = item.get(key)
+                if (isinstance(candidate, str) and len(candidate) <= 100
+                        and re.fullmatch(r"[A-Za-z0-9@._:/-]+", candidate)):
+                    safe_item[key] = candidate
+            code = item.get("error_code")
+            if isinstance(code, str) and re.fullmatch(r"AI_[A-Z_]{1,60}", code):
+                safe_item["error_code"] = code
+            if item.get("transport_error") in {"TIMEOUT", "NETWORK", "PROTOCOL"}:
+                safe_item["transport_error"] = item["transport_error"]
+            status_code = item.get("http_status")
+            if type(status_code) is int and 100 <= status_code <= 599:
+                safe_item["http_status"] = status_code
+            if safe_item:
+                safe_attempts.append(safe_item)
+        if safe_attempts:
+            result["provider_attempts"] = safe_attempts
     funnel = value.get("routing_funnel")
     if isinstance(funnel, list):
         safe_funnel = []

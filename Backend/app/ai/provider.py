@@ -137,8 +137,21 @@ class AIProviderRouter:
                     max_tokens=min(max_tokens, fallback_verified.max_output_tokens),
                 )
             except AIProviderError as fallback_error:
+                fallback_diagnostics = fallback_error.diagnostics or {}
+                attempts = []
+                for attempted_provider, attempted_model, error in (
+                    (provider.provider_id, verified.model_id, primary_error),
+                    (self.fallback.provider_id, fallback_verified.model_id, fallback_error),
+                ):
+                    diagnostic = error.diagnostics or {}
+                    attempt = {"provider": attempted_provider, "model": attempted_model,
+                               "error_code": error.code}
+                    for key in ("transport_error", "http_status"):
+                        if key in diagnostic:
+                            attempt[key] = diagnostic[key]
+                    attempts.append(attempt)
                 raise AIProviderError(
                     fallback_error.code, retry_at=fallback_error.retry_at,
                     usage=fallback_error.usage,
-                    diagnostics=fallback_error.diagnostics,
+                    diagnostics={**fallback_diagnostics, "provider_attempts": attempts},
                 ) from None

@@ -58,7 +58,7 @@ RECOMMENDATION_SCHEMA = {
     "properties": {
         "recommendations": {
             "type": "array",
-            "minItems": 1,
+            "minItems": 0,
             "maxItems": 1_000_000,
             "items": {
                 "type": "object",
@@ -182,7 +182,7 @@ def recommendation_schema_for(*, keyword_ids, evidence_ids):
     keyword_ids = sorted(set(keyword_ids))
     evidence_ids = sorted(set(evidence_ids))
     schema["properties"]["recommendations"].update(
-        minItems=1, maxItems=max(1, len(keyword_ids)),
+        minItems=0, maxItems=max(1, len(keyword_ids)),
     )
     row = schema["properties"]["recommendations"]["items"]["properties"]
     row["related_keyword_ids"].update(maxItems=len(keyword_ids), uniqueItems=True)
@@ -395,9 +395,9 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
         raise InvalidAIOutput("UNEXPECTED_OBJECT_FIELDS", field_path="$",
                               expected_constraint="recommendations_only")
     rows = value["recommendations"]
-    if not isinstance(rows, list) or not 1 <= len(rows) <= max(1, len(set(keyword_ids))):
+    if not isinstance(rows, list) or not 0 <= len(rows) <= max(1, len(set(keyword_ids))):
         raise InvalidAIOutput("LIST_LENGTH_OUT_OF_RANGE", field_path="recommendations",
-                              expected_constraint="between_1_and_keyword_count")
+                              expected_constraint="between_0_and_keyword_count")
     result = []
     required = {
         "product_name", "product_category", "related_keyword_ids", "supporting_evidence_ids",

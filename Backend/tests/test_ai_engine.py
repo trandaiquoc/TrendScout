@@ -343,6 +343,16 @@ class OutputContractTests(unittest.TestCase):
         self.assertIn("A digit may appear in a Collection name only when that same number is part of a supporting keyword",
                       prompt[0]["content"])
 
+    def test_recommendation_prompt_disallows_numeric_narrative_claims(self):
+        service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
+                            utcnow=lambda: NOW)
+        prompt = service._recommendation_messages([{"keyword_id": "keyword-a"}], "")
+        self.assertIn("Do not use digits in any narrative field", prompt[0]["content"])
+        self.assertIn("omit any detail that would require a numeric claim", prompt[0]["content"])
+        self.assertIn("Do not infer a person's interests, values, endorsement, or product affinity",
+                      prompt[0]["content"])
+        self.assertIn("return an empty recommendations array", prompt[0]["content"])
+
     def test_classification_proposal_allows_only_source_supported_numbers_in_name(self):
         value = {
             "classifications": [
@@ -501,11 +511,15 @@ class OutputContractTests(unittest.TestCase):
         recommendation = recommendation_schema_for(
             keyword_ids={"keyword-a"}, evidence_ids={"evidence-a"},
         )["properties"]["recommendations"]
-        self.assertEqual((recommendation["minItems"], recommendation["maxItems"]), (1, 1))
+        self.assertEqual((recommendation["minItems"], recommendation["maxItems"]), (0, 1))
         rec_props = recommendation["items"]["properties"]
         self.assertEqual(rec_props["related_keyword_ids"]["items"]["enum"], ["keyword-a"])
         self.assertEqual(rec_props["supporting_evidence_ids"]["items"]["enum"], ["evidence-a"])
         self.assertTrue(rec_props["supporting_evidence_ids"]["uniqueItems"])
+        self.assertEqual(validate_recommendations(
+            {"recommendations": []}, keyword_ids={"keyword-a"},
+            evidence_ids={"evidence-a"}, evidence_by_keyword={"keyword-a": {"evidence-a"}},
+        ), {"recommendations": []})
 
 
 class OpenRouterAdapterTests(unittest.TestCase):
@@ -1000,6 +1014,29 @@ class AIServiceTests(unittest.TestCase):
             ]) or state, True,
         ))
         self.assertEqual(service._batch_size(model, collections, 100), 4)
+
+    def test_provider_timeout_adapts_the_next_classification_batch(self):
+        atomic = MemoryAtomicState()
+        provider = FakeProvider([OpenRouterError(
+            "AI_PROVIDER_UNAVAILABLE", diagnostics={"transport_error": "TIMEOUT"},
+        )])
+        service = AIService(atomic, config=config(), provider=provider, utcnow=lambda: NOW)
+        keywords = [{"id": f"timeout-keyword-{index}", "keyword": f"Topic {index}"}
+                    for index in range(4)]
+        store = FakeCollectionStore(keywords=keywords)
+
+        result = service.classify_keyword_ids(
+            store, [item["id"] for item in keywords], idempotency_key="timeout-batch-profile",
+        )
+
+        self.assertEqual((result["status"], result["error_code"]),
+                         ("DEFERRED", "AI_PROVIDER_UNAVAILABLE"))
+        profile = atomic.snapshot("trendscout-ai-engine-v1")["batch_profile"][MODEL_ID]
+        self.assertEqual(profile[-1]["batch_size"], 4)
+        self.assertFalse(profile[-1]["valid_output"])
+        self.assertTrue(profile[-1]["split_hint"])
+        self.assertEqual(service._batch_size(provider.verify_model(MODEL_ID),
+                                             store.collections, 4), 2)
 
     def test_idempotency_conflict_cache_input_change_and_missing_key(self):
         provider = FakeProvider([classification_response, classification_response])

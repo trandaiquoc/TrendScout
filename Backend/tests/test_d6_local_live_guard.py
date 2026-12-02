@@ -26,6 +26,10 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
         async def keyword_detail(keyword_id: str):
             return {"keyword_id": keyword_id}
 
+        @app.get("/api/v1/collections/suggestions/{proposal_id}")
+        async def suggestion_detail(proposal_id: str):
+            return {"proposal_id": proposal_id}
+
         @app.post("/api/v1/collections/reconciliation/{run_id}/rollback")
         async def rollback(run_id: str):
             return {"run_id": run_id}
@@ -52,6 +56,10 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
 
         @app.post("/api/v1/ai/classifications/reclassify")
         async def ai_reclassify():
+            return {"ok": True}
+
+        @app.post("/api/v1/ai/product-ideas")
+        async def create_ai_product_idea():
             return {"ok": True}
 
         @app.post("/api/v1/ai/jobs/{job_id}/resume")
@@ -116,8 +124,10 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
         for method, path in (
             ("GET", "/api/v1/ai/capabilities"),
             ("POST", "/api/v1/ai/classifications/reclassify"),
+            ("POST", "/api/v1/ai/product-ideas"),
             ("POST", "/api/v1/ai/jobs/ai_0123456789/resume"),
             ("PATCH", "/api/v1/ai/proposals/prop_0123456789abcdef0123456789abcdef"),
+            ("GET", "/api/v1/collections/suggestions/prop_0123456789abcdef0123456789abcdef"),
             ("POST", "/api/v1/collections/suggestions/prop_0123456789abcdef0123456789abcdef/accept"),
         ):
             with self.subTest(method=method, path=path):

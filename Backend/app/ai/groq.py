@@ -58,13 +58,19 @@ class GroqAdapter:
             )
         except httpx.TimeoutException:
             raise AIProviderError("AI_PROVIDER_UNAVAILABLE",
-                                  diagnostics={"transport_error": "TIMEOUT"}) from None
+                                  diagnostics={"provider": self.provider_id,
+                                               "model": json_body.get("model") if isinstance(json_body, dict) else None,
+                                               "transport_error": "TIMEOUT"}) from None
         except httpx.NetworkError:
             raise AIProviderError("AI_PROVIDER_UNAVAILABLE",
-                                  diagnostics={"transport_error": "NETWORK"}) from None
+                                  diagnostics={"provider": self.provider_id,
+                                               "model": json_body.get("model") if isinstance(json_body, dict) else None,
+                                               "transport_error": "NETWORK"}) from None
         except httpx.ProtocolError:
             raise AIProviderError("AI_PROVIDER_UNAVAILABLE",
-                                  diagnostics={"transport_error": "PROTOCOL"}) from None
+                                  diagnostics={"provider": self.provider_id,
+                                               "model": json_body.get("model") if isinstance(json_body, dict) else None,
+                                               "transport_error": "PROTOCOL"}) from None
         if response.status_code == 429:
             retry_at = retry_at_from_headers(response.headers)
             raise AIProviderError("AI_RATE_LIMITED", retry_at=retry_at,
