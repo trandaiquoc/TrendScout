@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 from app.api.collections import router as collections_router
 from app.collections.entity_context import EntityContext, WikimediaEntityContextResolver
 from app.collections.identity import fingerprint
-from app.collections.postgres_store import PostgresCollectionStore
+from app.collections.postgres_store import PostgresCollectionStore, _normalized_timestamp_map
 from app.collections.service import CollectionService
 from app.collections.source_lineage import build_source_evidence
 from app.collections.store import keyword_record
@@ -36,6 +36,16 @@ def _process_fetch_until_waiting_or_terminal(service, fetch_id, sources):
             return result
         result = asyncio.run(service.resume_collection_job(fetch_id))
     raise AssertionError("Fetch exceeded the bounded continuation count")
+
+
+def test_evidence_expiry_timestamps_compare_by_instant_not_text_format():
+    python_value = {"evidence-a": "2026-12-09T20:24:00+00:00"}
+    postgres_value = {"evidence-a": "2026-12-09 20:24:00+00"}
+    offset_value = {"evidence-a": "2026-12-10T03:24:00+07:00"}
+
+    assert _normalized_timestamp_map(python_value) == _normalized_timestamp_map(postgres_value)
+    assert _normalized_timestamp_map(python_value) == _normalized_timestamp_map(offset_value)
+    assert _normalized_timestamp_map({"evidence-a": "2026-12-09T20:24:00"}) is None
 
 
 def test_collection_mutations_are_serialized_and_preserve_legacy_rules():

@@ -18,6 +18,7 @@ from app.ai.runtime import (
     PUBLIC_DATA,
     PUBLIC_DEMO,
     ROLLING_MINUTE_LIMIT,
+    STRICT_PRIVATE,
     SYNTHETIC_AI_PROVENANCE_KEY,
     SYNTHETIC_AI_PROVENANCE_VALUE,
     AIConfig,
@@ -118,7 +119,7 @@ class CountingProvider:
         raise AssertionError("capabilities must not call the provider")
 
 
-def _ai_config():
+def _ai_config(*, data_profile=STRICT_PRIVATE):
     return AIConfig(
         enabled=True,
         collection_model=MODEL_ID,
@@ -126,6 +127,7 @@ def _ai_config():
         allowed_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
         transfer_approved_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
         api_key_present=True,
+        data_profile=data_profile,
     )
 
 
@@ -322,7 +324,7 @@ def test_postgres_ai_proposal_acceptance_and_targeted_reclassification():
         )}
         keyword_ids = ["ai-pg-keyword-1", "ai-pg-keyword-2"]
         evidence_ids = ["ai-pg-evidence-1", "ai-pg-evidence-2"]
-        stamp = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        stamp = datetime.now(timezone.utc)
         with connection.transaction():
             connection.execute(sql.SQL("""INSERT INTO {}(id,display_name,configuration)
                 VALUES (%s,%s,%s) ON CONFLICT(id) DO NOTHING""").format(tables["sources"]),
@@ -356,7 +358,9 @@ def test_postgres_ai_proposal_acceptance_and_targeted_reclassification():
 
         provider = ProposalThenAssignProvider()
         atomic = PostgresAtomicStateStore(environment, schema=schema)
-        service = AIService(atomic, config=_ai_config(), provider=provider, utcnow=lambda: NOW)
+        service = AIService(
+            atomic, config=_ai_config(), provider=provider, utcnow=lambda: stamp,
+        )
         proposed = service.classify_keyword_ids(
             store, keyword_ids, job_id="pg-automatic-proposal-integration", automatic=True,
         )
@@ -366,9 +370,10 @@ def test_postgres_ai_proposal_acceptance_and_targeted_reclassification():
         assert len(proposed["proposal_ids"]) == 1
         assert proposed["unassigned_keyword_ids"] == []
         proposal = store.suggestions()[0]
-        assert len(proposal["evidence_ids"]) == 21
+        assert len(proposal["evidence_ids"]) == 22
         assert "ai-pg-evidence-1" in proposal["evidence_ids"]
-        assert "ai-pg-evidence-extra-00" not in proposal["evidence_ids"]
+        assert "ai-pg-evidence-2" in proposal["evidence_ids"]
+        assert "ai-pg-evidence-extra-00" in proposal["evidence_ids"]
         assert "ai-pg-evidence-extra-19" in proposal["evidence_ids"]
         assert proposal["source_ids"] == [WIKIMEDIA_SOURCE_ID]
 
@@ -693,7 +698,7 @@ def test_postgres_ai_assignment_revalidates_a_concurrent_user_pin():
         )}
         keyword_id, evidence_id = "concurrent-pin-keyword", "concurrent-pin-evidence"
         collection_id = store.create({"name": "Concurrent pin target"})
-        stamp = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        stamp = datetime.now(timezone.utc)
         connection.execute(sql.SQL("INSERT INTO {}(id,display_name,configuration) "
             "VALUES (%s,%s,%s) ON CONFLICT(id) DO NOTHING").format(tables["sources"]),
             (WIKIMEDIA_SOURCE_ID, "Wikimedia", Jsonb({})))
@@ -877,7 +882,7 @@ def test_postgres_ai_recommendation_uses_active_lineage_and_bounded_algorithm_pr
         assert "PRIVATE_RAW_PAYLOAD_SENTINEL" not in json.dumps(provider.inputs)
 
 
-def test_postgres_ai_quota_is_shared_across_service_instances():
+def test_postgres_ai_usage_ledger_does_not_impose_an_internal_minute_cap():
     with isolated_schema() as (environment, schema, _connection):
         services = [
             AIService(PostgresAtomicStateStore(environment, schema=schema),
@@ -894,9 +899,14 @@ def test_postgres_ai_quota_is_shared_across_service_instances():
         with ThreadPoolExecutor(max_workers=8) as executor:
             outcomes = list(executor.map(reserve, range(ROLLING_MINUTE_LIMIT + 4)))
 
-        assert sum(isinstance(value, str) and value.startswith("att_") for value in outcomes) == ROLLING_MINUTE_LIMIT
-        assert outcomes.count("AI_RATE_LIMITED") == 4
-        assert services[0]._quota()["daily_used"] == ROLLING_MINUTE_LIMIT
+        assert sum(isinstance(value, str) and value.startswith("att_")
+                   for value in outcomes) == ROLLING_MINUTE_LIMIT + 4
+        assert outcomes.count("AI_RATE_LIMITED") == 0
+        state = services[0]._transact(lambda current: (current, current))
+        assert len(state["attempts"]) == ROLLING_MINUTE_LIMIT + 4
+        assert services[0]._application_request_usage(
+            state["attempts"], NOW,
+        )["minute_used"] == ROLLING_MINUTE_LIMIT + 4
         quota_state = services[0]._transact(
             lambda current: (current, current["quota_admission"]),
         )
@@ -1152,12 +1162,13 @@ def test_public_demo_profile_is_bound_to_attested_synthetic_postgres_schema():
         assert caught.value.code == "AI_POLICY_DENIED"
 
 
-def test_postgres_missing_or_legacy_quota_ledger_fails_closed_before_provider_calls():
+def test_postgres_missing_or_legacy_quota_ledger_does_not_block_provider_request():
     with isolated_schema("ts_quota_unknown_") as (environment, schema, _connection):
         provider = CountingProvider()
         service = AIService(
             PostgresAtomicStateStore(environment, schema=schema),
-            config=_ai_config(), provider=provider, utcnow=lambda: NOW,
+            config=_ai_config(data_profile=PUBLIC_DATA),
+            provider=provider, utcnow=lambda: NOW,
         )
 
         missing = service._quota()
@@ -1165,20 +1176,19 @@ def test_postgres_missing_or_legacy_quota_ledger_fails_closed_before_provider_ca
         assert missing["daily_used"] is None
         assert missing["minute_used"] is None
         capability = service.capabilities()
-        assert capability["error_code"] == "AI_QUOTA_UNKNOWN"
-        assert capability["enabled"] is False
+        assert capability["error_code"] is None
+        assert capability["enabled"] is True
         assert provider.calls == []
 
-        with pytest.raises(AIExecutionError) as caught:
-            service._call_json(
-                job_id="missing-ledger", task="classification", model_id=MODEL_ID,
-                messages=[{"role": "user", "content": "test"}], schema={}, output_cap=32,
-            )
-        assert caught.value.code == "AI_QUOTA_UNKNOWN"
-        assert provider.calls == []
+        service._call_json(
+            job_id="missing-ledger", task="classification", model_id=MODEL_ID,
+            messages=[{"role": "user", "content": "test"}], schema={}, output_cap=32,
+        )
+        assert provider.calls == ["verify_model", "complete"]
 
         raw_store = PostgresAtomicStateStore(environment, schema=schema)
-        assert raw_store.read_many(["trendscout-ai-engine-v1"])["trendscout-ai-engine-v1"] == {}
+        stored = raw_store.read_many(["trendscout-ai-engine-v1"])["trendscout-ai-engine-v1"]
+        assert len(stored["attempts"]) == 1
         def write_legacy_state(state):
             state.pop("quota_admission", None)
             state["attempts"] = [{"id": "legacy-attempt", "epoch": NOW.timestamp(),
@@ -1190,7 +1200,8 @@ def test_postgres_missing_or_legacy_quota_ledger_fails_closed_before_provider_ca
         assert legacy["status"] == "UNKNOWN"
         assert legacy["daily_used"] is None
         assert legacy["minute_used"] is None
-        assert provider.calls == []
+        assert provider.calls == ["verify_model", "complete"]
+        assert service._reserve("legacy-ledger", "classification").startswith("att_")
 
 
 def test_postgres_quota_bootstrap_is_idempotent_and_preserves_reservations():

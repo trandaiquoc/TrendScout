@@ -163,10 +163,9 @@ def test_ai08_fetch_to_recommendation_acceptance_in_isolated_postgres():
             fetched = collection_service._process_fetch(fetch_id, [source])
             assert fetched["status"] == "COMPLETED", {
                 key: fetched.get(key) for key in (
-                    "status", "error_code", "processed", "suggestions", "ai_job_ids",
+                    "status", "error_code", "processed", "ai_job_ids",
                 )
             }
-            assert fetched["suggestions"] == 1
             assert provider.classification_calls == 1
 
             keyword_rows = connection.execute(sql.SQL(
@@ -190,7 +189,9 @@ def test_ai08_fetch_to_recommendation_acceptance_in_isolated_postgres():
             assert len(fetch_job["ai_jobs"]) == 1
             assert set(fetch_job["ai_jobs"][0]["keyword_ids"]) == set(keyword_ids)
 
-            first_proposal = store.get_proposal(fetched["proposal_ids"][0])
+            proposals = store.suggestions()
+            assert len(proposals) == 1
+            first_proposal = proposals[0]
             accepted_ids = keyword_ids[:2]
             assert set(first_proposal["candidate_keyword_ids"]) == set(keyword_ids)
             assert store.patch_proposal(

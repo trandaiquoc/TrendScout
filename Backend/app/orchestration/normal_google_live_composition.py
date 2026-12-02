@@ -567,7 +567,7 @@ async def normal_google_live_composition(*, user_agent,
         store, policy, state_key=GOOGLE_STATE_KEY,
         owner_manual_youtube_live=youtube_manual_live,
         require_quota_evidence=uses_postgres,
-        enforce_quota_limits=False,
+        enforce_quota_limits=(vercel_shared_live or vercel_postgres_runtime),
     )
     capability_state_snapshot = None
     if uses_postgres:

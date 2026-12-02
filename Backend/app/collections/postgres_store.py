@@ -36,6 +36,23 @@ class CollectionWriteError(RuntimeError):
     """A collection mutation could not be safely completed."""
 
 
+def _normalized_timestamp_map(value):
+    if not isinstance(value, dict):
+        return None
+    normalized = {}
+    for identifier, stamp in value.items():
+        if not isinstance(identifier, str) or not isinstance(stamp, str):
+            return None
+        try:
+            parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return None
+        normalized[identifier] = parsed.astimezone(timezone.utc)
+    return normalized
+
+
 _AI_PROPOSAL_REASON_PREFIX = "TRENDSCOUT_AI_PROPOSAL_V1:"
 _AI_TARGETED_RUN_PREFIX = "TRENDSCOUT_AI_TARGETED_V1:"
 
@@ -1791,7 +1808,7 @@ class PostgresCollectionStore(PostgresCollectionReader):
                           AND se.expires_at>statement_timestamp()
                           AND (se.query_scope->>'data_mode' IS NULL
                                OR se.query_scope->>'data_mode'=k.data_mode)
-                        ORDER BY se.collected_at DESC,se.id LIMIT 20) se), '[]'::jsonb) AS evidence_ids,
+                        ORDER BY se.collected_at DESC,se.id) se), '[]'::jsonb) AS evidence_ids,
                     COALESCE((SELECT jsonb_object_agg(se.id,se.expires_at::text) FROM (
                         SELECT se.id,se.expires_at,se.collected_at
                         FROM {} ek JOIN {} se ON se.id=ek.evidence_id
@@ -1799,7 +1816,7 @@ class PostgresCollectionStore(PostgresCollectionReader):
                           AND se.expires_at>statement_timestamp()
                           AND (se.query_scope->>'data_mode' IS NULL
                                OR se.query_scope->>'data_mode'=k.data_mode)
-                        ORDER BY se.collected_at DESC,se.id LIMIT 20) se), '{{}}'::jsonb) AS evidence_expiry,
+                        ORDER BY se.collected_at DESC,se.id) se), '{{}}'::jsonb) AS evidence_expiry,
                     COALESCE((SELECT jsonb_agg(jsonb_build_object(
                         'evidence_id',se.id,'source_id',se.source_id,'display_name',se.display_name,
                         'content_digest',se.content_digest,'query_scope',se.query_scope,
@@ -1814,7 +1831,7 @@ class PostgresCollectionStore(PostgresCollectionReader):
                               AND se.expires_at>statement_timestamp()
                               AND (se.query_scope->>'data_mode' IS NULL
                                    OR se.query_scope->>'data_mode'=k.data_mode)
-                            ORDER BY se.collected_at DESC,se.id LIMIT 20) se), '[]'::jsonb) AS evidence_context,
+                            ORDER BY se.collected_at DESC,se.id) se), '[]'::jsonb) AS evidence_context,
                     EXISTS(SELECT 1 FROM {} m WHERE m.keyword_id=k.id AND m.origin='USER') AS user_assigned,
                     EXISTS(SELECT 1 FROM {} m WHERE m.keyword_id=k.id AND m.pinned=1) AS user_pinned,
                     COALESCE((SELECT jsonb_agg(jsonb_build_object('collection_id',m.collection_id,
@@ -1845,14 +1862,26 @@ class PostgresCollectionStore(PostgresCollectionReader):
                 state_expectations = {**expected_input_states, **expected_keyword_states}
                 for identifier, expected in state_expectations.items():
                     actual = actual_states.get(identifier)
-                    if not isinstance(expected, dict) or actual is None or any(
-                            field in expected and actual.get(field) != expected.get(field) for field in (
-                                "normalized", "source", "data_mode", "eligible", "decision",
-                                "classification_status", "entity_id", "categories",
-                                "evidence_ids", "user_assigned", "user_pinned", "removed_collection_ids",
-                                "override_updated_at", "evidence_expiry", "evidence_context",
-                                "current_memberships")):
+                    if not isinstance(expected, dict) or actual is None:
                         raise ValueError("AI_INPUT_CHANGED")
+                    for field in (
+                        "normalized", "source", "data_mode", "eligible", "decision",
+                        "classification_status", "entity_id", "categories", "evidence_ids",
+                        "user_assigned", "user_pinned", "removed_collection_ids",
+                        "override_updated_at", "evidence_expiry", "evidence_context",
+                        "current_memberships",
+                    ):
+                        if field not in expected:
+                            continue
+                        expected_value = expected[field]
+                        actual_value = actual.get(field)
+                        if field == "evidence_expiry":
+                            expected_value = _normalized_timestamp_map(expected_value)
+                            actual_value = _normalized_timestamp_map(actual_value)
+                            if expected_value is None or actual_value is None:
+                                raise ValueError("AI_INPUT_CHANGED")
+                        if actual_value != expected_value:
+                            raise ValueError("AI_INPUT_CHANGED")
             if expected_scope is not None:
                 selected_keywords = list(dict.fromkeys(expected_scope.get("keyword_ids", [])))
                 selected_collections = list(dict.fromkeys(expected_scope.get("collection_ids", [])))

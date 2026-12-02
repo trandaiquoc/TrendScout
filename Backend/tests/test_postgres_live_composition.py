@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from app.ai.openrouter import OpenRouterAdapter
+from app.ai.provider import AIProviderRouter
 from app.api.analytics import _history_storage
 from app.api.runs import read_storage
 from app.collections.postgres_store import PostgresCollectionStore
@@ -419,18 +419,16 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                                 local_client.get("/api/v1/collections").json()["items"],
                                 [],
                             )
-                            blocked_fetch = local_client.post(
+                            accepted_fetch = local_client.post(
                                 "/api/v1/fetches",
                                 json={"sources": [GOOGLE_SOURCE_ID]},
                                 headers={
                                     "Origin": "http://127.0.0.1:8000",
-                                    "Idempotency-Key": "db04-unknown-quota-blocked-001",
+                                    "Idempotency-Key": "db04-unknown-quota-on-demand-001",
                                 },
                             )
-                            self.assertEqual(blocked_fetch.status_code, 503)
-                            self.assertEqual(
-                                blocked_fetch.json()["detail"]["code"], "QUOTA_UNKNOWN"
-                            )
+                            self.assertEqual(accepted_fetch.status_code, 202)
+                            self.assertEqual(accepted_fetch.json()["fetch_mode"], "LIVE")
                             first = local_client.post(
                                 "/api/v1/collections",
                                 json={"name": "Local PostgreSQL write"},
@@ -458,15 +456,12 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                     )
                     vercel_profiles = []
                     vercel_ai_settings = []
-                    original_adapter_init = OpenRouterAdapter.__init__
+                    original_router_init = AIProviderRouter.__init__
                     original_collection_init = CollectionService.__init__
 
-                    def capture_vercel_profile(adapter, api_key, *, client=None,
-                                               data_profile="STRICT_PRIVATE"):
-                        vercel_profiles.append(data_profile)
-                        original_adapter_init(
-                            adapter, api_key, client=client, data_profile=data_profile,
-                        )
+                    def capture_vercel_profile(router, *args, **kwargs):
+                        vercel_profiles.append(kwargs.get("data_profile"))
+                        original_router_init(router, *args, **kwargs)
 
                     def capture_collection_profile(collection_service, store,
                                                    entity_context_resolver=None, **kwargs):
@@ -476,7 +471,7 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                         )
 
                     base_url = "https://trend-scout-mu.vercel.app"
-                    with patch.object(OpenRouterAdapter, "__init__", capture_vercel_profile), \
+                    with patch.object(AIProviderRouter, "__init__", capture_vercel_profile), \
                             patch.object(CollectionService, "__init__", capture_collection_profile):
                         with TestClient(vercel_app, base_url=base_url) as vercel_client:
                             names = [item["name"] for item in vercel_client.get(
