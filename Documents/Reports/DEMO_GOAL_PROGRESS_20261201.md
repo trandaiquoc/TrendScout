@@ -211,3 +211,14 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 - Capabilities đặt lần LIVE Fetch tiếp theo cho Google/Bing/YouTube ở 2026-12-02 08:00 UTC (15:00 ICT). Chưa Fetch lại nguồn; sẽ dùng một lượt đủ bốn nguồn ở slot hợp lệ, không fetch lại để hồi phục AI.
 
 **Điểm nghiệm thu:** tạm giữ **57%**, không cộng lại điểm persistence đã ghi trước đó khi chưa có breakdown từng hạng mục. Product idea hiện có đã qua kiểm tra chất lượng và persistence; AI Collection membership, local PostgreSQL membership/reopen, Fetch Production đủ bốn nguồn và Chrome Production acceptance sau deploy vẫn chưa PASS.
+
+## Cập nhật triển khai và blocker (2026-12-02 10:33 ICT)
+
+- Đã fetch và xác nhận `origin/main` không tiến lên; push hai commit `0442009` và `1fbec28` thành công trong một lần. Vercel deployment `dpl_8euDoyes22r1zSq8ZfWRmsN6jXC5` cho SHA `1fbec284c61c7c2f8cf1124d8303e87d950baee0` đạt READY và gắn alias `trend-scout-mu.vercel.app`.
+- Sau hard reload Production, bốn logo Wikimedia/YouTube/Google/Bing SVG tải thành công. `/api/v1/runtime`, `/api/v1/capabilities`, `/api/v1/collections` và `/api/v1/ai/product-ideas` đều HTTP 200; runtime ghi PostgreSQL AVAILABLE và 2.983 keyword. Đây không phải Fetch LIVE mới.
+- **BLOCKED EXTERNAL — AI Collection:** kiểm tra sau mốc reset xác nhận OpenRouter catalog không còn model `particle-ai/particle-1:free` mà Production cấu hình. Model cùng họ có trong catalog nhưng không phải lựa chọn miễn phí; repo không cấu hình fallback và policy chỉ allowlist Particle cho PUBLIC_DATA. Resume job hiện trả `AI_MODEL_UNAVAILABLE`; không phát sinh membership mới. Không chuyển sang model/provider ngoài cấu hình và không mua subscription.
+- Local PostgreSQL test cô lập vẫn không có DSN/service/container; membership probe không chạy trong môi trường an toàn. Không dùng Production DB cho test destructive.
+- Lịch Production cho Google/Bing/YouTube vẫn xác nhận `next_eligible_at=2026-12-02T08:00:00Z` (15:00 ICT), `user_triggered_only=true`; chưa đến giờ nên chưa thực hiện Fetch bốn nguồn. Acceptance Fetch, AI classification/membership và post-Fetch persistence còn mở.
+- Các cổng chưa đạt giữ nguyên tổng **57%**. Không đánh dấu 100% khi còn blocker ngoài và Fetch chưa chạy.
+
+**Trạng thái hiện tại:** phần deployment/SVG/API đã kiểm tra PASS; AI Collection đang **BLOCKED EXTERNAL** do model cấu hình không có trong catalog; LIVE Fetch bốn nguồn đang chờ slot 15:00 ICT. Các cổng còn thiếu ngăn nghiệm thu hoàn tất.
