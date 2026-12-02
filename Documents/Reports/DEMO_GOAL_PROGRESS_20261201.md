@@ -1,6 +1,6 @@
 # TrendScout Demo Goal Progress
 
-Updated: 2026-12-01
+Updated: 2026-12-02
 
 Local acceptance: incomplete; no weighted score is assigned until the real-AI and persistence criteria pass.
 
@@ -197,3 +197,17 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 **Điểm nghiệm thu tại thời điểm tạm dừng:** không nâng điểm tổng từ mốc 57% trong báo cáo trước: backend và regression nền đã PASS theo bằng chứng 01/12; UI có các sửa lỗi trạng thái đã kiểm tra local; LIVE Fetch hiện PARTIAL/FAILED theo nguồn; AI Collection, recommendation và Production acceptance chưa PASS. Các số liệu synthetic cũ không được tính thay cho dữ liệu LIVE/AI.
 
 **Việc còn lại khi tiếp tục:** kiểm tra quota/deploy mới nhất; deploy đúng commit; kiểm tra runtime/capabilities/Collection/Product APIs và migration trên Production; dùng YouTube theo policy owner vừa xác nhận; xử lý Bing allocation reconciliation; xác minh Google discovery; chạy AI Collection trên keyword hợp lệ thực tế, lưu/đọc lại membership sau reload; chạy product recommendation thật và kiểm tra persistence; hoàn tất Chrome Production acceptance. Không fetch lại nguồn chỉ để khôi phục batch AI nếu dữ liệu đầu vào đã đủ.
+
+## Tiếp tục goal (2026-12-02 09:42 ICT)
+
+- Đồng bộ Git: `main` ban đầu ở `d9635d1`, khớp `origin/main`, working tree sạch. Production alias vẫn là deployment `dpl_7q4quiTrZEfBEipsvJwhuVudSdix` ở commit `1e74e30`. Deployment cho `d9635d1` bị Vercel bỏ qua vì Ignored Build Step thấy commit chỉ đổi `Documents/`; lần hủy này **không phải** bằng chứng quota đã hết. Mốc reset quota đã xác minh trước đó vẫn là 09:59 ICT; cần kiểm tra lại trạng thái ngay trước lần deploy.
+- Chrome DevTools đã kết nối được với Production. `/api/v1/runtime`, `/api/v1/capabilities`, `/api/v1/collections`, `/api/v1/ai/capabilities` và Product Library API trả 200 ở lần đọc. PostgreSQL báo AVAILABLE với 2.983 keyword. Snapshot Dashboard cũ ghi 184 keyword classified, 2.799 unknown, 82 AI assignments và Fetch gần nhất một phần; đây là dữ liệu đang lưu, không phải Fetch LIVE mới.
+- Policy AI Production cho phép nguồn Wikimedia; Google, Bing, Wikidata và YouTube hiện bị giới hạn transfer. YouTube được phép Fetch theo consent/version hiện tại, nhưng extraction keyword và derived metrics còn tắt. Job cũ `2ec14c4133cd9023569d3e247cbc85d3` ghi 858 keyword policy-restricted; giữ con số này gắn với job đó, không dùng làm tổng policy-restricted hiện tại.
+- Sau giờ reset OpenRouter, lần xác minh live của model `particle-ai/particle-1:free` trả `AI_MODEL_UNAVAILABLE`; `GET /models` không còn entry mang ID đó. Catalog có `particle-ai/particle-1` nhưng giá không phải zero; cấu hình repository không có fallback model/provider và chỉ allowlist endpoint Particle cho PUBLIC_DATA. Đã kiểm tra [OpenRouter model list API](https://openrouter.ai/docs/api/api-reference/models/get-models). Không chuyển keyword sang provider khác hoặc model tính phí.
+- Resume Production lần đầu trả 503 `POSTGRES_RUNTIME_UNAVAILABLE`; runtime log ghi `PostgresConnectionError / POSTGRES_CONNECTION_FAILED / UNCLASSIFIED`. GET tiếp theo xác nhận PostgreSQL AVAILABLE và job không đổi. Một retry bounded trả HTTP 200 nhưng `MODEL_UNAVAILABLE / AI_MODEL_UNAVAILABLE`, không tạo assignment. Request mất **118.779 giây**. Checkpoint sau đó có 189 child jobs: 1 `MODEL_UNAVAILABLE`, 188 `PENDING`; parent `processed=2`, `assigned=0`, policy-restricted=858, `retry_available=false`. Không retry thêm khi model chưa có.
+- Local test PostgreSQL không được cấu hình trong process, không có PostgreSQL service/process/listener hoặc Docker runtime; không thể chạy probe membership loopback cô lập trong lượt này. Không dùng `DATABASE_URL` của ứng dụng làm test DB.
+- UI audit phát hiện Sources, Fetch outcomes và Algorithms còn dùng chữ cái thay logo. Đổi sang SVG logo đã có trong repository và thêm regression assertion. Frontend Node suite **124 passed**, `node --check` cho hai module đổi và `git diff --check` sạch. Commit local `0442009` (`fix: show provider logos in source views`) đã tạo; chưa push/deploy.
+- Product Library hiện có ý tưởng `391e9cfd197d4f6a9dbeef02ccd2f65e` đã lưu sau AI generation: sản phẩm vật lý “Reusable shopping tote bags with reinforced handles”, 1 related keyword, 3 supporting evidence IDs, có lý do, vật liệu và trường rủi ro. Ý tưởng vẫn xuất hiện sau khi tải lại trang; kiểm tra này hoàn thành các tiêu chí chất lượng/persistence cho chính ý tưởng đó. Hai ý tưởng đã lưu về “Grand Theft Auto (video game)” và “Black Friday (shopping)” không phải sản phẩm vật lý, không tính là sản phẩm đạt và không bị xóa.
+- Capabilities đặt lần LIVE Fetch tiếp theo cho Google/Bing/YouTube ở 2026-12-02 08:00 UTC (15:00 ICT). Chưa Fetch lại nguồn; sẽ dùng một lượt đủ bốn nguồn ở slot hợp lệ, không fetch lại để hồi phục AI.
+
+**Điểm nghiệm thu:** tạm giữ **57%**, không cộng lại điểm persistence đã ghi trước đó khi chưa có breakdown từng hạng mục. Product idea hiện có đã qua kiểm tra chất lượng và persistence; AI Collection membership, local PostgreSQL membership/reopen, Fetch Production đủ bốn nguồn và Chrome Production acceptance sau deploy vẫn chưa PASS.
