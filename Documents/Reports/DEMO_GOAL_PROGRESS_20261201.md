@@ -443,3 +443,8 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 
 - Frontend Node suite: **124 passed**, `node --check public/app.js` đạt. Kết quả Chrome DevTools local ghi ở phần trên.
 - Commit local chứa sửa AI runtime, provider diagnostics, regression tests và phần cập nhật báo cáo: `19f2972` (`fix: size AI classification batches from verified limits`). Không push.
+
+## Chẩn đoán HTTP 429
+
+- Adapter Groq và Cloudflare hiện lưu thêm `type`, `code`, `param` đã lọc từ phản hồi HTTP 429. Regression kiểm tra mã quota/provider được giữ lại nhưng message không rò vào diagnostics. Adapter suite: **9 passed**; Ruff, compileall và diff-check đạt.
+- Commit local mới nhất: `9734656` (`fix: retain safe provider rate limit codes`).
