@@ -438,3 +438,8 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 
 - Backend full suite: **1.360 passed, 7 skipped**. AI suite tập trung: **79 passed, 6 subtests passed**. Ruff, compileall và `git diff --check` đều đạt.
 - Các kiểm tra offline không xác nhận quota/provider capacity hiện tại và không hoàn tất AI classification, Collection, Product Analysis hay Fetch đồng thời đủ bốn nguồn.
+
+## Bổ sung regression và commit local
+
+- Frontend Node suite: **124 passed**, `node --check public/app.js` đạt. Kết quả Chrome DevTools local ghi ở phần trên.
+- Commit local chứa sửa AI runtime, provider diagnostics, regression tests và phần cập nhật báo cáo: `19f2972` (`fix: size AI classification batches from verified limits`). Không push.
