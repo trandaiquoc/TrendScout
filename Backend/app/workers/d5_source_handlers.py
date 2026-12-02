@@ -491,9 +491,9 @@ class D5SourceHandlers:
             isinstance(getattr(context, "request_metadata", None), dict)
             and context.request_metadata.get("cache_only") is True
         )
-        # A manual button press is cache-first. Only the explicit one-time
-        # owner acceptance or local test flag forces fresh provider requests.
-        force_fresh = acceptance_fresh or owner_manual_fresh
+        # A manual YouTube Fetch is an explicit request for current provider
+        # data. Keep the cache as a fallback if that request cannot run.
+        force_fresh = acceptance_fresh or manual_source_refresh or owner_manual_fresh
         if owner_manual_fresh:
             # This local-launcher one-shot is consumed by the next user-triggered
             # YouTube handler, even when admission later rejects the attempt.

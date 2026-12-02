@@ -2238,7 +2238,7 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["coverage"]["cached_provider_request_count"], 1)
         self.assertEqual(len(heartbeats), 2)
 
-    async def test_d6_acceptance_refreshes_youtube_once_without_bypassing_provider_gate(self):
+    async def test_d6_manual_youtube_fetch_refreshes_cache_through_provider_gate(self):
         cache = SharedCache(SqliteTestStore(self.path))
         current = [NOW]
 
@@ -2274,8 +2274,10 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         batch_blocked = [False]
 
         def resolve_batch(source_id, now, *, owner_fresh_acceptance=False,
-                          acceptance_job_id=None):
-            batch_decisions.append((source_id, owner_fresh_acceptance, acceptance_job_id))
+                          acceptance_job_id=None, manual_source_refresh=False,
+                          manual_job_id=None):
+            batch_decisions.append((source_id, owner_fresh_acceptance, acceptance_job_id,
+                                    manual_source_refresh, manual_job_id))
             if batch_blocked[0]:
                 return {"allowed": False, "error_code": "NOT_YET_ELIGIBLE"}
             return {"allowed": True, "quota_remaining": 5}
@@ -2319,7 +2321,8 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["records"][0]["provider_video_id"], "fresh-video")
         self.assertTrue(first["coverage"]["owner_fresh_acceptance"])
         self.assertEqual(first["provider_request_count"], 1)
-        self.assertEqual(batch_decisions, [(YOUTUBE_SOURCE_ID, True, "1" * 32)])
+        self.assertEqual(batch_decisions, [(YOUTUBE_SOURCE_ID, True, "1" * 32,
+                                            False, None)])
 
         current[0] += timedelta(minutes=1)
         second = await registry._with_cache(
@@ -2328,26 +2331,38 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
                 "manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER,
             }), collect,
         )
-        self.assertEqual(second["delivery_state"], "CACHED")
+        self.assertEqual(second["delivery_state"], "FRESH")
         self.assertEqual(second["records"][0]["provider_video_id"], "fresh-video")
-        self.assertEqual(second["provider_request_count"], 0)
-        self.assertEqual(second["coverage"]["provider_request_count"], 0)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(len(batch_decisions), 1)
+        self.assertEqual(second["provider_request_count"], 1)
+        self.assertEqual(second["coverage"]["provider_request_count"], 1)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(batch_decisions[1], (YOUTUBE_SOURCE_ID, False, None, True, "2" * 32))
 
         batch_blocked[0] = True
         current[0] += timedelta(minutes=1)
         third = await registry._with_cache(YOUTUBE_SOURCE_ID, context("3" * 32, {
             "sources": all_sources,
-            "owner_fresh_acceptance": OWNER_FRESH_ACCEPTANCE_MARKER,
+            "manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER,
         }), collect)
         self.assertEqual(third["delivery_state"], "CACHED")
         self.assertEqual(third["records"][0]["provider_video_id"], "fresh-video")
         self.assertEqual(third["provider_request_count"], 0)
         self.assertEqual(third["coverage"]["refresh_eligible"], False)
         self.assertEqual(third["coverage"]["refresh_error_code"], "NOT_YET_ELIGIBLE")
-        self.assertNotIn("owner_fresh_acceptance", third["coverage"])
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
+
+        current[0] += timedelta(minutes=1)
+        fourth = await registry._with_cache(YOUTUBE_SOURCE_ID, context("4" * 32, {
+            "sources": all_sources,
+            "owner_fresh_acceptance": OWNER_FRESH_ACCEPTANCE_MARKER,
+        }), collect)
+        self.assertEqual(fourth["delivery_state"], "CACHED")
+        self.assertEqual(fourth["records"][0]["provider_video_id"], "fresh-video")
+        self.assertEqual(fourth["provider_request_count"], 0)
+        self.assertEqual(fourth["coverage"]["refresh_eligible"], False)
+        self.assertEqual(fourth["coverage"]["refresh_error_code"], "NOT_YET_ELIGIBLE")
+        self.assertNotIn("owner_fresh_acceptance", fourth["coverage"])
+        self.assertEqual(len(calls), 2)
 
     def youtube_cache_only_handler(self, cache):
         capability = source_capability(YOUTUBE_SOURCE_ID)
