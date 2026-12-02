@@ -151,16 +151,19 @@ class PublicAdmission:
 
     def __init__(self, store: AtomicStateStore, policy: AdmissionPolicy, *, state_key: str,
                  owner_manual_youtube_live: bool = False,
-                 require_quota_evidence: bool = False):
+                 require_quota_evidence: bool = False,
+                 enforce_quota_limits: bool = True):
         if not callable(getattr(store, "transact", None)):
             raise TypeError("atomic state store required")
         if (not isinstance(policy, AdmissionPolicy) or not _OWNER.fullmatch(state_key)
                 or type(owner_manual_youtube_live) is not bool
                 or type(require_quota_evidence) is not bool
+                or type(enforce_quota_limits) is not bool
                 or owner_manual_youtube_live and YOUTUBE_SOURCE_ID not in policy.enabled_sources):
             raise ValueError("validated server policy and state key required")
         self.store, self.policy, self.state_key = store, policy, state_key
         self.require_quota_evidence = require_quota_evidence
+        self.enforce_quota_limits = enforce_quota_limits
         # Runtime-only owner authorization; intentionally excluded from policy state/digest.
         self.owner_manual_youtube_live = owner_manual_youtube_live
         self._pools = MappingProxyType(dict(policy.pools))
@@ -1142,6 +1145,13 @@ class PublicAdmission:
             ]
             if len(allocated_sources) == 1:
                 value["source_id"] = allocated_sources[0]
+            if not self.enforce_quota_limits:
+                for period in (value["daily"], value["monthly"]):
+                    period.update(
+                        limit=None, remaining=None, units_limit=None,
+                        units_remaining=None, status="USAGE_TRACKED",
+                    )
+                value["quota_enforcement"] = "PROVIDER_REPORTED"
             return value
 
         def timestamp(state, field_name, source_id):
@@ -1849,7 +1859,8 @@ class PublicAdmission:
                     == OWNER_FRESH_ACCEPTANCE_MARKER
                 )
             else:
-                if self.require_quota_evidence and not request_metadata.get("cache_only"):
+                if (self.enforce_quota_limits and self.require_quota_evidence
+                        and not request_metadata.get("cache_only")):
                     selected_sources = (
                         [WIKIMEDIA_SOURCE_ID]
                         if request_metadata.get("kind") == "WIKIMEDIA_HISTORY"
@@ -1862,9 +1873,10 @@ class PublicAdmission:
                 starts = [value for value in state["starts"]
                           if _parse(value) > now - timedelta(seconds=self.policy.window_seconds)]
                 state["starts"] = starts
-                if len(starts) >= self.policy.max_starts_per_window:
+                if self.enforce_quota_limits and len(starts) >= self.policy.max_starts_per_window:
                     raise AdmissionDenied("RATE_LIMITED")
-                if starts and _parse(starts[-1]) + timedelta(seconds=self.policy.cooldown_seconds) > now:
+                if (self.enforce_quota_limits and starts
+                        and _parse(starts[-1]) + timedelta(seconds=self.policy.cooldown_seconds) > now):
                     raise AdmissionDenied("COOLDOWN")
                 if len(jobs) >= self.policy.max_records:
                     raise AdmissionDenied("JOB_CAPACITY")
@@ -2267,7 +2279,8 @@ class PublicAdmission:
             if not isinstance(quota, dict):
                 raise AdmissionDenied("STATE_INVALID")
             cycle_end = state.get("serpapi_cycle_ends_at")
-            if (self.require_quota_evidence or self.policy.source_allocations) and pool == "serpapi":
+            if (self.enforce_quota_limits and (self.require_quota_evidence
+                    or self.policy.source_allocations) and pool == "serpapi"):
                 try:
                     cycle_date = date.fromisoformat(cycle_end) if cycle_end else None
                 except (TypeError, ValueError):
@@ -2286,7 +2299,7 @@ class PublicAdmission:
                 f"{allocation_pool}:day:{day}", allocation_monthly_key,
             ))
             required_keys = (daily_key, monthly_key, *allocation_keys)
-            if self.require_quota_evidence:
+            if self.enforce_quota_limits and self.require_quota_evidence:
                 verification_periods = [(pool, "daily", daily_key),
                                         (pool, "monthly", monthly_key)]
                 if allocation is not None:
@@ -2353,10 +2366,10 @@ class PublicAdmission:
                 monthly["requests"] >= limit.monthly_requests
                 or monthly["cost"] + limit.cost_per_attempt > limit.monthly_cost_units
             )
-            if (not manual_youtube and (
+            if (self.enforce_quota_limits and not manual_youtube and (
                     monthly_exhausted or (daily_exhausted and not owner_fresh_acceptance))):
                 raise AdmissionDenied("QUOTA_EXHAUSTED")
-            if allocation is not None:
+            if allocation is not None and self.enforce_quota_limits:
                 allocation_daily_exhausted = (
                     allocation_daily["requests"] >= allocation.daily_requests
                     or allocation_daily["cost"] + allocation.cost_per_attempt

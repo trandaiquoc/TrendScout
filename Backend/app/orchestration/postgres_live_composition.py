@@ -46,7 +46,7 @@ async def postgres_live_composition(
     ):
         raise ValueError("PostgreSQL LIVE requires its configured runtime scope")
 
-    from app.ai.openrouter import OpenRouterAdapter
+    from app.ai.provider import AIProviderRouter
     from app.ai.runtime import AIConfig, AIService
     from app.collections.entity_context import WikimediaEntityContextResolver
     from app.collections.postgres_store import PostgresCollectionStore
@@ -123,8 +123,12 @@ async def postgres_live_composition(
             )
             if ai_store.get_setting(SYNTHETIC_AI_PROVENANCE_KEY) != SYNTHETIC_AI_PROVENANCE_VALUE:
                 raise RuntimeError("PUBLIC_DEMO synthetic schema is not server-attested")
-        ai_provider = OpenRouterAdapter(
-            os.environ.get("OPENROUTER_API_KEY"), data_profile=ai_config.data_profile,
+        ai_provider = AIProviderRouter(
+            groq_api_key=os.environ.get("GROQ_API_KEY"),
+            cloudflare_account_id=os.environ.get("CLOUDFLARE_ACCOUNT_ID"),
+            cloudflare_api_token=os.environ.get("CLOUDFLARE_API_TOKEN"),
+            fallback_model_id=ai_config.fallback_collection_model,
+            data_profile=ai_config.data_profile,
         )
         try:
             facade.ai_service = AIService(

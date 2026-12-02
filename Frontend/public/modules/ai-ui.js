@@ -114,8 +114,8 @@ async function loadCapabilities(force = false) {
 
 function navigateToProducts(ids) {
   const unique = [...new Set(ids)].filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 64);
-  if (!unique.length || unique.length > 20) {
-    setStatus(t('ai.products.scope-limit', { max: 20 }), true);
+  if (!unique.length) {
+    setStatus(t('ai.products.select-keywords'), true);
     return;
   }
   const url = new URL('/products', window.location.origin);
@@ -137,7 +137,7 @@ function renderSelectedKeywords() {
   const count = $('#ai-product-selection-count');
   if (!list || !count) return;
   list.replaceChildren();
-  count.textContent = t('ai.products.selected-count', { count: number(selectedKeywords.size), max: 20 });
+  count.textContent = t('ai.products.selected-count', { count: number(selectedKeywords.size) });
   for (const [id, keyword] of selectedKeywords) {
     const item = make('li', '', 'ai-product-selected-item');
     const title = make('span', keyword.name || id);
@@ -153,7 +153,7 @@ function renderSelectedKeywords() {
     list.append(item);
   }
   const generate = $('#ai-product-generate');
-  if (generate) generate.disabled = selectedKeywords.size < 1 || selectedKeywords.size > 20;
+  if (generate) generate.disabled = selectedKeywords.size < 1;
 }
 
 function renderSearchResults(items) {
@@ -175,9 +175,6 @@ function renderSearchResults(items) {
     input.setAttribute('aria-label', t('ai.products.select-keyword-named', { name }));
     input.addEventListener('change', () => {
       if (input.checked) {
-        if (selectedKeywords.size >= 20) {
-          input.checked = false; setStatus(t('ai.products.scope-limit', { max: 20 }), true); return;
-        }
         selectedKeywords.set(id, { name, source: item.source || item.source_id || '' });
       } else selectedKeywords.delete(id);
       requestKey = null; activeRecommendationJob = null;
@@ -311,8 +308,8 @@ async function loadSelectedIdsFromRoute() {
   const ids = [...params.getAll('keyword_id'), ...params.getAll('keyword_ids').flatMap((value) => value.split(','))]
     .map((value) => value.trim()).filter(Boolean);
   const unique = [...new Set(ids)];
-  if (unique.length > 20 || unique.some((id) => id.length > 64)) {
-    setStatus(t('ai.products.scope-limit', { max: 20 }), true);
+  if (unique.some((id) => id.length > 64)) {
+    setStatus(t('ai.products.select-keywords'), true);
     return;
   }
   const resolved = await Promise.all(unique.map(async (id) => {
@@ -451,7 +448,7 @@ async function renderJobAction(result) {
 
 async function submitRecommendation({ resume = false } = {}) {
   const ids = [...selectedKeywords.keys()];
-  if (!ids.length || ids.length > 20) { setStatus(t('ai.products.scope-limit', { max: 20 }), true); return; }
+  if (!ids.length) { setStatus(t('ai.products.select-keywords'), true); return; }
   const formButton = $('#ai-product-generate');
   if (formButton) formButton.disabled = true;
   setStatus(label('ai.products.loading', 'Preparing recommendations…'));
@@ -479,7 +476,7 @@ async function submitRecommendation({ resume = false } = {}) {
     setStatus(safeRecommendationError(error), true);
     if (activeRecommendationJob) await renderJobAction({ job_id: activeRecommendationJob, status: 'DEFERRED' });
   } finally {
-    if (formButton) formButton.disabled = selectedKeywords.size < 1 || selectedKeywords.size > 20;
+    if (formButton) formButton.disabled = selectedKeywords.size < 1;
     await loadCapabilities(true);
   }
 }

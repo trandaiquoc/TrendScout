@@ -1905,7 +1905,7 @@ export const en = {
   "ai.products.search": "Search",
   "ai.products.search-results": "Search results",
   "ai.products.selected": "Selected keywords",
-  "ai.products.selected-count": "{count} selected · maximum {max}",
+  "ai.products.selected-count": "{count} selected",
   "ai.products.no-search-results": "No saved keyword candidates match this scope.",
   "ai.products.search-required": "Search saved keywords or select a Collection.",
   "ai.products.search-failed": "Saved keywords could not be loaded.",

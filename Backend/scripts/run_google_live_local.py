@@ -13,7 +13,6 @@ from app.local_environment import LocalEnvironmentError, load_local_environment
 from app.main import create_normal_google_live_app, run_normal_google_live
 from app.orchestration.normal_google_live_composition import (
     normal_google_live_composition,
-    owner_manual_runtime_supported,
 )
 from app.orchestration.postgres_live_composition import postgres_live_composition
 from app.settings import Settings
@@ -59,6 +58,7 @@ def _create_firestore_shared_live_client(*, refresh_credentials=False):
 
 def local_live_settings():
     """Return the normal Windows local LIVE source policy."""
+    host = socket.gethostname().strip()
     return replace(
         GoogleLiveSettings.from_environment(),
         trends_approved=True,
@@ -67,6 +67,8 @@ def local_live_settings():
         bing_approved=True,
         policy_migration_approved=True,
         account_api_approved=True,
+        youtube_live_approved=True,
+        youtube_live_host=host,
     )
 
 
@@ -140,34 +142,20 @@ def main(argv=None):
                 "Firestore Shared LIVE requires keyless ADC impersonation of the approved "
                 f"backend service account ({type(error).__name__})"
             )
-    if arguments.youtube_owner_manual_live:
-        if os.environ.get("VERCEL"):
-            parser.error("--youtube-owner-manual-live is restricted to local development")
-        host = socket.gethostname().strip()
-        if not host:
-            parser.error("could not determine the local host for YouTube authorization")
-        if not owner_manual_runtime_supported(sys.platform, host):
-            parser.error("--youtube-owner-manual-live is restricted to an approved owner host")
+    if os.environ.get("VERCEL"):
+        parser.error("the LIVE demo launcher is restricted to local development")
     # Normal mode enables paid discovery and Bing verification through their
     # existing account preflight. Owner manual YouTube mode suppresses all
     # SerpApi preflight and configures only the local YouTube runtime boundary.
     # Neither mode starts provider work until a user submits Fetch.
     google_settings = local_live_settings()
-    if arguments.youtube_owner_manual_live:
-        google_settings = replace(
-            google_settings, youtube_live_approved=True, youtube_live_host=host,
-        )
-        print(
-            f"OWNER_MANUAL_LIVE enabled for detected local owner host {host}; "
-            "YouTube requests remain user-triggered and one query per Fetch."
-        )
-        if arguments.youtube_owner_force_fresh_test:
-            print("One YouTube cache bypass is armed for the next selected Fetch.")
+    print("YouTube LIVE is enabled for the local user-triggered Fetch flow.")
     settings_environment = {
         "TREND_SCOUT_ENVIRONMENT": "local",
         "TREND_SCOUT_RUN_MODE": "live",
         "TREND_SCOUT_READ_ONLY": "false",
         "TREND_SCOUT_PUBLIC_FETCH_ENABLED": "false",
+        "TREND_SCOUT_RUN_COOLDOWN_SECONDS": "0",
         "TREND_SCOUT_OPERATOR_TOKEN": os.environ.get("TREND_SCOUT_OPERATOR_TOKEN", ""),
     }
     database_environment = None
@@ -188,12 +176,10 @@ def main(argv=None):
         "force_refresh_trends": True,
         "allow_initial_google_acceptance": True,
         "allow_initial_bing_acceptance": True,
-        "preserve_expired_data": (arguments.youtube_owner_acceptance
-                                   or arguments.youtube_owner_manual_live),
-        "youtube_max_queries": (1 if (arguments.youtube_owner_acceptance
-                                      or arguments.youtube_owner_manual_live) else 2),
-        "youtube_manual_live": arguments.youtube_owner_manual_live,
-        "youtube_force_fresh_test_once": arguments.youtube_owner_force_fresh_test,
+        "preserve_expired_data": True,
+        "youtube_max_queries": 1,
+        "youtube_manual_live": True,
+        "youtube_force_fresh_test_once": False,
         "shared_firestore_client": firestore_client,
     }
     if settings.postgres_runtime_enabled:

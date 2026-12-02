@@ -1741,7 +1741,7 @@ class PostgresCollectionStore(PostgresCollectionReader):
             raise ValueError("AI_INPUT_CHANGED")
         stamp = datetime.now(timezone.utc)
         reason_payload = {"job_id": job_id, "keyword_ids": identifiers,
-                          "reason": "OpenRouter AI classification re-run"}
+                          "reason": "TrendScout AI classification re-run"}
         run_reason = _AI_TARGETED_RUN_PREFIX + json.dumps(
             reason_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 

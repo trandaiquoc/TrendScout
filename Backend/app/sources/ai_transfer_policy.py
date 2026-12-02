@@ -18,7 +18,7 @@ from app.sources.catalog import (
     YOUTUBE_SOURCE_ID,
 )
 
-AI_TRANSFER_POLICY_VERSION = "ai-transfer-policy-2026-11-27-v1"
+AI_TRANSFER_POLICY_VERSION = "ai-transfer-policy-2026-12-02-v1"
 
 
 @dataclass(frozen=True)
@@ -124,11 +124,18 @@ _POLICIES = (
         child_fields=_CHILD_FIELDS,
         retention=("Wikimedia Analytics API data is CC0; no source retention period was found. "
                    "TrendScout's own evidence retention remains capped at 7 days."),
-        provider_use=("OpenRouter routes to the pinned Particle AI endpoint; current published "
-                      "provider metadata says no training and zero retention. Recheck before use."),
+        provider_use=("Groq states it does not use inputs/outputs for model training and may "
+                      "temporarily log them for reliability or abuse monitoring; Cloudflare "
+                      "Workers AI states zero retention after standard inference and no model "
+                      "training. Review provider terms and account settings before transfer."),
         attribution=("CC0 does not require attribution; preserve the Wikimedia source ID and "
                      "link for traceability."),
-        references=_CC0_REFERENCES,
+        references=_CC0_REFERENCES + (
+            "https://console.groq.com/docs/your-data",
+            "https://console.groq.com/docs/legal/services-agreement",
+            "https://developers.cloudflare.com/workers-ai/platform/data-usage/",
+        ),
+        reviewed_on="2026-12-02",
         restrictions=(
             "Only the top-per-country Pageviews metric and normalized page titles are eligible.",
             "The US scope describes Wikimedia pageview geography; it is not general US demand.",

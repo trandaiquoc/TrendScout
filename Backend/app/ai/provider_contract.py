@@ -1,0 +1,112 @@
+"""Shared AI provider types and content-free error diagnostics."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+
+
+@dataclass(frozen=True)
+class VerifiedModel:
+    model_id: str
+    provider_id: str
+    provider_name: str
+    provider_tag: str
+    context_tokens: int
+    max_output_tokens: int
+    supports_json_schema: bool
+
+
+class AIProviderError(RuntimeError):
+    """A sanitized provider failure; response bodies and prompt text are discarded."""
+
+    def __init__(self, code: str, *, retry_at: str | None = None, usage=None,
+                 diagnostics=None):
+        allowed = {
+            "AI_KEY_MISSING", "AI_MODEL_UNAVAILABLE", "AI_PROVIDER_ACCESS_DENIED",
+            "AI_POLICY_DENIED", "AI_RATE_LIMITED", "AI_PROVIDER_UNAVAILABLE",
+            "AI_INVALID_OUTPUT", "AI_PRICING_UNVERIFIED",
+        }
+        safe = code if code in allowed else "AI_PROVIDER_UNAVAILABLE"
+        super().__init__(safe)
+        self.code = safe
+        self.retry_at = retry_at
+        self.usage = usage if isinstance(usage, dict) else None
+        self.diagnostics = sanitize_provider_diagnostics(diagnostics)
+
+
+def sanitize_provider_diagnostics(value):
+    """Retain only bounded routing metadata suitable for persisted job records."""
+    if not isinstance(value, dict):
+        return None
+    result = {}
+    status = value.get("http_status")
+    if type(status) is int and 100 <= status <= 599:
+        result["http_status"] = status
+    for key in ("provider", "model"):
+        item = value.get(key)
+        if (isinstance(item, str) and len(item) <= 100
+                and re.fullmatch(r"[A-Za-z0-9@._:/-]+", item)):
+            result[key] = item
+    step = value.get("failed_routing_step")
+    if isinstance(step, str) and re.fullmatch(r"[A-Za-z0-9 _./:-]{1,80}", step):
+        result["failed_routing_step"] = step
+    funnel = value.get("routing_funnel")
+    if isinstance(funnel, list):
+        safe_funnel = []
+        for item in funnel[:12]:
+            if not isinstance(item, dict):
+                continue
+            safe_item = {}
+            label = item.get("step")
+            count = item.get("endpoint_count")
+            if isinstance(label, str) and re.fullmatch(r"[A-Za-z0-9 _./:-]{1,80}", label):
+                safe_item["step"] = label
+            if type(count) is int and 0 <= count <= 1_000_000:
+                safe_item["endpoint_count"] = count
+            if safe_item:
+                safe_funnel.append(safe_item)
+        if safe_funnel:
+            result["routing_funnel"] = safe_funnel
+    if value.get("transport_error") in {"TIMEOUT", "NETWORK", "PROTOCOL"}:
+        result["transport_error"] = value["transport_error"]
+    if value.get("finish_reason") in {"stop", "length", "content_filter", "error"}:
+        result["finish_reason"] = value["finish_reason"]
+    if value.get("response_state") in {
+        "TRUNCATED", "REFUSED", "MISSING_CONTENT", "MALFORMED_RESPONSE",
+    }:
+        result["response_state"] = value["response_state"]
+    for key in ("retry_after_at", "rate_limit_reset_at"):
+        stamp = value.get(key)
+        if isinstance(stamp, str) and len(stamp) <= 64:
+            try:
+                parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if parsed.tzinfo is not None:
+                result[key] = parsed.astimezone(timezone.utc).isoformat()
+    return result or None
+
+
+def retry_at_from_headers(headers, *, now=None):
+    now = now or datetime.now(timezone.utc)
+    raw = headers.get("Retry-After") or headers.get("retry-after")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            parsed = parsedate_to_datetime(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if parsed.tzinfo is None:
+            return None
+        if parsed < now or parsed > now + timedelta(days=7):
+            return None
+        return parsed.astimezone(timezone.utc).isoformat()
+    if seconds < 0 or seconds > 7 * 24 * 60 * 60:
+        return None
+    return datetime.fromtimestamp(now.timestamp() + seconds, timezone.utc).isoformat()

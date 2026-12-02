@@ -1,4 +1,4 @@
-"""Optional legacy local embedding adapter; the active runtime uses OpenRouter AI."""
+"""Optional legacy local embedding adapter; the active runtime uses Groq and Cloudflare AI."""
 
 from __future__ import annotations
 

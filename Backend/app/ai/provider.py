@@ -1,6 +1,12 @@
-"""Explicit registry and deterministic synthetic provider; no networking."""
+"""Provider registry, routing, and deterministic synthetic provider."""
 from collections import deque
-from .contracts import Metadata, Task, Reply, ProviderFailure
+
+from app.ai.cloudflare import CloudflareWorkersAIAdapter
+from app.ai.groq import GroqAdapter
+from app.ai.provider_contract import AIProviderError, VerifiedModel
+
+from .contracts import Metadata, ProviderFailure, Task
+
 
 class Registry:
     def __init__(self):
@@ -41,3 +47,98 @@ class FakeProvider:
         if isinstance(response, BaseException):
             raise response
         return response
+
+
+class AIProviderRouter:
+    """Try the configured Groq model, then the fixed Cloudflare fallback."""
+
+    data_profile = "PUBLIC_DATA"
+
+    def __init__(self, *, groq_api_key, cloudflare_account_id, cloudflare_api_token,
+                 fallback_model_id, data_profile="PUBLIC_DATA", groq_client=None,
+                 cloudflare_client=None):
+        self.primary = GroqAdapter(
+            groq_api_key, client=groq_client, data_profile=data_profile,
+        )
+        self.fallback = CloudflareWorkersAIAdapter(
+            cloudflare_account_id, cloudflare_api_token, client=cloudflare_client,
+            data_profile=data_profile,
+        )
+        self.fallback_model_id = fallback_model_id
+        self.data_profile = data_profile
+        self._last_provider = None
+        self._last_verified = None
+        self.last_request_count = 0
+
+    @property
+    def last_generation_id(self):
+        return getattr(self._last_provider, "last_generation_id", None)
+
+    @property
+    def last_resolved_model(self):
+        return getattr(self._last_provider, "last_resolved_model", None)
+
+    @property
+    def last_verified(self):
+        return self._last_verified
+
+    @property
+    def last_usage(self):
+        return getattr(self._last_provider, "last_usage", None)
+
+    def close(self):
+        self.primary.close()
+        self.fallback.close()
+
+    def verify_model(self, model_id):
+        self._last_provider = None
+        self._last_verified = None
+        try:
+            verified = self.primary.verify_model(model_id)
+            self._last_provider = self.primary
+            self._last_verified = verified
+            return verified
+        except AIProviderError as primary_error:
+            if primary_error.code == "AI_POLICY_DENIED":
+                raise
+            try:
+                verified = self.fallback.verify_model(self.fallback_model_id)
+            except AIProviderError as fallback_error:
+                raise AIProviderError(
+                    fallback_error.code, retry_at=fallback_error.retry_at,
+                    diagnostics=fallback_error.diagnostics,
+                ) from None
+            self._last_provider = self.fallback
+            self._last_verified = verified
+            return verified
+
+    def complete(self, verified, *, messages, schema, max_tokens):
+        self.last_request_count = 0
+        if not isinstance(verified, VerifiedModel):
+            raise AIProviderError("AI_MODEL_UNAVAILABLE")
+        provider = self.primary if verified.provider_id == self.primary.provider_id else self.fallback
+        self._last_provider = provider
+        self._last_verified = verified
+        try:
+            self.last_request_count = 1
+            return provider.complete(
+                verified, messages=messages, schema=schema, max_tokens=max_tokens,
+            )
+        except AIProviderError as primary_error:
+            if provider is self.fallback or primary_error.code == "AI_POLICY_DENIED":
+                raise
+            fallback_verified = self.fallback.verify_model(self.fallback_model_id)
+            self._last_provider = self.fallback
+            self._last_verified = fallback_verified
+            self.last_request_count += 1
+            try:
+                return self.fallback.complete(
+                    fallback_verified, messages=messages, schema=schema,
+                    max_tokens=min(max_tokens, fallback_verified.max_output_tokens),
+                )
+            except AIProviderError as fallback_error:
+                raise AIProviderError(
+                    fallback_error.code, retry_at=fallback_error.retry_at,
+                    usage=fallback_error.usage,
+                    diagnostics=fallback_error.diagnostics,
+                ) from None

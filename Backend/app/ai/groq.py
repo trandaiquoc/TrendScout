@@ -1,0 +1,152 @@
+"""GroqCloud chat-completions adapter."""
+
+from __future__ import annotations
+
+import re
+from threading import local
+
+import httpx
+
+from app.ai.provider_contract import AIProviderError, VerifiedModel, retry_at_from_headers
+
+API_BASE = "https://api.groq.com/openai/v1"
+MODEL_LIMITS = {
+    "openai/gpt-oss-20b": (131_072, 65_536),
+    "openai/gpt-oss-120b": (131_072, 65_536),
+}
+_SAFE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,249}$")
+
+
+class GroqAdapter:
+    provider_id = "groq"
+    provider_name = "GroqCloud"
+    provider_tag = "groqcloud"
+
+    def __init__(self, api_key: str | None, *, client: httpx.Client | None = None,
+                 data_profile="PUBLIC_DATA"):
+        self._api_key = api_key.strip() if isinstance(api_key, str) and api_key.strip() else None
+        self.data_profile = data_profile
+        self._owns_client = client is None
+        self._client = client or httpx.Client(timeout=httpx.Timeout(45.0, connect=8.0))
+        self._completion_state = local()
+
+    @property
+    def last_generation_id(self):
+        return getattr(self._completion_state, "generation_id", None)
+
+    @property
+    def last_resolved_model(self):
+        return getattr(self._completion_state, "resolved_model", None)
+
+    @property
+    def last_usage(self):
+        return getattr(self._completion_state, "usage", None)
+
+    def close(self):
+        if self._owns_client:
+            self._client.close()
+
+    def _request(self, method, path, *, json_body=None):
+        if not self._api_key:
+            raise AIProviderError("AI_KEY_MISSING")
+        try:
+            response = self._client.request(
+                method, API_BASE + path,
+                headers={"Authorization": f"Bearer {self._api_key}"},
+                json=json_body, follow_redirects=False,
+            )
+        except httpx.TimeoutException:
+            raise AIProviderError("AI_PROVIDER_UNAVAILABLE",
+                                  diagnostics={"transport_error": "TIMEOUT"}) from None
+        except httpx.NetworkError:
+            raise AIProviderError("AI_PROVIDER_UNAVAILABLE",
+                                  diagnostics={"transport_error": "NETWORK"}) from None
+        except httpx.ProtocolError:
+            raise AIProviderError("AI_PROVIDER_UNAVAILABLE",
+                                  diagnostics={"transport_error": "PROTOCOL"}) from None
+        if response.status_code == 429:
+            retry_at = retry_at_from_headers(response.headers)
+            raise AIProviderError("AI_RATE_LIMITED", retry_at=retry_at,
+                                  diagnostics={"http_status": 429, "provider": self.provider_id})
+        if response.status_code in (401, 403):
+            raise AIProviderError(
+                "AI_PROVIDER_ACCESS_DENIED",
+                diagnostics={"http_status": response.status_code, "provider": self.provider_id},
+            )
+        if not 200 <= response.status_code < 300:
+            raise AIProviderError(
+                "AI_PROVIDER_UNAVAILABLE",
+                diagnostics={"http_status": response.status_code, "provider": self.provider_id},
+            )
+        try:
+            payload = response.json()
+        except (ValueError, TypeError):
+            raise AIProviderError("AI_PROVIDER_UNAVAILABLE",
+                                  diagnostics={"provider": self.provider_id}) from None
+        if not isinstance(payload, dict):
+            raise AIProviderError("AI_PROVIDER_UNAVAILABLE",
+                                  diagnostics={"provider": self.provider_id})
+        return payload, response
+
+    def verify_model(self, model_id: str) -> VerifiedModel:
+        limits = MODEL_LIMITS.get(model_id)
+        if limits is None or not _SAFE_MODEL.fullmatch(model_id):
+            raise AIProviderError("AI_MODEL_UNAVAILABLE")
+        return VerifiedModel(
+            model_id=model_id, provider_id=self.provider_id,
+            provider_name=self.provider_name, provider_tag=self.provider_tag,
+            context_tokens=limits[0], max_output_tokens=limits[1],
+            supports_json_schema=True,
+        )
+
+    def complete(self, verified: VerifiedModel, *, messages, schema, max_tokens):
+        self._completion_state.generation_id = None
+        self._completion_state.resolved_model = None
+        self._completion_state.usage = None
+        if (not isinstance(verified, VerifiedModel) or verified.provider_id != self.provider_id
+                or type(max_tokens) is not int or not 1 <= max_tokens <= verified.max_output_tokens):
+            raise AIProviderError("AI_MODEL_UNAVAILABLE")
+        payload, _response = self._request("POST", "/chat/completions", json_body={
+            "model": verified.model_id,
+            "messages": messages,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "reasoning_effort": "low",
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "trendscout_ai_output", "strict": True,
+                                 "schema": schema},
+            },
+        })
+        choices = payload.get("choices")
+        choice = choices[0] if isinstance(choices, list) and choices else None
+        message = choice.get("message") if isinstance(choice, dict) else None
+        finish_reason = choice.get("finish_reason") if isinstance(choice, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        generation_id = payload.get("id")
+        if isinstance(generation_id, str) and len(generation_id) <= 128:
+            self._completion_state.generation_id = generation_id
+        resolved_model = payload.get("model")
+        if isinstance(resolved_model, str) and _SAFE_MODEL.fullmatch(resolved_model):
+            self._completion_state.resolved_model = resolved_model
+        usage = payload.get("usage")
+        if isinstance(usage, dict):
+            input_tokens = usage.get("prompt_tokens")
+            output_tokens = usage.get("completion_tokens")
+            if (type(input_tokens) is int and input_tokens >= 0
+                    and type(output_tokens) is int and output_tokens >= 0):
+                self._completion_state.usage = {
+                    "input_tokens": input_tokens, "output_tokens": output_tokens,
+                }
+        if finish_reason == "length":
+            raise AIProviderError("AI_INVALID_OUTPUT", usage=self.last_usage,
+                                  diagnostics={"finish_reason": "length",
+                                               "response_state": "TRUNCATED"})
+        if isinstance(message, dict) and message.get("refusal"):
+            raise AIProviderError("AI_INVALID_OUTPUT", usage=self.last_usage,
+                                  diagnostics={"response_state": "REFUSED"})
+        if not isinstance(content, str):
+            raise AIProviderError("AI_INVALID_OUTPUT", usage=self.last_usage,
+                                  diagnostics={"finish_reason": finish_reason,
+                                               "response_state": "MISSING_CONTENT"})
+        return content, self.last_usage, None

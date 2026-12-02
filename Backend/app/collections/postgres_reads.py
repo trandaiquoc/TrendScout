@@ -498,7 +498,7 @@ class PostgresCollectionReader:
         keyword_ids = list(dict.fromkeys(keyword_ids))
         collection_ids = list(dict.fromkeys(collection_ids))
         if (type(include_unassigned) is not bool
-                or len(keyword_ids) > 200 or len(collection_ids) > 100
+                or len(keyword_ids) > 1_000_000 or len(collection_ids) > 1_000_000
                 or any(not isinstance(value, str) or not value.strip() or len(value) > 64
                        for value in (*keyword_ids, *collection_ids))
                 or not (keyword_ids or collection_ids or include_unassigned)):
@@ -529,9 +529,9 @@ class PostgresCollectionReader:
             rows = db.execute(sql.SQL("SELECT k.id FROM {} k LEFT JOIN {} cr ON cr.keyword_id=k.id ")
                 .format(self._table("keywords"), self._table("classification_results"))
                 + sql.SQL("WHERE (") + sql.SQL(" OR ").join(clauses) + sql.SQL(")") + mode_filter
-                + sql.SQL(" ORDER BY k.id COLLATE \"C\" LIMIT 201"),
+                + sql.SQL(" ORDER BY k.id COLLATE \"C\" LIMIT 1000001"),
                 [*parameters]).fetchall()
-            if len(rows) > 200:
+            if len(rows) > 1_000_000:
                 raise ValueError("AI_RECLASSIFICATION_SCOPE_TOO_LARGE")
             identifiers = [row["id"] for row in rows]
             if not identifiers:
@@ -543,13 +543,13 @@ class PostgresCollectionReader:
     def ai_classification_context(self, identifiers, *, allowed_sources, public_collection_ids=()):
         """Load only normalized keyword text, override state, approved evidence IDs, and Collections."""
         identifiers = list(dict.fromkeys(identifiers))
-        if not identifiers or len(identifiers) > 200 or any(
+        if not identifiers or len(identifiers) > 1_000_000 or any(
                 not isinstance(value, str) or not value or len(value) > 64 for value in identifiers):
             raise ValueError("AI_KEYWORD_NOT_FOUND")
         if not isinstance(public_collection_ids, (tuple, list, set, frozenset)):
             raise ValueError("AI_POLICY_DENIED")
         public_collection_ids = list(dict.fromkeys(public_collection_ids))
-        if (len(public_collection_ids) > 100
+        if (len(public_collection_ids) > 1_000_000
                 or any(not isinstance(value, str) or not value or len(value) > 64
                        for value in public_collection_ids)):
             raise ValueError("AI_POLICY_DENIED")
@@ -591,7 +591,7 @@ class PostgresCollectionReader:
                           AND se.expires_at>statement_timestamp()
                           AND (se.query_scope->>'data_mode' IS NULL
                                OR se.query_scope->>'data_mode'=k.data_mode)
-                        ORDER BY se.collected_at DESC,se.id LIMIT 20) se), '[]'::jsonb) AS evidence_context,
+                        ORDER BY se.collected_at DESC,se.id) se), '[]'::jsonb) AS evidence_context,
                 EXISTS(SELECT 1 FROM {} m WHERE m.keyword_id=k.id AND m.origin='USER') AS user_assigned,
                 EXISTS(SELECT 1 FROM {} m WHERE m.keyword_id=k.id AND m.pinned=1) AS user_pinned,
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('collection_id',m.collection_id,
@@ -643,7 +643,7 @@ class PostgresCollectionReader:
     def ai_recommendation_context(self, identifiers, *, allowed_sources):
         """Load bounded business context without source payloads or credentials."""
         identifiers = list(dict.fromkeys(identifiers))
-        if not identifiers or len(identifiers) > 20 or any(
+        if not identifiers or len(identifiers) > 1_000_000 or any(
                 not isinstance(value, str) or not value or len(value) > 64 for value in identifiers):
             raise ValueError("AI_KEYWORD_NOT_FOUND")
         sources = sorted(set(allowed_sources))
@@ -687,7 +687,7 @@ class PostgresCollectionReader:
                           AND se.expires_at>statement_timestamp()
                           AND (se.query_scope->>'data_mode' IS NULL
                                OR se.query_scope->>'data_mode'=k.data_mode)
-                        ORDER BY se.collected_at DESC,se.id LIMIT 20) e), '[]'::jsonb) AS evidence_context,
+                        ORDER BY se.collected_at DESC,se.id) e), '[]'::jsonb) AS evidence_context,
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('algorithm_id',ar.algorithm_id,
                     'version',ar.version,'status',ar.status,'reason_code',ar.reason_code,
                     'value',ar.value,'metric',ar.metric,'unit',ar.unit,

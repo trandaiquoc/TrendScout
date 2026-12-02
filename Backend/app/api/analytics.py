@@ -170,7 +170,8 @@ def runtime_status(request: Request):
             llm_status = "CONFIGURED"
         llm = {
             "status": llm_status,
-            "provider": "OpenRouter",
+            "provider": "GroqCloud",
+            "fallback_provider": "Cloudflare Workers AI",
             "usage_instrumented": True,
             "classification_model": ai_config.collection_model or None,
             "recommendation_model": ai_config.recommendation_model or None,

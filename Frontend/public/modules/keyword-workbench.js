@@ -323,8 +323,8 @@ function idsInQuery() { return state.collectionId ? [state.collectionId] : []; }
 
 function sendProductRecommendationRequest(ids) {
   const keywordIds = [...new Set(ids)].filter((id) => typeof id === 'string' && id.length <= 64);
-  if (!keywordIds.length || keywordIds.length > 20) {
-    status(formatted('ai.products.scope-limit', { max: 20 }, 'Select between 1 and {max} keywords.'), true);
+  if (!keywordIds.length) {
+    status(labels('ai.products.select-keywords', 'Select at least one keyword.'), true);
     return;
   }
   document.dispatchEvent(new CustomEvent('trendscout:recommend-keywords', { detail: { keywordIds } }));
@@ -443,16 +443,13 @@ async function startAiPreview({ keywordIds = null } = {}) {
     const item = state.items.find((value) => value.id === id);
     if (!id || !item) { status(labels('ai.reclassify.choose-collection', 'Choose Collection first.'), true); return; }
     const size = item.subtree_unique_keyword_count ?? item.membership_count;
-    if (Number.isInteger(size) && size > 200) { status(labels('ai.reclassify.collection-too-large', 'This Collection exceeds the 200-keyword job limit. Select a smaller set of keywords.'), true); return; }
     body.collection_ids = [id];
   } else {
     const size = state.summary?.unclassified_keywords;
     if (!Number.isInteger(size)) { status(labels('ai.reclassify.scope-unavailable', 'The unassigned keyword count is unavailable. Reload Collections before continuing.'), true); return; }
-    if (size > 200) { status(labels('ai.reclassify.unassigned-too-large', 'There are more than 200 unassigned keywords. Select a smaller set from the keyword table.'), true); return; }
     body.include_unassigned = true;
   }
   if (!body.keyword_ids.length && !body.collection_ids.length && !body.include_unassigned) { status(labels('ai.reclassify.no-selection', 'Select keywords or choose a Collection scope.'), true); return; }
-  if (body.keyword_ids.length > 200) { status(labels('ai.reclassify.too-many', 'Select no more than 200 keywords.'), true); return; }
   const requestDigest = JSON.stringify(body);
   if (requestDigest !== aiPreviewRequestDigest) {
     aiPreviewRequestDigest = requestDigest;
@@ -918,7 +915,6 @@ function renderSuggestions() {
         if (reclassifyIds.length) {
           statusNode.append(make('span', formatted('ai.proposal.reclass-scope', { count: number(reclassifyIds.length) }, ' Optional reclassification scope: {count} keywords.')));
           const targeted = button(labels('ai.proposal.preview-reclass', 'Preview reclassification for these keywords'));
-          targeted.disabled = reclassifyIds.length > 200;
           targeted.addEventListener('click', () => startAiPreview({ keywordIds: reclassifyIds }));
           statusNode.append(targeted);
         }

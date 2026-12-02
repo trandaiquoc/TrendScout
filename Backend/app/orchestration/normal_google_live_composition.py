@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import socket
-import sys
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -499,11 +498,10 @@ async def normal_google_live_composition(*, user_agent,
 
     if youtube_manual_live:
         runtime_host = socket.gethostname().strip()
-        if (not owner_manual_runtime_supported(sys.platform, runtime_host)
-                or not config.youtube_approval_configured
+        if (vercel_shared_live or not config.youtube_approval_configured
                 or not config.youtube_live_host
                 or runtime_host.casefold() != config.youtube_live_host.casefold()):
-            raise ValueError("owner manual YouTube LIVE requires an approved local owner host")
+            raise ValueError("manual YouTube LIVE requires the approved local host")
 
     uses_firestore = shared_firestore_client is not None
     retention_store = None
@@ -569,6 +567,7 @@ async def normal_google_live_composition(*, user_agent,
         store, policy, state_key=GOOGLE_STATE_KEY,
         owner_manual_youtube_live=youtube_manual_live,
         require_quota_evidence=uses_postgres,
+        enforce_quota_limits=False,
     )
     capability_state_snapshot = None
     if uses_postgres:
@@ -1128,17 +1127,9 @@ async def normal_google_live_composition(*, user_agent,
             return ({} if vercel_shared_live
                     else _candidate_history(collection_store, now=utcnow())[2])
 
-        def remaining_paid_attempts():
-            snapshot = admission.quota_snapshot("serpapi", now=utcnow())
-            if (snapshot["daily"].get("status") == "UNKNOWN"
-                    or snapshot["monthly"].get("status") == "UNKNOWN"):
-                return 0
-            return min(snapshot["daily"]["remaining"], snapshot["monthly"]["remaining"])
-
-        paid_budget_preflight = (
-            budget.ensure_attempt_allowed
-            if budget is not None and not vercel_shared_live else None
-        )
+        # The provider decides whether a paid request is currently permitted;
+        # local usage ledgers remain observational and never pre-block requests.
+        paid_budget_preflight = None
 
         trends_handler = GoogleTrendsDiscoveryHandler(
             trends_gateway=trends_gateway,
@@ -1152,7 +1143,7 @@ async def normal_google_live_composition(*, user_agent,
             atomic_store=store,
             allow_initial_acceptance=allow_initial_google_acceptance,
             ensure_paid_budget=paid_budget_preflight,
-            remaining_paid_attempts=remaining_paid_attempts,
+            remaining_paid_attempts=None,
             previously_observed=previously_observed,
             recently_verified=recently_verified,
             previous_verification=previous_verification,
@@ -1223,25 +1214,8 @@ async def normal_google_live_composition(*, user_agent,
                 return {"allowed": False, "error_code": "LIVE_HOST_NOT_DESIGNATED"}
             if youtube_credential_status != "PRESENT" or youtube_gateway is None:
                 return {"allowed": False, "error_code": "CREDENTIAL_NOT_CONFIGURED"}
-            try:
-                quota = admission.quota_snapshot("youtube", now=now)
-            except Exception:
-                return {"allowed": False, "error_code": "QUOTA_STATE_UNAVAILABLE"}
-            if (quota["daily"].get("status") == "UNKNOWN"
-                    or quota["monthly"].get("status") == "UNKNOWN"):
-                return {"allowed": False, "error_code": "QUOTA_UNKNOWN"}
-            daily_quota_exhausted = (
-                quota["daily"]["remaining"] <= 0
-                or quota["daily"]["units_remaining"] <= 0
-            )
-            monthly_quota_exhausted = (
-                quota["monthly"]["remaining"] <= 0
-                or quota["monthly"]["units_remaining"] <= 0
-            )
-            if (not youtube_manual_live
-                    and (monthly_quota_exhausted or
-                         (daily_quota_exhausted and not owner_fresh_acceptance))):
-                return {"allowed": False, "error_code": "QUOTA_EXHAUSTED"}
+            # Provider-reported quota/rate-limit errors are the admission source;
+            # this ledger records usage without synthesizing a smaller cap.
             if youtube_manual_live:
                 return {"allowed": True, "mode": OWNER_MANUAL_LIVE}
             if owner_fresh_acceptance:

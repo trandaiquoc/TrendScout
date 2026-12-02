@@ -1905,7 +1905,7 @@ export const vi = {
   "ai.products.search": "Tìm",
   "ai.products.search-results": "Kết quả tìm kiếm",
   "ai.products.selected": "Từ khóa đã chọn",
-  "ai.products.selected-count": "Đã chọn {count} · tối đa {max}",
+  "ai.products.selected-count": "Đã chọn {count}",
   "ai.products.no-search-results": "Không có ứng viên từ khóa đã lưu trong phạm vi này.",
   "ai.products.search-required": "Tìm từ khóa đã lưu hoặc chọn một Bộ sưu tập.",
   "ai.products.search-failed": "Không tải được từ khóa đã lưu.",

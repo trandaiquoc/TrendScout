@@ -59,7 +59,7 @@ RECOMMENDATION_SCHEMA = {
         "recommendations": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 5,
+            "maxItems": 1_000_000,
             "items": {
                 "type": "object",
                 "additionalProperties": False,
@@ -166,6 +166,9 @@ def recommendation_schema_for(*, keyword_ids, evidence_ids):
     schema = deepcopy(RECOMMENDATION_SCHEMA)
     keyword_ids = sorted(set(keyword_ids))
     evidence_ids = sorted(set(evidence_ids))
+    schema["properties"]["recommendations"].update(
+        minItems=1, maxItems=max(1, len(keyword_ids)),
+    )
     row = schema["properties"]["recommendations"]["items"]["properties"]
     row["related_keyword_ids"].update(maxItems=len(keyword_ids), uniqueItems=True)
     row["related_keyword_ids"]["items"]["enum"] = keyword_ids
@@ -200,9 +203,9 @@ def parse_json(text: str):
     except UnicodeError as exc:
         raise InvalidAIOutput("INVALID_JSON_ENCODING", validation_stage="JSON_PARSE",
                               expected_constraint="valid_utf8") from exc
-    if encoded_length > 64_000:
+    if encoded_length > 1_000_000:
         raise InvalidAIOutput("OUTPUT_TOO_LARGE", validation_stage="JSON_PARSE",
-                              expected_constraint="utf8_bytes_at_most_64000")
+                              expected_constraint="utf8_bytes_at_most_1000000")
     try:
         return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     except (json.JSONDecodeError, UnicodeError, RecursionError) as exc:
@@ -363,9 +366,9 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
         raise InvalidAIOutput("UNEXPECTED_OBJECT_FIELDS", field_path="$",
                               expected_constraint="recommendations_only")
     rows = value["recommendations"]
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 5:
+    if not isinstance(rows, list) or not 1 <= len(rows) <= max(1, len(set(keyword_ids))):
         raise InvalidAIOutput("LIST_LENGTH_OUT_OF_RANGE", field_path="recommendations",
-                              expected_constraint="between_1_and_5_items")
+                              expected_constraint="between_1_and_keyword_count")
     result = []
     required = {
         "product_name", "product_category", "related_keyword_ids", "supporting_evidence_ids",

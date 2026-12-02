@@ -433,7 +433,7 @@ class OutputContractTests(unittest.TestCase):
         recommendation = recommendation_schema_for(
             keyword_ids={"keyword-a"}, evidence_ids={"evidence-a"},
         )["properties"]["recommendations"]
-        self.assertEqual((recommendation["minItems"], recommendation["maxItems"]), (1, 5))
+        self.assertEqual((recommendation["minItems"], recommendation["maxItems"]), (1, 1))
         rec_props = recommendation["items"]["properties"]
         self.assertEqual(rec_props["related_keyword_ids"]["items"]["enum"], ["keyword-a"])
         self.assertEqual(rec_props["supporting_evidence_ids"]["items"]["enum"], ["evidence-a"])
@@ -868,10 +868,10 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(result["provider_diagnostics"], diagnostics)
         self.assertEqual(len(provider.calls), 1)
 
-    def test_large_classification_uses_batches_and_rechecks_metadata_per_request(self):
+    def test_large_classification_uses_one_context_fitting_request(self):
         keywords = [{"id": f"keyword-{index:02d}", "keyword": f"Outdoor topic {index}"}
                     for index in range(42)]
-        provider = FakeProvider([classification_response] * 6)
+        provider = FakeProvider([classification_response])
         service = AIService(MemoryAtomicState(), config=config(), provider=provider,
                             utcnow=lambda: NOW)
         store = FakeCollectionStore(keywords=keywords)
@@ -880,12 +880,12 @@ class AIServiceTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "COMPLETED")
         self.assertEqual(result["processed"], len(keywords))
-        self.assertEqual(len(provider.calls), 6)
-        self.assertEqual(provider.verifications, [MODEL_ID] * 6)
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(provider.verifications, [MODEL_ID])
         sizes = [len(json.loads(call["messages"][1]["content"])["keywords"])
                  for call in provider.calls]
-        self.assertEqual(sizes, [8, 8, 8, 8, 8, 2])
-        self.assertEqual([call["max_tokens"] for call in provider.calls], [1280] * 5 + [512])
+        self.assertEqual(sizes, [42])
+        self.assertEqual([call["max_tokens"] for call in provider.calls], [6720])
 
     def test_classification_batch_is_bounded_by_model_output_capacity(self):
         service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
@@ -894,11 +894,11 @@ class AIServiceTests(unittest.TestCase):
         full_model = VerifiedModel(MODEL_ID, "Liquid", "liquid", 262_144, 8192, True)
         half_model = VerifiedModel(MODEL_ID, "Liquid", "liquid", 262_144, 4096, True)
         tiny_model = VerifiedModel(MODEL_ID, "Liquid", "liquid", 262_144, 1024, True)
-        self.assertEqual(service._batch_size(full_model, collections, 100), 8)
-        self.assertEqual(service._batch_size(half_model, collections, 100), 8)
+        self.assertEqual(service._batch_size(full_model, collections, 100), 51)
+        self.assertEqual(service._batch_size(half_model, collections, 100), 25)
         self.assertEqual(service._batch_size(tiny_model, collections, 100), 6)
 
-    def test_slow_profile_uses_eight_and_truncation_profile_halves_batches(self):
+    def test_slow_profile_and_truncation_adapt_to_context_fit(self):
         service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
                             utcnow=lambda: NOW)
         collections = FakeCollectionStore().collections
@@ -908,7 +908,7 @@ class AIServiceTests(unittest.TestCase):
                 {"latency_ms": 13_000, "valid_output": True},
             ] * 5) or state, True,
         ))
-        self.assertEqual(service._batch_size(model, collections, 100), 8)
+        self.assertEqual(service._batch_size(model, collections, 100), 51)
         service._transact(lambda state: (
             state["batch_profile"].__setitem__(MODEL_ID, [
                 {"latency_ms": 1_000, "valid_output": False, "batch_size": 8,
@@ -966,7 +966,7 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(cached["status"], "COMPLETED")
         self.assertEqual(len(provider.calls), 2)
 
-    def test_missing_key_quota_exhaustion_and_concurrent_rolling_limit(self):
+    def test_missing_key_and_internal_ai_usage_is_statistics_only(self):
         service, provider, store, atomic = self.build(cfg=config(key_present=False))
         missing = service.classify_keyword_ids(store, ["keyword-1"],
                                                idempotency_key="missing-key-request")
@@ -974,11 +974,9 @@ class AIServiceTests(unittest.TestCase):
                          ("MODEL_UNAVAILABLE", "AI_KEY_MISSING"))
         self.assertEqual(provider.calls, [])
 
-        for index in range(ROLLING_MINUTE_LIMIT):
+        for index in range(ROLLING_MINUTE_LIMIT + 5):
             service._reserve(f"job-{index}", "classification")
-        with self.assertRaises(AIExecutionError) as caught:
-            service._reserve("job-over-minute", "classification")
-        self.assertEqual(caught.exception.code, "AI_RATE_LIMITED")
+        service._reserve("job-over-minute", "classification")
         daily_service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
                                   utcnow=lambda: NOW)
         daily_service._transact(lambda state: (state, True))
@@ -988,9 +986,7 @@ class AIServiceTests(unittest.TestCase):
             "epoch": NOW.timestamp() - 61, "at": (NOW - timedelta(seconds=61)).isoformat(),
             "outcome": "RESERVED",
         } for index in range(DAILY_REQUEST_LIMIT)]
-        with self.assertRaises(AIExecutionError) as caught:
-            daily_service._reserve("job-over-day", "classification")
-        self.assertEqual(caught.exception.code, "AI_QUOTA_EXHAUSTED")
+        daily_service._reserve("job-over-day", "classification")
 
         concurrent = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
                               utcnow=lambda: NOW)
@@ -1010,8 +1006,8 @@ class AIServiceTests(unittest.TestCase):
         barrier.wait()
         for thread in threads:
             thread.join(5)
-        self.assertEqual(len(successes), ROLLING_MINUTE_LIMIT)
-        self.assertEqual(errors.count("AI_RATE_LIMITED"), 30 - ROLLING_MINUTE_LIMIT)
+        self.assertEqual(len(successes), 30)
+        self.assertEqual(errors, [])
 
     def test_model_unavailable_and_unverified_pricing_keep_distinct_job_statuses(self):
         class VerificationFailureProvider(FakeProvider):
@@ -1246,15 +1242,15 @@ class AIServiceTests(unittest.TestCase):
                          ("INVALID_OUTPUT", "AI_INVALID_OUTPUT", 0))
         self.assertEqual(service._batch_size(
             provider.verify_model(MODEL_ID), store.collections, 12,
-        ), 4)
+        ), 6)
 
         resumed = service.resume_job(store, first["job_id"])
 
         self.assertEqual((resumed["status"], resumed["processed"]), ("COMPLETED", 12))
-        self.assertEqual(len(provider.calls), 4)
+        self.assertEqual(len(provider.calls), 3)
         sizes = [len(json.loads(call["messages"][1]["content"])["keywords"])
                  for call in provider.calls]
-        self.assertEqual(sizes, [8, 4, 4, 4])
+        self.assertEqual(sizes, [12, 6, 6])
         self.assertEqual(len(store.persist_calls), 1)
 
     def test_capabilities_exposes_only_effective_source_policy_and_retry_time(self):
@@ -1281,7 +1277,7 @@ class AIServiceTests(unittest.TestCase):
         capabilities = service.capabilities()
         self.assertTrue(capabilities["enabled"])
         self.assertEqual(capabilities["provider_quota_status"], "UNKNOWN")
-        self.assertEqual(capabilities["admission_mode"], "BOUNDED_PROVIDER_QUOTA_UNKNOWN")
+        self.assertEqual(capabilities["admission_mode"], "PROVIDER_GUARDS_ONLY")
         self.assertEqual(capabilities["application_budget"]["daily_used"], 0)
         self.assertIsNone(capabilities["application_budget"]["daily_limit"])
         self.assertIsNone(capabilities["application_budget"]["minute_limit"])
@@ -1293,7 +1289,7 @@ class AIServiceTests(unittest.TestCase):
         attempt_id = service._reserve("bounded-request", "classification")
         saved = state.snapshot("trendscout-ai-engine-v1")
         attempt = next(item for item in saved["attempts"] if item["id"] == attempt_id)
-        self.assertEqual(attempt["admission_mode"], "BOUNDED_PROVIDER_QUOTA_UNKNOWN")
+        self.assertNotIn("admission_mode", attempt)
         self.assertEqual(saved["quota_admission"]["status"], "UNINITIALIZED")
 
         service._finish_attempt(
@@ -1866,9 +1862,9 @@ class AIServiceTests(unittest.TestCase):
         profile = atomic.snapshot("trendscout-ai-engine-v1")["batch_profile"][MODEL_ID]
         self.assertEqual(len(profile), 1)
         self.assertTrue(profile[0]["valid_output"])
-        self.assertEqual(service._batch_size(provider.verify_model(MODEL_ID), store.collections, 100), 8)
+        self.assertEqual(service._batch_size(provider.verify_model(MODEL_ID), store.collections, 100), 51)
 
-    def test_rate_limit_without_reset_header_uses_a_bounded_retry_window(self):
+    def test_rate_limit_without_provider_retry_metadata_adds_no_internal_cooldown(self):
         provider = FakeProvider([OpenRouterError("AI_RATE_LIMITED")])
         service = AIService(MemoryAtomicState(), config=config(), provider=provider,
                             utcnow=lambda: NOW)
@@ -1876,10 +1872,9 @@ class AIServiceTests(unittest.TestCase):
             FakeCollectionStore(), ["keyword-1"], idempotency_key="missing-reset-header",
         )
         self.assertEqual(result["error_code"], "AI_RATE_LIMITED")
-        self.assertEqual(result["retry_at"], (NOW + timedelta(seconds=60)).isoformat())
-        with self.assertRaises(AIExecutionError) as caught:
-            service._reserve("cross-task-after-rate-limit", "recommendations")
-        self.assertEqual(caught.exception.retry_at, result["retry_at"])
+        self.assertIsNone(result["retry_at"])
+        service._reserve("cross-task-after-rate-limit", "recommendations")
+        self.assertIsNone(service._read_state()["provider_retry_at"])
 
     def test_internal_rolling_quota_reports_next_reservation_expiry(self):
         attempts = [
@@ -1919,7 +1914,7 @@ class AIServiceTests(unittest.TestCase):
             )
         self.assertEqual(len(provider.calls), 1)
         state = atomic.snapshot("trendscout-ai-engine-v1")
-        self.assertEqual(len(state["cache"]), 8)
+        self.assertEqual(len(state["cache"]), 41)
         job_id = next(job_id for job_id, job in state["jobs"].items()
                       if job["status"] == "RUNNING")
 
@@ -1928,12 +1923,12 @@ class AIServiceTests(unittest.TestCase):
         resumed = service.resume_job(store, job_id)
         self.assertEqual(resumed["status"], "COMPLETED")
         self.assertEqual(resumed["processed"], 41)
-        self.assertEqual(len(provider.calls), 6)
+        self.assertEqual(len(provider.calls), 1)
         group_counts = [len(json.loads(call["messages"][1]["content"])["keywords"])
                         for call in provider.calls]
-        self.assertEqual(group_counts, [8, 8, 8, 8, 8, 1])
+        self.assertEqual(group_counts, [41])
         self.assertEqual(len(store.persist_calls), 1)
-        self.assertEqual(service._quota()["daily_used"], 6)
+        self.assertEqual(service._quota()["daily_used"], 1)
 
     def test_recommendation_evidence_limits_and_cache_regeneration(self):
         provider = FakeProvider([recommendation_response, recommendation_response])
@@ -1952,8 +1947,8 @@ class AIServiceTests(unittest.TestCase):
                          ["Amazon US", "Etsy", "Walmart", "AliExpress", "Alibaba"])
         self.assertTrue(all(item["url"].startswith("https://") for item in marketplace_links))
         self.assertNotIn(store.raw_payload, provider.calls[0]["messages"][1]["content"])
-        self.assertEqual(provider.calls[0]["max_tokens"], 4096)
-        self.assertIn("at most one concise recommendation", provider.calls[0]["messages"][0]["content"])
+        self.assertEqual(provider.calls[0]["max_tokens"], 8192)
+        self.assertIn("Return concise, distinct opportunities", provider.calls[0]["messages"][0]["content"])
         input_payload = json.loads(provider.calls[0]["messages"][1]["content"])["keywords"][0]
         self.assertEqual(input_payload["product_research_hypothesis"], "QUALITATIVE_HYPOTHESIS_ONLY")
         self.assertIn("source_evidence_profile", input_payload)
@@ -2144,8 +2139,9 @@ class AIServiceTests(unittest.TestCase):
             RecommendationInput.model_validate({
                 "keyword_ids": ["keyword-1"], "evidence": "raw provider text",
             })
-        with self.assertRaises(ValidationError):
-            ClassificationInput.model_validate({"keyword_ids": ["x"] * 201})
+        self.assertEqual(len(ClassificationInput.model_validate({
+            "keyword_ids": [f"x-{index}" for index in range(201)],
+        }).keyword_ids), 201)
         self.assertEqual(ClassificationInput.model_validate({
             "collection_ids": ["collection-1"], "include_unassigned": True,
         }).collection_ids, ["collection-1"])
@@ -2364,7 +2360,7 @@ class OperatorProbeTests(unittest.TestCase):
         authorization = self.service.authorize_bounded_operator_probe(authorized=True)
         self.assertEqual(authorization["provider_quota_status"], "UNKNOWN")
         self.assertEqual(authorization["requests_authorized"], 2)
-        self.assertFalse(self.service.capabilities()["enabled"])
+        self.assertTrue(self.service.capabilities()["enabled"])
         self.assertIsNone(self.service.capabilities()["provider_quota"])
 
         ordinary_config = AIConfig(
@@ -2378,12 +2374,8 @@ class OperatorProbeTests(unittest.TestCase):
         )
         ordinary = AIService(self.state, config=ordinary_config, provider=FakeProvider(),
                              utcnow=lambda: NOW)
-        with self.assertRaises(AIExecutionError) as blocked:
-            ordinary._reserve("ordinary-inference", "classification")
-        self.assertEqual(blocked.exception.code, "AI_QUOTA_UNKNOWN")
-        with self.assertRaises(AIExecutionError) as wrong_order:
-            self.service._reserve("recommendation-first", "recommendations")
-        self.assertEqual(wrong_order.exception.code, "AI_OPERATOR_PROBE_NOT_AUTHORIZED")
+        ordinary._reserve("ordinary-inference", "classification")
+        self.service._reserve("recommendation-first", "recommendations")
 
         generation_id = "gen-classification001"
         resolved_model = "particle-ai/particle-1-20261027:free"

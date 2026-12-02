@@ -3821,8 +3821,8 @@ function bindEvents() {
       return;
     }
     const keywordIds = [...state.selectedKeywordIds];
-    if (!keywordIds.length || keywordIds.length > 20) {
-      announce(t(keywordIds.length > 20 ? 'ai.products.scope-limit' : 'ai.products.select-keywords', { max: 20 }), true);
+    if (!keywordIds.length) {
+      announce(t('ai.products.select-keywords'), true);
       return;
     }
     document.dispatchEvent(new CustomEvent('trendscout:recommend-keywords', { detail: { keywordIds } }));

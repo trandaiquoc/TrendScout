@@ -15,8 +15,8 @@ router = APIRouter()
 
 class ClassificationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    keyword_ids: list[str] = Field(default_factory=list, max_length=200)
-    collection_ids: list[str] = Field(default_factory=list, max_length=100)
+    keyword_ids: list[str] = Field(default_factory=list)
+    collection_ids: list[str] = Field(default_factory=list)
     include_unassigned: bool = False
     preview: bool = False
 
@@ -36,7 +36,7 @@ class ClassificationInput(BaseModel):
 
 class RecommendationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    keyword_ids: list[str] = Field(min_length=1, max_length=20)
+    keyword_ids: list[str] = Field(min_length=1)
     research_constraints: str = Field(default="", max_length=500)
     regenerate: bool = False
 
@@ -51,7 +51,7 @@ class RecommendationInput(BaseModel):
 class ProductIdeaInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     job_id: str = Field(min_length=1, max_length=80)
-    recommendation_index: int = Field(ge=0, le=4)
+    recommendation_index: int = Field(ge=0)
 
 
 class ProductReferenceInput(BaseModel):
@@ -144,7 +144,7 @@ class ProposalPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, min_length=1, max_length=80)
     description: str | None = Field(default=None, max_length=1200)
-    keyword_ids: list[str] | None = Field(default=None, min_length=2, max_length=200)
+    keyword_ids: list[str] | None = Field(default=None, min_length=2)
 
     @field_validator("keyword_ids")
     @classmethod

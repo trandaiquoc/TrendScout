@@ -13,6 +13,7 @@ from threading import local
 from urllib.parse import quote
 
 import httpx
+from app.ai.provider_contract import AIProviderError
 
 API_BASE = "https://openrouter.ai/api/v1"
 STRICT_PRIVATE = "STRICT_PRIVATE"
@@ -250,7 +251,7 @@ def _response_diagnostics(response):
     return sanitize_provider_diagnostics(diagnostics)
 
 
-class OpenRouterError(RuntimeError):
+class OpenRouterError(AIProviderError):
     """Sanitized adapter failure. Provider response text is never retained."""
 
     def __init__(self, code: str, *, retry_at: str | None = None, usage=None,

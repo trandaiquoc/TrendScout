@@ -222,3 +222,26 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 - Các cổng chưa đạt giữ nguyên tổng **57%**. Không đánh dấu 100% khi còn blocker ngoài và Fetch chưa chạy.
 
 **Trạng thái hiện tại:** phần deployment/SVG/API đã kiểm tra PASS; AI Collection đang **BLOCKED EXTERNAL** do model cấu hình không có trong catalog; LIVE Fetch bốn nguồn đang chờ slot 15:00 ICT. Các cổng còn thiếu ngăn nghiệm thu hoàn tất.
+
+## Local DEMO continuation (2026-12-02 19:50 ICT)
+
+**Scope:** local repository changes only. No Vercel deploy, Production database/API/environment access, or push was performed. The Production acceptance percentage above remains 57%; this local DEMO check is tracked separately.
+
+### Kết quả đã xác minh
+
+- Local `.env` chứa Groq, Cloudflare, SerpApi và YouTube credential entries; values were not printed. AI local config is enabled for the fixed Groq `openai/gpt-oss-20b` model with `@cf/openai/gpt-oss-20b` fallback. AI transfer allowlist remains Wikimedia Pageviews only; Google, Bing, YouTube and Wikimedia context remain policy restricted.
+- Three real, synthetic-only structured inference calls succeeded during this continuation: Groq GPT-OSS 20B (120 input / 35 output tokens), Groq GPT-OSS 120B (118 / 27), and Cloudflare GPT-OSS 20B (79 / 37). Each returned JSON matching the supplied schema. These checks do not use source records and do not establish full pipeline acceptance. Router fallback on a simulated Groq 403 passed in adapter tests; real Groq was available, so a forced live fallback was not used.
+- Backend focused regression set: **185 passed, 18 skipped, 1 deselected (legacy OpenRouter operator-probe test), 51 subtests passed**. Skips require PostgreSQL. Full-suite console invocation first lacked `scripts` on the import path. A `python -m pytest` run from `Backend/` stalled after early progress and was stopped; it is not counted as a full-suite pass.
+- Frontend Node suite: **124 passed, 0 failed**. `node --check` passed on changed JavaScript. Ruff passed on changed Python files after cleanup; Python compilation and `git diff --check` passed.
+- Local code now routes Groq -> Cloudflare, uses fixed model IDs without runtime model discovery, records physical inference request counts, drops AI’s fixed 8-keyword default and 200-keyword selection cap, sizes batches against model context/output and splits after actual truncation, removes the 20-keyword recommendation UI/API cap, and prevents LIVE admission from using UNKNOWN/internal quotas, allocations, fixed-start counts, or cooldowns as pre-call blockers. Usage counters and actual provider Retry-After handling remain. The local LIVE launcher enables the owner-authorized one-click YouTube source path and sets run cooldown to zero; YouTube transfer to AI remains denied.
+
+### Còn chặn nghiệm thu end-to-end
+
+- **Local PostgreSQL unavailable:** `C:\Program Files\PostgreSQL\18` contains only a `data` directory; no PostgreSQL service or server/client binaries are installed or available on PATH, and Docker is unavailable. The existing `data` directory was not modified. I did not use the `.env` database URLs for tests because they may target Production. PostgreSQL migration, persistence, recovery and full SQL acceptance therefore remain unverified.
+- **Chrome DevTools unavailable:** Chrome refused `127.0.0.1:9223` with `ECONNREFUSED`; no browser acceptance was claimed. No local LIVE app was launched because the required isolated PostgreSQL runtime is missing.
+- No new four-source Fetch was run in this continuation. Google/Bing/YouTube real record counts, source algorithms on a fresh dataset, PostgreSQL keyword persistence/snapshot, live AI classification and Collection membership, Top Hot JSON, AI Product/report persistence, Dashboard reload and full workflow durations are therefore **NOT VERIFIED**. Do not infer these gates from provider probes or historical records.
+- OpenRouter compatibility code, legacy operator-probe/quota-bootstrap paths and a few historical tests/scripts still exist; clean removal is incomplete. YouTube policy-specific extraction remains limited to evidence handling under current source policy.
+
+**Local DEMO provisional score: 19/100** (A1 0/5, A2 5/10, A3 8/10, A4 0/15, A5 0/15, A6 0/15, A7 0/5, A8 0/10, A9 3/10, A10 3/5). The score reflects verified partial gates only; it is not a claim of workflow completion. Local end-to-end acceptance remains open and is not 100%.
+
+**Local commit:** `feat: replace AI provider routing and relax demo limits`; committed locally only, no push or deploy.

@@ -97,6 +97,35 @@ class PublicAdmissionTests(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
+    def test_provider_managed_mode_records_usage_without_internal_quota_or_cooldown(self):
+        strict = policy(
+            pools={"serpapi": PoolLimit(1, 1, 1, 1, 1),
+                   "youtube": PoolLimit(1, 1, 1, 1, 1)},
+            max_starts_per_window=1, cooldown_seconds=60,
+        )
+        admission = PublicAdmission(
+            SqliteTestStore(self.path), strict, state_key="provider-managed",
+            enforce_quota_limits=False,
+        )
+        for index in range(2):
+            accepted = admission.admit(f"provider-managed-request-{index}", now=NOW)
+            job_id = accepted["job_id"]
+            lease = admission.claim(job_id, f"worker-{index}", now=NOW)
+            fence = lease["fence"] if isinstance(lease, dict) else lease.fence
+            admission.reserve_attempt(
+                job_id, f"worker-{index}", fence, source_id=GOOGLE_SOURCE_ID,
+                attempt_id=f"provider-managed-attempt-{index}", now=NOW,
+            )
+            admission.settle_attempt(
+                job_id, f"worker-{index}", fence,
+                attempt_id=f"provider-managed-attempt-{index}", now=NOW,
+            )
+            admission.finish(job_id, f"worker-{index}", fence, now=NOW)
+        usage = admission.quota_snapshot("serpapi", now=NOW)
+        self.assertEqual(usage["daily"]["used"], 2)
+        self.assertIsNone(usage["daily"]["limit"])
+        self.assertEqual(usage["daily"]["status"], "USAGE_TRACKED")
+
     def test_history_reads_without_transaction_but_repairs_expired_lease_atomically(self):
         job_id = self.control.admit("history-read-optimization", now=NOW)["job_id"]
         self.control.claim(job_id, "history-worker", now=NOW)
