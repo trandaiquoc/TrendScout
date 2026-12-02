@@ -23,6 +23,7 @@ from app.ai.runtime import (
     AIConfig,
     AIExecutionError,
     AIService,
+    _available_output_tokens,
 )
 from app.ai.schemas import (
     InvalidAIOutput,
@@ -570,7 +571,7 @@ class AIServiceTests(unittest.TestCase):
         }))
 
     def test_batch_assignment_is_validated_and_cache_reused(self):
-        provider = FakeProvider([classification_response])
+        provider = FakeProvider([classification_response, classification_response])
         atomic = MemoryAtomicState()
         service = AIService(atomic, config=config(), provider=provider, utcnow=lambda: NOW)
         store = FakeCollectionStore(keywords=[
@@ -610,7 +611,7 @@ class AIServiceTests(unittest.TestCase):
     def test_large_classification_splits_to_fit_provider_output_capacity(self):
         keywords = [{"id": f"keyword-{index:02d}", "keyword": f"Outdoor topic {index}"}
                     for index in range(42)]
-        provider = FakeProvider([classification_response])
+        provider = FakeProvider([classification_response, classification_response])
         service = AIService(MemoryAtomicState(), config=config(), provider=provider,
                             utcnow=lambda: NOW)
         store = FakeCollectionStore(keywords=keywords)
@@ -619,14 +620,14 @@ class AIServiceTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "COMPLETED")
         self.assertEqual(result["processed"], len(keywords))
-        self.assertEqual(len(provider.calls), 1)
-        self.assertEqual(provider.verifications, [MODEL_ID])
+        self.assertEqual(len(provider.calls), 2)
+        self.assertEqual(provider.verifications, [MODEL_ID, MODEL_ID])
         sizes = [len(json.loads(call["messages"][1]["content"])["keywords"])
                  for call in provider.calls]
-        self.assertEqual(sizes, [42])
-        self.assertEqual([call["max_tokens"] for call in provider.calls], [2688])
+        self.assertEqual(sizes, [32, 10])
+        self.assertEqual([call["max_tokens"] for call in provider.calls], [8192, 8192])
 
-    def test_classification_batch_is_bounded_by_model_output_capacity(self):
+    def test_count_only_batch_estimate_adds_no_fixed_keyword_cap(self):
         service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
                             utcnow=lambda: NOW)
         collections = FakeCollectionStore().collections
@@ -634,8 +635,21 @@ class AIServiceTests(unittest.TestCase):
         half_model = VerifiedModel(MODEL_ID, "test", "GroqCloud", "groqcloud", 262_144, 4096, True)
         tiny_model = VerifiedModel(MODEL_ID, "test", "GroqCloud", "groqcloud", 262_144, 1024, True)
         self.assertEqual(service._batch_size(full_model, collections, 100), 100)
-        self.assertEqual(service._batch_size(half_model, collections, 100), 64)
-        self.assertEqual(service._batch_size(tiny_model, collections, 100), 16)
+        self.assertEqual(service._batch_size(half_model, collections, 100), 100)
+        self.assertEqual(service._batch_size(tiny_model, collections, 100), 100)
+
+    def test_available_output_tokens_include_schema_and_provider_context(self):
+        short_prompt = [{"role": "user", "content": "ok"}]
+        schema = {"type": "object", "properties": {"ok": {"type": "boolean"}},
+                  "required": ["ok"], "additionalProperties": False}
+        provider_limited = VerifiedModel(
+            MODEL_ID, "test", "GroqCloud", "groqcloud", 131_072, 65_536, True,
+        )
+        context_limited = VerifiedModel(
+            MODEL_ID, "test", "GroqCloud", "groqcloud", 1_000, 65_536, True,
+        )
+        self.assertEqual(_available_output_tokens(provider_limited, short_prompt, schema), 65_536)
+        self.assertEqual(_available_output_tokens(context_limited, short_prompt, schema), 711)
 
     def test_slow_profile_and_truncation_adapt_to_context_fit(self):
         service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
@@ -648,6 +662,12 @@ class AIServiceTests(unittest.TestCase):
             ] * 5) or state, True,
         ))
         self.assertEqual(service._batch_size(model, collections, 100), 100)
+        service._transact(lambda state: (
+            state["batch_profile"].__setitem__(MODEL_ID, [
+                {"latency_ms": 20_000, "valid_output": True, "batch_size": 2},
+            ] * 5) or state, True,
+        ))
+        self.assertEqual(service._batch_size(model, collections, 100), 4)
         service._transact(lambda state: (
             state["batch_profile"].__setitem__(MODEL_ID, [
                 {"latency_ms": 1_000, "valid_output": False, "batch_size": 8,
@@ -1669,7 +1689,7 @@ class AIServiceTests(unittest.TestCase):
         profile = atomic.snapshot("trendscout-ai-engine-v1")["batch_profile"][MODEL_ID]
         self.assertEqual(len(profile), 1)
         self.assertTrue(profile[0]["valid_output"])
-        self.assertEqual(service._batch_size(provider.verify_model(MODEL_ID), store.collections, 100), 100)
+        self.assertEqual(service._batch_size(provider.verify_model(MODEL_ID), store.collections, 100), 2)
 
     def test_rate_limit_without_provider_retry_metadata_adds_no_internal_cooldown(self):
         provider = FakeProvider([AIProviderError("AI_RATE_LIMITED")])
@@ -1720,7 +1740,7 @@ class AIServiceTests(unittest.TestCase):
             )
         self.assertEqual(len(provider.calls), 1)
         state = atomic.snapshot("trendscout-ai-engine-v1")
-        self.assertEqual(len(state["cache"]), 41)
+        self.assertEqual(len(state["cache"]), 32)
         job_id = next(job_id for job_id, job in state["jobs"].items()
                       if job["status"] == "RUNNING")
 
@@ -1729,12 +1749,12 @@ class AIServiceTests(unittest.TestCase):
         resumed = service.resume_job(store, job_id)
         self.assertEqual(resumed["status"], "COMPLETED")
         self.assertEqual(resumed["processed"], 41)
-        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(len(provider.calls), 2)
         group_counts = [len(json.loads(call["messages"][1]["content"])["keywords"])
                         for call in provider.calls]
-        self.assertEqual(group_counts, [41])
+        self.assertEqual(group_counts, [32, 9])
         self.assertEqual(len(store.persist_calls), 1)
-        self.assertEqual(service.capabilities()["application_budget"]["daily_used"], 1)
+        self.assertEqual(service.capabilities()["application_budget"]["daily_used"], 2)
 
     def test_recommendation_evidence_limits_and_cache_regeneration(self):
         provider = FakeProvider([recommendation_response, recommendation_response])

@@ -52,10 +52,9 @@ SYNTHETIC_AI_PROVENANCE_KEY = "ai_synthetic_provenance"
 SYNTHETIC_AI_PROVENANCE_VALUE = "trendscout-ai-public-demo-v1"
 ASSIGNMENT_THRESHOLD = 0.82
 # Synthetic quota fixture default only; production limits come from provider evidence.
-# Classification responses contain a compact decision per keyword. This
-# estimate selects an initial batch; the model's verified output/context caps
-# remain authoritative and truncation feeds the adaptive batch profile.
-CLASSIFICATION_OUTPUT_TOKENS_PER_KEYWORD = 64
+# Batch planning reserves an estimate per classification group; the request
+# output cap still uses the provider's full verified window and remaining context.
+CLASSIFICATION_OUTPUT_ESTIMATE_PER_GROUP = 256
 ATTEMPT_RETENTION_SECONDS = 24 * 60 * 60
 _SAFE_LINEAGE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,249}$")
 _SAFE_LINEAGE_PROVIDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,79}$")
@@ -75,6 +74,21 @@ _SAFE_EXCEPTION_TYPE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
 _SAFE_SQLSTATE = re.compile(r"^[0-9A-Z]{5}$")
 _SUPPORTED_AI_SOURCES = known_ai_source_ids()
 _logger = logging.getLogger(__name__)
+
+
+def _estimated_input_tokens(messages, schema=None):
+    prompt_bytes = sum(len(item.get("content", "").encode("utf-8"))
+                       for item in messages if isinstance(item, dict))
+    if schema is not None:
+        prompt_bytes += len(_canonical(schema).encode("utf-8"))
+    return max(1, math.ceil(prompt_bytes / 3.2) + 256)
+
+
+def _available_output_tokens(model, messages, schema=None):
+    input_tokens = _estimated_input_tokens(messages, schema)
+    return max(0, min(model.max_output_tokens, model.context_tokens - input_tokens))
+
+
 _PUBLIC_CONTEXT_PRIVATE_MARKERS = re.compile(
     r"(?:\bprivate\b|\bconfidential\b|\binternal\b|\bproprietary\b|"
     r"\btrade secret\b|\bnon.public\b|\bcustomer.specific\b|\bclient.specific\b|"
@@ -1112,9 +1126,7 @@ class AIService:
                 attempt_id, outcome="FAILED", error_code="AI_MODEL_UNAVAILABLE",
             )
             raise AIExecutionError("AI_MODEL_UNAVAILABLE", status="MODEL_UNAVAILABLE")
-        prompt_bytes = sum(len(item.get("content", "").encode("utf-8"))
-                           for item in messages if isinstance(item, dict))
-        estimated_input = max(1, math.ceil(prompt_bytes / 3.2) + 256)
+        estimated_input = _estimated_input_tokens(messages, schema)
         max_tokens = min(output_cap, verified.max_output_tokens)
         if estimated_input + max_tokens > verified.context_tokens:
             self._finish_attempt(
@@ -1317,10 +1329,18 @@ class AIService:
                     failed_size = recent_five[last_failure].get("batch_size")
                     if type(failed_size) is int and failed_size > 0:
                         base = min(base, max(1, failed_size // 2))
+            else:
+                recent_successes = [item.get("batch_size") for item in recent_five
+                                    if item.get("valid_output") is True
+                                    and type(item.get("batch_size")) is int
+                                    and item["batch_size"] > 0]
+                if recent_successes:
+                    # Grow from demonstrated capacity instead of jumping back to
+                    # the context-derived ceiling after old failures age out.
+                    base = min(base, max(recent_successes) * 2)
         except Exception:
             base = remaining_count
-        output_fit = max(1, model.max_output_tokens // CLASSIFICATION_OUTPUT_TOKENS_PER_KEYWORD)
-        base = min(base, output_fit, remaining_count)
+        base = min(base, remaining_count)
         if keyword_groups is not None:
             fitting = 0
             for count in range(1, base + 1):
@@ -1332,27 +1352,20 @@ class AIService:
                     )
                 except AIExecutionError:
                     break
-                prompt_bytes = sum(len(item["content"].encode("utf-8"))
-                                   for item in messages if isinstance(item, dict))
-                estimated_input = max(1, math.ceil(prompt_bytes / 3.2) + 256)
-                output_cap = min(model.max_output_tokens, max(
-                    512, count * CLASSIFICATION_OUTPUT_TOKENS_PER_KEYWORD))
-                if estimated_input + output_cap > model.context_tokens:
+                schema = classification_schema_for(
+                    keyword_ids={group["id"] for group in candidate},
+                    collection_ids={item["id"] for item in collections},
+                    evidence_ids={evidence_id for group in candidate
+                                  for evidence_id in group.get("evidence_ids", [])},
+                )
+                available_output = _available_output_tokens(model, messages, schema)
+                if available_output < count * CLASSIFICATION_OUTPUT_ESTIMATE_PER_GROUP:
                     break
                 fitting = count
             if fitting < 1:
                 raise AIExecutionError("AI_MODEL_UNAVAILABLE", status="MODEL_UNAVAILABLE")
             return fitting
-        collections_json = _canonical([{key: item.get(key) for key in ("id", "name", "description", "version")}
-                                        for item in collections])
-        context_budget = max(256, model.context_tokens - 2048)
-        collection_tokens = math.ceil(len(collections_json.encode("utf-8")) / 3.2) + 700
-        per_keyword = 200
-        fit = max(0, (context_budget - collection_tokens) // per_keyword)
-        if fit < 1:
-            raise AIExecutionError("AI_MODEL_UNAVAILABLE", status="MODEL_UNAVAILABLE")
-        result = max(1, min(base, fit))
-        return result
+        return base
 
     def _save_batch_profile(self, model_id, latency_ms, *, valid_output, batch_size,
                             split_hint=False):
@@ -1660,16 +1673,16 @@ class AIService:
                     raise
                 provider_latency_ms = 0
                 try:
+                    schema = classification_schema_for(
+                        keyword_ids={group["id"] for group in batch},
+                        collection_ids=collection_ids,
+                        evidence_ids={evidence_id for group in batch
+                                      for evidence_id in group.get("evidence_ids", [])},
+                    )
                     content, _usage, provider_latency_ms, _verified = self._call_json(
                         job_id=job_id, task="classification", model_id=self.config.collection_model,
-                        messages=messages, schema=classification_schema_for(
-                            keyword_ids={group["id"] for group in batch},
-                            collection_ids=collection_ids,
-                            evidence_ids={evidence_id for group in batch
-                                          for evidence_id in group.get("evidence_ids", [])},
-                        ),
-                        output_cap=min(verified.max_output_tokens, max(
-                            512, len(batch) * CLASSIFICATION_OUTPUT_TOKENS_PER_KEYWORD)),
+                        messages=messages, schema=schema,
+                        output_cap=_available_output_tokens(verified, messages, schema),
                         verified=verified,
                         attempt_id=attempt_id,
                     )

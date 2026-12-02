@@ -7,7 +7,12 @@ from threading import local
 
 import httpx
 
-from app.ai.provider_contract import AIProviderError, VerifiedModel, retry_at_from_headers
+from app.ai.provider_contract import (
+    AIProviderError,
+    VerifiedModel,
+    retry_at_from_headers,
+    safe_provider_error_fields,
+)
 from app.ai.schemas import provider_json_schema
 
 API_BASE = "https://api.groq.com/openai/v1"
@@ -100,9 +105,14 @@ class GroqAdapter:
                 diagnostics={"http_status": response.status_code, "provider": self.provider_id},
             )
         if not 200 <= response.status_code < 300:
+            try:
+                provider_error = safe_provider_error_fields(response.json())
+            except (ValueError, TypeError):
+                provider_error = {}
             raise AIProviderError(
                 "AI_PROVIDER_UNAVAILABLE",
-                diagnostics={"http_status": response.status_code, "provider": self.provider_id},
+                diagnostics={"http_status": response.status_code, "provider": self.provider_id,
+                             **provider_error},
             )
         try:
             payload = response.json()

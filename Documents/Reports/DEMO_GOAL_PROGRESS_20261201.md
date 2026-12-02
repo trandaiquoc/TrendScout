@@ -413,3 +413,28 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 - Adapter diagnostics now preserve only allowlisted transport cause class/errno metadata; a regression test verifies message text is discarded. Targeted adapter tests: **8 passed**. Full Backend suite: **1,358 tests, OK, 7 skipped**. Ruff on changed AI files, `compileall`, and `git diff --check` passed.
 - Local AI provider gate improves from 8/10 to **9/10** because both authenticated models and live structured-output adapter paths are verified; quota metadata remains unknown and the persisted app classification still cannot progress. Local provisional score is **53/100** (A1 5/5, A2 7/10, A3 9/10, A4 11/15, A5 7/15, A6 2/15, A7 2/5, A8 1/10, A9 5/10, A10 4/5). Production acceptance stays **57%**.
 - The app was restarted on `127.0.0.1:8130` against only local PostgreSQL `127.0.0.1:55432/trendscout_local_acceptance`, with the local test CA supplied in-process. Current machine hostname did not satisfy the owner-manual YouTube launcher guard, so this restart did not enable that YouTube mode. No deployment, push, or Production DB/environment access occurred.
+
+
+## Cập nhật phân loại Groq và Cloudflare local (2026-12-03)
+
+- Owner xác nhận bản hiện tại của Privacy Policy TrendScout, Terms of Service TrendScout và YouTube Terms of Service cho YouTube LIVE trên local. Không deploy, push, sửa Production DB/environment hoặc mua/nạp subscription.
+- Đổi phân bổ output cố định sang tính theo giới hạn context/output đã xác minh của provider. Lập kế hoạch batch tính cả prompt và JSON Schema, dành ước lượng 256 output token cho mỗi nhóm phân loại. Profile gần đây ngăn batch nhảy ngay lên toàn bộ dữ liệu còn lại sau các lỗi cũ. Đây là ước lượng chọn batch; request vẫn dùng giới hạn model đã xác minh.
+- Bổ sung mã lỗi an toàn của provider (`type`, `code`, `param`) vào diagnostics mà không giữ message hoặc response body. Nhờ đó phân biệt Groq `context_length_exceeded` / `messages`, Cloudflare code `3030` và lỗi timeout.
+- Kiểm tra metadata chỉ đọc: Groq trả HTTP 200, Cloudflare token verification trả HTTP 200. Inference JSON Schema tối thiểu thành công qua cả hai provider. Tài liệu Groq hiện ghi context 131.072 token, output tối đa 65.536 token cho `openai/gpt-oss-20b`; API reference mô tả JSON Schema structured output. Trang model Cloudflare GPT-OSS-20B ghi context 128.000 token. Đã đối chiếu ngày 2026-12-03: [Groq model](https://console.groq.com/docs/model/openai/gpt-oss-20b), [Groq API reference](https://console.groq.com/docs/api-reference), [Cloudflare GPT-OSS-20B](https://developers.cloudflare.com/workers-ai/models/gpt-oss-20b/), [Cloudflare Run API](https://developers.cloudflare.com/api/resources/ai/methods/run/).
+- Đọc job phân loại và cache PostgreSQL theo chế độ chỉ đọc trước khi resume: 48/945 keyword đã xử lý, 892 nhóm chờ, 47 cache hit. Batch kế tiếp 4 nhóm có ước lượng 3.719 input token và 65.536 output token còn khả dụng. Sau đó job xử lý thêm keyword mà không gặp lỗi context-length.
+- Sau ba lần resume được owner cho phép trên cùng job, PostgreSQL local ghi nhận 74/945 keyword đã xử lý, 39 lần thử, 58 provider request, 74.185 input token và 13.608 output token. Profile mới nhất giảm batch từ 4 xuống 2 sau các request chậm/lỗi. Groq liên tục trả HTTP 429 thực tế; fallback Cloudflare timeout. Thời điểm retry cuối đã qua nhưng chuỗi lỗi này chưa chứng minh provider đã ổn định hoặc job đã hoàn tất. Không gửi thêm inference sau lần resume thứ ba.
+- Job AI local vẫn `DEFERRED`; classification chưa hoàn tất nên chưa nghiệm thu Collection assignment/persistence. Xác nhận chính sách YouTube LIVE được ghi nhận riêng, không thay thế trạng thái provider AI.
+
+## Kiểm tra Chrome local (2026-12-03)
+
+- Dùng Chrome DevTools trên `http://127.0.0.1:8130/`, kết nối PostgreSQL local. Dashboard, Khám phá từ khóa, Bộ sưu tập, Gợi ý sản phẩm, Nguồn dữ liệu, Lần phân tích và Thuật toán đều tải được. `GET /api/v1/capabilities` và `GET /api/v1/algorithms/results` trả HTTP 200; không có lỗi console trên trang Thuật toán.
+- Dashboard hiển thị 1.409 keyword, 72 đã nhận diện chủ đề, 1.336 chưa đủ thông tin và 78 membership tự động. Bộ sưu tập hiển thị 1.409 keyword đang theo dõi, 78 đã xếp, 1.331 chưa xếp; đây là số liệu ứng dụng local tại thời điểm kiểm tra.
+- Trang Gợi ý sản phẩm không có ý tưởng sản phẩm đã lưu; chưa thể nghiệm thu AI Product Analysis/persistence.
+- Run gần nhất của ba nguồn non-YouTube có dữ liệu provider mới: Wikimedia 1.000, Google 464, Bing 1; 1.465 bản ghi nhận được, 33 keyword lưu, 56 bị từ chối. Run ở trạng thái một phần vì xử lý Collection không khả dụng (`AI_PROVIDER_UNAVAILABLE`), dù ba nguồn riêng báo Fetch thành công.
+- Lần YouTube gần nhất nhận 50 video từ cache, lưu 0 keyword và ở trạng thái một phần. UI ghi rõ truy vấn tìm video chưa phải keyword discovery; không tính YouTube là LIVE PASS.
+- Thuật toán cho thấy 905 keyword hoàn tất các xếp hạng mô tả, 40 chưa đủ dữ liệu; 945 keyword còn thiếu dữ liệu cho so sánh theo thời gian. Google Trends provider-increase rank bỏ qua 464 mục theo gate chính sách. Đây chưa phải bằng chứng rằng toàn bộ Top Hot và pipeline bốn nguồn đã đạt.
+
+## Kiểm chứng code sau cập nhật
+
+- Backend full suite: **1.360 passed, 7 skipped**. AI suite tập trung: **79 passed, 6 subtests passed**. Ruff, compileall và `git diff --check` đều đạt.
+- Các kiểm tra offline không xác nhận quota/provider capacity hiện tại và không hoàn tất AI classification, Collection, Product Analysis hay Fetch đồng thời đủ bốn nguồn.

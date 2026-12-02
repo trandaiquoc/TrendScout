@@ -188,6 +188,36 @@ class ProviderAdapterTests(unittest.TestCase):
                          ["ConnectError", "ConnectError"])
         self.assertNotIn("secret request details", repr(diagnostics))
 
+    def test_router_retains_safe_provider_error_fields_without_messages(self):
+        def groq_bad_request(_request):
+            return httpx.Response(400, json={"error": {
+                "type": "invalid_request_error", "code": "json_validate_failed",
+                "param": "max_tokens", "message": "secret prompt details",
+            }})
+
+        def cloudflare_bad_request(_request):
+            return httpx.Response(400, json={"success": False, "errors": [{
+                "code": 10049, "message": "secret request body",
+            }]})
+
+        router = AIProviderRouter(
+            groq_api_key="fixture", cloudflare_account_id="account",
+            cloudflare_api_token="fixture", fallback_model_id="@cf/openai/gpt-oss-20b",
+            groq_client=httpx.Client(transport=httpx.MockTransport(groq_bad_request)),
+            cloudflare_client=httpx.Client(transport=httpx.MockTransport(cloudflare_bad_request)),
+        )
+        verified = router.verify_model("openai/gpt-oss-20b")
+        with self.assertRaises(AIProviderError) as caught:
+            router.complete(verified, messages=[], schema=SCHEMA, max_tokens=32)
+
+        diagnostics = caught.exception.diagnostics
+        self.assertEqual(diagnostics["provider_attempts"][0]["provider_error_code"],
+                         "json_validate_failed")
+        self.assertEqual(diagnostics["provider_attempts"][0]["provider_error_param"],
+                         "max_tokens")
+        self.assertEqual(diagnostics["provider_attempts"][1]["provider_error_code"], 10049)
+        self.assertNotIn("secret", repr(diagnostics))
+
     def test_router_preserves_primary_retry_after_when_fallback_times_out(self):
         def groq_rate_limited(_request):
             return httpx.Response(429, headers={"Retry-After": "30"})

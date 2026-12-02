@@ -37,6 +37,27 @@ class AIProviderError(RuntimeError):
         self.diagnostics = sanitize_provider_diagnostics(diagnostics)
 
 
+def safe_provider_error_fields(payload):
+    """Extract bounded error identifiers without retaining provider messages."""
+    if not isinstance(payload, dict):
+        return {}
+    error = payload.get("error")
+    if not isinstance(error, dict):
+        errors = payload.get("errors")
+        error = errors[0] if isinstance(errors, list) and errors else None
+    if not isinstance(error, dict):
+        return {}
+    result = {}
+    for key in ("type", "code", "param"):
+        value = error.get(key)
+        if type(value) is int and 0 <= value <= 1_000_000:
+            result[f"provider_error_{key}"] = value
+        elif (isinstance(value, str) and len(value) <= 80
+              and re.fullmatch(r"[A-Za-z0-9_.-]+", value)):
+            result[f"provider_error_{key}"] = value
+    return result
+
+
 def sanitize_provider_diagnostics(value):
     """Retain only bounded routing metadata suitable for persisted job records."""
     if not isinstance(value, dict):
@@ -53,6 +74,12 @@ def sanitize_provider_diagnostics(value):
     status = value.get("http_status")
     if type(status) is int and 100 <= status <= 599:
         result["http_status"] = status
+    for key in ("provider_error_type", "provider_error_code", "provider_error_param"):
+        item = value.get(key)
+        if (type(item) is int and 0 <= item <= 1_000_000) or (
+                isinstance(item, str) and len(item) <= 80
+                and re.fullmatch(r"[A-Za-z0-9_.-]+", item)):
+            result[key] = item
     for key in ("provider", "model"):
         item = value.get(key)
         if (isinstance(item, str) and len(item) <= 100
@@ -88,6 +115,12 @@ def sanitize_provider_diagnostics(value):
             status_code = item.get("http_status")
             if type(status_code) is int and 100 <= status_code <= 599:
                 safe_item["http_status"] = status_code
+            for key in ("provider_error_type", "provider_error_code", "provider_error_param"):
+                candidate = item.get(key)
+                if (type(candidate) is int and 0 <= candidate <= 1_000_000) or (
+                        isinstance(candidate, str) and len(candidate) <= 80
+                        and re.fullmatch(r"[A-Za-z0-9_.-]+", candidate)):
+                    safe_item[key] = candidate
             if safe_item:
                 safe_attempts.append(safe_item)
         if safe_attempts:
