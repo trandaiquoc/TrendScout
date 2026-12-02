@@ -448,3 +448,9 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 
 - Adapter Groq và Cloudflare hiện lưu thêm `type`, `code`, `param` đã lọc từ phản hồi HTTP 429. Regression kiểm tra mã quota/provider được giữ lại nhưng message không rò vào diagnostics. Adapter suite: **9 passed**; Ruff, compileall và diff-check đạt.
 - Commit local mới nhất: `9734656` (`fix: retain safe provider rate limit codes`).
+
+## Top Hot local đã được kiểm tra
+
+- Chrome DevTools tính Top Hot cho Collection `Movies` (tên hiển thị `Phim`) trong PostgreSQL local. POST trả HTTP 200, sau reload GET trả HTTP 200 và snapshot vẫn được hiển thị.
+- JSON có schema `trendscout-collection-top-hot-v1`, thuật toán `collection-observed-volume-rank` v1, 35/35 keyword có thể xếp hạng. Phạm vi được lưu là Wikimedia, US / `en.wikipedia`, quan sát ngày 2026-11-30; thước đo là cận trên lượt xem ước tính. 5 hạng đầu gồm Star Wars: Starfighter (58.100), The Sound of Music (54.100), Hexed (25.900), The Odyssey (13.500), Meet the Parents (12.600).
+- Snapshot ghi `INSUFFICIENT_BASELINE`; UI/API nhấn mạnh một lần quan sát không chứng minh tăng trưởng, nhu cầu hay ý định mua. Chỉ Collection Movies được xác minh end-to-end trong lần này; chưa kết luận mọi Collection đều đã có Top Hot.
