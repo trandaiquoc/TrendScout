@@ -803,7 +803,7 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIs(type(facade.admission.store), PostgresAtomicStateStore)
                     self.assertIs(type(facade.collection_store), PostgresCollectionStore)
                     self.assertEqual(facade.postgres_schema, schema)
-                    self.assertFalse(facade.google_capabilities["local_only"])
+                    self.assertTrue(facade.google_capabilities["local_only"])
 
                     source_ids = sorted(facade.admission.policy.enabled_sources)
                     handler_calls = []

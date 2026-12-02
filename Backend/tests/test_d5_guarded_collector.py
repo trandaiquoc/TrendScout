@@ -46,8 +46,10 @@ class GuardedCollectorTests(unittest.IsolatedAsyncioTestCase):
         return GuardedQueryCollector(gateway, utcnow=lambda: NOW)
 
     async def collect(self, collector, **limits):
+        query_scopes = limits.pop("query_scopes", None)
         return await collector.collect(plan=DEFAULT_QUERY_PLAN, limits=CollectionLimits(**limits),
-                                       job_id=self.job, owner="worker", fence=self.fence)
+                                       job_id=self.job, owner="worker", fence=self.fence,
+                                       query_scopes=query_scopes)
 
     @staticmethod
     def search_handler(request):
@@ -132,6 +134,41 @@ class GuardedCollectorTests(unittest.IsolatedAsyncioTestCase):
         limits = CollectionLimits(max_queries=1, max_requests=1,
                                   result_byte_budget=3_500_000)
         limits.validate(DEFAULT_QUERY_PLAN)
+
+    async def test_youtube_manual_sample_is_complete_at_fifty_results(self):
+        request_limits = []
+
+        def handler(request):
+            request_limits.append(int(request.url.params["maxResults"]))
+            items = [{
+                "kind": "youtube#searchResult",
+                "id": {"kind": "youtube#video", "videoId": f"{index:011d}"},
+                "snippet": {
+                    "title": f"Manual sample video {index}",
+                    "channelId": "channel-1",
+                    "channelTitle": "Synthetic channel",
+                    "publishedAt": (NOW - timedelta(days=1)).isoformat(),
+                },
+            } for index in range(50)]
+            return httpx.Response(200, json={
+                "kind": "youtube#searchListResponse",
+                "nextPageToken": "next-page",
+                "pageInfo": {"totalResults": 100, "resultsPerPage": 50},
+                "items": items,
+            })
+
+        result = await self.collect(
+            self.collector(YOUTUBE_SOURCE_ID, handler),
+            max_queries=1, max_pages_per_query=1, max_requests=1,
+            max_results=50,
+            query_scopes=(DEFAULT_QUERY_PLAN.seeds[0].scope,),
+        )
+        self.assertEqual(request_limits, [50])
+        self.assertEqual(result.status, "SUCCESS")
+        self.assertTrue(result.complete)
+        self.assertEqual(result.attempted_calls, 1)
+        self.assertEqual(len(result.records), 50)
+        self.assertEqual(result.queries[0].reason, "SAMPLE_LIMIT_REACHED")
 
     async def test_receipt_is_durable_before_settlement_and_resume_skips_duplicate_request(self):
         class SimulatedProcessCrash(BaseException):

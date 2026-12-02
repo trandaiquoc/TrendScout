@@ -476,14 +476,12 @@ class GoogleRuntimeAndStorageTests(unittest.IsolatedAsyncioTestCase):
                 "manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER,
             }))
 
-            self.assertEqual(second["delivery_state"], "CACHED")
-            self.assertEqual(second["provider_request_count"], 0)
-            self.assertEqual(second["coverage"]["provider_request_count"], 0)
-            self.assertEqual(second["coverage"]["cached_provider_request_count"], 1)
-            self.assertEqual(second["coverage"]["cache_fetched_at"],
-                             first["coverage"]["fetched_at"])
-            self.assertEqual(len(gateway.calls), 1)
-            self.assertEqual(len(budget_checks), 1)
+            self.assertEqual(second["delivery_state"], "FRESH")
+            self.assertEqual(second["coverage"]["eligible_slot"], f"MANUAL:{'2' * 32}")
+            self.assertEqual(second["provider_request_count"], 1)
+            self.assertEqual(second["coverage"]["provider_request_count"], 1)
+            self.assertEqual(len(gateway.calls), 2)
+            self.assertEqual(len(budget_checks), 2)
         finally:
             directory.cleanup()
 
@@ -1128,10 +1126,7 @@ class GoogleRuntimeAndStorageTests(unittest.IsolatedAsyncioTestCase):
             max_queries=1,
         )
         self.assertEqual(len(scopes), 1)
-        self.assertIn(scopes[0], {
-            "fashion", "home_living", "beauty_personal_care",
-            "travel_lifestyle", "technology",
-        })
+        self.assertIn(scopes[0], {seed.scope for seed in DEFAULT_QUERY_PLAN.seeds})
 
     def test_youtube_owner_acceptance_prefix_uses_owner_mode_outside_schedule(self):
         scopes = _youtube_query_scopes_for_reserved_schedule(

@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from app.sources.query_plan import DEFAULT_QUERY_PLAN, QueryPlan
 from app.sources.refresh_eligibility import SCHEDULE_SLOTS, SCHEDULE_TIMEZONE, SLOT_GRACE
 
-YOUTUBE_QUERY_PLANNER_VERSION = "youtube-curated-slot-and-manual-rotation-v3"
+YOUTUBE_QUERY_PLANNER_VERSION = "youtube-curated-slot-and-manual-rotation-v4"
 NORMAL_DEMO = "NORMAL_DEMO"
 OWNER_MANUAL_LIVE = "OWNER_MANUAL_LIVE"
 AUTHENTICATED_MANUAL = "AUTHENTICATED_MANUAL"
@@ -26,7 +26,6 @@ _PRIORITY_SCOPES = (
     "news_politics",
     "celebrity_public_figures",
 )
-_MANUAL_PRODUCT_SCOPES = _PRIORITY_SCOPES[:5]
 
 
 def select_youtube_query_scopes(
@@ -41,14 +40,14 @@ def select_youtube_query_scopes(
     """
     if (plan != DEFAULT_QUERY_PLAN or not isinstance(now, datetime)
             or now.tzinfo is None or now.utcoffset() is None
-            or type(max_queries) is not int or not 1 <= max_queries <= 2
+            or type(max_queries) is not int
+            or not 1 <= max_queries <= len(plan.seeds)
             or not isinstance(mode, str)
             or mode not in {NORMAL_DEMO, OWNER_MANUAL_LIVE, AUTHENTICATED_MANUAL}):
-        raise ValueError("registered plan, timezone-aware time, mode and a 1..2 query cap required")
+        raise ValueError("registered plan, timezone-aware time, mode and a valid plan query count required")
     if mode in {OWNER_MANUAL_LIVE, AUTHENTICATED_MANUAL}:
         minute_ordinal = int(now.astimezone(timezone.utc).timestamp() // 60)
-        rotation_scopes = (_MANUAL_PRODUCT_SCOPES if mode == OWNER_MANUAL_LIVE
-                           else _PRIORITY_SCOPES)
+        rotation_scopes = _PRIORITY_SCOPES
         start = minute_ordinal % len(rotation_scopes)
     else:
         local = now.astimezone(SCHEDULE_TIMEZONE)

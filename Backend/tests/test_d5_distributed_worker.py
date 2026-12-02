@@ -10,6 +10,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Barrier
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -2094,6 +2095,31 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cached["delivery_state"], "CACHED")
         self.assertEqual(cached["records"][0]["video_id"], "video-forced-refresh")
         self.assertEqual(len(forced_calls), 1)
+
+        manual_context = SimpleNamespace(
+            job_id="manual-wikimedia-job",
+            request_metadata={"manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER},
+        )
+        wikimedia_calls = []
+
+        async def collect_wikimedia():
+            wikimedia_calls.append(self.clock())
+            return {
+                "status": "SUCCESS", "data_mode": "SYNTHETIC",
+                "records": [{"title": f"wikimedia-{len(wikimedia_calls)}"}],
+                "record_count": 1,
+            }
+
+        initial_wikimedia = await normal._with_cache(
+            WIKIMEDIA_SOURCE_ID, None, collect_wikimedia,
+        )
+        self.assertEqual(initial_wikimedia["delivery_state"], "FRESH")
+        refreshed_wikimedia = await normal._with_cache(
+            WIKIMEDIA_SOURCE_ID, manual_context, collect_wikimedia,
+        )
+        self.assertEqual(refreshed_wikimedia["delivery_state"], "FRESH")
+        self.assertEqual(refreshed_wikimedia["records"][0]["title"], "wikimedia-2")
+        self.assertEqual(len(wikimedia_calls), 2)
 
     async def test_expired_checkpoint_can_replay_wikimedia_and_youtube_cache_only(self):
         cache = SharedCache(SqliteTestStore(self.path))

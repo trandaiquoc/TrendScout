@@ -406,10 +406,12 @@ class BingSavedCandidateHandler:
                         # than a same-ID shared cache or older collection row.
                         by_id[row["record_id"]] = row
                 rows = tuple(by_id.values())
-        cached_result = _current_cached(cached, now) if not acceptance_fresh else None
+        cached_result = (_current_cached(cached, now)
+                         if not acceptance_fresh and not manual_refresh else None)
         plan = build_verification_plan(
             rows, policy_fingerprint=self.policy_fingerprint, started_at=now,
-            recently_verified=(frozenset() if acceptance_fresh else recently_verified),
+            recently_verified=(frozenset()
+                               if acceptance_fresh or manual_refresh else recently_verified),
         )
         if not plan.candidates:
             if cached_result is not None:
@@ -445,7 +447,7 @@ class BingSavedCandidateHandler:
             cache_status, shared_result = self._shared_cached_result(candidate, now)
             if cache_status in {"CACHED", "STALE"}:
                 shared_cache_fallback = shared_result
-            if cache_status == "CACHED" and not acceptance_fresh:
+            if cache_status == "CACHED" and not (acceptance_fresh or manual_refresh):
                 context.checkpoint({"bing_receipt": {"result": shared_result}})
                 return shared_result
         cache_only = (isinstance(context.request_metadata, dict)

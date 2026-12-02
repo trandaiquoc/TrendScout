@@ -627,7 +627,7 @@ class AIServiceTests(unittest.TestCase):
         sizes = [len(json.loads(call["messages"][1]["content"])["keywords"])
                  for call in provider.calls]
         self.assertEqual(sizes, [32, 10])
-        self.assertEqual([call["max_tokens"] for call in provider.calls], [8192, 8192])
+        self.assertEqual([call["max_tokens"] for call in provider.calls], [8192, 2560])
 
     def test_count_only_batch_estimate_adds_no_fixed_keyword_cap(self):
         service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
@@ -653,7 +653,7 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(_available_output_tokens(provider_limited, short_prompt, schema), 65_536)
         self.assertEqual(_available_output_tokens(context_limited, short_prompt, schema), 711)
 
-    def test_classification_request_uses_verified_model_output_bound(self):
+    def test_classification_request_caps_output_to_batch_schema_estimate(self):
         provider = FakeProvider([classification_response], max_output_tokens=65_536)
         service = AIService(MemoryAtomicState(), config=config(), provider=provider,
                             utcnow=lambda: NOW)
@@ -664,7 +664,7 @@ class AIServiceTests(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "COMPLETED")
-        self.assertEqual(provider.calls[0]["max_tokens"], 65_536)
+        self.assertEqual(provider.calls[0]["max_tokens"], 256)
         self.assertLessEqual(provider.calls[0]["max_tokens"], provider.max_output_tokens)
 
     def test_slow_profile_and_truncation_adapt_to_context_fit(self):
@@ -1041,21 +1041,22 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(result["assigned"], [])
         self.assertEqual(set(result["unassigned_keyword_ids"]), {"keyword-1", "keyword-2"})
 
-    def test_automatic_fetch_keeps_unmatched_keywords_unassigned_and_invalid_output_resumable(self):
-        def proposal(messages):
+    def test_automatic_fetch_splits_incomplete_batch_and_classifies_every_keyword(self):
+        def partial_classifications(messages):
             groups = json.loads(messages[1]["content"])["keywords"]
-            return {
-                "name": "Outdoor recreation", "description": "Activities involving outdoor equipment",
-                "keyword_ids": [item["id"] for item in groups],
-                "reason": "The terms form a coherent outdoor topic.", "score": 0.81,
-                "uncertainty": "More review may change the suggested grouping.",
-            }
+            return json.dumps({
+                "classifications": [{
+                    "keyword_id": groups[0]["id"], "collection_id": None,
+                    "score": 0.4, "reason": "No matching collection is supported.",
+                }],
+                "proposals": [],
+            })
+
+        def no_assignment(messages):
+            return classification_response(messages, collection_id=None, score=0.4)
 
         provider = FakeProvider([
-            '{"classifications":[],"proposals":[]}',
-            lambda messages: classification_response(
-                messages, collection_id=None, score=0.4, proposal=proposal,
-            ),
+            partial_classifications, no_assignment, no_assignment,
         ])
         service = AIService(MemoryAtomicState(), config=config(), provider=provider,
                             utcnow=lambda: NOW)
@@ -1063,20 +1064,14 @@ class AIServiceTests(unittest.TestCase):
             {"id": "keyword-1", "keyword": "Hiking gear"},
             {"id": "keyword-2", "keyword": "Camping equipment"},
         ])
-        first = service.classify_keyword_ids(
+        result = service.classify_keyword_ids(
             store, ["keyword-1", "keyword-2"], job_id="automatic-fetch-job", automatic=True,
         )
-        self.assertEqual((first["status"], first["error_code"]), ("INVALID_OUTPUT", "AI_INVALID_OUTPUT"))
-        resumed = service.resume_job(store, "automatic-fetch-job")
-        self.assertEqual(resumed["status"], "COMPLETED")
-        self.assertEqual(resumed["assigned"], [])
-        self.assertEqual(resumed["unassigned_keyword_ids"], [])
-        self.assertEqual(len(resumed["proposal_ids"]), 1)
-        self.assertEqual(store.persist_calls[0]["proposals"][0]["support_ids"],
-                         ["keyword-1", "keyword-2"])
-        self.assertEqual(store.persist_calls[0]["proposals"][0]["job_id"],
-                         "automatic-fetch-job")
-        self.assertEqual(len(provider.calls), 2)
+        self.assertEqual((result["status"], result["processed"]), ("COMPLETED", 2))
+        self.assertEqual(result["assigned"], [])
+        self.assertEqual([len(json.loads(call["messages"][1]["content"])["keywords"])
+                          for call in provider.calls], [2, 1, 1])
+        self.assertEqual(store.persist_calls[0]["keyword_ids"], ["keyword-1", "keyword-2"])
 
     def test_truncated_batch_splits_on_resume_and_keeps_completed_groups_cached(self):
         provider = FakeProvider([

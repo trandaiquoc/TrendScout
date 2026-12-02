@@ -542,12 +542,9 @@ class BingSavedCandidateHandlerTests(unittest.IsolatedAsyncioTestCase):
             }, job_id="2" * 32,
         ))
 
-        self.assertEqual(second["delivery_state"], "CACHED")
-        self.assertEqual(second["provider_request_count"], 0)
-        self.assertEqual(second["coverage"]["provider_request_count"], 0)
-        self.assertEqual(second["coverage"]["cached_provider_request_count"], 1)
-        self.assertEqual(second["records"][0]["bing_verification"]["fetched_at"],
-                         first["records"][0]["bing_verification"]["fetched_at"])
+        self.assertEqual(second["delivery_state"], "FRESH")
+        self.assertEqual(second["provider_request_count"], 1)
+        self.assertEqual(second["coverage"]["provider_request_count"], 1)
 
         current[0] = NOW + timedelta(hours=25)
         third = await handler(work_context(
@@ -560,8 +557,8 @@ class BingSavedCandidateHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(third["status"], "SUCCESS")
         self.assertEqual(third["delivery_state"], "FRESH")
         self.assertEqual(third["provider_request_count"], 1)
-        self.assertEqual(len(self.gateway.calls), 2)
-        self.assertEqual(len(self.budget_calls), 2)
+        self.assertEqual(len(self.gateway.calls), 3)
+        self.assertEqual(len(self.budget_calls), 3)
 
         class QuotaBlockedGateway:
             data_mode = "LIVE"

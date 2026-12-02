@@ -624,7 +624,13 @@ class GuardedQueryCollector:
                 else:
                     seen_cursors.add(next_cursor.value)
                     cursor = next_cursor
-                    reason = "PAGE_CAP_REACHED"
+                    if (source == YOUTUBE_SOURCE_ID
+                            and rank_offset >= limits.max_results
+                            and page_number >= limits.max_pages_per_query):
+                        reason = "SAMPLE_LIMIT_REACHED"
+                        page_done = True
+                    else:
+                        reason = "PAGE_CAP_REACHED"
                 state.update({
                     "query_fingerprint": context.query_fingerprint,
                     "page_number": page_number + 1,
@@ -648,9 +654,12 @@ class GuardedQueryCollector:
                 tuple(request_timestamps),
             ))
         all_selected = limits.max_queries == len(contexts)
-        complete = all_selected and all(row.reason == "END_OF_PAGES" for row in progress)
+        complete = all_selected and all(
+            row.reason in {"END_OF_PAGES", "SAMPLE_LIMIT_REACHED"} for row in progress
+        )
         status = "SUCCESS" if complete else ("PARTIAL" if any(row.pages for row in progress) else "FAILED")
-        source_stop = next((row.reason for row in progress if row.reason != "END_OF_PAGES"), None)
+        source_stop = next((row.reason for row in progress
+                            if row.reason not in {"END_OF_PAGES", "SAMPLE_LIMIT_REACHED"}), None)
         observed_mode = self.gateway.data_mode if any(row.pages for row in progress) else None
         return CollectionResult(source, observed_mode, status, complete, attempted,
             tuple(progress), tuple(records.values()), global_stop or source_stop or (

@@ -56,7 +56,10 @@ class LocalWebLauncherTests(unittest.TestCase):
         self.assertIsInstance(composition, partial)
         self.assertNotIn("allow_initial_youtube_acceptance", composition.keywords)
         self.assertTrue(composition.keywords["preserve_expired_data"])
-        self.assertEqual(composition.keywords["youtube_max_queries"], 1)
+        self.assertEqual(
+            composition.keywords["youtube_max_queries"],
+            1,
+        )
         self.assertTrue(composition.keywords["youtube_manual_live"])
         run_app.assert_called_once_with(create_app.return_value, port=8123)
 
@@ -69,7 +72,10 @@ class LocalWebLauncherTests(unittest.TestCase):
         self.assertIsInstance(composition, partial)
         self.assertNotIn("allow_initial_youtube_acceptance", composition.keywords)
         self.assertTrue(composition.keywords["preserve_expired_data"])
-        self.assertEqual(composition.keywords["youtube_max_queries"], 1)
+        self.assertEqual(
+            composition.keywords["youtube_max_queries"],
+            1,
+        )
         self.assertTrue(composition.keywords["youtube_manual_live"])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux owner-host compatibility test")
@@ -84,7 +90,10 @@ class LocalWebLauncherTests(unittest.TestCase):
         self.assertIsInstance(composition, partial)
         self.assertTrue(composition.keywords["youtube_manual_live"])
         self.assertTrue(composition.keywords["preserve_expired_data"])
-        self.assertEqual(composition.keywords["youtube_max_queries"], 1)
+        self.assertEqual(
+            composition.keywords["youtube_max_queries"],
+            1,
+        )
         self.assertFalse(composition.keywords["youtube_force_fresh_test_once"])
         settings = composition.keywords["google_settings"]
         self.assertTrue(settings.youtube_live_approved)
@@ -119,7 +128,10 @@ class LocalWebLauncherTests(unittest.TestCase):
 
         composition = create_app.call_args.kwargs["composition_factory"]
         self.assertTrue(composition.keywords["youtube_manual_live"])
-        self.assertEqual(composition.keywords["youtube_max_queries"], 1)
+        self.assertEqual(
+            composition.keywords["youtube_max_queries"],
+            1,
+        )
         self.assertEqual(composition.keywords["google_settings"].youtube_live_host,
                          "DESKTOP-ICECOET")
 

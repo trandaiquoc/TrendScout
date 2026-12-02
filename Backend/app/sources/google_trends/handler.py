@@ -335,7 +335,8 @@ class GoogleTrendsDiscoveryHandler:
         cache_scope, cache_grant = (None, None)
         cached_result = None
         cache_state = "UNAVAILABLE"
-        if self.cache is not None and not has_saved_result and not acceptance_fresh:
+        if (self.cache is not None and not has_saved_result
+                and not acceptance_fresh and not manual_refresh):
             try:
                 cache_scope, cache_grant = self._cache_scope(context)
                 cached_result = self._read_cached_result(
@@ -378,7 +379,8 @@ class GoogleTrendsDiscoveryHandler:
                     or not isinstance(result.get("records"), list)):
                 raise ValueError("saved Google Trends result is invalid")
             resumed_receipt = True
-        elif cached_result is not None and (cache_state == "CACHED" or cache_only):
+        elif (cached_result is not None and not manual_refresh
+              and (cache_state == "CACHED" or cache_only)):
             result = cached_result
         elif self.trends_gateway is None:
             if cached_result is not None:

@@ -1687,7 +1687,12 @@ class AIService:
                     content, _usage, provider_latency_ms, _verified = self._call_json(
                         job_id=job_id, task="classification", model_id=self.config.collection_model,
                         messages=messages, schema=schema,
-                        output_cap=_available_output_tokens(verified, messages, schema),
+                        # Reserve completion tokens for the bounded response
+                        # shape, rather than the model's whole context ceiling.
+                        output_cap=min(
+                            _available_output_tokens(verified, messages, schema),
+                            CLASSIFICATION_OUTPUT_ESTIMATE_PER_GROUP * len(batch),
+                        ),
                         verified=verified,
                         attempt_id=attempt_id,
                     )
@@ -1708,7 +1713,13 @@ class AIService:
                 except InvalidAIOutput as exc:
                     self._save_batch_profile(self.config.collection_model,
                                              provider_latency_ms, valid_output=False,
-                                             batch_size=len(batch))
+                                             batch_size=len(batch),
+                                             split_hint=len(batch) > 1)
+                    if len(batch) > 1:
+                        # A valid JSON response can still omit classifications.
+                        # Retry that input in smaller pieces so one incomplete
+                        # batch does not abandon the remainder of the dataset.
+                        continue
                     return self._complete_with_error(
                         job_id, "AI_INVALID_OUTPUT", "INVALID_OUTPUT",
                         processed=processed,

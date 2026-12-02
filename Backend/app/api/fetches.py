@@ -520,8 +520,13 @@ async def create_fetch(
             and getattr(distributed, "normal_google_live", False)
             and getattr(distributed, "data_mode", None) == "LIVE"
         )
-        manual_source_refresh = not cache_only and (vercel_shared_live or local_owner_live) and bool(
-            effective_sources & {GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID}
+        manual_source_refresh = not cache_only and (
+            (vercel_shared_live and bool(
+                effective_sources & {GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID}
+            ))
+            or (local_owner_live and bool(effective_sources & {
+                WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
+            }))
         )
         # Vercel SSO Deployment Protection is the authentication boundary for
         # every Production route. Provider and operator secrets stay server-side.

@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.youtube.query_planner import (
     AUTHENTICATED_MANUAL,
     NORMAL_DEMO,
@@ -23,7 +24,7 @@ class YouTubeQueryPlannerTests(unittest.TestCase):
         self.assertEqual(select_youtube_query_scopes(now=first_slot), first)
         self.assertEqual(len(first), 2)
         self.assertEqual(YOUTUBE_QUERY_PLANNER_VERSION,
-                         "youtube-curated-slot-and-manual-rotation-v3")
+                         "youtube-curated-slot-and-manual-rotation-v4")
         self.assertEqual(
             select_youtube_query_scopes(now=first_slot, mode=NORMAL_DEMO), first
         )
@@ -49,10 +50,11 @@ class YouTubeQueryPlannerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "scheduled slot"):
                     select_youtube_query_scopes(now=outside)
 
-    def test_query_count_cannot_exceed_reviewed_cap(self):
-        with self.assertRaisesRegex(ValueError, "1..2 query cap"):
+    def test_query_count_cannot_exceed_registered_plan(self):
+        with self.assertRaisesRegex(ValueError, "valid plan query count"):
             select_youtube_query_scopes(
-                now=datetime(2026, 11, 16, 7, 5, tzinfo=LOCAL), max_queries=3
+                now=datetime(2026, 11, 16, 7, 5, tzinfo=LOCAL),
+                max_queries=len(DEFAULT_QUERY_PLAN.seeds) + 1,
             )
 
     def test_owner_manual_selection_is_deterministic_at_real_unscheduled_times(self):
@@ -65,10 +67,7 @@ class YouTubeQueryPlannerTests(unittest.TestCase):
         self.assertEqual(selected, select_youtube_query_scopes(
             now=first, max_queries=1, mode=OWNER_MANUAL_LIVE
         ))
-        self.assertIn(selected[0], {
-            "fashion", "home_living", "beauty_personal_care",
-            "travel_lifestyle", "technology",
-        })
+        self.assertIn(selected[0], {seed.scope for seed in DEFAULT_QUERY_PLAN.seeds})
         self.assertNotEqual(selected, select_youtube_query_scopes(
             now=second, max_queries=1, mode=OWNER_MANUAL_LIVE
         ))
@@ -88,6 +87,14 @@ class YouTubeQueryPlannerTests(unittest.TestCase):
         self.assertNotEqual(selected, select_youtube_query_scopes(
             now=second, max_queries=1, mode=AUTHENTICATED_MANUAL,
         ))
+
+    def test_owner_manual_can_select_the_full_registered_plan(self):
+        now = datetime(2026, 12, 3, 4, 41, tzinfo=LOCAL)
+        selected = select_youtube_query_scopes(
+            now=now, max_queries=len(DEFAULT_QUERY_PLAN.seeds), mode=OWNER_MANUAL_LIVE,
+        )
+        self.assertEqual(len(selected), len(DEFAULT_QUERY_PLAN.seeds))
+        self.assertEqual(set(selected), {seed.scope for seed in DEFAULT_QUERY_PLAN.seeds})
 
 
 if __name__ == "__main__":

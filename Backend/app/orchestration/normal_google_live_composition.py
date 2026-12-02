@@ -463,9 +463,10 @@ async def normal_google_live_composition(*, user_agent,
             or type(youtube_manual_live) is not bool
             or type(youtube_force_fresh_test_once) is not bool
             or type(youtube_max_queries) is not int
-            or not 1 <= youtube_max_queries <= 2
+            or not 1 <= youtube_max_queries <= len(DEFAULT_QUERY_PLAN.seeds)
             or (youtube_force_fresh_test_once and not youtube_manual_live)
-            or (youtube_manual_live and youtube_max_queries != 1)
+            or (youtube_manual_live
+                and youtube_max_queries != 1)
             or (postgres_environment is not None and not isinstance(postgres_environment, dict))
             or not isinstance(postgres_schema, str)):
         raise ValueError("explicit Google LIVE runtime and valid configuration required")
@@ -1343,10 +1344,12 @@ async def normal_google_live_composition(*, user_agent,
             shared_cache=cache,
             resolve_cache_grant=resolve_cache_grant,
             source_limits={YOUTUBE_SOURCE_ID: CollectionLimits(
-                max_queries=youtube_max_queries, max_pages_per_query=1,
-                max_requests=youtube_max_queries, max_retries_per_page=0,
+                max_queries=youtube_max_queries,
+                max_pages_per_query=1,
+                max_requests=youtube_max_queries,
+                max_retries_per_page=0,
                 deadline_seconds=youtube_deadline_seconds,
-                max_results=50,
+                max_results=max(1, 50 // youtube_max_queries),
                 result_byte_budget=MAX_YOUTUBE_BATCH_BYTES,
             )},
             resolve_provider_batch=resolve_youtube_provider_batch,

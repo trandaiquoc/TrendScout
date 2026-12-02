@@ -123,9 +123,9 @@ def main(argv=None):
     )
     parser.add_argument(
         "--youtube-owner-manual-live", action="store_true",
-        help=("Enable explicit owner-triggered YouTube LIVE development on the "
-              "designated local Linux or Windows 2 host; "
-              "normal schedule and internal YouTube caps are bypassed."),
+        help=("Enable owner-triggered YouTube LIVE on the designated local host; "
+              "each manual Fetch rotates one curated query and retains at most "
+              "50 video results."),
     )
     parser.add_argument(
         "--youtube-owner-force-fresh-test", action="store_true",

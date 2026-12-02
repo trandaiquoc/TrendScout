@@ -405,7 +405,10 @@ class D5SourceHandlers:
                         "request_timestamps": [
                             _jsonable(value) for value in row.request_timestamps
                         ],
-                        "next_page_available": row.reason == "PAGE_CAP_REACHED",
+                        "next_page_available": row.reason in {
+                            "PAGE_CAP_REACHED", "SAMPLE_LIMIT_REACHED",
+                        },
+                        "sample_limit_reached": row.reason == "SAMPLE_LIMIT_REACHED",
                         # The running checkpoint can hold a cursor, but the
                         # terminal receipt does not retain it for continuation.
                         "next_page_token_saved": False,
@@ -480,8 +483,7 @@ class D5SourceHandlers:
             == OWNER_FRESH_ACCEPTANCE_MARKER
         )
         manual_source_refresh = (
-            source_id == YOUTUBE_SOURCE_ID
-            and isinstance(getattr(context, "request_metadata", None), dict)
+            isinstance(getattr(context, "request_metadata", None), dict)
             and context.request_metadata.get("manual_source_refresh")
             == MANUAL_SOURCE_REFRESH_MARKER
         )
@@ -491,8 +493,8 @@ class D5SourceHandlers:
             isinstance(getattr(context, "request_metadata", None), dict)
             and context.request_metadata.get("cache_only") is True
         )
-        # A manual YouTube Fetch is an explicit request for current provider
-        # data. Keep the cache as a fallback if that request cannot run.
+        # A manual LIVE Fetch is an explicit request for current provider data.
+        # Keep cached data as a fallback if the provider cannot refresh it.
         force_fresh = acceptance_fresh or manual_source_refresh or owner_manual_fresh
         if owner_manual_fresh:
             # This local-launcher one-shot is consumed by the next user-triggered
