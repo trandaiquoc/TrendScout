@@ -998,7 +998,9 @@ async def normal_google_live_composition(*, user_agent,
 
                     budget = SerpApiAccountBudget(
                         account_client,
-                        cross_machine_reserve=config.cross_machine_reserve,
+                        cross_machine_reserve=(config.cross_machine_reserve
+                                               if (vercel_shared_live or vercel_postgres_runtime)
+                                               else 0),
                         on_snapshot=on_account_snapshot,
                     )
                     quota_state["status"] = "NOT_CHECKED"
@@ -1418,10 +1420,11 @@ async def normal_google_live_composition(*, user_agent,
             "credential_status": credential_status,
             "local_serpapi_daily_budget": config.serpapi_daily_budget,
             "local_serpapi_monthly_budget": config.serpapi_monthly_budget,
-            "cross_machine_reserve": config.cross_machine_reserve,
+            "cross_machine_reserve": (config.cross_machine_reserve
+                                       if (vercel_shared_live or vercel_postgres_runtime) else 0),
             "serp_max_queries_per_batch": 2,
             "serp_pages_per_query": 1,
-            "local_only": not (uses_firestore or uses_postgres),
+            "local_only": not (vercel_shared_live or vercel_postgres_runtime),
             "live_verified": False,
             "operational_state_status": (
                 "VERIFIED" if facade.postgres_live_state_ready else "UNVERIFIED"
@@ -1439,6 +1442,13 @@ async def normal_google_live_composition(*, user_agent,
                 (YOUTUBE_SOURCE_ID, YOUTUBE_REFRESH_STATE_KEY,
                  youtube_allow_initial_acceptance),
             ):
+                if not (vercel_shared_live or vercel_postgres_runtime):
+                    sources[source_id] = {
+                        "status": "USER_TRIGGERED_ONLY",
+                        "schedule_enforced": False,
+                        "user_triggered_only": True,
+                    }
+                    continue
                 if source_id == YOUTUBE_SOURCE_ID and youtube_manual_live:
                     sources[source_id] = {
                         "status": OWNER_MANUAL_LIVE,
@@ -1455,7 +1465,7 @@ async def normal_google_live_composition(*, user_agent,
             sources.update(schedule_metadata_for_sources(
                 store, schedules, utcnow(), state_snapshot=state_snapshot,
             ))
-            return {
+            metadata = {
                 "timezone": str(SCHEDULE_TIMEZONE),
                 "slots": [slot.strftime("%H:%M") for slot in SCHEDULE_SLOTS],
                 "slot_grace_minutes": int(SLOT_GRACE.total_seconds() // 60),
@@ -1467,6 +1477,9 @@ async def normal_google_live_composition(*, user_agent,
                 ),
                 "sources": sources,
             }
+            if not (vercel_shared_live or vercel_postgres_runtime):
+                return {"user_triggered_only": True, "sources": sources}
+            return metadata
 
         facade.refresh_schedule_metadata = refresh_schedule_metadata
 

@@ -223,8 +223,6 @@ function renderSerpApiProviderBudget(capabilities, translate) {
   const quota = capabilities?.google_quota || {};
   const provider = quota.provider_account || {};
   const workflow = capabilities?.google_workflow || {};
-  const googleAllocation = quota.serpapi_google || quota.serpapi;
-  const bingAllocation = quota.serpapi_bing;
   const format = (value) => Number.isInteger(value)
     ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(value)
     : translate('common.unavailable');
@@ -238,25 +236,9 @@ function renderSerpApiProviderBudget(capabilities, translate) {
     limit: format(provider.monthly_limit), used: format(provider.month_to_date_searches),
     remaining: format(provider.monthly_remaining ?? provider.total_remaining),
   }));
-  capabilityRow(values, translate('sources.provider-reserve'),
-    format(workflow.cross_machine_reserve));
   capabilityRow(values, translate('sources.provider-reset'),
     provider.plan_renewal_date || translate('common.unavailable'));
   capabilityRow(values, translate('sources.provider-checked'), checkedAt);
-  capabilityRow(values, translate('sources.google-allocation'),
-    googleAllocation?.monthly?.limit == null ? translate('common.unavailable')
-      : translate('sources.local-allocation-summary', {
-        limit: format(googleAllocation.monthly.limit),
-        used: format(googleAllocation.monthly.used),
-        remaining: format(googleAllocation.monthly.remaining),
-      }));
-  capabilityRow(values, translate('sources.bing-allocation'),
-    bingAllocation?.monthly?.limit == null ? translate('common.unavailable')
-      : translate('sources.local-allocation-summary', {
-        limit: format(bingAllocation.monthly.limit),
-        used: format(bingAllocation.monthly.used),
-        remaining: format(bingAllocation.monthly.remaining),
-      }));
 }
 
 function renderYouTubeBudget(capabilities, translate) {
@@ -603,17 +585,20 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
         const schedule = capabilities?.refresh_schedule?.sources?.[descriptor.source_id];
         const policy = capabilities?.refresh_schedule || {};
         if (schedule && schedule.status !== 'UNAVAILABLE') {
+          const userTriggered = schedule.user_triggered_only === true;
           const slots = Array.isArray(schedule.slots) ? schedule.slots.join(' · ') : '';
-          capabilityRow(list, translate('source.refresh-schedule'),
-            slots ? translate('source.refresh-schedule-summary', {
+          capabilityRow(list, translate('source.refresh-schedule'), userTriggered
+            ? translate('source.refresh-user-triggered')
+            : slots ? translate('source.refresh-schedule-summary', {
               slots,
               timezone: schedule.timezone || policy.timezone || 'Asia/Ho_Chi_Minh',
               spacing: schedule.minimum_spacing_hours || policy.minimum_spacing_hours || 8,
               count: schedule.max_attempts_per_day || policy.max_attempts_per_day || 3,
             }) : translate('common.unavailable'));
-          const next = schedule.initial_acceptance_available
-            ? translate('source.refresh-initial-available')
-            : scheduleTimestamp(schedule.next_eligible_at, schedule.timezone || policy.timezone);
+          const next = userTriggered ? translate('source.refresh-user-triggered')
+            : schedule.initial_acceptance_available
+              ? translate('source.refresh-initial-available')
+              : scheduleTimestamp(schedule.next_eligible_at, schedule.timezone || policy.timezone);
           capabilityRow(list, translate('source.refresh-next'),
             next || translate('common.unavailable'));
           capabilityRow(list, translate('source.refresh-last'),

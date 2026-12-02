@@ -340,6 +340,24 @@ class SerpApiAccountTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await client.aclose()
 
+    async def test_account_budget_with_zero_internal_reserve_uses_provider_remaining(self):
+        client = SerpApiAccountClient.offline_fixture(
+            FAKE_KEY,
+            transport=httpx.MockTransport(lambda _request: _account_response(
+                remaining=1, plan_remaining=1
+            )),
+            clock=lambda: NOW,
+        )
+        from app.sources.google_trends.budget import SerpApiAccountBudget
+
+        budget = SerpApiAccountBudget(client, cross_machine_reserve=0)
+        try:
+            snapshot = await budget.ensure_attempt_allowed()
+            self.assertEqual(snapshot["budget_status"], "AVAILABLE")
+            self.assertEqual(snapshot["total_remaining"], 1)
+        finally:
+            await client.aclose()
+
     def test_account_parser_rejects_incomplete_and_inactive_accounts(self):
         with self.assertRaises(SerpApiError):
             parse_account_response(
@@ -1126,7 +1144,7 @@ class GoogleRuntimeAndStorageTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(scopes), 1)
 
-    async def test_enabled_youtube_initial_acceptance_is_reported(self):
+    async def test_local_live_sources_are_user_triggered_without_schedule_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             state_dir = root / "google-state"
@@ -1149,15 +1167,15 @@ class GoogleRuntimeAndStorageTests(unittest.IsolatedAsyncioTestCase):
                 preserve_expired_data=True,
                 youtube_allow_initial_acceptance=True,
             ) as facade:
-                schedule = facade.refresh_schedule_metadata()["sources"][YOUTUBE_SOURCE_ID]
-                self.assertTrue(schedule["initial_acceptance_available"])
-                self.assertIsNone(schedule["last_attempt_at"])
-                self.assertEqual(
-                    datetime.fromisoformat(schedule["next_eligible_at"]).timestamp(),
-                    NOW.timestamp(),
-                )
+                refresh = facade.refresh_schedule_metadata()
+                self.assertTrue(refresh["user_triggered_only"])
+                self.assertNotIn("slots", refresh)
+                for source_id in (GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID):
+                    schedule = refresh["sources"][source_id]
+                    self.assertTrue(schedule["user_triggered_only"])
+                    self.assertFalse(schedule["schedule_enforced"])
 
-    async def test_owner_acceptance_preserves_expired_blobs_without_bypassing_schedule(self):
+    async def test_local_live_preserves_expired_blobs_without_unapproved_youtube(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             state_dir = root / "google-state"
@@ -1188,8 +1206,8 @@ class GoogleRuntimeAndStorageTests(unittest.IsolatedAsyncioTestCase):
                 youtube_max_queries=1,
             ) as facade:
                 schedule = facade.refresh_schedule_metadata()["sources"][YOUTUBE_SOURCE_ID]
-                self.assertFalse(schedule["initial_acceptance_available"])
-                self.assertIsNotNone(schedule["next_eligible_at"])
+                self.assertTrue(schedule["user_triggered_only"])
+                self.assertFalse(schedule["schedule_enforced"])
                 self.assertIsNone(facade.youtube_retention_cleanup)
 
             with closing(atomic._connect()) as connection:

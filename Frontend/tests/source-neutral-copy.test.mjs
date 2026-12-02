@@ -30,3 +30,12 @@ test('general Fetch and research copy stays source and runtime neutral in both l
     assert.doesNotMatch(catalog['fetch.live-ready'], /configured limits|giới hạn cấu hình/i);
   }
 });
+
+test('source quota copy reports provider state without advertising internal allocations', () => {
+  for (const catalog of [en, vi]) {
+    assert.match(catalog['sources.provider-title'], /provider|nhà cung cấp/i);
+    assert.match(catalog['sources.fetch-defaults-help'], /provider|nhà cung cấp/i);
+    assert.doesNotMatch(catalog['sources.fetch-defaults-help'], /quota limits|giới hạn ngân sách/i);
+    assert.doesNotMatch(catalog['sources.youtube-policy-note'], /NORMAL_DEMO|OWNER_MANUAL_LIVE|internal budgets|ngân sách riêng của ứng dụng|giới hạn nội bộ/i);
+  }
+});
