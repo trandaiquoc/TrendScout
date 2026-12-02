@@ -1084,6 +1084,13 @@ class PostgresCollectionStore(PostgresCollectionReader):
 
         return self._write(operation)
 
+    def update_fetch_algorithm_status(self, fetch_id, status):
+        def operation(db):
+            db.execute(sql.SQL("UPDATE {} SET algorithm_processing_status=%s WHERE dataset_id=%s")
+                .format(self._table("dataset_snapshots")), (status, fetch_id))
+
+        return self._write(operation)
+
     def persist_dataset_snapshot(self, dataset_id, *, status, data_mode, source_manifest,
                                  provider_record_count, received_record_count,
                                  retained_keyword_count, rejected_record_count,

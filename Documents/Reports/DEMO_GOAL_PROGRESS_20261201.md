@@ -246,6 +246,13 @@ Local acceptance: incomplete; no weighted score is assigned until the real-AI an
 
 **Local commit:** `feat: replace AI provider routing and relax demo limits`; committed locally only, no push or deploy.
 
+## Local DEMO continuation (2026-12-02 21:27 ICT)
+
+- Corrected processing-status persistence: after source algorithm analysis finishes, the snapshot now records its actual algorithm status before AI classification begins. This keeps algorithm evidence visible if the downstream AI job returns invalid output or needs recovery; it does not mark AI or the overall pipeline complete.
+- Verification: `tests/test_smart_collections.py` **69 passed**, 7 subtests passed; Ruff passed for the three changed Python modules. One Starlette deprecation warning remains. `git diff --check` is recorded after commit preparation.
+- This status correction does not resolve the live AI classification failure. The prior 4 `INVALID_OUTPUT` jobs and 115 pending jobs remain the latest provider evidence; no blind retry was made. Collection assignment, Top Hot, Product Opportunities and report persistence remain unverified.
+- Local DEMO score remains **45/100**. Production acceptance remains **57%**. No Production access, deploy or push.
+
 ## Local DEMO continuation (2026-12-02 19:59 ICT)
 
 - Read-only `git fetch origin` confirmed `origin/main` remains at `cc27857`; local `main` is one commit ahead at `1d3d0e6`, with no prior working-tree changes.

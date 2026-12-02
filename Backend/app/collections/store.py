@@ -2010,6 +2010,11 @@ class CollectionStore:
                 (fetch_id, "MODEL_UNAVAILABLE", available, skipped, error_code,
                  now(), eligible, cached_embeddings, inferred_embeddings))
 
+    def update_fetch_algorithm_status(self, fetch_id, status):
+        with self.connect() as db:
+            db.execute("UPDATE dataset_snapshots SET algorithm_processing_status=? WHERE dataset_id=?",
+                       (status, fetch_id))
+
     def persist_dataset_snapshot(self, dataset_id, *, status, data_mode, source_manifest,
                                  provider_record_count, received_record_count,
                                  retained_keyword_count, rejected_record_count,

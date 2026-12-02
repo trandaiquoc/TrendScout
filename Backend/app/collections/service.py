@@ -473,6 +473,9 @@ class CollectionService:
             }
         if analysis.get("analysis_status") == "IN_PROGRESS":
             analysis["analysis_status"] = "COMPLETED"
+        self.store.update_fetch_algorithm_status(
+            fetch_id, analysis.get("analysis_status", "UNKNOWN"),
+        )
         begin_phase("google_trends_analysis")
         trends_analysis = self._analyze_google_trends_keywords(
             records, sources=sources, cache_only=cached_context_only,
