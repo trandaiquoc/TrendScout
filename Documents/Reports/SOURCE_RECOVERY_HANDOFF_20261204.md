@@ -2,7 +2,8 @@
 
 **Snapshot:** 2026-12-04, 03:02 ICT
 **Goal status:** Incomplete; P1 passes, P2–P4 are partial or blocked, P5–P7 are not complete, and P8 is partial.
-**Repository:** `main` at `d5e4a44af0365f74000ca728f01df060ba0feffb`, pushed to `origin/main`.
+**Application code:** `d5e4a44af0365f74000ca728f01df060ba0feffb`, pushed to `origin/main`.
+**Handoff report:** this file; committed to `main` after the application release.
 **Production:** Vercel deployment `dpl_9WsJxBXGkZdYcFJ96ppsD3Yv63Gz`, READY, production aliases assigned.
 
 ## Summary
@@ -89,6 +90,7 @@ The authenticated Prisma Marketplace integration reports the active installation
 - Full regression suite: **not run**, per the Prisma Free/resource constraint.
 - Commit `d5e4a44` is on `origin/main`; working tree was clean before deployment.
 - Production deployment `dpl_9WsJxBXGkZdYcFJ96ppsD3Yv63Gz` is READY and aliases to `trend-scout-mu.vercel.app`, `trend-scout-rakoon1.vercel.app` and `trend-scout-git-main-rakoon1.vercel.app`.
+- The later report-only push triggered deployment `dpl_6wrPMtbrzMmWMgXgntQ7QoFWWtRs`, which Vercel marked `CANCELED`; the latest READY production code deployment remains `dpl_9WsJxBXGkZdYcFJ96ppsD3Yv63Gz` at `d5e4a44`.
 - After deployment, runtime, capabilities and health endpoints returned HTTP 200 JSON. Production database and model configuration match the stated Prisma/Groq/Cloudflare contract. Fetch and AI execution remain quota-gated.
 
 ## Remaining acceptance
