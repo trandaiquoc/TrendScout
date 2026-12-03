@@ -1205,9 +1205,16 @@ class PostgresCollectionStore(PostgresCollectionReader):
             "dataset_evidence_links_inserted": 0,
         }
         with db.cursor() as cursor:
-            cursor.executemany(sql.SQL("""INSERT INTO {} AS stored_source(
+            source_rows = sorted(source_names.items())
+            for offset in range(0, len(source_rows), 500):
+                batch = source_rows[offset:offset + 500]
+                values = sql.SQL(",").join(sql.SQL("(%s,%s,%s)") for _ in batch)
+                params = tuple(value for source_id, (display_name, policy) in batch
+                               for value in (source_id, display_name,
+                                             Jsonb({"retention_policy": policy})))
+                cursor.execute(sql.SQL("""INSERT INTO {} AS stored_source(
                     id,display_name,configuration)
-                VALUES (%s,%s,%s)
+                VALUES {}
                 ON CONFLICT(id) DO UPDATE SET
                     display_name=EXCLUDED.display_name,
                     configuration=stored_source.configuration || EXCLUDED.configuration,
@@ -1215,10 +1222,7 @@ class PostgresCollectionStore(PostgresCollectionReader):
                 WHERE stored_source.display_name IS DISTINCT FROM EXCLUDED.display_name
                    OR stored_source.configuration->'retention_policy'
                       IS DISTINCT FROM EXCLUDED.configuration->'retention_policy'""")
-                .format(self._table("sources")), [
-                    (source_id, display_name, Jsonb({"retention_policy": policy}))
-                    for source_id, (display_name, policy) in sorted(source_names.items())
-                ])
+                    .format(self._table("sources"), values), params)
 
             identifiers = list(by_id)
             existing_rows = db.execute(sql.SQL("""SELECT id,source_id,content_digest,query_scope,
@@ -1252,24 +1256,28 @@ class PostgresCollectionStore(PostgresCollectionReader):
                 if expiration_tightened or lineage_missing:
                     stats["source_evidence_updated_rows"] += 1
                     rows_to_write.append(row)
-            insert_evidence = sql.SQL("""INSERT INTO {} AS stored_evidence(
-                id,source_id,external_id,content_digest,
-                query_scope,geography,observed_at,collected_at,payload,expires_at)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                ON CONFLICT(id) DO UPDATE SET
-                    expires_at=LEAST(stored_evidence.expires_at,EXCLUDED.expires_at),
-                    payload=COALESCE(stored_evidence.payload,EXCLUDED.payload)""").format(
-                        self._table("source_evidence"))
             for offset in range(0, len(rows_to_write), 500):
                 batch = rows_to_write[offset:offset + 500]
-                cursor.executemany(insert_evidence, [(
-                    row["id"], row["source_id"], row.get("external_id"), row["content_digest"],
-                    Jsonb(row["query_scope"]),
-                    Jsonb(row["geography"]) if row.get("geography") is not None else None,
-                    row.get("observed_at"), row["collected_at"],
-                    Jsonb(row["payload"]) if row.get("payload") is not None else None,
-                    row["expires_at"],
-                ) for row in batch])
+                values = sql.SQL(",").join(sql.SQL("(" + ",".join(["%s"] * 10) + ")")
+                                            for _ in batch)
+                params = []
+                for row in batch:
+                    params.extend((
+                        row["id"], row["source_id"], row.get("external_id"), row["content_digest"],
+                        Jsonb(row["query_scope"]),
+                        Jsonb(row["geography"]) if row.get("geography") is not None else None,
+                        row.get("observed_at"), row["collected_at"],
+                        Jsonb(row["payload"]) if row.get("payload") is not None else None,
+                        row["expires_at"],
+                    ))
+                cursor.execute(sql.SQL("""INSERT INTO {} AS stored_evidence(
+                    id,source_id,external_id,content_digest,
+                    query_scope,geography,observed_at,collected_at,payload,expires_at)
+                    VALUES {}
+                    ON CONFLICT(id) DO UPDATE SET
+                        expires_at=LEAST(stored_evidence.expires_at,EXCLUDED.expires_at),
+                        payload=COALESCE(stored_evidence.payload,EXCLUDED.payload)""")
+                    .format(self._table("source_evidence"), values), params)
 
             requested_keyword_ids = sorted({keyword_id for row in rows
                                             for keyword_id in row.get("keyword_ids", ())})
@@ -1284,9 +1292,12 @@ class PostgresCollectionStore(PostgresCollectionReader):
                             for keyword_id in row.get("keyword_ids", ())
                             if keyword_id in existing_keyword_ids})
             for offset in range(0, len(links), 500):
-                cursor.executemany(sql.SQL("""INSERT INTO {}(evidence_id,keyword_id)
-                    VALUES (%s,%s) ON CONFLICT DO NOTHING""").format(self._table("evidence_keywords")),
-                    links[offset:offset + 500])
+                batch = links[offset:offset + 500]
+                values = sql.SQL(",").join(sql.SQL("(%s,%s)") for _ in batch)
+                cursor.execute(sql.SQL("""INSERT INTO {}(evidence_id,keyword_id)
+                    VALUES {} ON CONFLICT DO NOTHING""").format(
+                        self._table("evidence_keywords"), values),
+                    tuple(value for pair in batch for value in pair))
                 stats["evidence_keyword_links_inserted"] += max(cursor.rowcount, 0)
 
         if dataset_id is not None:
@@ -1301,10 +1312,17 @@ class PostgresCollectionStore(PostgresCollectionReader):
         if not rows:
             return 0
         with db.cursor() as cursor:
-            cursor.executemany(sql.SQL("""INSERT INTO {}(dataset_id,evidence_id)
-                VALUES (%s,%s) ON CONFLICT DO NOTHING""").format(self._table("dataset_evidence")),
-                [(dataset_id, row["id"]) for row in rows])
-            return max(cursor.rowcount, 0)
+            inserted = 0
+            evidence_ids = list(dict.fromkeys(row["id"] for row in rows))
+            for offset in range(0, len(evidence_ids), 500):
+                batch = evidence_ids[offset:offset + 500]
+                values = sql.SQL(",").join(sql.SQL("(%s,%s)") for _ in batch)
+                cursor.execute(sql.SQL("""INSERT INTO {}(dataset_id,evidence_id)
+                    VALUES {} ON CONFLICT DO NOTHING""").format(
+                        self._table("dataset_evidence"), values),
+                    tuple(value for evidence_id in batch for value in (dataset_id, evidence_id)))
+                inserted += max(cursor.rowcount, 0)
+            return inserted
 
     def create(self, data, *, created_by="USER", reason=""):
         identifier = str(uuid.uuid4())
@@ -2678,14 +2696,27 @@ class PostgresCollectionStore(PostgresCollectionReader):
         rows = self._read(lambda db: db.execute(sql.SQL("""WITH RECURSIVE topic_tree(id) AS (
                 SELECT id FROM {} WHERE id=%s
                 UNION ALL SELECT c.id FROM {} c JOIN topic_tree p ON c.parent_id=p.id
-            ) SELECT k.*,m.origin,m.pinned,m.score,m.reason,e.entity_id,e.entity_type,
+            ) SELECT k.*,
+                (SELECT se.id FROM {} ek JOIN {} se ON se.id=ek.evidence_id
+                    WHERE ek.keyword_id=k.id AND se.source_id=k.source
+                      AND se.query_scope->>'observation_date'=k.evidence->>'observation_date'
+                      AND (k.evidence->>'country_scope' IS NULL
+                           OR se.query_scope->>'country_scope'=k.evidence->>'country_scope')
+                      AND (k.evidence->>'access' IS NULL
+                           OR se.query_scope->>'access'=k.evidence->>'access')
+                      AND (k.evidence->>'project' IS NULL
+                           OR se.query_scope->>'project'=k.evidence->>'project')
+                    ORDER BY se.collected_at DESC,se.id LIMIT 1) AS top_hot_evidence_id,
+                m.origin,m.pinned,m.score,m.reason,e.entity_id,e.entity_type,
                 e.description AS entity_description,e.occupations AS entity_occupations,
                 e.category_ids AS entity_category_ids,e.source_url AS entity_source_url,
                 e.method AS entity_classification_method,cr.classification_status
             FROM {} m JOIN {} k ON k.id=m.keyword_id
             LEFT JOIN {} e ON e.keyword_id=k.id LEFT JOIN {} cr ON cr.keyword_id=k.id
             WHERE m.collection_id IN (SELECT id FROM topic_tree)""").format(
-                self._table("collections"), self._table("collections"), self._table("memberships"),
+                self._table("collections"), self._table("collections"),
+                self._table("evidence_keywords"), self._table("source_evidence"),
+                self._table("memberships"),
                 self._table("keywords"), self._table("entity_context"),
                 self._table("classification_results")) +
             (sql.SQL(" AND k.data_mode=%s") if self.data_mode_scope else sql.SQL("")) +

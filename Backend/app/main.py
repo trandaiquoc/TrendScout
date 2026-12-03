@@ -1494,7 +1494,7 @@ def create_app(
 
         for route in (
             "/keywords", "/industries", "/collections", "/products", "/trends", "/sources",
-            "/social", "/research", "/settings", "/runs", "/algorithms", "/quality",
+            "/social", "/research", "/settings", "/runs", "/reports", "/algorithms", "/quality",
         ):
             application.add_api_route(route, serve_frontend_index, methods=["GET"], include_in_schema=False)
         for route in ("/collections/{item_id}", "/sources/{item_id}", "/industries/{item_id}"):

@@ -28,6 +28,7 @@ from app.main import (
 )
 from app.normal_wikimedia_live_policy import GOOGLE_STATE_KEY, normal_google_live_policy
 from app.orchestration.normal_google_live_composition import (
+    _matches_postgres_previous_policy,
     _prepare_postgres_runtime,
     _serpapi_account_evidence_status,
     _should_run_youtube_retention_cleanup,
@@ -100,6 +101,96 @@ def _seed_cutover_readiness(connection, environment, schema, *, now):
 
 
 class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
+    def test_unknown_quota_policy_rebind_preserves_unknown_and_rejects_usage(self):
+        now = datetime.now(timezone.utc)
+        state = {
+            "schema": 1,
+            "policy_digest": "a" * 64,
+            "operational_enabled": True,
+            "jobs": {}, "keys": {}, "starts": [], "quota": {}, "inflight": {},
+            "quota_verification": {
+                "old_pool": {
+                    "daily": {"window": "old_pool:day:2026-12-03", "status": "UNKNOWN"},
+                    "monthly": {"window": "old_pool:month:2026-12", "status": "UNKNOWN"},
+                },
+            },
+        }
+
+        class MemoryAtomicStore:
+            def transact(self, _key, operation):
+                nonlocal state
+                state, result = operation(state)
+                return result
+
+        settings = GoogleLiveSettings()
+        policy = normal_google_live_policy(
+            serpapi_daily_budget=settings.serpapi_daily_budget,
+            serpapi_monthly_budget=settings.serpapi_monthly_budget,
+            rss_daily_budget=settings.rss_daily_budget,
+            rss_monthly_budget=settings.rss_monthly_budget,
+            fetch_starts_per_hour=settings.fetch_starts_per_hour,
+            bing_enabled=settings.paid_bing_approved,
+            bing_daily_budget=settings.bing_daily_budget,
+            youtube_enabled=True,
+        )
+        admission = PublicAdmission(
+            MemoryAtomicStore(), policy, state_key=GOOGLE_STATE_KEY,
+            require_quota_evidence=True,
+        )
+        result = admission.migrate_unobserved_policy_state(
+            authorization_note="GOAL_AUTHORIZED_UNKNOWN_QUOTA_REBIND_V1", now=now,
+        )
+        self.assertTrue(result["migrated"])
+        self.assertEqual(state["quota"], {})
+        self.assertEqual(state["starts"], [])
+        self.assertTrue(state["policy_migration_audit"][-1]["unknown_quota_status_preserved"])
+        admission.initialize_operational_state(now=now)
+        expected_unknown_pools = {"serpapi", "wikimedia", "youtube", "youtube_other"}
+        self.assertEqual(
+            admission.quota_unknown_pools(
+                source_ids=tuple(sorted(policy.enabled_sources)), now=now,
+            ),
+            tuple(sorted(expected_unknown_pools)),
+        )
+
+        state["quota"]["serpapi:day:2026-12-03"] = {"requests": 1, "cost": 1}
+        state["policy_digest"] = "b" * 64
+        with self.assertRaises(AdmissionDenied) as denied:
+            admission.migrate_unobserved_policy_state(
+                authorization_note="GOAL_AUTHORIZED_UNKNOWN_QUOTA_REBIND_V1", now=now,
+            )
+        self.assertEqual(denied.exception.code, "POLICY_MIGRATION_UNSAFE")
+
+    def test_owner_youtube_policy_matching_skips_predecessors_without_youtube(self):
+        settings = GoogleLiveSettings()
+
+        def policy(youtube_enabled):
+            return normal_google_live_policy(
+                serpapi_daily_budget=settings.serpapi_daily_budget,
+                serpapi_monthly_budget=settings.serpapi_monthly_budget,
+                rss_daily_budget=settings.rss_daily_budget,
+                rss_monthly_budget=settings.rss_monthly_budget,
+                fetch_starts_per_hour=settings.fetch_starts_per_hour,
+                bing_enabled=settings.paid_bing_approved,
+                bing_daily_budget=settings.bing_daily_budget,
+                youtube_enabled=youtube_enabled,
+            )
+
+        disabled = policy(False)
+        self.assertFalse(_matches_postgres_previous_policy(
+            object(), disabled, "irrelevant", youtube_manual_live=True,
+        ))
+
+        store = SimpleNamespace(transact=lambda _key, operation: operation({}))
+        enabled = policy(True)
+        digest = PublicAdmission(
+            store, enabled, state_key=GOOGLE_STATE_KEY,
+            owner_manual_youtube_live=True, require_quota_evidence=True,
+        ).policy_digest
+        self.assertTrue(_matches_postgres_previous_policy(
+            store, enabled, digest, youtube_manual_live=True,
+        ))
+
     def test_capability_get_validates_postgres_without_initializing_source_rows(self):
         environment = {"DATABASE_URL": "masked"}
         with patch(
@@ -519,6 +610,17 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                         postgres_schema=schema,
                     ) as facade:
                         self.assertTrue(facade.collection_service.fetch_model_inference_enabled)
+                        self.assertIs(facade.collection_service.ai_engine, facade.ai_service)
+                    async with postgres_live_composition(
+                        runtime_scope="LOCAL",
+                        user_agent="TrendScoutTest/1.0 (https://example.invalid)",
+                        google_settings=GoogleLiveSettings(),
+                        credential_provider=_NeverReadCredentials(),
+                        postgres_environment=environment,
+                        postgres_schema=schema,
+                        defer_ai_classification=True,
+                    ) as facade:
+                        self.assertFalse(facade.collection_service.fetch_model_inference_enabled)
                         self.assertIs(facade.collection_service.ai_engine, facade.ai_service)
                 self.assertIn(
                     "Vercel PostgreSQL write",

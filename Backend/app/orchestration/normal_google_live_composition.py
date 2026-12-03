@@ -104,6 +104,17 @@ _MAX_CACHE_RETENTION_SECONDS = 7 * 24 * 60 * 60
 _MAX_CANDIDATE_HISTORY = 5_000
 
 
+def _matches_postgres_previous_policy(store, candidate, policy_digest, *, youtube_manual_live):
+    """Match only constructible predecessors for the active owner authorization."""
+    if youtube_manual_live and YOUTUBE_SOURCE_ID not in candidate.enabled_sources:
+        return False
+    return PublicAdmission(
+        store, candidate, state_key=GOOGLE_STATE_KEY,
+        owner_manual_youtube_live=youtube_manual_live,
+        require_quota_evidence=True,
+    ).policy_digest == policy_digest
+
+
 def _shared_google_candidate_rows(cache, resolve_cache_grant, *, now, require_fresh=False):
     """Read Google candidates from the shared source cache for a bounded Bing run."""
     try:
@@ -649,11 +660,10 @@ async def normal_google_live_composition(*, user_agent,
             ),
         ]
         previous_lifetime_policy = next((candidate for candidate in previous_candidates
-            if PublicAdmission(
-                store, candidate, state_key=GOOGLE_STATE_KEY,
-                owner_manual_youtube_live=youtube_manual_live,
-                require_quota_evidence=True,
-            ).policy_digest == existing_state.get("policy_digest")), None)
+            if _matches_postgres_previous_policy(
+                store, candidate, existing_state.get("policy_digest"),
+                youtube_manual_live=youtube_manual_live,
+            )), None)
         legacy_policy = normal_google_live_policy(
             serpapi_daily_budget=10, serpapi_monthly_budget=10,
             rss_daily_budget=1, rss_monthly_budget=1,
@@ -662,9 +672,25 @@ async def normal_google_live_composition(*, user_agent,
         )
         legacy_digest = PublicAdmission(
             store, legacy_policy, state_key=GOOGLE_STATE_KEY,
-            owner_manual_youtube_live=youtube_manual_live,
+            # The owner authorization is runtime-only and excluded from the
+            # digest; this legacy predecessor intentionally has no YouTube.
+            owner_manual_youtube_live=False,
             require_quota_evidence=True,
         ).policy_digest
+
+        def rebind_unobserved_state():
+            try:
+                result = admission.migrate_unobserved_policy_state(
+                    authorization_note="GOAL_AUTHORIZED_UNKNOWN_QUOTA_REBIND_V1",
+                    now=utcnow(),
+                )
+            except AdmissionDenied:
+                return False
+            if result.get("migrated") is not True:
+                return False
+            admission.initialize_operational_state(now=utcnow())
+            return True
+
         if previous_lifetime_policy is not None:
             try:
                 admission.migrate_bounded_quota_policy(
@@ -787,7 +813,9 @@ async def normal_google_live_composition(*, user_agent,
                         "GOAL_AUTHORIZED_ADDITIVE_YOUTUBE_BUDGET_V1",
                     )
                 else:
-                    raise ValueError("stored Google LIVE policy does not match a supported local migration")
+                    if not rebind_unobserved_state():
+                        raise ValueError("stored Google LIVE policy does not match a supported local migration")
+                    existing_state = store.read_many([GOOGLE_STATE_KEY])[GOOGLE_STATE_KEY]
             elif config.fetch_starts_per_hour > 1:
                 old_capacity_policy = make_policy(
                     bing_enabled=False, youtube_enabled=False, fetch_starts_per_hour=1
@@ -808,9 +836,13 @@ async def normal_google_live_composition(*, user_agent,
                         "GOAL_AUTHORIZED_ADDITIVE_YOUTUBE_BUDGET_V1",
                     )
                 else:
-                    raise ValueError("stored Google LIVE policy does not match a supported local migration")
+                    if not rebind_unobserved_state():
+                        raise ValueError("stored Google LIVE policy does not match a supported local migration")
+                    existing_state = store.read_many([GOOGLE_STATE_KEY])[GOOGLE_STATE_KEY]
             else:
-                raise ValueError("stored Google LIVE policy does not match a supported local migration")
+                if not rebind_unobserved_state():
+                    raise ValueError("stored Google LIVE policy does not match a supported local migration")
+                existing_state = store.read_many([GOOGLE_STATE_KEY])[GOOGLE_STATE_KEY]
     runner = GuardedAttemptRunner(admission, clock=utcnow)
     cache = SharedCache(
         store,

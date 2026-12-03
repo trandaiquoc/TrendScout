@@ -56,11 +56,11 @@ class LocalLiveGuard:
         }
         product_read = method == "GET" and path in {
             "/api/v1/runtime", "/api/v1/analytics/overview", "/api/v1/dashboard/bootstrap",
-            "/api/v1/sources/library",
+            "/api/v1/sources/library", "/api/v1/taxonomy/categories",
             "/api/v1/scheduler", "/api/v1/runs/history",
         }
         ai_read = method == "GET" and (
-            path in {"/api/v1/ai/capabilities", "/api/v1/ai/product-ideas"}
+            path in {"/api/v1/ai/capabilities", "/api/v1/ai/product-ideas", "/api/v1/ai/jobs"}
             or re.fullmatch(r"/api/v1/ai/jobs/[A-Za-z0-9_-]{1,80}", path)
         )
         ai_write = (
@@ -70,6 +70,8 @@ class LocalLiveGuard:
             }
         ) or (method == "POST" and re.fullmatch(
             r"/api/v1/ai/jobs/[A-Za-z0-9_-]{1,80}/resume", path
+        )) or (method == "PATCH" and re.fullmatch(
+            r"/api/v1/ai/product-ideas/[a-f0-9]{32}", path
         )) or (method == "PATCH" and re.fullmatch(
             r"/api/v1/ai/proposals/[A-Za-z0-9_-]{1,128}", path
         ))
@@ -96,11 +98,14 @@ class LocalLiveGuard:
         frontend_page = method == "GET" and path.rstrip("/") in {
             "", "/keywords", "/collections", "/products", "/trends", "/sources",
             "/research", "/settings", "/runs", "/algorithms", "/quality",
-            "/privacy", "/terms", "/privacy.html", "/terms.html", "/policy.css",
+            "/privacy", "/terms", "/privacy.html", "/terms.html", "/policy.css", "/reports",
         }
         frontend_asset = method == "GET" and (
             path in {"/app.js", "/styles.css", "/phoenix.css", "/favicon.svg"}
             or path.startswith(("/modules/", "/assets/", "/licenses/"))
+        )
+        fetch_collection_recovery = method == "POST" and re.fullmatch(
+            r"/api/v1/fetches/[a-f0-9]{32}/collections", path
         )
         frontend_detail = method == "GET" and re.fullmatch(
             r"/(?:sources|collections|trends)/[^/]{1,128}", path
@@ -115,6 +120,7 @@ class LocalLiveGuard:
             or (method == "POST" and path == "/api/v1/fetches")
             or (method == "POST" and path == "/api/v1/fetches/history")
             or (method == "GET" and path.startswith("/api/v1/fetches/"))
+            or fetch_collection_recovery
             or collection_read or collection_write or algorithm_read or dataset_read
             or product_read or run_history_detail or scheduler_write
             or ai_read or ai_write

@@ -47,6 +47,7 @@
           <summary class="nav-link"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></span><span data-i18n="nav.advanced"></span></summary>
           <nav class="nav-advanced-list" aria-label="Advanced views">
             <a class="nav-link" href="/runs" data-route="runs" data-nav="runs"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span data-i18n="nav.runs"></span></a>
+            <a class="nav-link" href="/reports" data-route="reports" data-nav="reports"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7m-7 4h7"/></svg></span><span data-i18n="nav.reports"></span></a>
             <a class="nav-link" href="/algorithms" data-route="algorithms" data-nav="algorithms"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V5m0 14h17M7 15l4-4 3 2 5-6"/></svg></span><span data-i18n="nav.algorithms"></span></a>
           </nav>
         </details>
@@ -195,6 +196,16 @@
           </details>
           <div class="panel run-summary"><div class="panel-heading"><div><p class="section-kicker" data-i18n="runs.current-kicker"></p><h2 data-i18n="runs.current-title"></h2></div><span id="runs-state" class="pill pill--gray" data-i18n="common.unavailable"></span></div><dl class="detail-list detail-list--grid"><div><dt data-i18n="runs.run-id"></dt><dd id="runs-current" class="mono" data-i18n="common.unavailable"></dd></div><div><dt data-i18n="runs.keyword-count"></dt><dd id="runs-count" data-i18n="common.unavailable"></dd></div><div class="wide"><dt data-i18n="runs.coverage"></dt><dd id="runs-coverage" data-i18n="quality.not-measured"></dd></div></dl><div class="panel-actions"><a class="button button-secondary" href="/keywords" data-route="keywords" data-goto="keywords"><span data-i18n="runs.open-results"></span><span aria-hidden="true">→</span></a></div></div>
           <div id="notice" class="notice notice--warning" role="status" aria-live="polite" hidden></div>
+        </section>
+
+        <section class="view-panel" data-view="reports" hidden aria-labelledby="reports-heading">
+          <div class="page-heading"><div><p class="section-kicker" data-i18n="reports.kicker"></p><h1 id="reports-heading" data-i18n="reports.title"></h1><p data-i18n="reports.description"></p></div><span class="page-heading-mark" aria-hidden="true">▤</span></div>
+          <p class="fine-print" data-i18n="reports.boundary"></p>
+          <div class="panel reports-controls"><label for="reports-search" data-i18n="reports.search"></label><input id="reports-search" type="search" maxlength="100"><button id="reports-refresh" class="button button-secondary" type="button" data-i18n="runs.refresh"></button></div>
+          <p id="reports-status" class="fine-print" role="status" aria-live="polite"></p>
+          <section id="report-detail" class="panel report-detail" role="region" aria-live="polite" tabindex="-1" hidden></section>
+          <div id="reports-list" class="reports-list" aria-live="polite"></div>
+          <div class="panel-actions"><button id="reports-more" class="button button-secondary" type="button" hidden data-i18n="runs.load-more"></button></div>
         </section>
 
 

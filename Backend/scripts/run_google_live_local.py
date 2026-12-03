@@ -128,6 +128,10 @@ def main(argv=None):
               "50 video results."),
     )
     parser.add_argument(
+        "--defer-ai-classification", action="store_true",
+        help="Persist Fetch evidence and algorithm results, then stop before AI classification.",
+    )
+    parser.add_argument(
         "--youtube-owner-force-fresh-test", action="store_true",
         help=("Bypass YouTube cache once for the next selected Fetch; requires "
               "--youtube-owner-manual-live."),
@@ -198,6 +202,7 @@ def main(argv=None):
         "shared_firestore_client": firestore_client,
     }
     if settings.postgres_runtime_enabled:
+        composition_options["defer_ai_classification"] = arguments.defer_ai_classification
         composition_factory = partial(
             postgres_live_composition,
             runtime_scope="LOCAL",

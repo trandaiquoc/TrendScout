@@ -140,7 +140,12 @@ _UNSUPPORTED_COMMERCIAL_ASSERTION = re.compile(
     r"(?:is|are|was|were|will be|has been|have been)\s+"
     r"(?:high|low|strong|growing|increasing|increased|rising|guaranteed|profitable|"
     r"competitive|popular|surging|booming|proven|certain)\b|"
-    r"\b(?:buyers?|customers?)\s+(?:prefer|want|choose|purchase|buy|seek)\b|"
+    r"\b(?:buyers?|customers?|shoppers?|consumers?)\s+(?:prefer|want|choose|purchase|buy|seek)\b|"
+    r"\b(?:peak|high|strong|rising|growing|increased|surging|booming)\s+"
+    r"(?:demand|sales?|revenue|buyer interest|purchase intent)\b|"
+    r"\b(?:Vietnam|Vietnamese|United States|U\.?S\.?|US)\s+(?:excels?|speciali[sz]es|"
+    r"is\s+(?:known|renowned|famous)\s+for|has\s+(?:a\s+)?(?:strong|established|large|growing|robust)\s+"
+    r"(?:industry|supply chain|manufacturing base))\b|"
     r"\b(?:is|are|was|were|has been|have been)\s+(?:not\s+)?certified\b|"
     r"\bcertified\s+(?:product|goods?|item)\b",
     re.IGNORECASE,
@@ -631,6 +636,15 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
             if claim_reason:
                 raise InvalidAIOutput(claim_reason, field_path=f"{base_path}.{field}",
                                       expected_constraint="no_unverified_numeric_or_commercial_claim")
+        segment = row["consumer_segment"].casefold().strip()
+        if segment and not re.search(
+                r"\b(?:potential|hypothes(?:is|ized)|unvalidated|to be validated|validate through research)\b",
+                segment):
+            raise InvalidAIOutput(
+                "UNSUPPORTED_COMMERCIAL_CLAIM",
+                field_path=f"{base_path}.consumer_segment",
+                expected_constraint="research_segment_must_be_labeled_as_unvalidated",
+            )
         for field in list_fields:
             for item_index, item in enumerate(row[field]):
                 claim_reason = _unsupported_claim_reason(item)

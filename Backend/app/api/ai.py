@@ -455,6 +455,22 @@ def get_ai_job(job_id: str, request: Request):
     return result
 
 
+@router.get("/ai/jobs")
+def list_ai_jobs(request: Request,
+                 task: Literal["classification", "recommendations"] | None = Query(default=None),
+                 limit: int = Query(default=20, ge=1, le=100),
+                 offset: int = Query(default=0, ge=0, le=1_000_000)):
+    service = _service(request)
+    if service is None:
+        raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"})
+    try:
+        return service.list_jobs(task=task, limit=limit, offset=offset)
+    except ValueError:
+        raise HTTPException(422, {"code": "AI_JOB_LIST_INVALID"}) from None
+    except AIExecutionError as exc:
+        raise _error(exc) from None
+
+
 @router.post("/ai/jobs/{job_id}/resume")
 def resume_ai_job(job_id: str, request: Request):
     service = _service(request, write=True)

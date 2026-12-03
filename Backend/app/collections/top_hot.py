@@ -102,7 +102,8 @@ def build_collection_top_hot(records, *, collection_id, collection_name, generat
         )
         current = cohorts[scope].get(keyword_id)
         candidate = {"keyword_id": keyword_id, "keyword": keyword,
-                     "observed_value": value, "evidence_id": evidence.get("evidence_id")}
+                     "observed_value": value,
+                     "evidence_id": evidence.get("evidence_id") or record.get("top_hot_evidence_id")}
         if current is None or value > current["observed_value"]:
             cohorts[scope][keyword_id] = candidate
             rankable_ids.add(keyword_id)

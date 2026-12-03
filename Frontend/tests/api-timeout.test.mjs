@@ -47,6 +47,7 @@ test('slow Firestore-backed dashboard reads allow Vercel cold starts', async () 
     '/api/v1/runs/history?limit=5&cursor=',
     '/api/v1/runs/history/abc123',
     '/api/v1/ai/capabilities',
+    '/api/v1/ai/jobs?task=recommendations&limit=20&offset=0',
     '/api/v1/runtime',
     '/api/health',
     '/api/v1/capabilities',

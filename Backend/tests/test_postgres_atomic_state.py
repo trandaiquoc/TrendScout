@@ -30,6 +30,38 @@ def test_json_comparison_distinguishes_boolean_from_number():
     assert _same({"a": 1, "b": [2]}, {"b": [2], "a": 1})
 
 
+def test_checkpoint_updates_are_one_bulk_statement_and_skip_unchanged_rows():
+    class Connection:
+        calls = []
+
+        def execute(self, query, params=None):
+            self.calls.append((query, params))
+
+    connection = Connection()
+    store = PostgresAtomicStateStore({}, schema="trendscout")
+    old = {"jobs": {
+        f"job-{index}": {"source_checkpoints": {
+            "wikimedia": {"offset": index, "status": "PENDING"},
+        }} for index in range(50)
+    }, "counter": 0}
+    updated = {"jobs": {
+        key: {"source_checkpoints": {
+            source: {**checkpoint, "status": "COMPLETE"}
+            for source, checkpoint in job["source_checkpoints"].items()
+        }} for key, job in old["jobs"].items()
+    }, "counter": 0}
+
+    store._write(connection, "fixture", old, updated)
+
+    assert len(connection.calls) == 1
+    query, params = connection.calls[0]
+    assert "coordination_checkpoints" in query.as_string(None)
+    assert "unnest" in query.as_string(None)
+    assert len(params[1]) == 50
+    assert len(params[2]) == 50
+    assert len(params[3]) == 50
+
+
 def test_ambiguous_commit_is_not_reported_success():
     class Connection:
         def execute(self, *_args):

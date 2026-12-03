@@ -6,6 +6,7 @@ export const ROUTE_PATHS = Object.freeze({
   sources: '/sources',
   algorithms: '/algorithms',
   runs: '/runs',
+  reports: '/reports',
   settings: '/settings',
 });
 
@@ -17,6 +18,7 @@ const ROUTES = new Map([
   ['/sources', { page: 'sources', nav: 'sources' }],
   ['/algorithms', { page: 'algorithms', nav: 'algorithms' }],
   ['/runs', { page: 'runs', nav: 'runs' }],
+  ['/reports', { page: 'reports', nav: 'reports' }],
   ['/settings', { page: 'settings', nav: 'settings' }],
 ]);
 

@@ -632,6 +632,46 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["keyword_ids"], keyword_ids)
 
+    def test_oversized_adaptive_ai_job_is_partitioned_at_persistence_limit(self):
+        fetch_id = "ai-fetch-split-adaptive-job"
+        stamp = datetime.now(timezone.utc).isoformat()
+        self.store.begin_fetch_processing(fetch_id, [])
+        self.store.persist_dataset_snapshot(
+            fetch_id, status="SUCCESS", data_mode="LIVE", source_manifest=[],
+            provider_record_count=401, received_record_count=401, retained_keyword_count=401,
+            rejected_record_count=0, observation_start=None, observation_end=None,
+            fetched_at=stamp, quality_flags=[], processing_status="PROCESSING",
+            created_at=stamp,
+        )
+        keyword_ids = [f"keyword-{index}" for index in range(401)]
+        self.store.persist_fetch_ai_jobs(fetch_id, [
+            {"job_id": "ai_adaptive_oversized", "keyword_ids": keyword_ids,
+             "superseded_job_ids": ["ai_legacy_child"]},
+        ])
+
+        class CachedAI:
+            @staticmethod
+            def get_job(_job_id):
+                return None
+
+            @staticmethod
+            def classify_keyword_ids(_store, ids, *, job_id, automatic):
+                return {"job_id": job_id, "status": "COMPLETED", "processed": len(ids)}
+
+        result = CollectionService(self.store, ai_engine=CachedAI()).resume_fetch_ai_batch(fetch_id)
+
+        self.assertEqual(result["stage"], "CLASSIFYING_AI_CONTINUATION")
+        job, _created = self.store.collection_job(fetch_id)
+        entries = json.loads(job["ai_jobs"]) if isinstance(job["ai_jobs"], str) else job["ai_jobs"]
+        self.assertEqual([len(entry["keyword_ids"]) for entry in entries], [200, 200, 1])
+        self.assertEqual(
+            [identifier for entry in entries for identifier in entry["keyword_ids"]],
+            keyword_ids,
+        )
+        self.assertEqual(entries[0]["status"], "COMPLETED")
+        self.assertEqual(set(entries[0]["superseded_job_ids"]),
+                         {"ai_adaptive_oversized", "ai_legacy_child"})
+
     def test_collection_job_status_reads_only_the_first_incomplete_ai_state(self):
         from types import SimpleNamespace
 

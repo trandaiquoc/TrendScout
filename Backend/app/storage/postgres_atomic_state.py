@@ -16,7 +16,6 @@ from datetime import datetime, timezone
 
 import psycopg
 from psycopg import sql
-from psycopg.types.json import Jsonb
 
 from app.ports.atomic_state import CommitOutcomeUnknown
 from app.storage.postgres_connection import postgres_connection
@@ -242,62 +241,118 @@ class PostgresAtomicStateStore:
     def _write(self, connection, scope, previous, updated):
         old_fields, old_entries, old_checkpoints = _flatten(previous)
         fields, entries, checkpoints = _flatten(updated)
-        with connection.cursor() as cursor:
-            for (job_id, source_id) in old_checkpoints.keys() - checkpoints.keys():
-                cursor.execute(sql.SQL("DELETE FROM {} WHERE scope=%s AND job_id=%s AND source_id=%s")
-                               .format(self._table("coordination_checkpoints")), (scope, job_id, source_id))
-            for (field, item_key) in old_entries.keys() - entries.keys():
-                cursor.execute(sql.SQL("DELETE FROM {} WHERE scope=%s AND field=%s AND item_key=%s")
-                               .format(self._table("coordination_entries")), (scope, field, item_key))
-            for field in old_fields.keys() - fields.keys():
-                cursor.execute(sql.SQL("DELETE FROM {} WHERE scope=%s AND field=%s")
-                               .format(self._table("coordination_fields")), (scope, field))
-            for field, (mapping, value) in fields.items():
-                if field in old_fields and _same(old_fields[field], (mapping, value)):
-                    continue
-                cursor.execute(sql.SQL("""INSERT INTO {}(scope,field,is_mapping,value) VALUES (%s,%s,%s,%s)
-                    ON CONFLICT(scope,field) DO UPDATE SET is_mapping=EXCLUDED.is_mapping,value=EXCLUDED.value""")
-                    .format(self._table("coordination_fields")),
-                    (scope, field, mapping, None if mapping else Jsonb(value)))
-            for (field, item_key), (value, has_checkpoints) in entries.items():
-                if (field, item_key) in old_entries and _same(
-                    old_entries[(field, item_key)], (value, has_checkpoints)
-                ):
-                    continue
-                cursor.execute(sql.SQL("""INSERT INTO {}(scope,field,item_key,value,has_checkpoints)
-                    VALUES (%s,%s,%s,%s,%s) ON CONFLICT(scope,field,item_key) DO UPDATE
-                    SET value=EXCLUDED.value,has_checkpoints=EXCLUDED.has_checkpoints""")
-                    .format(self._table("coordination_entries")),
-                    (scope, field, item_key, Jsonb(value), has_checkpoints))
-            for (job_id, source_id), value in checkpoints.items():
-                if ((job_id, source_id) in old_checkpoints
-                        and _same(old_checkpoints[(job_id, source_id)], value)):
-                    continue
-                cursor.execute(sql.SQL("""INSERT INTO {}(scope,job_id,source_id,value) VALUES (%s,%s,%s,%s)
-                    ON CONFLICT(scope,job_id,source_id) DO UPDATE SET value=EXCLUDED.value""")
-                    .format(self._table("coordination_checkpoints")),
-                    (scope, job_id, source_id, Jsonb(value)))
-            cursor.execute(sql.SQL("DELETE FROM {} WHERE scope=%s")
-                           .format(self._table("source_payload_references")), (scope,))
-            references = _payload_references(updated)
-            if references:
-                # State can retain expired diagnostics after its blob is gone;
-                # only index present, still-readable content. The FK serializes
-                # a live insert against a concurrent payload deletion. One
-                # UNNEST insert keeps large reference sets to one round trip.
-                payload = self._table("source_payload_blobs")
-                cursor.execute(sql.SQL("""INSERT INTO {}(scope,reference_path,digest,retain_until)
-                    SELECT %s,reference.reference_path,payload.digest,
+        removed_checkpoints = old_checkpoints.keys() - checkpoints.keys()
+        if removed_checkpoints:
+            connection.execute(sql.SQL("""DELETE FROM {} WHERE scope=%s
+                AND (job_id,source_id) IN (SELECT * FROM unnest(%s::text[],%s::text[]))""")
+                .format(self._table("coordination_checkpoints")),
+                (scope, [key[0] for key in removed_checkpoints],
+                 [key[1] for key in removed_checkpoints]))
+        removed_entries = old_entries.keys() - entries.keys()
+        if removed_entries:
+            connection.execute(sql.SQL("""DELETE FROM {} WHERE scope=%s
+                AND (field,item_key) IN (SELECT * FROM unnest(%s::text[],%s::text[]))""")
+                .format(self._table("coordination_entries")),
+                (scope, [key[0] for key in removed_entries],
+                 [key[1] for key in removed_entries]))
+        removed_fields = old_fields.keys() - fields.keys()
+        if removed_fields:
+            connection.execute(sql.SQL("DELETE FROM {} WHERE scope=%s AND field=ANY(%s)")
+                               .format(self._table("coordination_fields")),
+                               (scope, list(removed_fields)))
+
+        changed_fields = [
+            (field, mapping, value if not mapping else None)
+            for field, (mapping, value) in fields.items()
+            if field not in old_fields or not _same(old_fields[field], (mapping, value))
+        ]
+        if changed_fields:
+            connection.execute(sql.SQL("""INSERT INTO {}(scope,field,is_mapping,value)
+                SELECT %s,field,is_mapping,value::jsonb FROM
+                    unnest(%s::text[],%s::boolean[],%s::text[])
+                    AS incoming(field,is_mapping,value)
+                ON CONFLICT(scope,field) DO UPDATE SET
+                    is_mapping=EXCLUDED.is_mapping,value=EXCLUDED.value""")
+                .format(self._table("coordination_fields")),
+                (scope, [row[0] for row in changed_fields],
+                 [row[1] for row in changed_fields],
+                 [json.dumps(row[2], ensure_ascii=False, allow_nan=False,
+                             separators=(",", ":")) if not row[1] else None
+                  for row in changed_fields]))
+
+        changed_entries = [
+            (field, item_key, value, has_checkpoints)
+            for (field, item_key), (value, has_checkpoints) in entries.items()
+            if ((field, item_key) not in old_entries or not _same(
+                old_entries[(field, item_key)], (value, has_checkpoints)
+            ))
+        ]
+        if changed_entries:
+            connection.execute(sql.SQL("""INSERT INTO {}(scope,field,item_key,value,has_checkpoints)
+                SELECT %s,field,item_key,value::jsonb,has_checkpoints FROM
+                    unnest(%s::text[],%s::text[],%s::text[],%s::boolean[])
+                    AS incoming(field,item_key,value,has_checkpoints)
+                ON CONFLICT(scope,field,item_key) DO UPDATE SET
+                    value=EXCLUDED.value,has_checkpoints=EXCLUDED.has_checkpoints""")
+                .format(self._table("coordination_entries")),
+                (scope, [row[0] for row in changed_entries],
+                 [row[1] for row in changed_entries],
+                 [json.dumps(row[2], ensure_ascii=False, allow_nan=False,
+                             separators=(",", ":")) for row in changed_entries],
+                 [row[3] for row in changed_entries]))
+
+        changed_checkpoints = [
+            (job_id, source_id, value)
+            for (job_id, source_id), value in checkpoints.items()
+            if ((job_id, source_id) not in old_checkpoints
+                    or not _same(old_checkpoints[(job_id, source_id)], value))
+        ]
+        if changed_checkpoints:
+            connection.execute(sql.SQL("""INSERT INTO {}(scope,job_id,source_id,value)
+                SELECT %s,job_id,source_id,value::jsonb FROM
+                    unnest(%s::text[],%s::text[],%s::text[])
+                    AS incoming(job_id,source_id,value)
+                ON CONFLICT(scope,job_id,source_id) DO UPDATE SET value=EXCLUDED.value""")
+                .format(self._table("coordination_checkpoints")),
+                (scope, [row[0] for row in changed_checkpoints],
+                 [row[1] for row in changed_checkpoints],
+                 [json.dumps(row[2], ensure_ascii=False, allow_nan=False,
+                             separators=(",", ":")) for row in changed_checkpoints]))
+
+        previous_references = _payload_references(previous)
+        references = _payload_references(updated)
+        if not references:
+            if previous_references:
+                connection.execute(sql.SQL("DELETE FROM {} WHERE scope=%s")
+                                   .format(self._table("source_payload_references")), (scope,))
+        else:
+            # State can retain expired diagnostics after its blob is gone;
+            # only index present, still-readable content. The single statement
+            # both removes absent/expired rows and upserts live rows. The join's
+            # FK serialization keeps concurrent payload deletion safe.
+            payload = self._table("source_payload_blobs")
+            connection.execute(sql.SQL("""WITH live_references AS MATERIALIZED (
+                    SELECT reference.reference_path,payload.digest,
                         LEAST(COALESCE(reference.retain_until,payload.retain_until),
-                              payload.retain_until)
+                              payload.retain_until) AS retain_until
                     FROM unnest(%s::text[],%s::text[],%s::timestamptz[])
                         AS reference(reference_path,digest,retain_until)
                     JOIN {} AS payload ON payload.digest=reference.digest::char(64)
                     WHERE LEAST(COALESCE(reference.retain_until,payload.retain_until),
-                                payload.retain_until)>clock_timestamp()""").format(
-                            self._table("source_payload_references"), payload),
-                    (scope, [item[0] for item in references],
-                     [item[1] for item in references], [item[2] for item in references]))
+                                payload.retain_until)>clock_timestamp()
+                ), removed AS (
+                    DELETE FROM {} AS stored WHERE stored.scope=%s
+                    AND NOT EXISTS (SELECT 1 FROM live_references live
+                                    WHERE live.reference_path=stored.reference_path)
+                )
+                INSERT INTO {}(scope,reference_path,digest,retain_until)
+                SELECT %s,reference_path,digest,retain_until FROM live_references
+                ON CONFLICT(scope,reference_path) DO UPDATE
+                SET digest=EXCLUDED.digest,retain_until=EXCLUDED.retain_until""").format(
+                    payload, self._table("source_payload_references"),
+                    self._table("source_payload_references")),
+                ([item[0] for item in references], [item[1] for item in references],
+                 [item[2] for item in references], scope, scope))
 
     def transact(self, key, operation):
         if not _valid_key(key) or not callable(operation):

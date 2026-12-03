@@ -767,6 +767,36 @@ class CollectionService:
                 except Exception:
                     return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
                             "error_code": "AI_STORAGE_UNAVAILABLE"}
+        # AI classification persistence reconciles at most 200 keywords in one
+        # transaction. Older recovery manifests can contain one adaptive job
+        # spanning the entire dataset, so split that job into durable children
+        # before handing it to the engine. Classification cache keys are
+        # independent of job IDs, allowing completed model outputs to be reused.
+        if len(entries) == 1:
+            oversized = entries[0]
+            oversized_ids = oversized.get("keyword_ids") if isinstance(oversized, dict) else None
+            if isinstance(oversized_ids, list) and len(oversized_ids) > 200:
+                prior_ids = {oversized["job_id"]}
+                prior_ids.update(value for value in oversized.get("superseded_job_ids", [])
+                                 if isinstance(value, str))
+                split_entries = []
+                for offset in range(0, len(oversized_ids), 200):
+                    chunk = oversized_ids[offset:offset + 200]
+                    child_id = "ai_" + uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"trendscout-fetch:{fetch_id}:adaptive-v2:{offset}:"
+                        + hashlib.sha256("\n".join(chunk).encode("utf-8")).hexdigest(),
+                    ).hex
+                    child = {"job_id": child_id, "keyword_ids": chunk}
+                    if offset == 0:
+                        child["superseded_job_ids"] = sorted(prior_ids - {child_id})
+                    split_entries.append(child)
+                entries = split_entries
+                try:
+                    self.store.update_fetch_job(fetch_id, {"ai_jobs": entries})
+                except Exception:
+                    return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE",
+                            "error_code": "AI_STORAGE_UNAVAILABLE"}
         transfer_check = getattr(self.ai_engine, "can_classify_item", None)
         restricted_count = job.get("policy_restricted_keyword_count", 0)
         if callable(transfer_check) and restricted_count == 0 and entries:

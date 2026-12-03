@@ -1,0 +1,228 @@
+import { getJson, requestJson } from './api.js';
+import { getLocale, t } from './i18n.js';
+import { formatNumber, formatTimestamp } from './format.js';
+
+const $ = (selector) => document.querySelector(selector);
+const PAGE_SIZE = 20;
+const element = (tag, text = null, className = '') => {
+  const node = document.createElement(tag);
+  if (text !== null && text !== undefined) node.textContent = String(text);
+  if (className) node.className = className;
+  return node;
+};
+const number = (value) => formatNumber(value, getLocale());
+const time = (value) => {
+  const result = formatTimestamp(value, getLocale());
+  return result === '—' ? t('common.unavailable') : result;
+};
+
+export function initializeReports() {
+  const state = { items: [], offset: 0, total: 0, loading: false, sequence: 0 };
+  const list = $('#reports-list');
+  const detail = $('#report-detail');
+  const status = $('#reports-status');
+
+  function renderList() {
+    const query = ($('#reports-search')?.value || '').trim().toLocaleLowerCase();
+    const visible = state.items.filter((item) => [item.job_id, item.status,
+      item.lineage?.model_provider?.provider_name, item.lineage?.model_provider?.resolved_model]
+      .filter(Boolean).join(' ').toLocaleLowerCase().includes(query));
+    if (!visible.length) {
+      list.replaceChildren(element('p', state.items.length ? t('reports.no-match') : t('reports.empty'), 'fine-print'));
+    } else {
+      list.replaceChildren(...visible.map((item) => {
+        const card = element('article', null, 'panel report-entry');
+        const heading = element('h2', item.job_id, 'mono');
+        const meta = element('p', `${t('reports.created')}: ${time(item.created_at)} · ${
+          t('reports.status-value', { value: item.status })} · ${t('reports.recommendations-count', {
+          count: item.result_available
+            ? number(item.recommendation_count ?? 0)
+            : t('common.unavailable'),
+        })}`, 'report-entry-meta');
+        const provider = item.lineage?.model_provider;
+        const attribution = provider?.provider_name
+          ? element('p', `${provider.provider_name} · ${provider.resolved_model || provider.requested_model || t('common.unavailable')}`, 'fine-print')
+          : element('p', t('reports.provider-unavailable'), 'fine-print');
+        const open = element('button', t('reports.open'), 'button button-secondary');
+        open.type = 'button';
+        open.dataset.reportId = item.job_id;
+        open.setAttribute('aria-controls', 'report-detail');
+        card.append(heading, meta, attribution, open);
+        return card;
+      }));
+    }
+    $('#reports-more').hidden = state.offset >= state.total;
+  }
+
+  function addText(parent, label, value) {
+    if (typeof value !== 'string' || !value.trim()) return;
+    const section = element('section', null, 'report-field');
+    section.append(element('h4', label), element('p', value));
+    parent.append(section);
+  }
+
+  function addList(parent, label, values) {
+    if (!Array.isArray(values) || !values.length) return;
+    const section = element('section', null, 'report-field');
+    section.append(element('h4', label));
+    const ul = element('ul');
+    values.forEach((value) => {
+      if (typeof value === 'string' && value.trim()) ul.append(element('li', value));
+    });
+    if (ul.childElementCount) {
+      section.append(ul);
+      parent.append(section);
+    }
+  }
+
+  function renderDetail(job, error = null) {
+    detail.hidden = false;
+    const title = element('h2', t('reports.detail-title'));
+    const identity = element('p', job.job_id || t('common.unavailable'), 'mono fine-print');
+    const stateLine = element('p', `${t('reports.status-value', { value: job.status || t('common.unavailable') })} · ${
+      t('reports.progress', { processed: number(job.processed || 0), total: number(job.progress?.total || 0) })}`, 'fine-print');
+    const close = element('button', t('reports.close'), 'button button-secondary');
+    close.type = 'button';
+    close.addEventListener('click', () => {
+      detail.hidden = true;
+      detail.replaceChildren();
+      const url = new URL(window.location.href);
+      url.searchParams.delete('job_id');
+      window.history.replaceState(null, '', url);
+      $('#reports-search')?.focus();
+    });
+    detail.replaceChildren(title, identity, stateLine, close);
+    if (error) {
+      detail.append(element('p', error, 'notice notice--warning'));
+      return;
+    }
+    const model = job.lineage?.model_provider || {};
+    const attribution = [model.provider_name, model.resolved_model || model.requested_model,
+      model.generation_id ? `${t('reports.generation')}: ${model.generation_id}` : null]
+      .filter(Boolean).join(' · ');
+    addText(detail, t('reports.provider'), attribution || t('reports.provider-unavailable'));
+    const lineage = job.lineage || {};
+    addText(detail, t('reports.prompt-version'), lineage.prompt_version || '');
+    addText(detail, t('reports.policy-version'), lineage.transfer_policy_version || lineage.policy_version || '');
+    if (job.result_expires_at) addText(detail, t('reports.expires'), time(job.result_expires_at));
+
+    const recommendations = job.report_result?.recommendations;
+    if (!Array.isArray(recommendations)) {
+      detail.append(element('p', t('reports.result-expired'), 'notice notice--info'));
+      return;
+    }
+    if (!recommendations.length) {
+      detail.append(element('p', t('reports.no-recommendations'), 'notice notice--info'));
+      return;
+    }
+    recommendations.forEach((recommendation, index) => {
+      const card = element('article', null, 'report-recommendation');
+      card.append(element('p', t('reports.hypothesis-caveat'), 'notice notice--warning'));
+      card.append(element('h3', recommendation.product_name));
+      addText(card, t('reports.category'), recommendation.product_category);
+      addText(card, t('reports.why'), recommendation.why_this_product);
+      addText(card, t('reports.consumer-segment'), recommendation.consumer_segment);
+      addText(card, t('reports.seasonality'), recommendation.seasonality);
+      addList(card, t('reports.materials'), recommendation.possible_materials);
+      addList(card, t('reports.manufacturing'), recommendation.manufacturing_considerations);
+      addList(card, t('reports.export'), recommendation.export_considerations);
+      addList(card, t('reports.competition'), recommendation.competition_risks);
+      addList(card, t('reports.ip'), recommendation.ip_risks);
+      addList(card, t('reports.regulatory'), recommendation.regulatory_risks);
+      addText(card, t('reports.uncertainty'), recommendation.uncertainty);
+      addList(card, t('reports.research-steps'), recommendation.research_steps);
+      addList(card, t('reports.related-keywords'), recommendation.related_keyword_ids);
+      addList(card, t('reports.evidence-ids'), recommendation.supporting_evidence_ids);
+      const save = element('button', t('reports.save-product'), 'button button-primary');
+      save.type = 'button';
+      save.dataset.saveReportJob = job.job_id;
+      save.dataset.recommendationIndex = String(index);
+      card.append(save);
+      detail.append(card);
+    });
+  }
+
+  async function openReport(jobId) {
+    if (!jobId) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('job_id', jobId);
+    window.history.replaceState(null, '', url);
+    detail.hidden = false;
+    detail.replaceChildren(element('p', t('common.loading'), 'fine-print'));
+    try {
+      const job = await getJson(`/api/v1/ai/jobs/${encodeURIComponent(jobId)}`, { locale: getLocale() });
+      renderDetail(job);
+    } catch (error) {
+      renderDetail({ job_id: jobId }, error?.message || t('reports.load-error'));
+    }
+    detail.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+
+  async function load({ append = false } = {}) {
+    if (state.loading) return;
+    state.loading = true;
+    const sequence = ++state.sequence;
+    status.textContent = t('common.loading');
+    if (!append) {
+      state.items = [];
+      state.offset = 0;
+      state.total = 0;
+    }
+    try {
+      const page = await getJson(`/api/v1/ai/jobs?task=recommendations&limit=${PAGE_SIZE}&offset=${state.offset}`, {
+        locale: getLocale(),
+      });
+      if (sequence !== state.sequence) return;
+      state.items = append ? [...state.items, ...(page.items || [])] : (page.items || []);
+      state.offset = state.items.length;
+      state.total = page.total || 0;
+      status.textContent = t('reports.count', { count: number(state.total) });
+      renderList();
+      const jobId = new URLSearchParams(window.location.search).get('job_id');
+      if (jobId) await openReport(jobId);
+    } catch (error) {
+      if (sequence !== state.sequence) return;
+      status.textContent = error?.message || t('reports.load-error');
+      if (!append) list.replaceChildren();
+      $('#reports-more').hidden = true;
+    } finally {
+      if (sequence === state.sequence) state.loading = false;
+    }
+  }
+
+  $('#reports-refresh').addEventListener('click', () => { detail.hidden = true; void load(); });
+  $('#reports-search').addEventListener('input', renderList);
+  $('#reports-more').addEventListener('click', () => void load({ append: true }));
+  list.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-report-id]');
+    if (button) void openReport(button.dataset.reportId);
+  });
+  detail.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-save-report-job]');
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const saved = await requestJson('/api/v1/ai/product-ideas', {
+        method: 'POST', locale: getLocale(),
+        body: { job_id: button.dataset.saveReportJob,
+          recommendation_index: Number(button.dataset.recommendationIndex) },
+      });
+      const link = element('a', t('reports.saved-product'), 'button button-secondary');
+      link.href = `/products?idea_id=${encodeURIComponent(saved.id)}`;
+      button.replaceWith(link);
+    } catch (error) {
+      button.disabled = false;
+      status.textContent = error?.message || t('reports.save-error');
+    }
+  });
+
+  return {
+    load,
+    relocalize() {
+      status.textContent = t('reports.count', { count: number(state.total) });
+      renderList();
+      const jobId = new URLSearchParams(window.location.search).get('job_id');
+      if (window.location.pathname === '/reports' && jobId) void openReport(jobId);
+    },
+  };
+}

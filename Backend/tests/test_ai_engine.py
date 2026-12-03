@@ -320,7 +320,7 @@ def recommendation_response(messages):
         "related_keyword_ids": [keyword["keyword_id"]],
         "supporting_evidence_ids": keyword["evidence_ids"][:1],
         "why_this_product": "The keyword suggests a useful product hypothesis for export research.",
-        "consumer_segment": "Shoppers interested in practical handcrafted accessories.",
+            "consumer_segment": "Potential practical shoppers; validate interest through research.",
         "seasonality": "Potential seasonal variation should be checked during research.",
         "possible_materials": ["Cotton canvas"],
         "manufacturing_considerations": ["Confirm supplier capacity and workmanship."],
@@ -362,7 +362,64 @@ class OutputContractTests(unittest.TestCase):
         self.assertIn("omit any detail that would require a numeric claim", prompt[0]["content"])
         self.assertIn("Do not infer a person's interests, values, endorsement, or product affinity",
                       prompt[0]["content"])
+        self.assertIn("Do not claim shoppers seek, prefer, want, or buy a product",
+                      prompt[0]["content"])
+        self.assertIn("unless that exact capability is supported by supplied evidence",
+                      prompt[0]["content"])
+        self.assertIn("If the input is a person, company, brand, media title", prompt[0]["content"])
+        self.assertIn("For a general commerce event, you may propose one adjacent tangible good",
+                      prompt[0]["content"])
         self.assertIn("return an empty recommendations array", prompt[0]["content"])
+
+    def test_recommendation_prompt_has_no_fixed_byte_cutoff(self):
+        service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
+                            utcnow=lambda: NOW)
+        messages = service._recommendation_messages([{
+            "keyword_id": "keyword-a", "context_note": "x" * 50_000,
+        }], "")
+        self.assertGreater(len(messages[1]["content"].encode("utf-8")), 48_000)
+
+    def test_recommendation_lineage_accepts_provider_chat_completion_ids(self):
+        verified = VerifiedModel(
+            model_id=MODEL_ID, provider_id="groq", provider_name="GroqCloud",
+            provider_tag="groqcloud", context_tokens=131_072,
+            max_output_tokens=65_536, supports_json_schema=True,
+        )
+        provider = SimpleNamespace(
+            last_generation_id="chatcmpl-f51b2cd2-bef7-417e-964e-a08f0b513c22",
+            last_resolved_model=MODEL_ID,
+        )
+        lineage = AIService._recommendation_model_lineage(
+            verified, provider, include_response=True,
+        )
+        self.assertEqual(lineage["status"], "RECORDED")
+        self.assertEqual(lineage["generation_id"], provider.last_generation_id)
+        provider.last_generation_id = "chatcmpl-private/token"
+        unsafe = AIService._recommendation_model_lineage(
+            verified, provider, include_response=True,
+        )
+        self.assertEqual(unsafe["status"], "PARTIAL")
+        self.assertNotIn("generation_id", unsafe)
+
+    def test_recommendation_lineage_accepts_cloudflare_model_identifiers(self):
+        model_id = "@cf/openai/gpt-oss-20b"
+        verified = VerifiedModel(
+            model_id=model_id, provider_id="cloudflare_workers_ai",
+            provider_name="Cloudflare Workers AI", provider_tag="cloudflare-workers-ai",
+            context_tokens=128_000, max_output_tokens=128_000,
+            supports_json_schema=True,
+        )
+        provider = SimpleNamespace(
+            last_generation_id="id-1796305362538",
+            last_resolved_model=model_id,
+        )
+        lineage = AIService._recommendation_model_lineage(
+            verified, provider, include_response=True,
+        )
+        self.assertEqual(lineage["status"], "RECORDED")
+        self.assertEqual(lineage["requested_model"], model_id)
+        self.assertEqual(lineage["resolved_model"], model_id)
+        self.assertEqual(lineage["generation_id"], provider.last_generation_id)
 
     def test_classification_proposal_allows_only_source_supported_numbers_in_name(self):
         value = {
@@ -476,6 +533,8 @@ class OutputContractTests(unittest.TestCase):
             "Estimated revenue of $50,000 is not verified.",
             "Profit margin of 30% is unsupported.",
             "Product is certified for export.",
+            "Vietnam excels in bamboo crafts; US shoppers seek eco-friendly kitchen tools.",
+            "Peak demand arrives during holiday sales.",
         )
         for narrative in unsupported:
             candidate = deepcopy(self.recommendation())
@@ -489,6 +548,21 @@ class OutputContractTests(unittest.TestCase):
             self.assertEqual(caught.exception.diagnostics["field_path"],
                              "recommendations[0].why_this_product")
             self.assertNotIn(narrative, repr(caught.exception.diagnostics))
+
+    def test_consumer_segment_must_be_a_labeled_research_hypothesis(self):
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0]["consumer_segment"] = (
+            "Eco-conscious families and gift buyers"
+        )
+        with self.assertRaises(InvalidAIOutput) as caught:
+            validate_recommendations(
+                candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+                evidence_by_keyword={"keyword-1": {"evidence-1"}},
+            )
+        self.assertEqual(caught.exception.diagnostics["reason_code"],
+                         "UNSUPPORTED_COMMERCIAL_CLAIM")
+        self.assertEqual(caught.exception.diagnostics["field_path"],
+                         "recommendations[0].consumer_segment")
 
     def test_recommendation_cannot_repeat_the_related_keyword_as_a_product(self):
         candidate = self.recommendation()
@@ -588,6 +662,55 @@ class OutputContractTests(unittest.TestCase):
                 collection_ids_by_short_id={1: "collection-a"},
             )
 
+    def test_compact_classification_keeps_supported_years_and_rejects_numeric_claims(self):
+        keywords = {1: "2026 NBA Cup", 2: "2026 NFL season"}
+        value = {
+            "existing": [],
+            "new": [{"name": "2026 Sports", "keywords": [1, 2]}],
+            "excluded": [], "unclassified": [],
+        }
+        result = validate_compact_classification(
+            value,
+            keyword_ids_by_short_id={1: "keyword-a", 2: "keyword-b"},
+            collection_ids_by_short_id={},
+            keyword_text_by_id={
+                "keyword-a": keywords[1], "keyword-b": keywords[2],
+            },
+        )
+        self.assertEqual(result["proposals"][0]["name"], "2026 Sports")
+        self.assertEqual(result["proposals"][0]["keyword_ids"], ["keyword-a", "keyword-b"])
+        self.assertEqual(result["classifications"][0]["reason"], "No Collection assigned.")
+
+        value["new"][0]["name"] = "2030 Sports"
+        with self.assertRaises(InvalidAIOutput) as caught:
+            validate_compact_classification(
+                value,
+                keyword_ids_by_short_id={1: "keyword-a", 2: "keyword-b"},
+                collection_ids_by_short_id={},
+                keyword_text_by_id={
+                    "keyword-a": keywords[1], "keyword-b": keywords[2],
+                },
+            )
+        self.assertEqual(caught.exception.diagnostics["reason_code"],
+                         "UNSUPPORTED_NUMERIC_CLAIM")
+        self.assertEqual(caught.exception.diagnostics["field_path"], "new[0].name")
+
+    def test_compact_classification_rejects_verbose_score_and_reason_fields(self):
+        value = {
+            "existing": [],
+            "new": [{"name": "Outdoor recreation", "keywords": [1, 2],
+                     "score": 0.9, "reason": "Short ID 1 is an exact match."}],
+            "excluded": [], "unclassified": [],
+        }
+        with self.assertRaises(InvalidAIOutput) as caught:
+            validate_compact_classification(
+                value,
+                keyword_ids_by_short_id={1: "keyword-a", 2: "keyword-b"},
+                collection_ids_by_short_id={},
+            )
+        self.assertEqual(caught.exception.diagnostics["reason_code"], "INVALID_OBJECT_FIELDS")
+        self.assertEqual(caught.exception.diagnostics["field_path"], "new[0]")
+
 
 class AIServiceTests(unittest.TestCase):
     def build(self, *, keywords=None, collections=None, responses=(), cfg=None, state=None):
@@ -596,6 +719,107 @@ class AIServiceTests(unittest.TestCase):
         atomic = state or MemoryAtomicState()
         service = AIService(atomic, config=cfg or config(), provider=provider, utcnow=lambda: NOW)
         return service, provider, store, atomic
+
+    def test_get_job_uses_read_only_state_access(self):
+        class ReadOnlyState:
+            def read_many(self, keys):
+                self.read_keys = list(keys)
+                return {keys[0]: {"jobs": {"job-read": {
+                    "job_id": "job-read", "task": "classification",
+                    "status": "DEFERRED", "input_ids": ["keyword-1"],
+                    "processed": 0, "attempt_count": 0,
+                }}}}
+
+            def transact(self, _key, _operation):
+                raise AssertionError("get_job must not take the coordination write lock")
+
+        state = ReadOnlyState()
+        service = AIService(state, config=config(), provider=FakeProvider(), utcnow=lambda: NOW)
+        result = service.get_job("job-read")
+
+        self.assertEqual(state.read_keys, ["trendscout-ai-engine-v1"])
+        self.assertEqual(result["status"], "DEFERRED")
+        self.assertEqual(result["progress"], {"processed": 0, "total": 1})
+
+    def test_list_jobs_is_read_only_filtered_and_returns_report_metadata(self):
+        class ReadOnlyState:
+            def read_many(self, keys):
+                self.read_keys = list(keys)
+                return {keys[0]: {"jobs": {
+                    "report-old": {"job_id": "report-old", "task": "recommendations",
+                        "status": "COMPLETED", "created_at": "2026-12-01T00:00:00+00:00",
+                        "input_ids": ["keyword-1"], "processed": 1,
+                        "result": {"recommendations": [{"product_name": "Tote"}]}},
+                    "report-new": {"job_id": "report-new", "task": "recommendations",
+                        "status": "COMPLETED", "created_at": "2026-12-02T00:00:00+00:00",
+                        "input_ids": ["keyword-2", "keyword-3"], "processed": 2,
+                        "result": {"recommendations": []}},
+                    "classify": {"job_id": "classify", "task": "classification",
+                        "status": "DEFERRED", "created_at": "2026-12-03T00:00:00+00:00",
+                        "input_ids": ["keyword-4"], "processed": 0},
+                }}}
+
+            def transact(self, _key, _operation):
+                raise AssertionError("job listing must use read-only state access")
+
+        state = ReadOnlyState()
+        service = AIService(state, config=config(), provider=FakeProvider(), utcnow=lambda: NOW)
+        result = service.list_jobs(task="recommendations", limit=1)
+        self.assertEqual(state.read_keys, ["trendscout-ai-engine-v1"])
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(result["items"][0]["job_id"], "report-new")
+        self.assertEqual(result["items"][0]["recommendation_count"], 0)
+        self.assertTrue(result["items"][0]["result_available"])
+        older = service.list_jobs(task="recommendations", limit=1, offset=1)
+        self.assertEqual(older["items"][0]["job_id"], "report-old")
+        self.assertEqual(service.list_jobs(task="classification")["items"][0]["job_id"], "classify")
+
+    def test_get_job_exposes_validated_product_report_result(self):
+        state = MemoryAtomicState()
+        state._states["trendscout-ai-engine-v1"] = {"jobs": {"product-report": {
+            "job_id": "product-report", "task": "recommendations", "status": "COMPLETED",
+            "input_ids": ["keyword-1"], "processed": 1,
+            "result": {"recommendations": [{"product_name": "Handwoven tote"}]},
+            "result_expires_at": (NOW + timedelta(days=1)).isoformat(),
+        }}}
+        service = AIService(state, config=config(), provider=FakeProvider(), utcnow=lambda: NOW)
+        result = service.get_job("product-report")
+        self.assertEqual(result["report_result"], {
+            "recommendations": [{"product_name": "Handwoven tote"}],
+        })
+        self.assertEqual(result["result_expires_at"], (NOW + timedelta(days=1)).isoformat())
+
+    def test_get_job_hides_expired_product_report_body(self):
+        state = MemoryAtomicState()
+        state._states["trendscout-ai-engine-v1"] = {"jobs": {"expired-report": {
+            "job_id": "expired-report", "task": "recommendations", "status": "COMPLETED",
+            "input_ids": ["keyword-1"], "processed": 1,
+            "result": {"recommendations": [{"product_name": "Expired hypothesis"}]},
+            "result_expires_at": (NOW - timedelta(seconds=1)).isoformat(),
+        }}}
+        service = AIService(state, config=config(), provider=FakeProvider(), utcnow=lambda: NOW)
+        result = service.get_job("expired-report")
+        self.assertIsNone(result["report_result"])
+        self.assertFalse(result["result_available"])
+        self.assertEqual(result["result_summary"]["proposal_count"], 0)
+
+    def test_call_json_uses_remaining_verified_context_for_output_budget(self):
+        provider = FakeProvider(['{"ok":true}'])
+        service = AIService(MemoryAtomicState(), config=config(), provider=provider,
+                            utcnow=lambda: NOW)
+        verified = VerifiedModel(
+            model_id=MODEL_ID, provider_id="test", provider_name="GroqCloud",
+            provider_tag="groqcloud", context_tokens=400,
+            max_output_tokens=300, supports_json_schema=True,
+        )
+        service._call_json(
+            job_id="context-budget", task="recommendations", model_id=MODEL_ID,
+            messages=[{"role": "user", "content": "test"}], schema=None,
+            output_cap=1000, verified=verified, attempt_id="attempt-context-budget",
+        )
+        self.assertEqual(len(provider.calls), 1)
+        self.assertGreater(provider.calls[0]["max_tokens"], 0)
+        self.assertLess(provider.calls[0]["max_tokens"], 300)
 
     def test_public_live_transfer_gate_exposes_classifiable_sources_to_orchestrator(self):
         service, _provider, _store, _atomic = self.build(cfg=public_data_config())

@@ -56,6 +56,7 @@ function requestTimeoutMs(path, requestedTimeoutMs) {
   const pathname = typeof path === 'string' ? path.split('?', 1)[0] : path;
   if (/^\/api\/v1\/collections\/jobs\/[^/]+\/resume$/.test(pathname)
       || pathname === '/api/v1/ai/recommendations'
+      || /^\/api\/v1\/ai\/jobs\/[^/]+$/.test(pathname)
       || /^\/api\/v1\/ai\/jobs\/[^/]+\/resume$/.test(pathname)) {
     return COLLECTION_CONTINUATION_TIMEOUT_MS;
   }
@@ -72,6 +73,7 @@ function requestTimeoutMs(path, requestedTimeoutMs) {
       || path === '/api/v1/datasets/latest'
       || path.startsWith('/api/v1/datasets/latest/')
       || pathname === '/api/v1/ai/product-ideas'
+      || pathname === '/api/v1/ai/jobs'
       || pathname === '/api/v1/dashboard/bootstrap'
       || path === '/api/v1/analytics/overview'
       || pathname === '/api/v1/algorithms/results'

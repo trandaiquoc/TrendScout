@@ -14,6 +14,10 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
         async def index():
             return {"ok": True}
 
+        @app.post("/api/v1/fetches/{fetch_id}/collections")
+        async def recover_fetch_collections(fetch_id: str):
+            return {"fetch_id": fetch_id, "status": "MODEL_UNAVAILABLE"}
+
         @app.get("/api/v1/collections/{collection_id}/keywords")
         async def collection_keywords(collection_id: str):
             return {"collection_id": collection_id}
@@ -62,6 +66,14 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
         async def ai_capabilities():
             return {"ok": True}
 
+        @app.get("/api/v1/ai/jobs")
+        async def ai_jobs():
+            return {"items": [], "total": 0}
+
+        @app.get("/api/v1/taxonomy/categories")
+        async def taxonomy_categories():
+            return {"items": []}
+
         @app.post("/api/v1/ai/classifications/reclassify")
         async def ai_reclassify():
             return {"ok": True}
@@ -69,6 +81,10 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
         @app.post("/api/v1/ai/product-ideas")
         async def create_ai_product_idea():
             return {"ok": True}
+
+        @app.patch("/api/v1/ai/product-ideas/{idea_id}")
+        async def patch_ai_product_idea(idea_id: str):
+            return {"idea_id": idea_id}
 
         @app.post("/api/v1/ai/jobs/{job_id}/resume")
         async def resume_ai_job(job_id: str):
@@ -92,6 +108,15 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
             headers={"Origin": "http://localhost"},
         )
         self.assertEqual(response.status_code, 200)
+
+    async def test_live_collection_checkpoint_recovery_is_allowed(self):
+        fetch_id = "a" * 32
+        response = await self.request(
+            url=f"http://localhost/api/v1/fetches/{fetch_id}/collections",
+            headers={"Origin": "http://localhost"}, method="POST",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["fetch_id"], fetch_id)
 
     async def test_hierarchical_topic_collection_reads_are_allowed(self):
         topic_id = "topic-a373d39f518501c4d5ddcc150a1e7d87"
@@ -142,8 +167,11 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
     async def test_ai_actions_and_proposal_lifecycle_are_allowed(self):
         for method, path in (
             ("GET", "/api/v1/ai/capabilities"),
+            ("GET", "/api/v1/ai/jobs"),
+            ("GET", "/api/v1/taxonomy/categories"),
             ("POST", "/api/v1/ai/classifications/reclassify"),
             ("POST", "/api/v1/ai/product-ideas"),
+            ("PATCH", "/api/v1/ai/product-ideas/0123456789abcdef0123456789abcdef"),
             ("POST", "/api/v1/ai/jobs/ai_0123456789/resume"),
             ("PATCH", "/api/v1/ai/proposals/prop_0123456789abcdef0123456789abcdef"),
             ("GET", "/api/v1/collections/suggestions/prop_0123456789abcdef0123456789abcdef"),

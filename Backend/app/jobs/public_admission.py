@@ -397,6 +397,66 @@ class PublicAdmission:
 
         return self.store.transact(self.state_key, operation)
 
+    def migrate_unobserved_policy_state(self, *, authorization_note: str,
+                                        now: datetime) -> dict:
+        """Rebind a blank ledger while retaining UNKNOWN provider quota status.
+
+        This is safe only before any job, reservation, idempotency key, start,
+        or quota counter exists and while every recorded quota window remains
+        UNKNOWN. It changes the policy digest without treating unknown usage as
+        zero or authorizing a paid request.
+        """
+        now = _utc(now)
+        if (not isinstance(authorization_note, str)
+                or not 12 <= len(authorization_note) <= 256
+                or "\x00" in authorization_note):
+            raise ValueError("auditable owner authorization is required")
+
+        def operation(state):
+            if not isinstance(state, dict) or state.get("schema") != 1:
+                raise AdmissionDenied("STATE_INVALID")
+            if state.get("policy_digest") == self.policy_digest:
+                return state, {"migrated": False, "reason": "ALREADY_CURRENT"}
+            if (state.get("operational_enabled") is not True
+                    or any(state.get(name) != empty for name, empty in (
+                        ("jobs", {}), ("keys", {}), ("inflight", {}),
+                        ("quota", {}), ("starts", []),
+                    ))):
+                raise AdmissionDenied("POLICY_MIGRATION_UNSAFE")
+            verification = state.get("quota_verification")
+            if not isinstance(verification, dict):
+                raise AdmissionDenied("POLICY_MIGRATION_UNSAFE")
+            for pool_state in verification.values():
+                if (not isinstance(pool_state, dict)
+                        or any(not isinstance(window, dict)
+                               or window.get("status") != "UNKNOWN"
+                               or window.get("evidence_source") is not None
+                               or window.get("verified_at") is not None
+                               for window in pool_state.values())):
+                    raise AdmissionDenied("POLICY_MIGRATION_UNSAFE")
+            audit = state.get("policy_migration_audit", [])
+            if not isinstance(audit, list) or len(audit) >= 32:
+                raise AdmissionDenied("POLICY_MIGRATION_AUDIT_UNAVAILABLE")
+            previous_digest = state.get("policy_digest")
+            if not isinstance(previous_digest, str):
+                raise AdmissionDenied("STATE_INVALID")
+            record = {
+                "schema": 1,
+                "at": now.isoformat(),
+                "from_policy_digest": previous_digest,
+                "to_policy_digest": self.policy_digest,
+                "authorization_note": authorization_note,
+                "quota_counters_preserved": True,
+                "unknown_quota_status_preserved": True,
+                "jobs_preserved": True,
+                "reservations_preserved": True,
+            }
+            state["policy_digest"] = self.policy_digest
+            state["policy_migration_audit"] = [*audit, record]
+            return state, {"migrated": True, **record}
+
+        return self.store.transact(self.state_key, operation)
+
     def migrate_legacy_google_live_policy(self, previous_policy: AdmissionPolicy, *,
                                           authorization_note: str,
                                           now: datetime) -> dict:

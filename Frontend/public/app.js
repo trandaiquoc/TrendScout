@@ -10,6 +10,7 @@ import { initializeTheme } from './modules/theme.js';
 import { initializeSettingsTabs, setSettingsScheduleAvailable } from './modules/settings-tabs.js';
 import { initializeAiUi } from './modules/ai-ui.js';
 import { initializeRunHistory } from './modules/run-history.js';
+import { initializeReports } from './modules/reports.js';
 import { pathForView, resolveLocation } from './modules/router.js';
 import { createSourceMark } from './modules/source-brand.js';
 
@@ -3216,7 +3217,7 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
     }
   });
   const advancedNavigation = $('.nav-advanced');
-  if (advancedNavigation) advancedNavigation.open = ['runs', 'algorithms'].includes(route.nav);
+  if (advancedNavigation) advancedNavigation.open = ['runs', 'reports', 'algorithms'].includes(route.nav);
   $('#breadcrumb-current').textContent = t(route.nav === 'overview' && selected === 'overview'
     ? `dashboard.${dashboardTab}` : 'nav.' + route.nav);
   setDashboardTab(dashboardTab, false);
@@ -3232,6 +3233,7 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
   if (shouldLoadView && selected === 'collections') loadCollections();
   if (shouldLoadView && selected === 'algorithms') loadAlgorithmCatalog();
   if (shouldLoadView && selected === 'runs') runHistory.load();
+  if (shouldLoadView && selected === 'reports') void reports.load();
   if (shouldLoadView && selected === 'settings') loadRuntimeStatus();
   if (route.focus) document.getElementById(route.focus)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   closeMobileNav();
@@ -3899,6 +3901,7 @@ function bindEvents() {
       void loadAnalytics(state.analytics, { includeDetails: state.analytics.view === 'full' });
     }
     runHistory.relocalize();
+    reports.relocalize();
     renderYoutubePolicySettings();
     if (state.activeNav === 'settings') loadRuntimeStatus();
     renderFetchPresentation();
@@ -3916,6 +3919,7 @@ const runHistory = initializeRunHistory({
   localizedRunType, localizedRunMode, localizedRunOutcome, localizedSourceName, localizedStatus,
   onResumeRecovery: resumeRecoveredFetch,
 });
+const reports = initializeReports();
 bindEvents();
 setMobileNav(false);
 document.documentElement.classList.remove('js-pending');

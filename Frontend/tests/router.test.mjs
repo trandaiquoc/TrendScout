@@ -24,6 +24,12 @@ test('clean routes resolve to a page and active navigation destination', () => {
     replace: true, legacy: true,
   });
   assert.equal(resolveLocation({ pathname: '/sources/google_web_serp' }).itemId, 'google_web_serp');
+  const report = resolveLocation({ pathname: '/reports', search: '?job_id=ai_example' });
+  assert.equal(report.page, 'reports');
+  assert.equal(report.nav, 'reports');
+  assert.equal(report.pathname, '/reports');
+  assert.equal(report.search, '?job_id=ai_example');
+  assert.equal(pathForView('reports'), '/reports');
 });
 
 test('legacy hashes migrate to clean paths while preserving query parameters', () => {
@@ -57,7 +63,7 @@ test('unknown paths fall back to overview without dropping the query', () => {
 });
 
 test('route names have no dashboard prefix', () => {
-  for (const name of ['overview', 'keywords', 'collections', 'products', 'sources', 'algorithms', 'runs', 'settings']) {
+  for (const name of ['overview', 'keywords', 'collections', 'products', 'sources', 'algorithms', 'runs', 'reports', 'settings']) {
     assert.equal(pathForView(name).includes('dashboard'), false);
   }
 });

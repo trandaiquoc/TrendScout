@@ -35,7 +35,9 @@ def build(records):
 
 
 def test_ranks_only_comparable_live_pageviews_and_labels_baseline_missing():
-    result = build([record(f"keyword-{index}", views=index * 100) for index in range(1, 7)])
+    records = [record(f"keyword-{index}", views=index * 100) for index in range(1, 7)]
+    records[-1]["top_hot_evidence_id"] = "source-evidence-6"
+    result = build(records)
 
     assert result["status"] == "AVAILABLE"
     assert result["trend_status"] == "INSUFFICIENT_BASELINE"
@@ -49,6 +51,7 @@ def test_ranks_only_comparable_live_pageviews_and_labels_baseline_missing():
     assert [item["keyword_id"] for item in cohort["items"]] == [
         "keyword-6", "keyword-5", "keyword-4", "keyword-3", "keyword-2",
     ]
+    assert cohort["items"][0]["evidence_id"] == "source-evidence-6"
     assert result["counts"] == {
         "eligible_keywords": 6, "rankable_keywords": 6, "unrankable_keywords": 0,
         "unrankable_reasons": {},

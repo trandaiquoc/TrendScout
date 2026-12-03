@@ -26,6 +26,7 @@ async def postgres_live_composition(
     youtube_force_fresh_test_once: bool = False,
     youtube_allow_initial_acceptance: bool = False,
     capability_metadata_request: bool = False,
+    defer_ai_classification: bool = False,
 ):
     """Build all application persistence services over one PostgreSQL schema.
 
@@ -41,6 +42,8 @@ async def postgres_live_composition(
         or not isinstance(postgres_schema, str)
         or not callable(utcnow)
         or type(capability_metadata_request) is not bool
+        or type(defer_ai_classification) is not bool
+        or (runtime_scope == "VERCEL" and defer_ai_classification)
         or (runtime_scope == "VERCEL" and os.environ.get("VERCEL") != "1")
         or (runtime_scope == "LOCAL" and os.environ.get("VERCEL"))
     ):
@@ -151,6 +154,7 @@ async def postgres_live_composition(
                 fetch_model_inference_enabled=(
                     ai_config.enabled
                     and ai_config.data_profile in {"PUBLIC_DATA", "STRICT_PRIVATE"}
+                    and not defer_ai_classification
                 ),
                 ai_engine=(facade.ai_service
                            if ai_config.enabled

@@ -41,12 +41,12 @@ class D2DashboardContractTests(unittest.TestCase):
         self.assertIn('data-theme="light"', html)
         self.assertIn("data-theme-toggle", html)
         self.assertIn("data-locale-toggle", html)
-        self.assertEqual(html.count("data-nav="), 8)
+        self.assertEqual(html.count("data-nav="), 9)
         self.assertIn('<nav id="workspace-nav"', html)
         self.assertEqual(len(re.findall(r'<a class="nav-link[^>]*data-nav=', html.split('<details class="nav-advanced">')[0])), 6)
         self.assertEqual(
             re.findall(r'data-nav="([^"]+)"', html),
-            ["overview", "keywords", "collections", "products", "sources", "settings", "runs", "algorithms"],
+            ["overview", "keywords", "collections", "products", "sources", "settings", "runs", "reports", "algorithms"],
         )
         self.assertIn('<details class="nav-advanced">', html)
         self.assertIn('data-view="overview"', html)
