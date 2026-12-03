@@ -354,11 +354,17 @@ class BingSavedCandidateHandler:
         receipt_state = saved if isinstance(saved, dict) else {}
         prior_records = receipt_state.get("records", [])
         completed_ids = receipt_state.get("completed_candidate_ids", [])
+        unknown_outcome_ids = receipt_state.get("unknown_outcome_candidate_ids", [])
         prior_requests = receipt_state.get("provider_request_count", 0)
         if (not isinstance(prior_records, list) or not isinstance(completed_ids, list)
+                or not isinstance(unknown_outcome_ids, list)
                 or type(prior_requests) is not int or prior_requests < 0
                 or any(not isinstance(item, dict) for item in prior_records)
-                or any(not isinstance(item, str) for item in completed_ids)):
+                or any(not isinstance(item, str) for item in completed_ids)
+                or any(not isinstance(item, str) for item in unknown_outcome_ids)
+                or len(completed_ids) != len(set(completed_ids))
+                or len(unknown_outcome_ids) != len(set(unknown_outcome_ids))
+                or set(completed_ids) & set(unknown_outcome_ids)):
             raise ValueError("saved Bing continuation checkpoint is invalid")
 
         raw_now = self.utcnow()
@@ -469,6 +475,8 @@ class BingSavedCandidateHandler:
         saved_candidate_ids = receipt_state.get("candidate_record_ids")
         if saved_candidate_ids is not None and saved_candidate_ids != current_candidate_ids:
             raise ValueError("saved Bing candidate set changed during continuation")
+        if not set((*completed_ids, *unknown_outcome_ids)) <= set(current_candidate_ids):
+            raise ValueError("saved Bing candidate receipt is outside the candidate manifest")
         manifest_digest = receipt_state.get("candidate_manifest_digest")
         recovery_digest = ((context.request_metadata or {}).get("candidate_manifest_digest")
                            if isinstance(context.request_metadata, dict) else None)
@@ -487,17 +495,21 @@ class BingSavedCandidateHandler:
         manifest_progress = ({
             "candidate_manifest_digest": manifest_digest,
         } if manifest_digest is not None else {})
+        manifest_progress["unknown_outcome_candidate_ids"] = list(unknown_outcome_ids)
         continuing = bool(completed_ids)
         remaining = [(candidate, serp_context)
                      for candidate, serp_context in zip(plan.candidates, plan.contexts)
-                     if candidate.record_id not in set(completed_ids)]
+                     if candidate.record_id not in set(completed_ids)
+                     and candidate.record_id not in set(unknown_outcome_ids)]
         if not remaining:
             return {
-                "status": "SUCCESS", "data_mode": self.gateway.data_mode,
+                "status": "PARTIAL" if unknown_outcome_ids else "SUCCESS",
+                "data_mode": self.gateway.data_mode,
                 "records": prior_records, "record_count": len(prior_records),
                 "coverage": {"discovery_mode": "SAVED_GOOGLE_CANDIDATE_BING_SERP",
                              "provider_request_count": prior_requests,
                              "completed_candidate_count": len(completed_ids),
+                             "unknown_outcome_candidate_count": len(unknown_outcome_ids),
                              "pending_candidate_count": 0},
                 "provider_request_count": prior_requests,
             }
@@ -828,7 +840,9 @@ class BingSavedCandidateHandler:
                     **coverage,
                     "completed_candidate_count": len(completed_ids),
                     "candidate_total": len(plan.candidates),
-                    "pending_candidate_count": len(plan.candidates) - len(completed_ids),
+                    "unknown_outcome_candidate_count": len(unknown_outcome_ids),
+                    "pending_candidate_count": (len(plan.candidates) - len(completed_ids)
+                                                - len(unknown_outcome_ids)),
                     "pending_candidate_id": candidate.record_id,
                     "provider_request_count": prior_requests + (
                         request_count if type(request_count) is int else 0
@@ -841,7 +855,7 @@ class BingSavedCandidateHandler:
         if not receipt_box:
             raise ValueError("Bing provider receipt was not persisted")
         candidate_result = receipt_box[0]
-        if len(completed_ids) + 1 < len(plan.candidates):
+        if len(completed_ids) + 1 + len(unknown_outcome_ids) < len(plan.candidates):
             return {"status": "CONTINUE"}
         records = [*prior_records, *candidate_result["records"]]
         total_requests = prior_requests + 1
@@ -851,7 +865,7 @@ class BingSavedCandidateHandler:
             for record in records
         )
         return {
-            "status": "PARTIAL" if rejected else "SUCCESS",
+            "status": "PARTIAL" if rejected or unknown_outcome_ids else "SUCCESS",
             "data_mode": self.gateway.data_mode,
             "delivery_state": "FRESH",
             "records": records,
@@ -860,7 +874,8 @@ class BingSavedCandidateHandler:
             "coverage": {
                 **candidate_result.get("coverage", {}),
                 "provider_request_count": total_requests,
-                "completed_candidate_count": total_requests,
+                    "completed_candidate_count": len(completed_ids) + 1,
+                "unknown_outcome_candidate_count": len(unknown_outcome_ids),
                 "pending_candidate_count": 0,
                 "candidate_total": len(plan.candidates),
             },

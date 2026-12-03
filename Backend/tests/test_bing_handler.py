@@ -296,6 +296,54 @@ class BingSavedCandidateHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["coverage"]["pending_candidate_count"], 1)
         self.assertEqual(len(checkpoints[-1]["bing_receipt"]["records"]), 1)
 
+    async def test_recovery_skips_unknown_outcome_candidate_and_finishes_partial(self):
+        insert_candidate(self.collections, "Woven storage basket")
+        plan = build_verification_plan(
+            _persisted_google_candidate_rows(self.collections, now=NOW),
+            policy_fingerprint=POLICY, started_at=NOW, recently_verified=frozenset(),
+        )
+        candidate_ids = [item.record_id for item in plan.candidates]
+        unknown_id, pending_id = candidate_ids
+        keyword_by_id = {item.record_id: item.keyword for item in plan.candidates}
+        manifest = [[
+            item.record_id, item.keyword, item.identity, item.source_id,
+            item.observed_at.isoformat(), item.fetched_at.isoformat(), item.reason,
+        ] for item in plan.candidates]
+        digest = hashlib.sha256(json.dumps(
+            manifest, ensure_ascii=False, separators=(",", ":"),
+        ).encode()).hexdigest()
+        checkpoints = []
+        result = await self.handler(work_context(
+            checkpointed=checkpoints,
+            request_metadata={
+                "sources": [BING_SOURCE_ID],
+                "manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER,
+                "recovery_of_job_id": "a" * 32,
+                "candidate_manifest_digest": digest,
+            },
+            resume_snapshot={"progress": {"bing_receipt": {
+                "plan_fingerprint": POLICY,
+                "candidate_record_ids": candidate_ids,
+                "candidate_manifest_digest": digest,
+                "completed_candidate_ids": [],
+                "unknown_outcome_candidate_ids": [unknown_id],
+                "records": [],
+                "candidate_total": len(candidate_ids),
+                "provider_request_count": 1,
+            }}},
+        ))
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertEqual(len(self.gateway.calls), 1)
+        self.assertEqual(self.gateway.calls[0]["context"].canonical_query,
+                         keyword_by_id[pending_id])
+        saved = checkpoints[-1]["bing_receipt"]
+        self.assertEqual(saved["unknown_outcome_candidate_ids"], [unknown_id])
+        self.assertEqual(saved["completed_candidate_ids"], [pending_id])
+        self.assertEqual(result["provider_request_count"], 2)
+        self.assertEqual(result["coverage"]["completed_candidate_count"], 1)
+        self.assertEqual(result["coverage"]["unknown_outcome_candidate_count"], 1)
+        self.assertEqual(result["coverage"]["pending_candidate_count"], 0)
+
     async def test_persisted_google_candidate_loader_enforces_live_retention(self):
         loaded = _persisted_google_candidate_rows(self.collections, now=NOW)
 

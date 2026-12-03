@@ -1852,16 +1852,29 @@ class PublicAdmission:
             job = state.get("jobs", {}).get(job_id)
             if not isinstance(job, dict) or job.get("job_id") != job_id:
                 raise AdmissionDenied("JOB_NOT_FOUND")
+            try:
+                expired_queued = (job.get("state") == "QUEUED"
+                                  and isinstance(job.get("expires_at"), str)
+                                  and _parse(job["expires_at"]) <= now)
+                active_lease = (isinstance(job.get("lease_until"), str)
+                                and _parse(job["lease_until"]) > now)
+            except (TypeError, ValueError):
+                raise AdmissionDenied("RECOVERY_PARENT_STATE_INVALID") from None
+            if (job.get("state") not in {"COMPLETED", "PARTIAL", "FAILED", "ABORTED", "EXPIRED"}
+                    and not expired_queued or job.get("owner") is not None or active_lease):
+                raise AdmissionDenied("RECOVERY_PARENT_NOT_TERMINAL")
             metadata = job.get("request_metadata")
-            if (not isinstance(metadata, dict)
-                    or metadata.get("sources") != [BING_SOURCE_ID]):
+            sources = metadata.get("sources") if isinstance(metadata, dict) else None
+            if (not isinstance(sources, list) or BING_SOURCE_ID not in sources
+                    or len(sources) != len(set(sources))):
                 raise AdmissionDenied("RECOVERY_PARENT_SCOPE_INVALID")
             checkpoints = job.get("source_checkpoints")
             checkpoint = checkpoints.get(BING_SOURCE_ID) if isinstance(checkpoints, dict) else None
             if (not isinstance(checkpoint, dict)
                     or checkpoint.get("snapshot_storage", "INLINE") != "INLINE"
                     or checkpoint.get("snapshot_ref") is not None
-                    or checkpoint.get("revision") != 1
+                    or type(checkpoint.get("revision")) is not int
+                    or checkpoint.get("revision") < 1
                     or checkpoint.get("data_mode") != "LIVE"):
                 raise AdmissionDenied("RECOVERY_CHECKPOINT_UNAVAILABLE")
             snapshot = checkpoint.get("snapshot")

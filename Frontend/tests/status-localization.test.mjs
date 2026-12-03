@@ -3,6 +3,20 @@ import test from 'node:test';
 
 import { en } from '../public/modules/i18n/en.js';
 import { vi } from '../public/modules/i18n/vi.js';
+import { relocalizeFetchSourceOptions } from '../public/modules/fetch.js';
+
+test('selected-source filter relocalizes its all-sources option', () => {
+  const option = { value: '', textContent: vi['fetch.source-all'] };
+  const source = { value: 'wikimedia_pageviews_top_per_country', textContent: 'Wikimedia' };
+  const select = { options: [option, source] };
+
+  relocalizeFetchSourceOptions(select, (key) => en[key] || key);
+  assert.equal(option.textContent, en['fetch.source-all']);
+  assert.equal(source.textContent, 'Wikimedia');
+
+  relocalizeFetchSourceOptions(select, (key) => vi[key] || key);
+  assert.equal(option.textContent, vi['fetch.source-all']);
+});
 
 test('persisted run statuses have translated labels in both supported locales', () => {
   for (const [locale, dictionary] of [['vi', vi], ['en', en]]) {

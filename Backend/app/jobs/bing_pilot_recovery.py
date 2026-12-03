@@ -245,3 +245,161 @@ class BingPilotRecovery:
             "slices": slices,
             "last_error": final_job.get("terminal_reason") if isinstance(final_job, dict) else None,
         }
+
+
+class BingCheckpointRecovery:
+    """Recover verified candidate receipts from a terminal multi-source LIVE job."""
+
+    def __init__(self, *, admission, worker, candidate_loader, resolve_grant,
+                 utcnow=lambda: datetime.now(timezone.utc)):
+        if (not callable(getattr(admission, "archive_job_for_bing_recovery", None))
+                or not callable(getattr(admission, "admit", None))
+                or not callable(candidate_loader) or not callable(resolve_grant)
+                or not callable(utcnow)
+                or not callable(getattr(getattr(worker, "journal", None),
+                                        "seed_unclaimed_recovery", None))):
+            raise TypeError("durable Bing recovery dependencies required")
+        self.admission = admission
+        self.worker = worker
+        self.candidate_loader = candidate_loader
+        self.resolve_grant = resolve_grant
+        self.utcnow = utcnow
+
+    def prepare(self, parent_job_id, *, expected_candidate_ids_digest=None):
+        """Archive the parent, preserve verified rows, and skip ambiguous attempts."""
+        now = self.utcnow().astimezone(timezone.utc)
+        archive = self.admission.archive_job_for_bing_recovery(parent_job_id, now=now)
+        parent = archive.get("job") if isinstance(archive, dict) else None
+        if (not isinstance(parent, dict) or parent.get("job_id") != parent_job_id
+                or _json_digest(parent) != archive.get("archive_digest")):
+            raise AdmissionDenied("RECOVERY_ARCHIVE_INVALID")
+        metadata = parent.get("request_metadata")
+        if (not isinstance(metadata, dict)
+                or BING_SOURCE_ID not in metadata.get("sources", [])):
+            raise AdmissionDenied("RECOVERY_PARENT_SCOPE_INVALID")
+        checkpoints = parent.get("source_checkpoints")
+        entry = checkpoints.get(BING_SOURCE_ID) if isinstance(checkpoints, dict) else None
+        snapshot = entry.get("snapshot") if isinstance(entry, dict) else None
+        if (not isinstance(entry, dict) or not isinstance(snapshot, dict)
+                or entry.get("snapshot_storage", "INLINE") != "INLINE"
+                or _json_digest(snapshot) != entry.get("digest")):
+            raise AdmissionDenied("RECOVERY_CHECKPOINT_INVALID")
+        progress = snapshot.get("progress")
+        receipt = progress.get("bing_receipt") if isinstance(progress, dict) else None
+        if not isinstance(receipt, dict):
+            raise AdmissionDenied("RECOVERY_RECEIPT_INVALID")
+
+        candidate_ids = receipt.get("candidate_record_ids")
+        completed_ids = receipt.get("completed_candidate_ids")
+        records = receipt.get("records")
+        candidate_total = receipt.get("candidate_total")
+        checkpoint_requests = receipt.get("provider_request_count")
+        reservations = parent.get("receipts")
+        if (not isinstance(candidate_ids, list) or not candidate_ids
+                or len(candidate_ids) != len(set(candidate_ids))
+                or any(not isinstance(value, str) or not value for value in candidate_ids)
+                or type(candidate_total) is not int or candidate_total != len(candidate_ids)
+                or not isinstance(completed_ids, list)
+                or len(completed_ids) != len(set(completed_ids))
+                or completed_ids != candidate_ids[:len(completed_ids)]
+                or not isinstance(records, list) or len(records) != len(completed_ids)
+                or type(checkpoint_requests) is not int
+                or checkpoint_requests != len(completed_ids)
+                or not isinstance(reservations, dict)):
+            raise AdmissionDenied("RECOVERY_RECEIPT_INVALID")
+        record_ids = []
+        for record in records:
+            verification = record.get("bing_verification") if isinstance(record, dict) else None
+            identifier = record.get("candidate_keyword_id") if isinstance(record, dict) else None
+            if (not isinstance(verification, dict) or verification.get("status") != "VERIFIED"
+                    or verification.get("rejected_result_count") != 0
+                    or identifier not in completed_ids):
+                raise AdmissionDenied("RECOVERY_RECEIPT_INVALID")
+            record_ids.append(identifier)
+        if len(record_ids) != len(set(record_ids)) or set(record_ids) != set(completed_ids):
+            raise AdmissionDenied("RECOVERY_RECEIPT_INVALID")
+
+        reservation_count = sum(
+            1 for item in reservations.values()
+            if isinstance(item, dict) and item.get("source_id") == BING_SOURCE_ID
+        )
+        if reservation_count < len(completed_ids) or reservation_count > candidate_total:
+            raise AdmissionDenied("RECOVERY_RESERVATIONS_INVALID")
+        unknown_ids = candidate_ids[len(completed_ids):reservation_count]
+
+        loaded = self.candidate_loader(now)
+        if not isinstance(loaded, (tuple, list)):
+            raise AdmissionDenied("GOOGLE_CANDIDATE_STORE_UNAVAILABLE")
+        plan = build_verification_plan(
+            tuple(loaded), policy_fingerprint=parent.get("plan_fingerprint"),
+            started_at=now, recently_verified=frozenset(),
+        )
+        if [item.record_id for item in plan.candidates] != candidate_ids:
+            raise AdmissionDenied("RECOVERY_CANDIDATE_MANIFEST_MISMATCH")
+        candidate_ids_digest = _json_digest(candidate_ids)
+        if (expected_candidate_ids_digest is not None
+                and expected_candidate_ids_digest != candidate_ids_digest):
+            raise AdmissionDenied("RECOVERY_CANDIDATE_MANIFEST_MISMATCH")
+        manifest_digest = _json_digest(_candidate_manifest(plan))
+        request_metadata = {
+            "sources": [BING_SOURCE_ID],
+            "manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER,
+            "recovery_of_job_id": parent_job_id,
+            "candidate_manifest_digest": manifest_digest,
+        }
+        accepted = self.admission.admit(
+            "bing-checkpoint-recovery-" + parent_job_id + "-v1",
+            now=now, request_metadata=request_metadata,
+        )
+        child = self.admission.read_job_unmetered(accepted["job_id"])
+        if not isinstance(child, dict):
+            raise AdmissionDenied("RECOVERY_CHILD_UNAVAILABLE")
+        grant = self.resolve_grant(BING_SOURCE_ID, now)
+        if grant is None:
+            raise AdmissionDenied("CHECKPOINT_POLICY_UNAVAILABLE")
+        saved = child.get("source_checkpoints", {}).get(BING_SOURCE_ID)
+        if saved is None:
+            recovery_snapshot = {
+                "schema": 1,
+                "source_id": BING_SOURCE_ID,
+                "data_mode": "LIVE",
+                "plan_fingerprint": self.admission.policy.plan_fingerprint,
+                "phase": "RUNNING",
+                "progress": {"bing_receipt": {
+                    "plan_fingerprint": self.admission.policy.plan_fingerprint,
+                    "candidate_record_ids": candidate_ids,
+                    "candidate_manifest_digest": manifest_digest,
+                    "completed_candidate_ids": completed_ids,
+                    "unknown_outcome_candidate_ids": unknown_ids,
+                    "records": records,
+                    "candidate_total": candidate_total,
+                    "provider_request_count": reservation_count,
+                }},
+            }
+            self.worker.journal.seed_unclaimed_recovery(
+                child["job_id"], source_id=BING_SOURCE_ID, grant=grant,
+                now=now, snapshot=recovery_snapshot,
+                recovery_of_job_id=parent_job_id, manifest_digest=manifest_digest,
+            )
+            child = self.admission.read_job_unmetered(child["job_id"])
+            saved = child.get("source_checkpoints", {}).get(BING_SOURCE_ID)
+        saved_receipt = (saved.get("snapshot", {}).get("progress", {}).get("bing_receipt")
+                         if isinstance(saved, dict) else None)
+        if (not isinstance(saved_receipt, dict)
+                or saved_receipt.get("candidate_manifest_digest") != manifest_digest
+                or saved_receipt.get("completed_candidate_ids") != completed_ids
+                or saved_receipt.get("unknown_outcome_candidate_ids") != unknown_ids):
+            raise AdmissionDenied("RECOVERY_CHILD_CHECKPOINT_MISMATCH")
+        return {
+            "recovery_job_id": child["job_id"],
+            "recovery_result": accepted["result"],
+            "parent_archived": True,
+            "archive_digest": archive["archive_digest"],
+            "candidate_total": candidate_total,
+            "completed_before_recovery": len(completed_ids),
+            "unknown_outcome_count": len(unknown_ids),
+            "pending_before_recovery": candidate_total - len(completed_ids) - len(unknown_ids),
+            "candidate_ids_digest": candidate_ids_digest,
+            "candidate_manifest_digest": manifest_digest,
+            "checkpoint_revision": saved.get("revision"),
+        }

@@ -55,6 +55,11 @@ export function liveFetchMessageKey(kind, requestKind = 'latest', sourceIds = []
   return messages[kind] || null;
 }
 
+export function relocalizeFetchSourceOptions(select, translate) {
+  const allSourcesOption = Array.from(select?.options || []).find((option) => option.value === '');
+  if (allSourcesOption) allSourcesOption.textContent = translate('fetch.source-all');
+}
+
 function isUncertainSubmissionError(error) {
   if (!(error instanceof ApiError)) return false;
   const code = error.body?.detail?.code || error.body?.code;

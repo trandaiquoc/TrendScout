@@ -2,7 +2,11 @@ import { ApiError, getJson, requestJson } from './modules/api.js';
 import { readDashboardSummary, saveDashboardSummary } from './modules/dashboard-summary-cache.js';
 import { buildProviderGrowthSummary } from './modules/dashboard-growth.js';
 import { acceptsDiscovery, cacheOnlySourceIds, canStartCacheOnly, canStartFetch, capabilityRetryDelayMs, defaultFetchSourceIds, enabledFetchSourceIds, isLocalLiveDemo, isRetryableCapabilityCheckError, isVercelSharedLive, loadCapabilities, readLastKnownCapabilities, renderFetchDefaults, renderSourceCapabilities, saveLastKnownCapabilities, showSourceDetail } from './modules/capabilities.js';
-import { PublicFetchController, liveFetchMessageKey } from './modules/fetch.js';
+import {
+  PublicFetchController,
+  liveFetchMessageKey,
+  relocalizeFetchSourceOptions,
+} from './modules/fetch.js';
 import { normalizeFetchProgress, normalizeYouTubeQuerySummary } from './modules/fetch-progress.js';
 import { formatDate, formatNumber, formatTimestamp } from './modules/format.js';
 import { applyLocale, getLocale, initializeLocale, t } from './modules/i18n.js';
@@ -3883,6 +3887,7 @@ function bindEvents() {
   });
   document.addEventListener('trendscout:locale', () => {
     updateNavigationLabels();
+    relocalizeFetchSourceOptions($('#fetch-source-select'), t);
     renderTopicCategoryOptions();
     if (state.activeView === 'overview') void loadDashboardHighlights();
     if (state.activeNav === 'algorithms') loadAlgorithmCatalog();
