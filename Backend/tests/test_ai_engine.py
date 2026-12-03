@@ -28,8 +28,10 @@ from app.ai.runtime import (
 from app.ai.schemas import (
     InvalidAIOutput,
     classification_schema_for,
+    compact_classification_schema_for,
     recommendation_schema_for,
     validate_classification,
+    validate_compact_classification,
     validate_recommendations,
 )
 from app.api.ai import (
@@ -293,13 +295,19 @@ def public_data_config(*, collection_ids=()):
 
 def classification_response(messages, *, collection_id=COLLECTION_ID, score=0.93, proposal=None):
     payload = json.loads(messages[1]["content"])
-    output = {
-        "classifications": [{
-            "keyword_id": row["id"], "collection_id": collection_id,
-            "score": score, "reason": "The keyword fits this existing topic.",
-        } for row in payload["keywords"]],
-        "proposals": [proposal(messages) if callable(proposal) else proposal] if proposal else [],
-    }
+    keyword_ids = [row["id"] for row in payload["keywords"]]
+    collection = payload["collections"][0] if (
+        collection_id == COLLECTION_ID and payload["collections"]
+    ) else None
+    output = {"existing": [], "new": [], "excluded": [], "unclassified": []}
+    proposed = proposal(messages) if callable(proposal) else proposal
+    if proposed:
+        output["new"] = [{"name": proposed["name"], "keywords": proposed["keyword_ids"]}]
+    elif collection_id is None:
+        output["unclassified"] = keyword_ids
+    else:
+        output["existing"] = [{"id": collection["id"] if collection else -1,
+                               "keywords": keyword_ids}]
     return json.dumps(output)
 
 
@@ -335,19 +343,16 @@ class OutputContractTests(unittest.TestCase):
             "evidence_ids": ["evidence-1"], "evidence_references": [],
             "evidence_coverage": [], "removed_collection_ids": [],
         }], [], public_data=False)
-        self.assertIn("do not return evidence IDs; the backend will attach current source evidence",
-                      prompt[0]["content"])
-        self.assertIn("In proposal descriptions and uncertainty fields, repeat digits only when they occur in a member keyword",
-                      prompt[0]["content"])
-        self.assertIn("A classification reason may repeat a number only when that exact number is part of the keyword text",
-                      prompt[0]["content"])
-        self.assertIn("A digit may appear in a Collection name only when that same number is part of a supporting keyword",
-                      prompt[0]["content"])
+        self.assertIn("Each input ID must appear exactly once", prompt[0]["content"])
+        self.assertIn("do not repeat keyword text, durable IDs, evidence IDs", prompt[0]["content"])
         keyword = json.loads(prompt[1]["content"])["keywords"][0]
         self.assertEqual(set(keyword), {
             "id", "display_keyword", "categories", "source_ids", "data_mode",
             "excluded_collection_ids",
         })
+        self.assertEqual(keyword["id"], 1)
+        self.assertNotIn("keyword-1", prompt[1]["content"])
+        self.assertNotIn("evidence-1", prompt[1]["content"])
 
     def test_recommendation_prompt_disallows_numeric_narrative_claims(self):
         service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
@@ -554,6 +559,34 @@ class OutputContractTests(unittest.TestCase):
             {"recommendations": []}, keyword_ids={"keyword-a"},
             evidence_ids={"evidence-a"}, evidence_by_keyword={"keyword-a": {"evidence-a"}},
         ), {"recommendations": []})
+
+    def test_compact_classification_buckets_validate_full_unique_coverage(self):
+        schema = compact_classification_schema_for(
+            keyword_ids={1, 2, 3, 4}, collection_ids={1},
+        )
+        self.assertEqual(schema["required"], ["existing", "new", "excluded", "unclassified"])
+        self.assertEqual(schema["properties"]["existing"]["items"]["properties"]["id"]["enum"], [1])
+        value = {
+            "existing": [{"id": 1, "keywords": [1, 2]}],
+            "new": [{"name": "Outdoor recreation", "keywords": [3, 4]}],
+            "excluded": [], "unclassified": [],
+        }
+        result = validate_compact_classification(
+            value,
+            keyword_ids_by_short_id={1: "kw-a", 2: "kw-b", 3: "kw-c", 4: "kw-d"},
+            collection_ids_by_short_id={1: "collection-a"},
+            keyword_text_by_id={"kw-c": "Hiking", "kw-d": "Camping"},
+        )
+        self.assertEqual({row["keyword_id"] for row in result["classifications"]},
+                         {"kw-a", "kw-b", "kw-c", "kw-d"})
+        self.assertEqual(result["classifications"][0]["score"], None)
+        self.assertEqual(result["proposals"][0]["keyword_ids"], ["kw-c", "kw-d"])
+        value["unclassified"] = [4]
+        with self.assertRaises(InvalidAIOutput):
+            validate_compact_classification(
+                value, keyword_ids_by_short_id={1: "kw-a", 2: "kw-b", 3: "kw-c", 4: "kw-d"},
+                collection_ids_by_short_id={1: "collection-a"},
+            )
 
 
 class AIServiceTests(unittest.TestCase):
@@ -1050,11 +1083,8 @@ class AIServiceTests(unittest.TestCase):
         def partial_classifications(messages):
             groups = json.loads(messages[1]["content"])["keywords"]
             return json.dumps({
-                "classifications": [{
-                    "keyword_id": groups[0]["id"], "collection_id": None,
-                    "score": 0.4, "reason": "No matching collection is supported.",
-                }],
-                "proposals": [],
+                "existing": [], "new": [], "excluded": [],
+                "unclassified": [groups[0]["id"]],
             })
 
         def no_assignment(messages):
@@ -1439,7 +1469,7 @@ class AIServiceTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "COMPLETED")
         payload = json.loads(provider.calls[0]["messages"][1]["content"])
-        self.assertEqual([row["id"] for row in payload["collections"]], [COLLECTION_ID])
+        self.assertEqual([row["id"] for row in payload["collections"]], [1])
         self.assertNotIn("confidential customer research", json.dumps(payload).casefold())
         self.assertNotIn("private@example.com", json.dumps(payload))
         self.assertNotIn("private-removal-feedback", json.dumps(payload))
@@ -1614,8 +1644,11 @@ class AIServiceTests(unittest.TestCase):
     def test_invalid_json_unknown_ids_and_unknown_collections_are_rejected(self):
         for response in (
             "not-json",
-            '{"classifications":[],"proposals":[]}',
-            lambda messages: classification_response(messages, collection_id="unknown-collection"),
+            '{"existing":[],"new":[],"excluded":[],"unclassified":[]}',
+            lambda _messages: json.dumps({
+                "existing": [{"id": 999, "keywords": [1]}], "new": [],
+                "excluded": [], "unclassified": [],
+            }),
         ):
             provider = FakeProvider([response])
             service = AIService(MemoryAtomicState(), config=config(), provider=provider,
