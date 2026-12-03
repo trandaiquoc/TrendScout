@@ -250,7 +250,7 @@ class PostgresCollectionReader:
             raise CollectionReadError("collection database read failed (connection)") from None
 
     def keyword_evidence_rows(self, *, source_id, project_prefix=None, data_mode=None,
-                              eligible_only=False, limit=5000):
+                              eligible_only=False, limit=5000, offset=0):
         """Read bounded source candidates without exposing a database connection."""
         if not isinstance(source_id, str) or not source_id.strip():
             raise ValueError("source_id is required")
@@ -264,6 +264,8 @@ class PostgresCollectionReader:
             raise TypeError("eligible_only must be a boolean")
         if type(limit) is not int or not 1 <= limit <= 5000:
             raise ValueError("limit must be between 1 and 5000")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
 
         conditions = [sql.SQL("source=%s")]
         parameters = [source_id]
@@ -276,13 +278,13 @@ class PostgresCollectionReader:
             parameters.extend((project_prefix, project_prefix))
         if eligible_only:
             conditions.append(sql.SQL("eligible=1"))
-        parameters.append(limit)
+        parameters.extend((limit, offset))
         where = sql.SQL(" AND ").join(conditions)
 
         def read(db):
             rows = db.execute(
                 sql.SQL("SELECT id,keyword,normalized,source,project,observed_at,data_mode,evidence,eligible "
-                        "FROM {} WHERE {} ORDER BY observed_at DESC,id LIMIT %s")
+                        "FROM {} WHERE {} ORDER BY observed_at DESC,id LIMIT %s OFFSET %s")
                 .format(self._table("keywords"), where), parameters,
             ).fetchall()
             result = []

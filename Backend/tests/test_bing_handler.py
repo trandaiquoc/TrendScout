@@ -20,11 +20,17 @@ from app.orchestration.normal_google_live_composition import (
     _google_candidate_rows,
     _persisted_google_candidate_rows,
 )
-from app.sources.bing_search.handler import BING_HTTP_TIMEOUT_SECONDS, BingSavedCandidateHandler
+from app.sources.bing_search.handler import (
+    BING_HTTP_TIMEOUT_SECONDS,
+    BingSavedCandidateHandler,
+    _read_saved_candidates,
+)
+from app.sources.bing_search.verification_plan import build_verification_plan
 from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID
 from app.sources.google_trends.trending_now import normalize_keyword
 from app.sources.live_gateway import GatewayError, GatewayPage
 from app.sources.refresh_eligibility import BING_REFRESH_STATE_KEY, reserve_manual_source_slot
+from app.sources.serpapi.errors import SerpApiError
 from app.sources.serpapi.models import ProviderPage
 from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
 
@@ -84,12 +90,13 @@ class FakeBingGateway:
         return gateway_page
 
 
-def work_context(now=NOW, *, checkpointed=None, request_metadata=None, job_id="b" * 32):
+def work_context(now=NOW, *, checkpointed=None, request_metadata=None, job_id="b" * 32,
+                 resume_snapshot=None):
     checkpointed = checkpointed if checkpointed is not None else []
     return SourceWorkContext(
         job_id=job_id, owner="test-worker", fence=1, source_id=BING_SOURCE_ID,
         plan_fingerprint=POLICY, job_expires_at=now + timedelta(minutes=5),
-        resume_snapshot=None, checkpoint=lambda value: checkpointed.append(value) or 1,
+        resume_snapshot=resume_snapshot, checkpoint=lambda value: checkpointed.append(value) or 1,
         heartbeat=lambda: "ok",
         request_metadata=request_metadata or {"sources": [BING_SOURCE_ID]},
     )
@@ -164,6 +171,130 @@ class BingSavedCandidateHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["records"][0]["candidate_keyword_id"], self.candidate["id"])
         self.assertEqual(self.gateway.calls[0]["context"].canonical_query, "Pleated tote")
         self.assertEqual(len(self.budget_calls), 1)
+
+    async def test_multiple_candidates_checkpoint_and_continue_without_repeating_passed_query(self):
+        second = insert_candidate(self.collections, "Woven storage basket")
+        checkpoints = []
+        first = await self.handler(work_context(checkpointed=checkpoints))
+        self.assertEqual(first, {"status": "CONTINUE"})
+        self.assertEqual(len(self.gateway.calls), 1)
+        first_query = self.gateway.calls[0]["context"].canonical_query
+        saved_progress = checkpoints[-1]
+        self.assertEqual(len(saved_progress["bing_receipt"]["records"]), 1)
+        self.assertEqual(len(saved_progress["bing_receipt"]["completed_candidate_ids"]), 1)
+
+        final = await self.handler(work_context(
+            checkpointed=checkpoints,
+            resume_snapshot={"progress": saved_progress},
+        ))
+        self.assertEqual(len(self.gateway.calls), 2)
+        self.assertNotEqual(self.gateway.calls[1]["context"].canonical_query, first_query)
+        self.assertEqual(final["status"], "SUCCESS")
+        self.assertEqual({item["candidate_keyword_id"] for item in final["records"]},
+                         {self.candidate["id"], second["id"]})
+        self.assertEqual(final["provider_request_count"], 2)
+        persisted = await CollectionService(self.collections).process_fetch(
+            "bing-continuation-persist", [{"source_id": BING_SOURCE_ID, **final}],
+        )
+        self.assertEqual(persisted["status"], "COMPLETED")
+        with self.collections.connect() as db:
+            stored = db.execute(
+                "SELECT id,observed_at,evidence FROM keywords WHERE id IN (?,?)",
+                (self.candidate["id"], second["id"]),
+            ).fetchall()
+        self.assertEqual(len(stored), 2)
+        for row in stored:
+            evidence = json.loads(row["evidence"])
+            self.assertEqual(evidence["bing_verification"]["status"], "VERIFIED")
+
+    async def test_recovery_manifest_skips_verified_candidate_and_survives_checkpoint(self):
+        second = insert_candidate(self.collections, "Woven storage basket")
+        rows, _, _ = _read_saved_candidates(self.collections, now=NOW)
+        plan = build_verification_plan(
+            tuple(rows), policy_fingerprint=POLICY, started_at=NOW,
+            recently_verified=frozenset(),
+        )
+        manifest = [[
+            item.record_id, item.keyword, item.identity, item.source_id,
+            item.observed_at.isoformat(), item.fetched_at.isoformat(), item.reason,
+        ] for item in plan.candidates]
+        digest = hashlib.sha256(json.dumps(
+            manifest, ensure_ascii=False, separators=(",", ":"),
+        ).encode()).hexdigest()
+        candidate_ids = [item.record_id for item in plan.candidates]
+        passed_id = next(item for item in candidate_ids if item in {
+            self.candidate["id"], second["id"],
+        })
+        pending_id = second["id"] if passed_id == self.candidate["id"] else self.candidate["id"]
+        historical = {
+            "candidate_keyword_id": passed_id,
+            "bing_verification": {"status": "VERIFIED"},
+        }
+        checkpointed = []
+        result = await self.handler(work_context(
+            checkpointed=checkpointed,
+            request_metadata={
+                "sources": [BING_SOURCE_ID],
+                "manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER,
+                "recovery_of_job_id": "a" * 32,
+                "candidate_manifest_digest": digest,
+            },
+            resume_snapshot={"progress": {"bing_receipt": {
+                "plan_fingerprint": POLICY,
+                "candidate_record_ids": candidate_ids,
+                "candidate_manifest_digest": digest,
+                "completed_candidate_ids": [passed_id],
+                "records": [historical],
+                "candidate_total": len(candidate_ids),
+                "provider_request_count": 1,
+            }}},
+        ))
+        self.assertEqual(result["status"], "SUCCESS")
+        self.assertEqual(len(self.gateway.calls), 1)
+        self.assertNotEqual(self.gateway.calls[0]["context"].canonical_query,
+                            "Pleated tote" if passed_id == self.candidate["id"]
+                            else "Woven storage basket")
+        saved = checkpointed[-1]["bing_receipt"]
+        self.assertEqual(saved["candidate_manifest_digest"], digest)
+        self.assertEqual(saved["completed_candidate_ids"], candidate_ids)
+        self.assertEqual(saved["provider_request_count"], 2)
+        self.assertEqual(result["records"][0], historical)
+        self.assertEqual(result["coverage"]["pending_candidate_count"], 0)
+        self.assertIn(pending_id, saved["completed_candidate_ids"])
+
+    async def test_provider_429_defers_with_retry_after_and_keeps_candidate_pending(self):
+        async def rate_limited(**_kwargs):
+            raise SerpApiError("RATE_LIMITED", status=429, retryable=True, retry_after=17)
+
+        self.gateway.fetch_page = rate_limited
+        checkpoints = []
+        result = await self.handler(work_context(checkpointed=checkpoints))
+        self.assertEqual(result["status"], "DEFERRED")
+        self.assertEqual(result["retry_at"], NOW + timedelta(seconds=17))
+        state = checkpoints[-1]["bing_receipt"]
+        self.assertEqual(state["pending_candidate_id"], self.candidate["id"])
+        self.assertEqual(state["completed_candidate_ids"], [])
+        self.assertEqual(state["records"], [])
+
+    async def test_timeout_on_later_candidate_is_not_pass_and_preserves_prior_receipt(self):
+        insert_candidate(self.collections, "Woven storage basket")
+        checkpoints = []
+        first = await self.handler(work_context(checkpointed=checkpoints))
+        self.assertEqual(first, {"status": "CONTINUE"})
+        prior = checkpoints[-1]["bing_receipt"]["records"]
+
+        async def timeout(**_kwargs):
+            raise SerpApiError("UPSTREAM_TIMEOUT", status=504)
+
+        self.gateway.fetch_page = timeout
+        result = await self.handler(work_context(
+            checkpointed=checkpoints,
+            resume_snapshot={"progress": checkpoints[-1]},
+        ))
+        self.assertEqual(result["status"], "FAILED")
+        self.assertEqual(result["records"], prior)
+        self.assertEqual(result["coverage"]["pending_candidate_count"], 1)
+        self.assertEqual(len(checkpoints[-1]["bing_receipt"]["records"]), 1)
 
     async def test_persisted_google_candidate_loader_enforces_live_retention(self):
         loaded = _persisted_google_candidate_rows(self.collections, now=NOW)
@@ -494,6 +625,24 @@ class BingSavedCandidateHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["status"], "SUCCESS")
         self.assertEqual(len(self.budget_calls), 1)
+        self.assertEqual(len(self.gateway.calls), 1)
+
+    async def test_local_manual_refresh_bypasses_internal_bing_cooldown(self):
+        reserve_manual_source_slot(
+            self.atomic, BING_REFRESH_STATE_KEY, NOW,
+            job_id="d" * 32,
+            error_code="BING_SCHEDULE_STATE_INVALID",
+        )
+        handler = BingSavedCandidateHandler(
+            gateway=self.gateway, collection_store=self.collections,
+            atomic_store=self.atomic, policy_fingerprint=POLICY,
+            utcnow=lambda: NOW, allow_local_manual_refresh_without_cooldown=True,
+        )
+        result = await handler(work_context(request_metadata={
+            "sources": [BING_SOURCE_ID],
+            "manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER,
+        }))
+        self.assertEqual(result["status"], "SUCCESS")
         self.assertEqual(len(self.gateway.calls), 1)
 
     async def test_owner_acceptance_bing_receipt_is_cached_for_a_new_provider_free_fetch(self):

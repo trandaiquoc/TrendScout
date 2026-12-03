@@ -1179,6 +1179,42 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(states, ["QUEUED", "QUEUED", "QUEUED", "COMPLETED"])
         self.assertEqual(status["attempts"], 1)
 
+    async def test_source_continuation_yields_same_job_with_running_receipt_checkpoint(self):
+        job_id = self.admission.admit(
+            "bing-candidate-continuation-key", now=self.clock(),
+            request_metadata={"sources": [BING_SOURCE_ID]},
+        )["job_id"]
+        seen = []
+
+        def handler(context):
+            seen.append(context.resume_snapshot)
+            if len(seen) == 1:
+                context.checkpoint({"bing_receipt": {
+                    "records": [{"candidate_keyword_id": "candidate-1"}],
+                    "completed_candidate_ids": ["candidate-1"],
+                }})
+                return {"status": "CONTINUE"}
+            self.assertEqual(
+                context.resume_snapshot["progress"]["bing_receipt"][
+                    "completed_candidate_ids"], ["candidate-1"],
+            )
+            return self.source_result(1)
+
+        worker = self.worker({source: handler for source in SOURCES})
+        first = await worker.run_once("bing-continuation-worker-1", job_id=job_id)
+        state = self.admission.read_job(job_id, now=self.clock())
+        self.assertEqual(first["state"], "QUEUED")
+        self.assertEqual(first["job_id"], job_id)
+        self.assertEqual(state["attempts"], 1)
+        self.assertEqual(
+            state["source_checkpoints"][BING_SOURCE_ID]["snapshot"]["phase"], "RUNNING",
+        )
+
+        second = await worker.run_once("bing-continuation-worker-2", job_id=job_id)
+        self.assertEqual(second["state"], "COMPLETED")
+        self.assertEqual(second["job_id"], job_id)
+        self.assertEqual(len(seen), 2)
+
     async def test_slice_continues_only_confirmed_zero_request_cached_sources(self):
         job_id = self.admit()
         order = (GOOGLE_SOURCE_ID, BING_SOURCE_ID,

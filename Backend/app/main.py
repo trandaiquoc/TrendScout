@@ -33,6 +33,12 @@ from app.api.scheduler import router as scheduler_router
 from app.collections.entity_context import WikimediaEntityContextResolver
 from app.composition import build_run_service, read_only_storage
 from app.local_live_guard import LocalLiveGuard
+from app.observability.postgres_diagnostics import (
+    RequestCorrelationMiddleware,
+    log_postgres_failure,
+    postgres_internal_error_response,
+    postgres_runtime_unavailable_response,
+)
 from app.orchestration.distributed_public_fetch import DistributedPublicFetch
 from app.orchestration.public_fetch import (
     FETCH_TTL_SECONDS,
@@ -878,11 +884,13 @@ class VercelSharedLiveMiddleware:
             context_entered = True
             composition_ready_at = perf_counter()
         except Exception as error:
-            _logger.error(
-                "Vercel PostgreSQL composition failed exception_class=%s error_code=%s reason=%s",
-                _safe_exception_class(error),
-                _safe_exception_code(error),
-                _safe_composition_reason(error),
+            log_postgres_failure(
+                _logger, Request(scope), error,
+                error_code=_safe_exception_code(error),
+                failure_phase="COMPOSITION",
+                latency_ms=max(0, min(
+                    int((perf_counter() - request_started_at) * 1000), 86_400_000
+                )),
             )
             if context_entered:
                 try:
@@ -1497,24 +1505,34 @@ def create_app(
     @application.exception_handler(StorageError)
     async def storage_error(_request: Request, _exc: StorageError):
         if settings.postgres_runtime_enabled:
-            return JSONResponse(
-                status_code=503,
-                content={"detail": {"code": "POSTGRES_RUNTIME_UNAVAILABLE"}},
-                headers={"Cache-Control": "no-store"},
-            )
+            return postgres_runtime_unavailable_response(_request, _exc)
         return JSONResponse(status_code=503, content={"detail": "Storage operation failed"})
 
     if settings.postgres_runtime_enabled:
+        import psycopg
+
         from app.collections.postgres_reads import CollectionReadError
         from app.collections.postgres_store import CollectionWriteError
+        from app.ports.atomic_state import CommitOutcomeUnknown
         from app.scheduling.postgres import ScheduleStorageError
-        from app.storage.postgres_atomic_state import PostgresCoordinationError
+        from app.storage.postgres_atomic_state import (
+            PostgresCoordinationError,
+            PostgresCoordinationStateError,
+        )
+        from app.storage.postgres_connection import PostgresConnectionError
 
-        async def postgres_storage_error(_request: Request, _exc: Exception):
-            return JSONResponse(
-                status_code=503,
-                content={"detail": {"code": "POSTGRES_RUNTIME_UNAVAILABLE"}},
-                headers={"Cache-Control": "no-store"},
+        async def postgres_storage_error(request: Request, exc: Exception):
+            return postgres_runtime_unavailable_response(request, exc)
+
+        async def postgres_unexpected_error(request: Request, exc: Exception):
+            error_code = (
+                "COMMIT_OUTCOME_UNKNOWN" if isinstance(exc, CommitOutcomeUnknown)
+                else getattr(exc, "code", None)
+            )
+            if isinstance(exc, PostgresCoordinationStateError):
+                error_code = "POSTGRES_COORDINATION_STATE_INVALID"
+            return postgres_internal_error_response(
+                request, exc, error_code=error_code,
             )
 
         for error_type in (
@@ -1524,7 +1542,17 @@ def create_app(
             PostgresCoordinationError,
         ):
             application.add_exception_handler(error_type, postgres_storage_error)
+        for error_type in (
+            CommitOutcomeUnknown,
+            PostgresConnectionError,
+            PostgresCoordinationStateError,
+            psycopg.Error,
+        ):
+            application.add_exception_handler(error_type, postgres_unexpected_error)
 
+    # Install last so request IDs also wrap Vercel's request-scoped composition
+    # middleware and its early 503 responses.
+    application.add_middleware(RequestCorrelationMiddleware)
     return LocalLiveGuard(application) if local_live_opt_in else application
 
 

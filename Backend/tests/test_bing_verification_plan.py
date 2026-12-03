@@ -27,10 +27,10 @@ def row(keyword, *, category="Fashion", source=GOOGLE_SOURCE_ID, observed="2026-
 
 
 class BingVerificationPlanTests(unittest.TestCase):
-    def test_selects_one_saved_candidate_and_binds_bing_request_parameters(self):
+    def test_selects_all_saved_candidates_and_binds_separate_bing_contexts(self):
         plan = build_verification_plan((row(" Pleated   tote "), row("other topic", category="Other")),
                                        policy_fingerprint="a" * 64, started_at=NOW)
-        self.assertEqual(len(plan.contexts), 1)
+        self.assertEqual(len(plan.contexts), 2)
         context = plan.contexts[0]
         self.assertEqual(context.source_id, BING_SOURCE_ID)
         self.assertEqual(plan.candidates[0].source_id, GOOGLE_SOURCE_ID)
@@ -40,6 +40,8 @@ class BingVerificationPlanTests(unittest.TestCase):
             "engine": "bing", "q": "Pleated tote", "mkt": "en-US",
             "first": 1, "output": "json",
         })
+        self.assertEqual(build_request_params(plan.contexts[1], initial_offset(plan.contexts[1]))[
+            "q"], "other topic")
 
     def test_deduplicates_normalized_identities_and_skips_recent_or_non_google_rows(self):
         duplicate_a = row("Portable throw", category="Home & Living")
@@ -65,6 +67,13 @@ class BingVerificationPlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_verification_plan((row("x"),), policy_fingerprint="d" * 64,
                                     started_at=datetime(2026, 11, 16))
+
+    def test_rejects_invalid_keyword_evidence(self):
+        invalid = row("not backed")
+        invalid["evidence"] = {"trend_clusters": []}
+        self.assertEqual(build_verification_plan(
+            (invalid,), policy_fingerprint="e" * 64, started_at=NOW,
+        ).candidates, ())
 
 
 if __name__ == "__main__":

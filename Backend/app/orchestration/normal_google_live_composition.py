@@ -136,10 +136,18 @@ def _persisted_google_candidate_rows(collection_store, *, now, strict=False):
             raise RuntimeError("PostgreSQL Google candidate reader is unavailable")
         return ()
     try:
-        rows = read_rows(
-            source_id=GOOGLE_SOURCE_ID, project_prefix="google_trends:",
-            data_mode="LIVE", eligible_only=True, limit=_MAX_CANDIDATE_HISTORY,
-        )
+        rows = []
+        offset = 0
+        while True:
+            page = read_rows(
+                source_id=GOOGLE_SOURCE_ID, project_prefix="google_trends:",
+                data_mode="LIVE", eligible_only=True, limit=_MAX_CANDIDATE_HISTORY,
+                offset=offset,
+            )
+            rows.extend(page)
+            if len(page) < _MAX_CANDIDATE_HISTORY:
+                break
+            offset += len(page)
     except Exception:
         if strict:
             raise
@@ -458,7 +466,8 @@ async def normal_google_live_composition(*, user_agent,
             or type(vercel_postgres_runtime) is not bool
             or type(capability_metadata_request) is not bool
             or (capability_metadata_request
-                and not (vercel_shared_live or vercel_postgres_runtime))
+                and not (vercel_shared_live or vercel_postgres_runtime
+                         or postgres_environment is not None and not vercel_environment))
             or type(youtube_allow_initial_acceptance) is not bool
             or type(youtube_manual_live) is not bool
             or type(youtube_force_fresh_test_once) is not bool
@@ -1192,6 +1201,9 @@ async def normal_google_live_composition(*, user_agent,
             ensure_paid_budget=None,
             utcnow=utcnow,
             allow_initial_acceptance=allow_initial_bing_acceptance,
+            allow_local_manual_refresh_without_cooldown=(
+                not (vercel_shared_live or vercel_postgres_runtime)
+            ),
             shared_cache=cache,
             resolve_cache_grant=resolve_cache_grant,
             # On Shared LIVE, the preceding Google source receipt is the
@@ -1401,6 +1413,9 @@ async def normal_google_live_composition(*, user_agent,
         # Runtime assembly must not independently choose SQLite for Collections
         # when this composition is backed by PostgreSQL.
         facade.collection_store = collection_store
+        facade.bing_candidate_loader = bing_candidate_loader
+        facade.serpapi_account_budget = budget
+        facade.resolve_source_checkpoint_grant = resolve_checkpoint
         if uses_postgres:
             facade.postgres_environment = dict(postgres_environment)
             facade.postgres_schema = postgres_schema

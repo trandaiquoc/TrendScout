@@ -89,7 +89,7 @@ async def postgres_live_composition(
             "youtube_manual_live": youtube_manual_live,
             "youtube_force_fresh_test_once": youtube_force_fresh_test_once,
             "youtube_allow_initial_acceptance": youtube_allow_initial_acceptance,
-            "capability_metadata_request": False,
+            "capability_metadata_request": capability_metadata_request,
             "vercel_postgres_runtime": False,
         }
 

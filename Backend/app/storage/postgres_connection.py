@@ -13,6 +13,7 @@ import hashlib
 import logging
 import re
 import threading
+import time
 from contextlib import ExitStack, contextmanager
 from typing import Iterator, Mapping
 
@@ -29,10 +30,25 @@ class PostgresConfigurationError(ValueError):
 class PostgresConnectionError(RuntimeError):
     """A PostgreSQL connection could not be established."""
 
-    def __init__(self, message: str, *, code: str = "POSTGRES_CONNECTION_FAILED"):
+    def __init__(self, message: str, *, code: str = "POSTGRES_CONNECTION_FAILED",
+                 exception_type: str | None = None, sqlstate: str | None = None,
+                 latency_ms: int | None = None):
         super().__init__(message)
         self.code = (code if isinstance(code, str) and _SAFE_ERROR_CODE.fullmatch(code)
                      else "POSTGRES_CONNECTION_FAILED")
+        self.exception_type = (
+            exception_type if isinstance(exception_type, str)
+            and _SAFE_ERROR_TYPE.fullmatch(exception_type) else None
+        )
+        self.sqlstate = (
+            sqlstate if isinstance(sqlstate, str) and _SAFE_SQLSTATE.fullmatch(sqlstate)
+            else None
+        )
+        self.failure_phase = "CONNECT"
+        self.latency_ms = (
+            latency_ms if type(latency_ms) is int and 0 <= latency_ms <= 86_400_000
+            else None
+        )
 
 
 _POOL_MAX_SIZE = 4
@@ -108,7 +124,7 @@ def _safe_exception_details(error: BaseException) -> list[str]:
     return details
 
 
-def _connection_error(name: str, error: Exception) -> PostgresConnectionError:
+def _connection_error(name: str, error: Exception, *, latency_ms=None) -> PostgresConnectionError:
     """Build a useful connection diagnostic without consulting the driver message."""
     details = _safe_exception_details(error)
     failure_codes = {
@@ -124,9 +140,16 @@ def _connection_error(name: str, error: Exception) -> PostgresConnectionError:
     code = next((failure_codes[detail] for detail in details if detail in failure_codes), None)
     if code is None and "PoolTimeout" in details:
         code = "POSTGRES_POOL_TIMEOUT"
+    exception_type = type(error).__name__
+    if not _SAFE_ERROR_TYPE.fullmatch(exception_type):
+        exception_type = "PostgresError"
+    sqlstate = getattr(error, "sqlstate", None)
     return PostgresConnectionError(
         f"{name} connection failed ({'; '.join(details)})",
         code=code or "POSTGRES_CONNECTION_FAILED",
+        exception_type=exception_type,
+        sqlstate=sqlstate,
+        latency_ms=latency_ms,
     )
 
 
@@ -203,6 +226,7 @@ def postgres_connection(
         raise PostgresConfigurationError(f"{name} is required")
     if direct:
         failure = None
+        started = time.perf_counter()
         try:
             connection = psycopg.connect(
                 url,
@@ -212,7 +236,11 @@ def postgres_connection(
                 prepare_threshold=None,
             )
         except Exception as error:
-            failure = _connection_error(name, error)
+            failure = _connection_error(
+                name, error,
+                latency_ms=max(0, min(int((time.perf_counter() - started) * 1000),
+                                      86_400_000)),
+            )
         if failure is not None:
             raise failure from None
         try:
@@ -222,21 +250,31 @@ def postgres_connection(
         return
 
     failure = None
+    started = time.perf_counter()
     try:
         pool = _pool_for(url)
     except Exception as error:
-        failure = _connection_error(name, error)
+        failure = _connection_error(
+            name, error,
+            latency_ms=max(0, min(int((time.perf_counter() - started) * 1000),
+                                  86_400_000)),
+        )
     if failure is not None:
         raise failure from None
     with ExitStack() as stack:
         failure = None
+        started = time.perf_counter()
         try:
             connection = stack.enter_context(
                 pool.connection(timeout=_POOL_TIMEOUT_SECONDS)
             )
         except Exception as error:
             # Driver diagnostics can contain the DSN; preserve only safe metadata.
-            failure = _connection_error(name, error)
+            failure = _connection_error(
+                name, error,
+                latency_ms=max(0, min(int((time.perf_counter() - started) * 1000),
+                                      86_400_000)),
+            )
         if failure is not None:
             raise failure from None
         yield connection

@@ -349,6 +349,14 @@ class DistributedFetchWorker:
                     phase="SOURCE_EXECUTION", reason="HANDLER_EXCEPTION",
                 )
             else:
+                if result == {"status": "CONTINUE"}:
+                    # A source may checkpoint bounded durable progress and
+                    # request another slice of the same existing Fetch job.
+                    flush_pending_checkpoints()
+                    self.admission.yield_for_continuation(
+                        job_id, owner, fence, now=self.utcnow(),
+                    )
+                    return {"job_id": job_id, "state": "QUEUED", "sources": outcomes}
                 try:
                     result = self._validate_result(
                         result, expected_mode=grant.data_mode,

@@ -1,0 +1,241 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from app.jobs.bing_pilot_recovery import OLD_BING_PILOT_JOB_ID, BingPilotRecovery
+from app.jobs.public_admission import AdmissionPolicy, PoolLimit, PublicAdmission
+from app.jobs.source_checkpoints import CheckpointGrant, SourceCheckpointJournal
+from app.sources.bing_search.verification_plan import build_verification_plan
+from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID
+from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
+
+NOW = datetime(2026, 12, 3, 8, tzinfo=timezone.utc)
+
+
+class Store:
+    def __init__(self, path):
+        self.inner = LocalSQLiteAtomicStateStore(path, environment_profile="test")
+
+    def transact(self, key, operation):
+        return self.inner.transact(key, operation)
+
+
+def make_admission(path):
+    policy = AdmissionPolicy(
+        enabled_sources=frozenset({BING_SOURCE_ID, GOOGLE_SOURCE_ID}),
+        pools={"serpapi": PoolLimit(100, 1000, 100, 1000, 1)},
+        plan_fingerprint="a" * 64, max_job_seconds=600,
+        receipt_seconds=900, enabled=True,
+    )
+    return PublicAdmission(Store(path), policy, state_key="bing-recovery-test")
+
+
+class BingPilotRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = str(Path(self.temp.name) / "state.sqlite")
+        self.admission = make_admission(self.path)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_archive_precedes_prune_and_preserves_expired_checkpoint(self):
+        old_id = "a" * 32
+        checkpoint_snapshot = {
+            "schema": 1, "source_id": BING_SOURCE_ID, "data_mode": "LIVE",
+            "plan_fingerprint": "a" * 64, "phase": "RUNNING",
+            "progress": {"bing_receipt": {"candidate_record_ids": ["b" * 64]}},
+        }
+        checkpoint_digest = hashlib.sha256(json.dumps(
+            checkpoint_snapshot, sort_keys=True, separators=(",", ":"),
+        ).encode()).hexdigest()
+        created = self.admission.admit(
+            "expired-bing-parent-idempotency", now=NOW - timedelta(hours=1),
+            request_metadata={"sources": [BING_SOURCE_ID]},
+        )
+        old_id = created["job_id"]
+
+        def expire(state):
+            job = state["jobs"][old_id]
+            job["expires_at"] = (NOW - timedelta(minutes=1)).isoformat()
+            job["source_checkpoints"] = {BING_SOURCE_ID: {
+                "policy_version": "TEST", "data_mode": "LIVE", "revision": 1,
+                "created_at": (NOW - timedelta(hours=1)).isoformat(),
+                "retain_until": (NOW - timedelta(minutes=1)).isoformat(),
+                "digest": checkpoint_digest, "snapshot_storage": "INLINE",
+                "snapshot": checkpoint_snapshot, "snapshot_ref": None,
+            }}
+            return state, None
+
+        self.admission.store.transact(self.admission.state_key, expire)
+        archived = self.admission.archive_job_for_bing_recovery(old_id, now=NOW)
+        self.admission.admit(
+            "trigger-prune-admission-0001", now=NOW,
+            request_metadata={"sources": [GOOGLE_SOURCE_ID]},
+        )
+        current = self.admission.store.transact(
+            self.admission.state_key, lambda state: (state, state),
+        )
+        self.assertNotIn(old_id, current["jobs"])
+        self.assertEqual(current["bing_recovery_archives"][old_id], archived)
+        self.assertEqual(archived["job"]["source_checkpoints"][BING_SOURCE_ID]["revision"], 1)
+        self.assertEqual(archived["job"]["source_checkpoints"][BING_SOURCE_ID]["digest"],
+                         checkpoint_digest)
+
+    def test_unclaimed_recovery_checkpoint_is_revision_one_and_idempotent(self):
+        parent_id = "c" * 32
+        manifest_digest = "d" * 64
+        accepted = self.admission.admit(
+            "bing-recovery-child-idempotency", now=NOW,
+            request_metadata={
+                "sources": [BING_SOURCE_ID],
+                "manual_source_refresh": "VERCEL_OPERATOR_AUTHENTICATED_MANUAL_REFRESH_V1",
+                "recovery_of_job_id": parent_id,
+                "candidate_manifest_digest": manifest_digest,
+            },
+        )
+        snapshot = {
+            "schema": 1, "source_id": BING_SOURCE_ID, "data_mode": "LIVE",
+            "plan_fingerprint": "a" * 64, "phase": "RUNNING",
+            "progress": {"bing_receipt": {
+                "candidate_record_ids": ["e" * 64],
+                "candidate_manifest_digest": manifest_digest,
+                "completed_candidate_ids": [], "records": [],
+                "candidate_total": 1, "provider_request_count": 0,
+            }},
+        }
+        grant = CheckpointGrant(
+            BING_SOURCE_ID, "LIVE", "TEST", NOW + timedelta(minutes=10),
+            600, allowed=True,
+        )
+        journal = SourceCheckpointJournal(self.admission)
+        revision = journal.seed_unclaimed_recovery(
+            accepted["job_id"], source_id=BING_SOURCE_ID, grant=grant, now=NOW,
+            snapshot=snapshot, recovery_of_job_id=parent_id,
+            manifest_digest=manifest_digest,
+        )
+        self.assertEqual(revision, 1)
+        self.assertEqual(journal.seed_unclaimed_recovery(
+            accepted["job_id"], source_id=BING_SOURCE_ID, grant=grant, now=NOW,
+            snapshot=snapshot, recovery_of_job_id=parent_id,
+            manifest_digest=manifest_digest,
+        ), 1)
+        state = self.admission.store.transact(
+            self.admission.state_key, lambda value: (value, value),
+        )
+        checkpoint = state["jobs"][accepted["job_id"]]["source_checkpoints"][BING_SOURCE_ID]
+        self.assertEqual(checkpoint["revision"], 1)
+        self.assertEqual(checkpoint["snapshot"], snapshot)
+        self.assertEqual(checkpoint["retain_until"], grant.expires_at.isoformat())
+
+    def test_prepare_archives_parent_and_seeds_replayable_child(self):
+        now = NOW
+        rows = tuple({
+            "record_id": f"{index:064x}",
+            "canonical_keyword": f"recovery candidate {index:04d}",
+            "source_id": GOOGLE_SOURCE_ID,
+            "data_mode": "LIVE",
+            "project": "google_trends:test",
+            "observed_at": (now - timedelta(hours=1)).isoformat(),
+            "fetched_at": (now - timedelta(minutes=30)).isoformat(),
+            "evidence": {"trend_clusters": [{"active": True, "categories": []}]},
+        } for index in range(1, 1236))
+        plan = build_verification_plan(
+            rows, policy_fingerprint=self.admission.policy.plan_fingerprint,
+            started_at=now, recently_verified=frozenset(),
+        )
+        ids = [candidate.record_id for candidate in plan.candidates]
+        ids_digest = hashlib.sha256(json.dumps(
+            ids, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+        ).encode()).hexdigest()
+        old_record = {
+            "candidate_keyword_id": plan.candidates[0].record_id,
+            "bing_verification": {
+                "status": "VERIFIED", "rejected_result_count": 0,
+                "results": [{} for _ in range(10)],
+            },
+        }
+        old_snapshot = {
+            "schema": 1, "source_id": BING_SOURCE_ID, "data_mode": "LIVE",
+            "plan_fingerprint": self.admission.policy.plan_fingerprint,
+            "phase": "RUNNING",
+            "progress": {"bing_receipt": {
+                "plan_fingerprint": self.admission.policy.plan_fingerprint,
+                "candidate_record_ids": ids, "completed_candidate_ids": [ids[0]],
+                "records": [old_record], "candidate_total": 1235,
+                "provider_request_count": 1,
+            }},
+        }
+        snapshot_digest = hashlib.sha256(json.dumps(
+            old_snapshot, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+        ).encode()).hexdigest()
+        old_job = {
+            "job_id": OLD_BING_PILOT_JOB_ID, "state": "QUEUED", "owner": None,
+            "fence": 1, "attempts": 1, "lease_until": None,
+            "created_at": (now - timedelta(hours=1)).isoformat(),
+            "available_at": (now - timedelta(hours=1)).isoformat(),
+            "expires_at": (now - timedelta(minutes=1)).isoformat(),
+            "plan_fingerprint": self.admission.policy.plan_fingerprint,
+            "request_metadata": {"sources": [BING_SOURCE_ID]},
+            "status_polls": 0, "recovery_available": False,
+            "continuation_available": False, "receipts": {},
+            "source_checkpoints": {BING_SOURCE_ID: {
+                "policy_version": "TEST", "data_mode": "LIVE", "revision": 1,
+                "created_at": (now - timedelta(hours=1)).isoformat(),
+                "retain_until": (now - timedelta(minutes=1)).isoformat(),
+                "digest": snapshot_digest, "snapshot_storage": "INLINE",
+                "snapshot": old_snapshot, "snapshot_ref": None,
+            }},
+        }
+
+        def install_parent(state):
+            state.update({
+                "schema": 1,
+                "policy_digest": self.admission.policy_digest,
+                "operational_enabled": True,
+                "jobs": {OLD_BING_PILOT_JOB_ID: old_job},
+                "keys": {}, "starts": [], "quota": {}, "inflight": {},
+            })
+            return state, None
+
+        self.admission.store.transact(self.admission.state_key, install_parent)
+        grant = CheckpointGrant(
+            BING_SOURCE_ID, "LIVE", "TEST", now + timedelta(minutes=10), 600,
+            allowed=True,
+        )
+
+        class Worker:
+            journal = SourceCheckpointJournal(self.admission)
+
+            async def run_once(self, *_args, **_kwargs):
+                raise AssertionError("prepare must not execute provider work")
+
+        recovery = BingPilotRecovery(
+            admission=self.admission, worker=Worker(),
+            candidate_loader=lambda _now: rows,
+            resolve_grant=lambda _source, _now: grant,
+            utcnow=lambda: now,
+        )
+        first = recovery.prepare(expected_candidate_ids_digest=ids_digest)
+        second = recovery.prepare(expected_candidate_ids_digest=ids_digest)
+        self.assertEqual(first["recovery_job_id"], second["recovery_job_id"])
+        self.assertEqual(second["recovery_result"], "REPLAY")
+        self.assertTrue(first["old_job_archived"])
+        self.assertEqual(first["candidate_total"], 1235)
+        self.assertEqual(first["completed_before_recovery"], 1)
+        self.assertEqual(first["pending_before_recovery"], 1234)
+        child = self.admission.read_job_unmetered(first["recovery_job_id"])
+        checkpoint = child["source_checkpoints"][BING_SOURCE_ID]
+        receipt = checkpoint["snapshot"]["progress"]["bing_receipt"]
+        self.assertEqual(checkpoint["revision"], 1)
+        self.assertEqual(receipt["completed_candidate_ids"], [ids[0]])
+        self.assertEqual(receipt["provider_request_count"], 1)
+        self.assertEqual(child["request_metadata"]["recovery_of_job_id"],
+                         OLD_BING_PILOT_JOB_ID)
+
+
+if __name__ == "__main__":
+    unittest.main()

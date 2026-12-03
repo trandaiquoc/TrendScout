@@ -210,12 +210,13 @@ def compact_classification_schema_for(*, keyword_ids, collection_ids):
 def provider_json_schema(value):
     """Project the schema to provider-supported JSON Schema keywords.
 
-    Application validators enforce set uniqueness after parsing because Groq's
-    Structured Outputs subset rejects `uniqueItems`.
+    Application validators enforce uniqueness, cardinality, and full coverage
+    after parsing. Provider structured-output subsets do not consistently accept
+    `uniqueItems` or array-size bounds, so those constraints stay local.
     """
     if isinstance(value, dict):
         return {key: provider_json_schema(item) for key, item in value.items()
-                if key != "uniqueItems"}
+                if key not in {"uniqueItems", "minItems", "maxItems"}}
     if isinstance(value, list):
         return [provider_json_schema(item) for item in value]
     return value

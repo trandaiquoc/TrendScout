@@ -51,10 +51,17 @@ def _parse_timestamp(value):
 
 
 def _read_saved_candidates(collection_store, *, now):
-    rows = collection_store.keyword_evidence_rows(
-        source_id=GOOGLE_SOURCE_ID, project_prefix="google_trends:", data_mode="LIVE",
-        eligible_only=True, limit=_MAX_CANDIDATES,
-    )
+    rows = []
+    offset = 0
+    while True:
+        page = collection_store.keyword_evidence_rows(
+            source_id=GOOGLE_SOURCE_ID, project_prefix="google_trends:", data_mode="LIVE",
+            eligible_only=True, limit=_MAX_CANDIDATES, offset=offset,
+        )
+        rows.extend(page)
+        if len(page) < _MAX_CANDIDATES:
+            break
+        offset += len(page)
     candidates, recent, cached = [], set(), []
     cutoff = now - _CACHE_RETENTION
     for row in rows:
@@ -169,11 +176,13 @@ def _current_cached(cached, now):
 
 
 class BingSavedCandidateHandler:
-    """At most one saved candidate, one page and one paid attempt per invocation."""
+    """Verify one persisted candidate per bounded invocation and checkpoint continuation."""
 
     def __init__(self, *, gateway, collection_store, atomic_store, policy_fingerprint,
                  ensure_paid_budget=None, utcnow=lambda: datetime.now(timezone.utc),
-                 allow_initial_acceptance: bool = False, candidate_loader=None,
+                 allow_initial_acceptance: bool = False,
+                 allow_local_manual_refresh_without_cooldown: bool = False,
+                 candidate_loader=None,
                  checkpoint_candidate_loader=None,
                  shared_cache: SharedCache | None = None, resolve_cache_grant=None):
         if (not callable(getattr(gateway, "fetch_page", None))
@@ -185,6 +194,7 @@ class BingSavedCandidateHandler:
                 or (ensure_paid_budget is not None and not callable(ensure_paid_budget))
                 or not callable(utcnow)
                 or type(allow_initial_acceptance) is not bool
+                or type(allow_local_manual_refresh_without_cooldown) is not bool
                 or (shared_cache is not None and not isinstance(shared_cache, SharedCache))
                 or ((shared_cache is None) != (resolve_cache_grant is None))
                 or (resolve_cache_grant is not None and not callable(resolve_cache_grant))
@@ -201,6 +211,9 @@ class BingSavedCandidateHandler:
         self.ensure_paid_budget = ensure_paid_budget
         self.utcnow = utcnow
         self.allow_initial_acceptance = allow_initial_acceptance
+        self.allow_local_manual_refresh_without_cooldown = (
+            allow_local_manual_refresh_without_cooldown
+        )
         self.shared_cache = shared_cache
         self.resolve_cache_grant = resolve_cache_grant
 
@@ -338,6 +351,15 @@ class BingSavedCandidateHandler:
             if result.get("data_mode") != self.gateway.data_mode:
                 raise ValueError("saved Bing receipt has an invalid data mode")
             return result
+        receipt_state = saved if isinstance(saved, dict) else {}
+        prior_records = receipt_state.get("records", [])
+        completed_ids = receipt_state.get("completed_candidate_ids", [])
+        prior_requests = receipt_state.get("provider_request_count", 0)
+        if (not isinstance(prior_records, list) or not isinstance(completed_ids, list)
+                or type(prior_requests) is not int or prior_requests < 0
+                or any(not isinstance(item, dict) for item in prior_records)
+                or any(not isinstance(item, str) for item in completed_ids)):
+            raise ValueError("saved Bing continuation checkpoint is invalid")
 
         raw_now = self.utcnow()
         if raw_now.tzinfo is None or raw_now.utcoffset() is None:
@@ -441,7 +463,45 @@ class BingSavedCandidateHandler:
                              "provider_request_count": 0},
             }
 
-        candidate, serp_context = plan.candidates[0], plan.contexts[0]
+        if receipt_state.get("plan_fingerprint") not in (None, self.policy_fingerprint):
+            raise ValueError("saved Bing continuation plan is invalid")
+        current_candidate_ids = [item.record_id for item in plan.candidates]
+        saved_candidate_ids = receipt_state.get("candidate_record_ids")
+        if saved_candidate_ids is not None and saved_candidate_ids != current_candidate_ids:
+            raise ValueError("saved Bing candidate set changed during continuation")
+        manifest_digest = receipt_state.get("candidate_manifest_digest")
+        recovery_digest = ((context.request_metadata or {}).get("candidate_manifest_digest")
+                           if isinstance(context.request_metadata, dict) else None)
+        if manifest_digest is not None:
+            manifest_records = [[
+                item.record_id, item.keyword, item.identity, item.source_id,
+                item.observed_at.isoformat(), item.fetched_at.isoformat(), item.reason,
+            ] for item in plan.candidates]
+            calculated_manifest_digest = hashlib.sha256(json.dumps(
+                manifest_records, ensure_ascii=False, separators=(",", ":"),
+            ).encode("utf-8")).hexdigest()
+            if (manifest_digest != calculated_manifest_digest
+                    or recovery_digest != manifest_digest
+                    or receipt_state.get("candidate_manifest_digest") != manifest_digest):
+                raise ValueError("saved Bing recovery manifest is invalid")
+        manifest_progress = ({
+            "candidate_manifest_digest": manifest_digest,
+        } if manifest_digest is not None else {})
+        continuing = bool(completed_ids)
+        remaining = [(candidate, serp_context)
+                     for candidate, serp_context in zip(plan.candidates, plan.contexts)
+                     if candidate.record_id not in set(completed_ids)]
+        if not remaining:
+            return {
+                "status": "SUCCESS", "data_mode": self.gateway.data_mode,
+                "records": prior_records, "record_count": len(prior_records),
+                "coverage": {"discovery_mode": "SAVED_GOOGLE_CANDIDATE_BING_SERP",
+                             "provider_request_count": prior_requests,
+                             "completed_candidate_count": len(completed_ids),
+                             "pending_candidate_count": 0},
+                "provider_request_count": prior_requests,
+            }
+        candidate, serp_context = remaining[0]
         shared_cache_fallback = None
         if self.shared_cache is not None:
             cache_status, shared_result = self._shared_cached_result(candidate, now)
@@ -473,7 +533,12 @@ class BingSavedCandidateHandler:
                              "cache_only": True, "provider_request_count": 0},
             }
         manual_schedule = None
-        if acceptance_fresh:
+        local_manual_refresh = (
+            manual_refresh and self.allow_local_manual_refresh_without_cooldown
+        )
+        if continuing or local_manual_refresh:
+            slot = "DURABLE_CONTINUATION"
+        elif acceptance_fresh:
             slot = f"{OWNER_ACCEPTANCE_SLOT_PREFIX}{context.job_id}"
         elif manual_refresh:
             slot, manual_schedule = manual_candidate_decision(
@@ -549,7 +614,8 @@ class BingSavedCandidateHandler:
         reservation_error_code = None
         try:
             slot = (
-                reserve_owner_acceptance_slot(
+                "DURABLE_CONTINUATION" if continuing or local_manual_refresh
+                else reserve_owner_acceptance_slot(
                     self.atomic_store, BING_REFRESH_STATE_KEY, self.utcnow(),
                     job_id=context.job_id,
                     error_code="BING_SCHEDULE_STATE_INVALID",
@@ -697,7 +763,17 @@ class BingSavedCandidateHandler:
                     )
                 except Exception:
                     raise GatewayError("RESULT_PERSISTENCE_FAILED") from None
-            context.checkpoint({"bing_receipt": {"result": result}})
+            updated_records = [*prior_records, *result["records"]]
+            updated_ids = list(dict.fromkeys([*completed_ids, candidate.record_id]))
+            context.checkpoint({"bing_receipt": {
+                "plan_fingerprint": self.policy_fingerprint,
+                "candidate_record_ids": current_candidate_ids,
+                **manifest_progress,
+                "completed_candidate_ids": updated_ids,
+                "records": updated_records,
+                "candidate_total": len(plan.candidates),
+                "provider_request_count": prior_requests + 1,
+            }})
             receipt_box.append(result)
 
         try:
@@ -712,6 +788,26 @@ class BingSavedCandidateHandler:
                 raise
             code = getattr(error, "code", "SOURCE_EXECUTION_FAILED")
             request_count = self._provider_request_count_for_error(self.gateway, error)
+            if (isinstance(error, SerpApiError) and error.retryable
+                    and isinstance(error.retry_after, (int, float))
+                    and error.retry_after >= 1):
+                retry_at = self.utcnow().astimezone(timezone.utc) + timedelta(
+                    seconds=int(error.retry_after)
+                )
+                context.checkpoint({"bing_receipt": {
+                    "plan_fingerprint": self.policy_fingerprint,
+                    "candidate_record_ids": current_candidate_ids,
+                    **manifest_progress,
+                    "completed_candidate_ids": list(completed_ids),
+                    "records": prior_records,
+                    "candidate_total": len(plan.candidates),
+                    "provider_request_count": prior_requests + (
+                        1 if isinstance(error, SerpApiError) and error.status is not None else 0
+                    ),
+                    "pending_candidate_id": candidate.record_id,
+                    "retry_at": retry_at.isoformat(),
+                }})
+                return {"status": "DEFERRED", "retry_at": retry_at}
             fallback = self._refresh_failed_fallback(
                 cached_result or shared_cache_fallback, code,
                 provider_request_count=request_count,
@@ -726,13 +822,46 @@ class BingSavedCandidateHandler:
                 coverage["provider_request_count"] = request_count
             failure = {
                 "status": "FAILED", "data_mode": self.gateway.data_mode,
-                "records": [], "record_count": 0,
+                "records": prior_records, "record_count": len(prior_records),
                 "error_code": code if isinstance(code, str) else "SOURCE_EXECUTION_FAILED",
-                "coverage": coverage,
+                "coverage": {
+                    **coverage,
+                    "completed_candidate_count": len(completed_ids),
+                    "candidate_total": len(plan.candidates),
+                    "pending_candidate_count": len(plan.candidates) - len(completed_ids),
+                    "pending_candidate_id": candidate.record_id,
+                    "provider_request_count": prior_requests + (
+                        request_count if type(request_count) is int else 0
+                    ),
+                },
             }
             if request_count is not None:
-                failure["provider_request_count"] = request_count
+                failure["provider_request_count"] = prior_requests + request_count
             return failure
         if not receipt_box:
             raise ValueError("Bing provider receipt was not persisted")
-        return receipt_box[0]
+        candidate_result = receipt_box[0]
+        if len(completed_ids) + 1 < len(plan.candidates):
+            return {"status": "CONTINUE"}
+        records = [*prior_records, *candidate_result["records"]]
+        total_requests = prior_requests + 1
+        rejected = any(
+            isinstance(record.get("bing_verification"), dict)
+            and record["bing_verification"].get("rejected_result_count", 0) > 0
+            for record in records
+        )
+        return {
+            "status": "PARTIAL" if rejected else "SUCCESS",
+            "data_mode": self.gateway.data_mode,
+            "delivery_state": "FRESH",
+            "records": records,
+            "record_count": len(records),
+            "provider_request_count": total_requests,
+            "coverage": {
+                **candidate_result.get("coverage", {}),
+                "provider_request_count": total_requests,
+                "completed_candidate_count": total_requests,
+                "pending_candidate_count": 0,
+                "candidate_total": len(plan.candidates),
+            },
+        }

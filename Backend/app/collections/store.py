@@ -347,7 +347,7 @@ class CollectionStore:
         return found
 
     def keyword_evidence_rows(self, *, source_id, project_prefix=None, data_mode=None,
-                              eligible_only=False, limit=5000):
+                              eligible_only=False, limit=5000, offset=0):
         """Read bounded source candidates without exposing a database connection."""
         if not isinstance(source_id, str) or not source_id.strip():
             raise ValueError("source_id is required")
@@ -361,6 +361,8 @@ class CollectionStore:
             raise TypeError("eligible_only must be a boolean")
         if type(limit) is not int or not 1 <= limit <= 5000:
             raise ValueError("limit must be between 1 and 5000")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
 
         conditions = ["source=?"]
         parameters = [source_id]
@@ -373,13 +375,13 @@ class CollectionStore:
             parameters.extend((project_prefix, project_prefix))
         if eligible_only:
             conditions.append("eligible=1")
-        parameters.append(limit)
+        parameters.extend((limit, offset))
 
         with self.connect() as db:
             rows = db.execute(
                 "SELECT id,keyword,normalized,source,project,observed_at,data_mode,evidence,eligible "
                 "FROM keywords WHERE " + " AND ".join(conditions) +
-                " ORDER BY observed_at DESC,id LIMIT ?",
+                " ORDER BY observed_at DESC,id LIMIT ? OFFSET ?",
                 parameters,
             ).fetchall()
         result = [dict(row) for row in rows]

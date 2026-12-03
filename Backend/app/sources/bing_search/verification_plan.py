@@ -13,7 +13,6 @@ from app.sources.serpapi.models import QueryContext
 
 PLAN_ID = "bing-saved-candidate-serp"
 PLAN_VERSION = 1
-MAX_BING_VERIFICATIONS = 1
 
 
 @dataclass(frozen=True)
@@ -36,15 +35,13 @@ class BingVerificationPlan:
 
 
 def select_saved_candidates(rows: tuple[dict, ...], *, now: datetime,
-                            recently_verified: frozenset[str] = frozenset(),
-                            limit: int = MAX_BING_VERIFICATIONS) -> tuple[BingCandidate, ...]:
-    """Choose one deterministic Google-sourced candidate with explicit provenance.
+                            recently_verified: frozenset[str] = frozenset()) -> tuple[BingCandidate, ...]:
+    """Choose every eligible Google-sourced candidate with explicit provenance.
 
     Rows must be persisted Google Trends observations; broad Bing seed queries and
     caller-provided terms are rejected. Recently verified identities are skipped.
     """
     if (not isinstance(rows, tuple) or not isinstance(recently_verified, frozenset)
-            or type(limit) is not int or not 0 <= limit <= MAX_BING_VERIFICATIONS
             or not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None):
         raise ValueError("bounded saved-candidate inputs are required")
     now = now.astimezone(timezone.utc)
@@ -69,10 +66,15 @@ def select_saved_candidates(rows: tuple[dict, ...], *, now: datetime,
         digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
         if digest in recently_verified or fetched > now or observed > now:
             continue
-        if not isinstance(row.get("evidence"), dict):
+        evidence = row.get("evidence")
+        if not isinstance(evidence, dict):
             continue
-        clusters = row["evidence"].get("trend_clusters")
-        cluster = clusters[0] if isinstance(clusters, list) and clusters and isinstance(clusters[0], dict) else {}
+        clusters = evidence.get("trend_clusters")
+        if not isinstance(clusters, list) or not clusters:
+            continue
+        cluster = next((item for item in clusters if isinstance(item, dict)), None)
+        if cluster is None:
+            continue
         categories = cluster.get("categories", [])
         category_names = []
         if isinstance(categories, list):
@@ -84,15 +86,19 @@ def select_saved_candidates(rows: tuple[dict, ...], *, now: datetime,
         preferred = any(name in category_text for name in ("fashion", "home", "living"))
         active = cluster.get("active") is True
         increase = cluster.get("increase_percentage")
-        increase = increase if type(increase) in {int, float} and 0 <= increase <= 1_000_000_000 else 0
+        has_increase = (type(increase) in {int, float}
+                        and 0 <= increase <= 1_000_000_000)
+        has_category = bool(category_names)
+        if not (active or has_increase or has_category):
+            continue
+        increase = increase if has_increase else 0
         reason = "PREFERRED_INDUSTRY_SIGNAL" if preferred else "SAVED_TREND_CANDIDATE"
         row_value = BingCandidate(keyword, digest, record_id, GOOGLE_SOURCE_ID,
                                   observed, fetched, reason)
         rank = (not preferred, not active, -increase, -observed.timestamp(), digest)
         if digest not in prepared or rank < prepared[digest][0]:
             prepared[digest] = (rank, row_value)
-    selected = sorted(prepared.values(), key=lambda item: item[0])[:limit]
-    return tuple(item[1] for item in selected)
+    return tuple(item[1] for item in sorted(prepared.values(), key=lambda item: item[0]))
 
 
 def _timestamp(value: object) -> datetime:
@@ -121,15 +127,15 @@ def _context(candidate: BingCandidate, policy_fingerprint: str, started_at: date
 
 
 def build_verification_plan(rows: tuple[dict, ...], *, policy_fingerprint: str,
-                            started_at: datetime, recently_verified: frozenset[str] = frozenset(),
-                            limit: int = MAX_BING_VERIFICATIONS) -> BingVerificationPlan:
+                            started_at: datetime,
+                            recently_verified: frozenset[str] = frozenset()) -> BingVerificationPlan:
     if (not isinstance(policy_fingerprint, str) or len(policy_fingerprint) != 64
             or any(char not in "0123456789abcdef" for char in policy_fingerprint)
             or not isinstance(started_at, datetime) or started_at.tzinfo is None
             or started_at.utcoffset() is None):
         raise ValueError("validated Bing policy and timezone-aware start are required")
     candidates = select_saved_candidates(rows, now=started_at,
-                                         recently_verified=recently_verified, limit=limit)
+                                         recently_verified=recently_verified)
     return BingVerificationPlan(policy_fingerprint, started_at.astimezone(timezone.utc),
                                 candidates, tuple(_context(item, policy_fingerprint, started_at)
                                                   for item in candidates))

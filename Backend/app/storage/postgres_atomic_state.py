@@ -60,6 +60,11 @@ class PostgresCoordinationStateError(ValueError):
 def _record_failure(error, *, original_error, phase, state_size_bytes, started,
                     storage_failure):
     exception_type = type(original_error).__name__
+    nested_exception_type = getattr(original_error, "exception_type", None)
+    if (exception_type == "PostgresConnectionError"
+            and isinstance(nested_exception_type, str)
+            and _SAFE_EXCEPTION_TYPE.fullmatch(nested_exception_type)):
+        exception_type = nested_exception_type
     if not _SAFE_EXCEPTION_TYPE.fullmatch(exception_type):
         exception_type = "PostgresError"
     sqlstate = getattr(original_error, "sqlstate", None)

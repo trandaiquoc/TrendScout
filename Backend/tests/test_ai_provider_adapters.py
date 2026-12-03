@@ -28,7 +28,8 @@ class ProviderAdapterTests(unittest.TestCase):
         def respond(request):
             body = json.loads(request.content)
             self.assertEqual(body["reasoning_effort"], "low")
-            self.assertEqual(body["max_tokens"], 32)
+            self.assertEqual(body["max_completion_tokens"], 32)
+            self.assertNotIn("max_tokens", body)
             self.assertEqual(body["response_format"]["type"], "json_schema")
             self.assertTrue(body["response_format"]["json_schema"]["strict"])
             self.assertEqual(body["response_format"]["json_schema"]["schema"], SCHEMA)
@@ -67,9 +68,34 @@ class ProviderAdapterTests(unittest.TestCase):
         adapter.complete(adapter.verify_model("openai/gpt-oss-20b"), messages=[],
                          schema=SCHEMA_WITH_UNIQUE_ITEMS, max_tokens=32)
 
+    def test_provider_schema_projection_leaves_array_bounds_to_app(self):
+        schema = {
+            "type": "object", "properties": {
+                "items": {"type": "array", "items": {"type": "integer"},
+                          "minItems": 1, "maxItems": 4, "uniqueItems": True},
+            }, "required": ["items"], "additionalProperties": False,
+        }
+        expected = {
+            "type": "object", "properties": {
+                "items": {"type": "array", "items": {"type": "integer"}},
+            }, "required": ["items"], "additionalProperties": False,
+        }
+
+        def respond(request):
+            body = json.loads(request.content)
+            self.assertEqual(body["response_format"]["json_schema"]["schema"], expected)
+            return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+                "message": {"content": '{"ok":true}'}}], "usage": {}})
+
+        adapter = GroqAdapter("fixture", client=httpx.Client(transport=httpx.MockTransport(respond)))
+        adapter.complete(adapter.verify_model("openai/gpt-oss-20b"), messages=[],
+                         schema=schema, max_tokens=32)
+
     def test_cloudflare_model_verification_and_usage_mapping(self):
         def respond(request):
             body = json.loads(request.content)
+            self.assertEqual(request.url.path,
+                             "/client/v4/accounts/account/ai/v1/chat/completions")
             self.assertEqual(body["reasoning_effort"], "low")
             self.assertEqual(body["max_tokens"], 32)
             projected_schema = {
@@ -79,12 +105,12 @@ class ProviderAdapterTests(unittest.TestCase):
             self.assertEqual(body["response_format"], {
                 "type": "json_schema", "json_schema": projected_schema,
             })
-            return httpx.Response(200, json={"result": {
+            return httpx.Response(200, json={
                 "id": "chatcmpl-fixture", "choices": [{
                     "finish_reason": "stop", "message": {"content": '{"ok":true}'},
                 }],
                 "usage": {"prompt_tokens": 10, "completion_tokens": 3},
-            }})
+            })
 
         client = httpx.Client(transport=httpx.MockTransport(respond))
         adapter = CloudflareWorkersAIAdapter("account", "fixture", client=client)

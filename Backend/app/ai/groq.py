@@ -151,7 +151,7 @@ class GroqAdapter:
             "model": verified.model_id,
             "messages": messages,
             "temperature": 0,
-            "max_tokens": max_tokens,
+            "max_completion_tokens": max_tokens,
             "reasoning_effort": "low",
             "response_format": {
                 "type": "json_schema",

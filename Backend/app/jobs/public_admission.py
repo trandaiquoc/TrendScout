@@ -1730,7 +1730,8 @@ class PublicAdmission:
                 and type(value.get("history_days")) is int
                 and 1 <= value["history_days"] <= 2):
             return {"kind": "WIKIMEDIA_HISTORY", "history_days": value["history_days"]}
-        allowed = {"sources", "owner_fresh_acceptance", "manual_source_refresh", "cache_only"}
+        allowed = {"sources", "owner_fresh_acceptance", "manual_source_refresh", "cache_only",
+                   "recovery_of_job_id", "candidate_manifest_digest"}
         if (not isinstance(value, dict)
                 or "sources" not in value
                 or not set(value) <= allowed
@@ -1741,6 +1742,19 @@ class PublicAdmission:
                 or not set(value["sources"]) <= self.policy.enabled_sources):
             raise ValueError("invalid bounded Fetch request metadata")
         metadata = {"sources": sorted(value["sources"])}
+        recovery_fields = {"recovery_of_job_id", "candidate_manifest_digest"} & set(value)
+        if recovery_fields:
+            recovery_job_id = value.get("recovery_of_job_id")
+            manifest_digest = value.get("candidate_manifest_digest")
+            if (recovery_fields != {"recovery_of_job_id", "candidate_manifest_digest"}
+                    or metadata["sources"] != [BING_SOURCE_ID]
+                    or not isinstance(recovery_job_id, str)
+                    or not _JOB_ID.fullmatch(recovery_job_id)
+                    or not isinstance(manifest_digest, str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", manifest_digest)):
+                raise ValueError("invalid bounded Bing recovery metadata")
+            metadata["recovery_of_job_id"] = recovery_job_id
+            metadata["candidate_manifest_digest"] = manifest_digest
         if "cache_only" in value:
             if type(value["cache_only"]) is not bool:
                 raise ValueError("cache-only mode must be boolean")
@@ -1758,6 +1772,72 @@ class PublicAdmission:
                 raise ValueError("invalid manual source refresh metadata")
             metadata["manual_source_refresh"] = MANUAL_SOURCE_REFRESH_MARKER
         return metadata
+
+    def archive_job_for_bing_recovery(self, job_id: str, *, now: datetime) -> dict:
+        """Durably preserve an expired Bing job before admission cleanup can prune it."""
+        now = _utc(now)
+        if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
+            raise ValueError("valid recovery parent job ID required")
+
+        def op(state):
+            archives = state.setdefault("bing_recovery_archives", {})
+            if not isinstance(archives, dict):
+                raise AdmissionDenied("STATE_INVALID")
+            existing = archives.get(job_id)
+            if existing is not None:
+                if (not isinstance(existing, dict) or existing.get("job_id") != job_id
+                        or not isinstance(existing.get("archive_digest"), str)):
+                    raise AdmissionDenied("STATE_INVALID")
+                return deepcopy(existing)
+            job = state.get("jobs", {}).get(job_id)
+            if not isinstance(job, dict) or job.get("job_id") != job_id:
+                raise AdmissionDenied("JOB_NOT_FOUND")
+            metadata = job.get("request_metadata")
+            if (not isinstance(metadata, dict)
+                    or metadata.get("sources") != [BING_SOURCE_ID]):
+                raise AdmissionDenied("RECOVERY_PARENT_SCOPE_INVALID")
+            checkpoints = job.get("source_checkpoints")
+            checkpoint = checkpoints.get(BING_SOURCE_ID) if isinstance(checkpoints, dict) else None
+            if (not isinstance(checkpoint, dict)
+                    or checkpoint.get("snapshot_storage", "INLINE") != "INLINE"
+                    or checkpoint.get("snapshot_ref") is not None
+                    or checkpoint.get("revision") != 1
+                    or checkpoint.get("data_mode") != "LIVE"):
+                raise AdmissionDenied("RECOVERY_CHECKPOINT_UNAVAILABLE")
+            snapshot = checkpoint.get("snapshot")
+            try:
+                encoded_snapshot = json.dumps(
+                    snapshot, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+                snapshot_digest = hashlib.sha256(encoded_snapshot).hexdigest()
+                encoded_job = json.dumps(
+                    job, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            except (TypeError, ValueError, UnicodeError, RecursionError):
+                raise AdmissionDenied("RECOVERY_ARCHIVE_INVALID") from None
+            if (snapshot_digest != checkpoint.get("digest")
+                    or not isinstance(snapshot, dict)
+                    or snapshot.get("source_id") != BING_SOURCE_ID
+                    or snapshot.get("data_mode") != "LIVE"
+                    or snapshot.get("plan_fingerprint") != self.policy.plan_fingerprint):
+                raise AdmissionDenied("RECOVERY_CHECKPOINT_INVALID")
+            if len(encoded_job) > 1_000_000:
+                raise AdmissionDenied("RECOVERY_ARCHIVE_TOO_LARGE")
+            archive = {
+                "schema": 1,
+                "job_id": job_id,
+                "archived_at": now.isoformat(),
+                "archive_digest": hashlib.sha256(encoded_job).hexdigest(),
+                "job": deepcopy(job),
+            }
+            if len(archives) >= self.policy.max_records:
+                raise AdmissionDenied("RECOVERY_ARCHIVE_CAPACITY")
+            archives[job_id] = archive
+            return deepcopy(archive)
+
+        return self._transaction(op)
 
     def lookup_idempotency(self, idempotency_key: str, *, now: datetime,
                            request_metadata=None) -> dict | None:

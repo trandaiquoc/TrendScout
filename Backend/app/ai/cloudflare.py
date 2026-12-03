@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from threading import local
-from urllib.parse import quote
 
 import httpx
 
@@ -153,8 +152,7 @@ class CloudflareWorkersAIAdapter:
         if (not isinstance(verified, VerifiedModel) or verified.provider_id != self.provider_id
                 or type(max_tokens) is not int or not 1 <= max_tokens <= verified.max_output_tokens):
             raise AIProviderError("AI_MODEL_UNAVAILABLE")
-        model_path = "/ai/run/" + quote(verified.model_id, safe="@/.-")
-        payload = self._request("POST", model_path, json_body={
+        payload = self._request("POST", "/ai/v1/chat/completions", json_body={
             "model": verified.model_id,
             "messages": messages,
             "temperature": 0,
@@ -165,7 +163,9 @@ class CloudflareWorkersAIAdapter:
                 "json_schema": provider_json_schema(schema),
             },
         })
-        result = payload.get("result")
+        # The OpenAI-compatible route returns a chat-completion object at the
+        # top level; keep the legacy /ai/run envelope readable during upgrades.
+        result = payload.get("result", payload)
         if not isinstance(result, dict):
             raise AIProviderError("AI_PROVIDER_UNAVAILABLE",
                                   diagnostics={"provider": self.provider_id})
