@@ -64,12 +64,14 @@ class SettingsTests(unittest.TestCase):
         )
 
     def test_vercel_postgres_runtime_is_explicit_and_requires_both_database_urls(self):
+        pooled = "postgresql://user:secret@project-pooler.us-east-1.aws.neon.tech/db"
+        direct = "postgresql://user:secret@project.us-east-1.aws.neon.tech/db"
         settings = Settings.from_environment({
             "VERCEL": "1",
             "TREND_SCOUT_RUN_MODE": "live",
             "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED": "true",
-            "DATABASE_URL": "postgresql://runtime.invalid/db",
-            "DATABASE_URL_UNPOOLED": "postgresql://runtime.invalid/db",
+            "DATABASE_URL": pooled,
+            "DATABASE_URL_UNPOOLED": direct,
         })
         self.assertTrue(settings.vercel_postgres_runtime_enabled)
         self.assertFalse(settings.vercel_shared_live_enabled)
@@ -78,23 +80,38 @@ class SettingsTests(unittest.TestCase):
             Settings.from_environment({
                 "VERCEL": "1",
                 "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED": "true",
-                "DATABASE_URL": "postgresql://runtime.invalid/db",
+                "DATABASE_URL": pooled,
             })
         with self.assertRaisesRegex(ValueError, "writable LIVE local or Vercel"):
             Settings.from_environment({
                 "TREND_SCOUT_ENVIRONMENT": "local",
                 "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED": "true",
-                "DATABASE_URL": "postgresql://runtime.invalid/db",
-                "DATABASE_URL_UNPOOLED": "postgresql://runtime.invalid/db",
+                "DATABASE_URL": pooled,
+                "DATABASE_URL_UNPOOLED": direct,
             })
 
+    def test_vercel_postgres_runtime_accepts_prisma_marketplace_environment_names(self):
+        direct = "postgresql://user:secret@db.prisma.io/postgres"
+        settings = Settings.from_environment({
+            "VERCEL": "1",
+            "TREND_SCOUT_RUN_MODE": "live",
+            "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED": "true",
+            "DATABASE_URL_POOLED": "postgresql://user:secret@pooled.db.prisma.io/postgres",
+            "DATABASE_URL": direct,
+            "POSTGRES_URL": direct,
+            "PRISMA_DATABASE_URL": direct,
+        })
+        self.assertTrue(settings.postgres_runtime_enabled)
+
     def test_local_postgres_runtime_is_explicit_and_writable(self):
+        pooled = "postgresql://user:secret@project-pooler.us-east-1.aws.neon.tech/db"
+        direct = "postgresql://user:secret@project.us-east-1.aws.neon.tech/db"
         settings = Settings.from_environment({
             "TREND_SCOUT_ENVIRONMENT": "local",
             "TREND_SCOUT_RUN_MODE": "live",
             "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED": "true",
-            "DATABASE_URL": "postgresql://runtime.invalid/db",
-            "DATABASE_URL_UNPOOLED": "postgresql://runtime.invalid/db",
+            "DATABASE_URL": pooled,
+            "DATABASE_URL_UNPOOLED": direct,
         })
         self.assertTrue(settings.postgres_runtime_enabled)
         self.assertTrue(settings.vercel_postgres_runtime_enabled)

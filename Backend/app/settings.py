@@ -301,13 +301,23 @@ class Settings:
         postgres_runtime_enabled = _boolean(
             environment, "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED", False
         )
-        if postgres_runtime_enabled and any(
-            not environment.get(name, "").strip()
-            for name in ("DATABASE_URL", "DATABASE_URL_UNPOOLED")
-        ):
-            raise ValueError(
-                "PostgreSQL runtime requires pooled and direct database URLs"
+        if postgres_runtime_enabled:
+            # Prisma Marketplace provides DATABASE_URL_POOLED plus a direct
+            # DATABASE_URL (and aliases); legacy Neon uses the inverse
+            # DATABASE_URL / DATABASE_URL_UNPOOLED pair. The centralized URL
+            # resolver validates endpoint roles and identity before startup.
+            prisma_contract = bool(environment.get("DATABASE_URL_POOLED", "").strip()) and any(
+                environment.get(name, "").strip()
+                for name in ("DATABASE_URL", "POSTGRES_URL", "PRISMA_DATABASE_URL",
+                             "DATABASE_URL_UNPOOLED")
             )
+            legacy_contract = bool(environment.get("DATABASE_URL", "").strip()) and bool(
+                environment.get("DATABASE_URL_UNPOOLED", "").strip()
+            )
+            if not (prisma_contract or legacy_contract):
+                raise ValueError(
+                    "PostgreSQL runtime requires pooled and direct database URLs"
+                )
         if postgres_runtime_enabled and not environment.get("TREND_SCOUT_RUN_MODE", "").strip():
             raise ValueError("PostgreSQL runtime requires a writable LIVE local or Vercel profile")
         public_fetch_deadline_seconds = _bounded_float(
