@@ -10,6 +10,48 @@ const create = (tag, value = '', className = '') => {
   return node;
 };
 const label = (key, fallback = key) => t(key) === key ? fallback : t(key);
+function appendOpportunityAssessment(parent, assessment) {
+  if (!assessment || typeof assessment !== 'object') return;
+  const section = create('section', '', 'ai-product-output-section');
+  section.append(create('h4', label('reports.assessment-title', 'Product opportunity assessment')));
+  const trend = assessment.trend_attention || {};
+  const fields = [
+    ['reports.trend-attention', [trend.status, trend.interpretation].filter(Boolean).join(' · ')],
+    ['reports.trend-sources', [
+      ...(Array.isArray(trend.source_ids) ? trend.source_ids : []),
+      ...(Array.isArray(trend.evidence_roles) ? trend.evidence_roles : []),
+    ].join(' · ')],
+    ['reports.physical-relevance', assessment.physical_product_relevance?.hypothesis],
+    ['reports.use-case-hypothesis', assessment.consumer_use_case_hypothesis],
+    ['reports.commercial-hypothesis', assessment.commercial_opportunity_hypothesis],
+    ['reports.evidence-strength', assessment.evidence_strength?.label],
+  ];
+  fields.forEach(([key, value]) => {
+    if (typeof value !== 'string' || !value.trim()) return;
+    section.append(create('h5', label(key)), create('p', value));
+  });
+  const trendEvidence = (trend.evidence || []).map((signal) => [
+    signal.source_id, signal.direction, signal.metric,
+    signal.value === undefined ? null : `${signal.value}${signal.unit ? ` ${signal.unit}` : ''}`,
+    signal.observation_date,
+  ].filter(Boolean).join(' · '));
+  if (trendEvidence.length) {
+    section.append(create('h5', label('reports.trend-results')));
+    trendEvidence.forEach((value) => section.append(create('p', value)));
+  }
+  for (const [key, values] of [
+    ['reports.manufacturing-hypothesis', assessment.manufacturing_feasibility_hypothesis],
+    ['reports.export-hypothesis', assessment.export_potential_hypothesis],
+    ['reports.ip-trademark-risks', assessment.ip_trademark_risks],
+  ]) {
+    if (!Array.isArray(values) || !values.length) continue;
+    section.append(create('h5', label(key)));
+    values.forEach((value) => {
+      if (typeof value === 'string' && value.trim()) section.append(create('p', value));
+    });
+  }
+  if (section.childElementCount > 1) parent.append(section);
+}
 const editableFields = [
   ['product_name', 'product-library.product-name', 120],
   ['product_category', 'product-library.product-category', 120],
@@ -183,6 +225,9 @@ export function initializeProductLibrary() {
       updated: item.updated_at ? formatTimestamp(item.updated_at, getLocale()) : label('common.unavailable', 'Unavailable'),
     });
     card.append(meta);
+    card.append(create('p', t('product-library.review-status', {
+      status: item.status || label('common.unavailable', 'Unavailable'),
+    }), 'product-idea-meta'));
     const freshness = create('p', t(`product-library.evidence.${(item.evidence_status || 'unknown').toLowerCase()}`), 'product-idea-meta');
     card.append(freshness);
     const details = create('details'); details.append(create('summary', label('product-library.open-details', 'Open saved idea')));
@@ -209,6 +254,7 @@ export function initializeProductLibrary() {
       values.filter((entry) => typeof entry === 'string' && entry.trim()).forEach((entry) => section.append(create('p', entry)));
       summary.append(section);
     }
+    appendOpportunityAssessment(summary, item.recommendation?.opportunity_assessment);
     details.append(summary); card.append(details);
     card.append(renderMarketplaceReferences(item));
 

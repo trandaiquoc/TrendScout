@@ -75,6 +75,32 @@ export function initializeReports() {
     }
   }
 
+  function addOpportunityAssessment(parent, assessment) {
+    if (!assessment || typeof assessment !== 'object') return;
+    const section = element('section', null, 'report-field');
+    section.append(element('h3', t('reports.assessment-title')));
+    const trend = assessment.trend_attention || {};
+    addText(section, t('reports.trend-attention'), [trend.status, trend.interpretation]
+      .filter((value) => typeof value === 'string' && value).join(' · '));
+    addList(section, t('reports.trend-sources'), [
+      ...(Array.isArray(trend.source_ids) ? trend.source_ids : []),
+      ...(Array.isArray(trend.evidence_roles) ? trend.evidence_roles : []),
+    ]);
+    addList(section, t('reports.trend-results'), (trend.evidence || []).map((signal) => [
+      signal.source_id, signal.direction, signal.metric,
+      signal.value === undefined ? null : `${signal.value}${signal.unit ? ` ${signal.unit}` : ''}`,
+      signal.observation_date,
+    ].filter(Boolean).join(' · ')));
+    addText(section, t('reports.physical-relevance'), assessment.physical_product_relevance?.hypothesis);
+    addText(section, t('reports.use-case-hypothesis'), assessment.consumer_use_case_hypothesis);
+    addText(section, t('reports.commercial-hypothesis'), assessment.commercial_opportunity_hypothesis);
+    addList(section, t('reports.manufacturing-hypothesis'), assessment.manufacturing_feasibility_hypothesis);
+    addList(section, t('reports.export-hypothesis'), assessment.export_potential_hypothesis);
+    addText(section, t('reports.evidence-strength'), assessment.evidence_strength?.label);
+    addList(section, t('reports.ip-trademark-risks'), assessment.ip_trademark_risks);
+    if (section.childElementCount > 1) parent.append(section);
+  }
+
   function renderDetail(job, error = null) {
     detail.hidden = false;
     const title = element('h2', t('reports.detail-title'));
@@ -106,6 +132,28 @@ export function initializeReports() {
     addText(detail, t('reports.policy-version'), lineage.transfer_policy_version || lineage.policy_version || '');
     if (job.result_expires_at) addText(detail, t('reports.expires'), time(job.result_expires_at));
 
+    if (Array.isArray(job.report_result?.candidate_assessments)
+        && job.report_result.candidate_assessments.length) {
+      const screened = element('section', null, 'report-field');
+      screened.append(element('h3', t('reports.candidate-screen')));
+      const list = element('ul');
+      job.report_result.candidate_assessments.forEach((candidate) => {
+        if (!candidate || typeof candidate !== 'object') return;
+        list.append(element('li', t('reports.candidate-status', {
+          keyword_id: candidate.keyword_id || t('common.unavailable'),
+          status: candidate.status || t('common.unavailable'),
+          reason: candidate.reason_code || t('common.unavailable'),
+        }) + (Array.isArray(candidate.ip_trademark_risks) && candidate.ip_trademark_risks.length
+          ? ` · ${t('reports.candidate-ip-risk', { risk: candidate.ip_trademark_risks.join('; ') })}` : '')));
+      });
+      screened.append(list);
+      detail.append(screened);
+    }
+    const evidenceLineage = (job.report_result?.evidence_scope || []).flatMap((item) =>
+      (item.evidence_context || []).map((reference) =>
+        `${item.keyword_id} · ${reference.source_id} · ${reference.evidence_id}`));
+    addList(detail, t('reports.evidence-lineage'), [...new Set(evidenceLineage)]);
+
     const recommendations = job.report_result?.recommendations;
     if (!Array.isArray(recommendations)) {
       detail.append(element('p', t('reports.result-expired'), 'notice notice--info'));
@@ -123,6 +171,7 @@ export function initializeReports() {
       addText(card, t('reports.why'), recommendation.why_this_product);
       addText(card, t('reports.consumer-segment'), recommendation.consumer_segment);
       addText(card, t('reports.seasonality'), recommendation.seasonality);
+      addOpportunityAssessment(card, recommendation.opportunity_assessment);
       addList(card, t('reports.materials'), recommendation.possible_materials);
       addList(card, t('reports.manufacturing'), recommendation.manufacturing_considerations);
       addList(card, t('reports.export'), recommendation.export_considerations);

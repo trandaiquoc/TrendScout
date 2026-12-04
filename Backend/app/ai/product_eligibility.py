@@ -1,0 +1,163 @@
+"""Product-specific eligibility and evidence-strength assessments.
+
+These assessments are separate from Top Hot ranking and Classification policy.
+They are intentionally conservative: topic attention alone never establishes
+physical product fit or commercial demand.
+"""
+
+from __future__ import annotations
+
+import re
+
+ASSESSMENT_VERSION = "product-opportunity-v3"
+
+_NON_PRODUCT_ROOTS = frozenset({
+    "celebrity_public_figures", "entertainment", "news_politics",
+})
+_REVIEW_REQUIRED_ROOTS = frozenset({"events"})
+_NON_PRODUCT_CATEGORIES = frozenset({
+    "gaming.video_games", "gaming.esports",
+    "sports.athletes", "sports.teams", "sports.competitions",
+    "organizations.media", "organizations.sports", "organizations.government",
+    "technology.software", "technology.internet_services", "technology.digital_platforms",
+    "products_brands.software",
+})
+_PHYSICAL_PRODUCT_CATEGORIES = frozenset({
+    "fashion.clothing", "fashion.footwear", "fashion.accessories", "fashion.jewelry",
+    "home_living.appliances", "home_living.kitchen", "home_living.furniture",
+    "home_living.decor", "beauty_personal_care.skincare",
+    "beauty_personal_care.cosmetics", "beauty_personal_care.haircare",
+    "sports.equipment", "gaming.hardware", "food_beverage.food", "food_beverage.drinks",
+    "technology.gadgets", "technology.electronics",
+    "products_brands.consumer_products", "products_brands.fashion",
+    "products_brands.beauty", "products_brands.food",
+})
+_TANGIBLE_KEYWORD = re.compile(
+    r"\b(?:bags?|backpacks?|bottles?|chairs?|cosmetics?|cookware|dishware|"
+    r"drinkware|equipment|footwear|furniture|garments?|gear|helmets?|jewel(?:ry|lery)|"
+    r"kitchenware|lamps?|luggage|skincare|textiles?|tools?|toys?|wearables?|"
+    r"household appliances?|consumer products?|home decor|gaming hardware|"
+    r"electronics?|gadgets?|headphones?|earbuds?|speakers?|chargers?|power banks?|"
+    r"smartwatches?|phone cases?|storage containers?)\b",
+    re.IGNORECASE,
+)
+
+
+def assess_product_eligibility(categories, *, keyword="") -> dict:
+    """Assess whether a classified topic is suitable for product inference.
+
+    "POTENTIAL" means the taxonomy describes a tangible-product category. It
+    is not a demand or profitability claim. Unknown or mixed topics require
+    review; strongly non-physical topics are withheld from recommendation AI.
+    """
+    if not isinstance(categories, (list, tuple, set, frozenset)):
+        categories = ()
+    normalized = sorted({item.strip().casefold() for item in categories
+                         if isinstance(item, str) and item.strip()})
+    non_product = [item for item in normalized
+                   if item in _NON_PRODUCT_CATEGORIES or item.split(".", 1)[0] in _NON_PRODUCT_ROOTS]
+    physical = [item for item in normalized if item in _PHYSICAL_PRODUCT_CATEGORIES]
+    event_topics = [item for item in normalized if item.split(".", 1)[0] in _REVIEW_REQUIRED_ROOTS]
+    tangible_keyword = bool(isinstance(keyword, str) and _TANGIBLE_KEYWORD.search(keyword))
+    if non_product and physical:
+        status = "REVIEW_REQUIRED"
+        reason = "MIXED_PHYSICAL_AND_NONPHYSICAL_CLASSIFICATION"
+    elif non_product:
+        status = "NOT_PRODUCT_CANDIDATE"
+        reason = "TOPIC_IS_NONPHYSICAL_OR_IP_DEPENDENT"
+    elif event_topics and not (physical or tangible_keyword):
+        status = "REVIEW_REQUIRED"
+        reason = "EVENT_TOPIC_REQUIRES_DIRECT_PRODUCT_LINK"
+    elif physical or tangible_keyword:
+        status = "POTENTIAL_PRODUCT_CATEGORY"
+        reason = ("CLASSIFIED_TANGIBLE_PRODUCT_CATEGORY" if physical
+                  else "KEYWORD_NAMES_A_TANGIBLE_PRODUCT_TYPE")
+    else:
+        status = "REVIEW_REQUIRED"
+        reason = "NO_DIRECT_TANGIBLE_PRODUCT_CLASSIFICATION"
+    return {
+        "version": ASSESSMENT_VERSION,
+        "status": status,
+        "reason_code": reason,
+        "supporting_categories": normalized,
+        "physical_product_categories": physical,
+        "non_product_categories": non_product,
+        "ip_trademark_risks": [
+            "Check trademark, copyright, publicity, and licensing rights before product use.",
+        ],
+        "recommendation_eligible": status == "POTENTIAL_PRODUCT_CATEGORY",
+    }
+
+
+def assess_evidence_strength(context: dict) -> str:
+    """Return a categorical evidence label, never a probability or demand score."""
+    corroboration = context.get("multi_source_corroboration")
+    status = corroboration.get("status") if isinstance(corroboration, dict) else None
+    if status == "MULTIPLE_INDEPENDENT_TREND_SIGNALS":
+        return "MULTIPLE_INDEPENDENT_TREND_SIGNALS"
+    if status == "SINGLE_INDEPENDENT_TREND_SIGNAL":
+        return "SINGLE_TREND_SIGNAL"
+    sources = context.get("source_evidence_profile")
+    if isinstance(sources, list) and sources:
+        roles = {item.get("evidence_role") for item in sources if isinstance(item, dict)}
+        if roles and roles <= {"VERIFICATION"}:
+            return "VERIFICATION_EVIDENCE_ONLY"
+        return "SOURCE_EVIDENCE_WITHOUT_TREND_ASSESSMENT"
+    return "INSUFFICIENT_EVIDENCE"
+
+
+def build_opportunity_assessment(recommendation: dict, contexts: list[dict]) -> dict:
+    """Separate measured trend attention from qualitative opportunity hypotheses."""
+    trends = []
+    sources = set()
+    evidence_roles = set()
+    strength = "INSUFFICIENT_EVIDENCE"
+    for context in contexts:
+        sources.update(item for item in context.get("source_ids", []) if isinstance(item, str))
+        for source in context.get("source_evidence_profile", []):
+            if isinstance(source, dict) and isinstance(source.get("evidence_role"), str):
+                evidence_roles.add(source["evidence_role"])
+        strength = max(strength, assess_evidence_strength(context), key=lambda value: {
+            "INSUFFICIENT_EVIDENCE": 0,
+            "VERIFICATION_EVIDENCE_ONLY": 1,
+            "SOURCE_EVIDENCE_WITHOUT_TREND_ASSESSMENT": 1,
+            "SINGLE_TREND_SIGNAL": 2,
+            "MULTIPLE_INDEPENDENT_TREND_SIGNALS": 3,
+        }.get(value, 0))
+        for signal in context.get("measured_trend_signals", []):
+            if not isinstance(signal, dict):
+                continue
+            trends.append({key: signal.get(key) for key in (
+                "source_id", "algorithm_id", "version", "status", "metric", "unit", "value",
+                "observation_date", "reason_code", "direction", "comparison_contract",
+            ) if signal.get(key) is not None})
+    trend_status = ("MEASURED_TREND_SIGNAL" if trends else
+                    "SOURCE_ATTENTION_ONLY" if evidence_roles & {
+                        "OBSERVED_ACTIVITY", "TREND_SIGNAL",
+                    } else
+                    "VERIFICATION_ONLY" if evidence_roles == {"VERIFICATION"} else
+                    "SOURCE_EVIDENCE_ONLY" if sources else "NO_CURRENT_TREND_EVIDENCE")
+    return {
+        "version": ASSESSMENT_VERSION,
+        "trend_attention": {
+            "status": trend_status,
+            "evidence": trends,
+            "source_ids": sorted(sources),
+            "evidence_roles": sorted(evidence_roles),
+            "interpretation": "Observed attention is not purchase demand.",
+        },
+        "physical_product_relevance": {
+            "status": "RESEARCH_HYPOTHESIS",
+            "hypothesis": recommendation.get("why_this_product", ""),
+        },
+        "consumer_use_case_hypothesis": recommendation.get("consumer_segment", ""),
+        "commercial_opportunity_hypothesis": recommendation.get("why_this_product", ""),
+        "manufacturing_feasibility_hypothesis": list(
+            recommendation.get("manufacturing_considerations", [])),
+        "export_potential_hypothesis": list(recommendation.get("export_considerations", [])),
+        "evidence_strength": {
+            "label": strength,
+            "calibrated_probability": None,
+        },
+        "ip_trademark_risks": list(recommendation.get("ip_risks", [])),
+    }

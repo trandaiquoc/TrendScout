@@ -384,7 +384,7 @@ class OutputContractTests(unittest.TestCase):
         self.assertIn("unless that exact capability is supported by supplied evidence",
                       prompt[0]["content"])
         self.assertIn("If the input is a person, company, brand, media title", prompt[0]["content"])
-        self.assertIn("For a general commerce event, you may propose one adjacent tangible good",
+        self.assertIn("A commerce event may support one adjacent tangible good only when its",
                       prompt[0]["content"])
         self.assertIn(
             "If consumer_segment is non-empty, it must begin with 'Unvalidated research hypothesis:'",
@@ -821,6 +821,8 @@ class AIServiceTests(unittest.TestCase):
         result = service.get_job("product-report")
         self.assertEqual(result["report_result"], {
             "recommendations": [{"product_name": "Handwoven tote"}],
+            "candidate_assessments": [],
+            "evidence_scope": [],
         })
         self.assertEqual(result["result_expires_at"], (NOW + timedelta(days=1)).isoformat())
 
@@ -2376,16 +2378,42 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(regenerated["lineage"]["input_digest"], first_lineage["input_digest"])
         self.assertEqual(regenerated["lineage"]["model_provider"]["generation_id"], "gen-mock-2")
         self.assertEqual(len(provider.calls), 2)
+        assessment = first["recommendations"][0]["opportunity_assessment"]
+        self.assertEqual(assessment["version"], "product-opportunity-v3")
+        self.assertIn(assessment["trend_attention"]["status"], {
+            "MEASURED_TREND_SIGNAL", "SOURCE_ATTENTION_ONLY", "NO_CURRENT_TREND_EVIDENCE",
+        })
+        self.assertEqual(assessment["physical_product_relevance"]["status"], "RESEARCH_HYPOTHESIS")
+        self.assertEqual(assessment["ip_trademark_risks"], first["recommendations"][0]["ip_risks"])
+
+    def test_nonphysical_top_hot_topic_is_reported_without_product_inference(self):
+        provider = FakeProvider([])
+        service = AIService(MemoryAtomicState(), config=config(), provider=provider,
+                            utcnow=lambda: NOW)
+        store = FakeCollectionStore(keywords=[{
+            "id": "film-topic", "keyword": "The Hunger Games",
+            "categories": ["entertainment.film"],
+        }])
+
+        result = service.recommend(store, ["film-topic"], idempotency_key="nonphysical-topic")
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["recommendations"], [])
+        self.assertEqual(provider.calls, [])
+        self.assertEqual(result["lineage"]["model_provider"]["status"],
+                         "NOT_CALLED_NO_ELIGIBLE_PRODUCT_CANDIDATES")
+        self.assertEqual(result["candidate_assessments"][0]["status"], "NOT_PRODUCT_CANDIDATE")
+        self.assertEqual(result["evidence_scope"][0]["keyword_id"], "film-topic")
 
     def test_product_library_saves_verified_job_result_without_inference_and_keeps_edits_separate(self):
         service, provider, store, _atomic = self.build(responses=[recommendation_response])
-        store.keywords["keyword-1"]["categories"] = ["gaming"]
+        store.keywords["keyword-1"]["categories"] = ["fashion.clothing"]
         result = service.recommend(store, ["keyword-1"], idempotency_key="library-seed")
         self.assertEqual(result["status"], "COMPLETED")
         self.assertEqual(len(provider.calls), 1)
         context = result["recommendations"][0]["related_context"][0]
         self.assertEqual(context["keyword_id"], "keyword-1")
-        self.assertEqual(context["categories"], [{"id": "gaming", "name": "Gaming"}])
+        self.assertEqual(context["categories"], [{"id": "fashion.clothing", "name": "Clothing"}])
         self.assertEqual(context["collections"], [{"id": COLLECTION_ID, "name": "Outdoor equipment"}])
 
         saved = service.save_product_idea(result["job_id"], 0)
@@ -2400,7 +2428,7 @@ class AIServiceTests(unittest.TestCase):
                          result["recommendations"][0]["product_name"])
         self.assertEqual(page["items"][0]["evidence_status"], "CURRENT")
         filtered_context = service.list_product_ideas(
-            industry="gaming", collection="outdoor equipment",
+            industry="fashion", collection="outdoor equipment",
             created_from=saved["created_at"][:10], created_to=saved["created_at"][:10],
             updated_from=saved["updated_at"][:10], updated_to=saved["updated_at"][:10],
         )
@@ -2476,7 +2504,8 @@ class AIServiceTests(unittest.TestCase):
                             provider=provider, utcnow=lambda: NOW)
         store = FakeCollectionStore(keywords=[
             {"id": "wiki-cafe", "keyword": "Caf\u00e9 & Tea", "normalized": "Caf\u00e9 & Tea",
-             "source": WIKIMEDIA_SOURCE_ID, "data_mode": "SYNTHETIC"},
+             "source": WIKIMEDIA_SOURCE_ID, "data_mode": "SYNTHETIC",
+             "categories": ["food_beverage.drinks"]},
             {"id": "google-cafe", "keyword": "cafe\u0301 & tea", "normalized": "cafe\u0301 & tea",
              "source": "google_web_serp", "data_mode": "SYNTHETIC"},
         ])

@@ -19,6 +19,13 @@ from app.ai.input_contract import (
     group_keyword_records,
     supported_ai_data_mode,
 )
+from app.ai.product_eligibility import (
+    ASSESSMENT_VERSION as PRODUCT_ASSESSMENT_VERSION,
+)
+from app.ai.product_eligibility import (
+    assess_product_eligibility,
+    build_opportunity_assessment,
+)
 from app.ai.provider import AIProviderRouter
 from app.ai.provider_contract import AIProviderError, sanitize_provider_diagnostics
 from app.ai.schemas import (
@@ -41,7 +48,7 @@ from app.sources.ai_transfer_policy import (
 
 STATE_KEY = "trendscout-ai-engine-v1"
 PROMPT_VERSION = "trendscout-semantic-v11-location-evidence"
-RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v9"
+RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v10"
 SCHEMA_VERSION = "trendscout-ai-json-v4-compact-classification"
 POLICY_VERSION = "free-source-transfer-public-data-v1"
 STRICT_PRIVATE = "STRICT_PRIVATE"
@@ -2460,17 +2467,23 @@ class AIService:
             "Create qualitative product hypotheses for physical goods that could plausibly be manufactured "
             "or sourced in Vietnam and researched for export to the United States. Never recommend the input "
             "keyword itself as the product. A trend, event, person, company, brand, media title, video game, "
-            "software, service, or online platform is not a physical product; choose a concrete tangible good "
-            "that could be researched in relation to the topic, without copying protected names or implying "
-            "that demand has been measured. If consumer_segment is non-empty, it must begin with "
+            "software, service, or online platform is not a physical product. Recommend only when a direct, "
+            "practical connection to a tangible good is supported by the supplied keyword and evidence; "
+            "otherwise return an empty recommendations array. Never infer a product connection from attention "
+            "alone. Do not use protected names, logos, likenesses, or fictional elements in a proposed product. "
+            "If the product would depend on a person, brand, franchise, game, media property, or event rights, "
+            "return no recommendation. If consumer_segment is non-empty, it must begin with "
             "'Unvalidated research hypothesis:' or include 'potential', 'hypothesis', 'unvalidated', "
             "'to be validated', or 'validate through research'. Use an empty string when no segment is "
             "supported. Never state a buyer segment as an observed audience. Do not claim shoppers seek, "
             "prefer, want, or buy a product. "
             "Do not claim a country has a supplier, manufacturing, or export advantage unless that exact "
             "capability is supported by supplied evidence; otherwise state it as an open research step. "
-            "If evidence is only article attention, say the product connection is a hypothesis and pageviews "
-            "do not establish product demand. Return concise, distinct opportunities when supported by the "
+            "Keep measured trend attention, physical product relevance, use-case, and commercial opportunity "
+            "separate. Trend attention is not purchase demand. Product relevance, consumer use case, commercial "
+            "opportunity, manufacturing feasibility, and export potential are hypotheses and research questions, "
+            "not findings. If evidence is only pageviews or search-result verification, state that it does not "
+            "establish product demand. Return concise, distinct opportunities only when supported by the "
             "supplied keywords and evidence. Keep each narrative sentence under 120 characters and each list to no more than two "
             "concise items; include every required field without repeating caveats. "
             "For seasonality, only report a pattern if the supplied evidence directly measures and supports it. "
@@ -2490,8 +2503,8 @@ class AIService:
             "evidence geography may differ by source. Do not infer a person's interests, values, endorsement, "
             "or product affinity from biography pageviews. If the input is a person, company, brand, media title, "
             "game, software, service, or platform and a product would depend on inferred affinity, return an empty "
-            "recommendations array. For a general commerce event, you may propose one adjacent tangible good as an "
-            "explicit research hypothesis; do not claim the event pageviews show buyer behavior or product demand. "
+            "recommendations array. A commerce event may support one adjacent tangible good only when its "
+            "practical connection is explicit; the event's attention is not evidence of buyer behavior. "
             "Return only the required JSON."
         )
         data = {"keywords": context, "research_constraints": _clean_text(constraints, 500)}
@@ -2770,6 +2783,23 @@ class AIService:
             {"marketplace": "Alibaba", "url": f"https://www.alibaba.com/trade/search?SearchText={query}"},
         ]
 
+    @staticmethod
+    def _recommendation_evidence_scope(contexts):
+        return [
+            {"keyword_id": durable_keyword_id,
+             "canonical_keyword_identity": item["canonical_keyword_identity"],
+             "source_id": source_record["source_id"],
+             "data_mode": source_record["data_mode"],
+             "observed_at": next((row.get("observed_at")
+                                  for row in source_record["observed_at_by_keyword"]
+                                  if row["durable_keyword_id"] == durable_keyword_id), None),
+             "evidence_context": [reference for source in item["source_evidence_profile"]
+                                  for reference in source["evidence_references"]
+                                  if durable_keyword_id in reference["durable_keyword_ids"]]}
+            for item in contexts for source_record in item["source_records"]
+            for durable_keyword_id in source_record["durable_keyword_ids"]
+        ]
+
     def recommend(self, store, keyword_ids, *, research_constraints="", idempotency_key,
                   regenerate=False, job_id=None):
         self._assert_profile_store(store)
@@ -2819,6 +2849,12 @@ class AIService:
             group, now=current_time, allowed_sources=allowed_sources,
         )
                         for group in keyword_groups]
+        eligibility_by_keyword = {
+            item["keyword_id"]: assess_product_eligibility(
+                item.get("categories", []), keyword=item.get("keyword", ""),
+            )
+            for item in safe_context
+        }
         if self.config.data_profile == PUBLIC_DATA:
             safe_context = [project_public_data_payload(
                 item, item.get("source_ids", []), task="recommendation",
@@ -2834,7 +2870,17 @@ class AIService:
         source_policy_digest = self._source_policy_digest({
             source_id for item in safe_context for source_id in item["source_ids"]
         }, task="recommendation")
+        model_context = [item for item in safe_context
+                         if eligibility_by_keyword.get(item["keyword_id"], {}).get(
+                             "recommendation_eligible")]
+        model_evidence_ids = {value for item in model_context for value in item["evidence_ids"]}
+        eligibility_digest = [
+            {"keyword_id": identifier, "assessment": eligibility_by_keyword[identifier]}
+            for identifier in sorted(eligibility_by_keyword)
+        ]
         cache_digest = _digest({"task": "recommendations", "context": safe_context,
+                                "product_eligibility": eligibility_digest,
+                                "product_assessment_version": PRODUCT_ASSESSMENT_VERSION,
                                 "evidence_expiry": evidence_expiry,
                                 "constraints": _clean_text(research_constraints, 500),
                                 "model": self.config.recommendation_model,
@@ -2900,16 +2946,39 @@ class AIService:
                                  lineage=result_lineage, result_expires_at=result_expiry_value,
                                  error_code=None, retry_at=None)
                 return result
+            candidate_assessments = [
+                {"keyword_id": durable_id, **eligibility_by_keyword[group["id"]]}
+                for group in keyword_groups
+                for durable_id in group["durable_keyword_ids"]
+            ]
+            if not model_context:
+                result_lineage = {**lineage_context, "model_provider": {
+                    "status": "NOT_CALLED_NO_ELIGIBLE_PRODUCT_CANDIDATES",
+                }}
+                result = {"job_id": job_id, "status": "COMPLETED", "cached": False,
+                          "processed": len(ids), "recommendations": [],
+                          "candidate_assessments": candidate_assessments,
+                          "lineage": result_lineage,
+                          "evidence_scope": self._recommendation_evidence_scope(safe_context),
+                          "retry_at": None, "error_code": None}
+                if not self._update_job(
+                        job_id, status="COMPLETED", processed=len(ids), result=result,
+                        lineage=result_lineage, result_expires_at=result_expiry_value,
+                        error_code=None, retry_at=None):
+                    raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED")
+                if result_expiry is not None:
+                    self._write_recommendation(cache_digest, result, expires_at=result_expiry)
+                return result
             if not self.config.api_key_present:
                 return self._complete_with_error(job_id, "AI_KEY_MISSING", "MODEL_UNAVAILABLE")
             if not self.config.recommendation_model:
                 return self._complete_with_error(job_id, "AI_MODEL_UNAVAILABLE", "MODEL_UNAVAILABLE")
-            messages = self._recommendation_messages(safe_context, research_constraints)
+            messages = self._recommendation_messages(model_context, research_constraints)
             content, usage, _provider_latency_ms, verified = self._call_json(
                 job_id=job_id, task="recommendations", model_id=self.config.recommendation_model,
                 messages=messages, schema=recommendation_schema_for(
-                    keyword_ids={item["keyword_id"] for item in safe_context},
-                    evidence_ids=evidence_ids,
+                    keyword_ids={item["keyword_id"] for item in model_context},
+                    evidence_ids=model_evidence_ids,
                 ),
                 output_cap=1_000_000,
             )
@@ -2918,15 +2987,15 @@ class AIService:
             )
             parsed = parse_json(content)
             groups_by_id = {group["id"]: group for group in keyword_groups}
-            context_by_group_id = {item["keyword_id"]: item for item in safe_context}
+            context_by_group_id = {item["keyword_id"]: item for item in model_context}
             evidence_by_keyword = {item["keyword_id"]: set(item.get("evidence_ids", []))
-                                  for item in safe_context}
+                                  for item in model_context}
             from app.taxonomy.registry import resolve
             output = validate_recommendations(
-                parsed, keyword_ids=set(groups_by_id), evidence_ids=evidence_ids,
+                parsed, keyword_ids=set(context_by_group_id), evidence_ids=model_evidence_ids,
                 evidence_by_keyword=evidence_by_keyword,
                 keyword_text_by_id={item["keyword_id"]: item.get("keyword", "")
-                                    for item in safe_context},
+                                    for item in model_context},
             )
             recommendations = []
             for item in output["recommendations"]:
@@ -2959,6 +3028,9 @@ class AIService:
                 recommendations.append({
                     **item, "related_keyword_ids": durable_keyword_ids,
                     "related_context": related_context,
+                    "opportunity_assessment": build_opportunity_assessment(
+                        item, [context_by_group_id[group_id] for group_id in item["related_keyword_ids"]]
+                    ),
                     "label": "AI hypothesis",
                     "target_market": "United States export target; evidence geography varies by source",
                     "marketplace_research_links": self._recommendation_links(
@@ -2967,21 +3039,9 @@ class AIService:
             result_lineage = {**lineage_context, "model_provider": model_provider_lineage}
             result = {"job_id": job_id, "status": "COMPLETED", "cached": False,
                       "processed": len(ids), "recommendations": recommendations,
+                      "candidate_assessments": candidate_assessments,
                       "lineage": result_lineage,
-                      "evidence_scope": [
-                          {"keyword_id": durable_keyword_id,
-                           "canonical_keyword_identity": item["canonical_keyword_identity"],
-                           "source_id": source_record["source_id"],
-                           "data_mode": source_record["data_mode"],
-                           "observed_at": next((row.get("observed_at")
-                                                for row in source_record["observed_at_by_keyword"]
-                                                if row["durable_keyword_id"] == durable_keyword_id), None),
-                           "evidence_context": [reference for source in item["source_evidence_profile"]
-                                                for reference in source["evidence_references"]
-                                                if durable_keyword_id in reference["durable_keyword_ids"]]}
-                          for item in safe_context for source_record in item["source_records"]
-                          for durable_keyword_id in source_record["durable_keyword_ids"]
-                      ],
+                      "evidence_scope": self._recommendation_evidence_scope(model_context),
                       "retry_at": None, "error_code": None}
             if not self._update_job(
                     job_id, status="COMPLETED", processed=len(ids),
@@ -3347,7 +3407,11 @@ class AIService:
                          "total": len(job.get("input_ids", []))},
             "preview_result": preview_result,
             "apply_result": apply_result,
-            "report_result": ({"recommendations": result.get("recommendations", [])}
+            "report_result": ({
+                "recommendations": result.get("recommendations", []),
+                "candidate_assessments": result.get("candidate_assessments", []),
+                "evidence_scope": result.get("evidence_scope", []),
+            }
                               if job.get("task") == "recommendations" and result is not None
                               and isinstance(result.get("recommendations"), list) else None),
             "result_available": result is not None,

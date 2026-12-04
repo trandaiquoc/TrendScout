@@ -803,7 +803,7 @@ def test_postgres_ai_recommendation_uses_active_lineage_and_bounded_algorithm_pr
                 classification_status,confidence_level,classification_method,classification_version,
                 taxonomy_version,review_status,classified_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""")
                 .format(tables["classification_results"]),
-                (keyword_id, "product", Jsonb(["products_brands"]), "CLASSIFIED", "HIGH",
+                (keyword_id, "product", Jsonb(["products_brands.consumer_products"]), "CLASSIFIED", "HIGH",
                  "rules", "test-v1", "taxonomy-test-v1", "UNREVIEWED", now))
             for evidence_id, expires_at in (
                 (active_evidence_id, now + timedelta(days=5)),
@@ -845,7 +845,7 @@ def test_postgres_ai_recommendation_uses_active_lineage_and_bounded_algorithm_pr
             [keyword_id], allowed_sources={WIKIMEDIA_SOURCE_ID},
         )
         record = context["keywords"][0]
-        assert record["categories"] == ["products_brands"]
+        assert record["categories"] == ["products_brands.consumer_products"]
         assert record["evidence_ids"] == [active_evidence_id]
         assert expired_evidence_id not in record["evidence_expiry"]
         assert record["algorithm_results"][0]["input_digest"] == "rank-input-digest"
@@ -895,7 +895,7 @@ def test_postgres_ai_recommendation_uses_active_lineage_and_bounded_algorithm_pr
         assert resumed_service.capabilities()["application_budget"]["daily_used"] == 2
         payload_keyword = provider.inputs[0]["keywords"][0]
         assert payload_keyword["durable_keyword_ids"] == [keyword_id]
-        assert payload_keyword["categories"] == ["products_brands"]
+        assert payload_keyword["categories"] == ["products_brands.consumer_products"]
         assert payload_keyword["evidence_ids"] == [active_evidence_id]
         assert payload_keyword["source_evidence_profile"][0]["evidence_references"][0][
             "evidence_role"] == "OBSERVED_ACTIVITY"
