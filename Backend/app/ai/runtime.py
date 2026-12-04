@@ -2474,7 +2474,7 @@ class AIService:
             "Create qualitative product hypotheses for physical goods that could plausibly be manufactured "
             "or sourced in Vietnam and researched for export to the United States. Never recommend the input "
             "keyword itself as the product. The product_name must name a concrete physical item such as a tote, "
-            "lamp, lunch container, appliance, or phone charger; do not use a service, software, course, or broad lifestyle "
+            "lamp, lunch container, coffee maker, or phone charger; do not use a service, software, course, or broad lifestyle "
             "concept as the product. A trend, event, person, company, brand, media title, video game, "
             "software, service, or online platform is not a physical product. Recommend only when a direct, "
             "practical connection to a tangible good is supported by the supplied keyword and evidence; "

@@ -135,10 +135,12 @@ _CONCRETE_PHYSICAL_PRODUCT_TYPE = re.compile(
     r"\b(?:totes?|bags?|backpacks?|baskets?|bottles?|mugs?|cups?|cookware|pans?|pots?|"
     r"containers?|lunch boxes|chairs?|tables?|shelves|storage units|beds?|mattresses?|"
     r"lamps?|lights?|rugs?|curtains?|blankets?|pillows?|candles?|ornaments?|"
-    r"shirts?|jackets?|dresses?|trousers|pants|shoes?|sandals?|boots?|scarves?|hats?|"
+    r"shirts?|jackets?|coats?|dresses?|trousers|pants|shorts?|socks?|gloves?|shoes?|sandals?|boots?|scarves?|hats?|"
     r"jewelry|watches|wallets?|suitcases?|cosmetics?|skincare products?|soaps?|shampoos?|"
     r"conditioners?|lotions?|cleansers?|"
-    r"coffee beans|tea leaves|chocolates?|snacks?|spices?|food products?|"
+    r"coffee beans|tea leaves|chocolates?|snacks?|spices?|dog food|cat food|pet food|"
+    r"hot sauce|barbecue sauce|tomato sauce|soy sauce|soya sauce|pasta sauce|"
+    r"dishware|drinkware|helmets?|phone cases?|monitors?|keyboards?|graphics cards?|projectors?|"
     r"headphones?|earbuds?|speakers?|chargers?|power banks?|smartphones?|mobile phones?|"
     r"laptops?|tablets?|computers?|game consoles?|game controllers?|vr headsets?|"
     r"cameras?|drones?|routers?|televisions?|smart tvs?|smartwatches?|solar panels?|generators?|"
@@ -146,7 +148,8 @@ _CONCRETE_PHYSICAL_PRODUCT_TYPE = re.compile(
     r"coffee makers?|espresso machines?|blenders?|toasters?|dishwashers?|washing machines?|"
     r"refrigerators?|ovens?|electric cars?|automobiles?|electric vehicles?|"
     r"bicycles?|e-bikes?|motorcycles?|scooters?|strollers?|car seats?|pet carriers?|"
-    r"pet toys?|kayaks?|surfboards?|tents?|sleeping bags?|camping stoves?|"
+    r"pet toys?|leashes?|baby monitors?|diapers?|kayaks?|surfboards?|paddleboards?|"
+    r"snowboards?|tents?|sleeping bags?|camping stoves?|"
     r"3d printers?|laser cutters?|cnc machines?)\b",
     re.IGNORECASE,
 )

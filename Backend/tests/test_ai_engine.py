@@ -636,6 +636,16 @@ class OutputContractTests(unittest.TestCase):
         )
         self.assertEqual(accepted["recommendations"][0]["product_name"], "Handwoven tote")
 
+    def test_recommendation_accepts_concrete_products_across_supported_types(self):
+        for product_name in ("Grain-free dog food", "Compact coffee maker", "Padded phone case"):
+            candidate = deepcopy(self.recommendation())
+            candidate["recommendations"][0]["product_name"] = product_name
+            with self.subTest(product_name=product_name):
+                accepted = validate_recommendations(
+                    candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+                )
+            self.assertEqual(accepted["recommendations"][0]["product_name"], product_name)
+
     def test_dynamic_json_schemas_match_id_and_cardinality_contracts(self):
         classification = classification_schema_for(
             keyword_ids={"keyword-a", "keyword-b"}, collection_ids={"collection-a"},
