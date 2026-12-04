@@ -12,14 +12,14 @@ The Prisma Postgres cutover is serving the same fresh-start database locally and
 
 The end-to-end business pipeline is not complete. Live Fetch is currently disabled by unknown provider quota status. Bing continuation is also blocked locally by an operational-policy mismatch. AI classification hit a provider rate limit at 0/200 and was not retried. Google discovery has no historical timeline path in the installed adapter, so no compatible baseline can be created from the current integration. No Collections, Top Hot ranking, product analysis or AI report was generated.
 
-No database was created, dropped, reset or imported from Neon. No bulk Fetch or AI classification was launched during this continuation. No subscription was purchased.
+No database was created, dropped, reset or imported from Neon. This handoff step launched no additional Fetch or AI work. No subscription was purchased.
 
 ## Acceptance by phase
 
 | Phase | State | Evidence and remaining work |
 |---|---|---|
 | P1 Production API routing | **PASS** | Production `/api/v1/runtime`, `/api/v1/capabilities`, and `/api/health` return HTTP 200 JSON. Runtime reports PostgreSQL `AVAILABLE` and AI `CONFIGURED`. Current deployment is READY. |
-| P2 Bing recovery | **PARTIAL / BLOCKED** | Parent `ed5470976430368c2126a03581629d6e` is `PARTIAL` (`JOB_DEADLINE_EXPIRED`): 14 Bing reservations, 13 verified checkpoint receipts, one ambiguous candidate outcome. The archive was saved with digest `e0fcfe7950c9f349e8ae8d21641b5c4ada3412ad2a0833696ff346aff3e32b84`; checkpoint revision 13. No unknown-outcome candidate was retried. A recovery child was not created because local PostgreSQL operational policy does not match current approval settings; Production also has Fetch blocked by `QUOTA_UNKNOWN`. |
+| P2 Bing recovery | **PARTIAL / BLOCKED** | Parent `ed5470976430368c2126a03581629d6e` is `PARTIAL` (`JOB_DEADLINE_EXPIRED`): 14 Bing reservations, 13 verified checkpoint receipts, one ambiguous outcome (`c260e39153b7720fa796c80e7e58ea2760bae40011cd255abba89d60e58adfff`). The archive was saved with digest `e0fcfe7950c9f349e8ae8d21641b5c4ada3412ad2a0833696ff346aff3e32b84`; checkpoint revision 13. No unknown-outcome candidate was retried. A recovery child was not created because local PostgreSQL operational policy does not match current approval settings; Production also has Fetch blocked by `QUOTA_UNKNOWN`. |
 | P3 Google and source algorithms | **PARTIAL / BLOCKED** | 488 Google candidates and 3 SerpApi requests are saved. Evidence identifies `SERPAPI_TRENDING_NOW`; the current adapter provides a 24-hour Trending Now view and present-time RSS, not a historical timeline endpoint. Data carries `NO_COMPATIBLE_BASELINE`. Google source-specific algorithm results: 0. No baseline or growth was fabricated. |
 | P4 AI classification | **BLOCKED** | Job `ai_7129b638ec754a22bc9d32999712c52c` is `DEFERRED`, 0/200, `AI_RATE_LIMITED`, with two provider attempts and no `retry_at`. The oversized 850-ID request was rejected before job creation. Other chunks were not started. |
 | P5 Collections | **NOT COMPLETE** | No valid AI classification exists to drive Collection matching, creation, membership or readback. Dashboard taxonomy topic groups are not evidence of user/AI Collections; the current counts show 0 automatically created and 0 user-created Collections. |
@@ -103,3 +103,10 @@ The authenticated Prisma Marketplace integration reports the active installation
 6. Finish UI E2E over generated business data, including job progress/recovery and all required screens.
 
 Until these items pass, the overall goal must remain incomplete.
+
+## Office machine transfer
+
+- Portable objective: `TRENDSCOUT_SOURCE_RECOVERY_GOAL_OBJECTIVE.md`.
+- Portable current state and next steps: `TRENDSCOUT_SOURCE_RECOVERY_CHECKPOINT.md`.
+- The repository was clean at handoff start on `main`; the then-current local and remote SHA both matched `65a967b61df7a5609ad98730ae01f6dab594dce1`. The handoff package is pushed afterward; use `origin/main` HEAD on the office machine.
+- Do not copy `.env` or secrets. Prisma data, the Bing archive/checkpoint and AI job remain in the shared Prisma database; this handoff made no database changes.
