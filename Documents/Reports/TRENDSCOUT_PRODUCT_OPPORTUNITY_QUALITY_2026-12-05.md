@@ -1,7 +1,7 @@
-# TrendScout — Product Opportunity Quality
+# [95%] TrendScout — Product Opportunity Quality
 
 **Ngày kiểm tra:** 2026-12-05 (Asia/Bangkok)
-**Trạng thái:** Chưa hoàn tất — `[88%]`
+**Trạng thái:** Chưa hoàn tất — `[95%]`
 **Phạm vi:** Product Analysis, evidence lineage, Product Library và Reports. Không thay đổi Top Hot ranking, Classification policy, Dashboard, Fetch hoặc dữ liệu proposals.
 
 ## Tóm tắt nghiệp vụ
@@ -61,3 +61,46 @@ Kiểm tra dữ liệu đã lưu không tìm thấy keyword nào đủ điều k
 ## Điều kiện để đóng các gate còn mở
 
 G4 cần một candidate có liên hệ trực tiếp với sản phẩm hữu hình và evidence còn hiệu lực theo Product Analysis transfer policy. Sau đó cần chạy inference bằng cấu hình Groq/Cloudflare hiện tại, đọc lại Report/Product state từ PostgreSQL và xác nhận màn hình Product/Reports trên browser. Không cần đổi Top Hot ranking, Classification source policy, hoặc xử lý proposals để làm các bước này.
+
+## Cập nhật — product screen v4 và Google Trends transfer guard (2026-12-05)
+
+- Mở rộng product-specific keyword matching cho các loại hàng hữu hình cụ thể (thiết bị gia dụng, điện tử, xe đạp/xe máy, đồ trẻ em/thú cưng, đồ dã ngoại, thực phẩm và thiết bị sản xuất). Không thay Top Hot hay Classification. Bỏ match rộng `sauce` vì nó đã làm `sauce walka` thành false positive; giữ các cụm sauce có nghĩa sản phẩm cụ thể.
+- Đọc lại toàn bộ 1.420 keyword LIVE đủ điều kiện trong pooled PostgreSQL `READ ONLY`. v4 cho kết quả 75 `NOT_PRODUCT_CANDIDATE`, 1.344 `REVIEW_REQUIRED`, 1 match vật lý: `mms dark chocolate pretzel flavor`. `sauce walka` bị giữ ở `REVIEW_REQUIRED`.
+- So khớp 31 Top Hot snapshot còn hiệu lực (112 keyword ID phân biệt): không có product candidate phù hợp. Tập này chủ yếu là phim, người nổi tiếng, thể thao, sự kiện và chính trị; không có keyword nào được biến thành sản phẩm theo mặc định.
+- Kiểm tra các receipt Bing còn hiệu lực: 50 receipt là các truy vấn về người, thể thao, chính trị/tin tức, sự kiện và tài chính; không có keyword nào nêu trực tiếp một loại hàng hữu hình. Keyword `mms dark chocolate pretzel flavor` chỉ liên kết tới receipt Google có `provider_id=serpapi_google_trends_trending_now` và `data_source=GOOGLE_TRENDS`. Transfer policy hiện hành chỉ cho phép Google SERP trong Product Analysis, không cho phép Google Trends.
+- Phát hiện và sửa lỗ hổng phân loại platform: Google Search và Google Trends cùng dùng `google_web_serp`; runtime trước đây chỉ kiểm tra source ID nên có thể đưa Google Trends vào Product Analysis khi source ID được bật. Product Analysis giờ yêu cầu Google evidence chứng minh provider `serpapi_google` và `data_source=GOOGLE_SEARCH`; Google Trends và scope không rõ bị từ chối. Quy tắc này chỉ áp dụng cho recommendation; không mở Classification source policy hay thay allowlist.
+- Tách riêng product match khỏi quyền phân tích: `product_analysis_eligible` chỉ đúng khi keyword vừa nêu sản phẩm hữu hình vừa có evidence còn hiệu lực được phép chuyển. Thiếu evidence hợp lệ được lưu thành `NO_POLICY_VALID_PRODUCT_ANALYSIS_EVIDENCE`; model context chỉ nhận các candidate qua gate này.
+- Persisted PostgreSQL Product Analysis job `ai_37866029a7674a9dbe2ea0de3d6662dc`: `COMPLETED`, 7 business cases, 5 evidence scopes còn hợp lệ, 0 recommendation; readback trả `COMPLETED`. Cases gồm Top Hot film, public figure, historical event, election, sports, finance/Bing và packaged snack/Google Trends. Provider status là `NOT_CALLED_NO_ELIGIBLE_PRODUCT_CANDIDATES`; provider test guard xác nhận không có inference. Không tạo Product Idea hay đổi review status.
+- Reports UI giờ hiển thị riêng Product Analysis eligibility và reason, tách khỏi physical product match. Product Library và Dashboard không được redesign.
+
+### Gate state sau v4
+
+| Gate | Trạng thái mới nhất | Bằng chứng / giới hạn |
+|---|---|---|
+| G1 — Product eligibility | PASS | Expanded physical-type screen; false positive `sauce walka` được chặn; Top Hot rank không đổi. |
+| G2 — Trend attention và commercial potential | PASS | v3 assessment contract còn giữ; v4 tách thêm eligibility dựa trên evidence được phép. |
+| G3 — AI input và source policy | PASS có giới hạn | Runtime từ chối Google Trends trên shared source ID; persisted v4 evidence scopes dùng evidence hợp lệ. Chưa có candidate vật lý có evidence đủ điều kiện. |
+| G4 — AI output | CHƯA ĐẠT | Không có product candidate với evidence hợp lệ theo transfer policy, nên provider không được gọi. Chưa nghiệm thu Groq/Cloudflare output. |
+| G5 — IP/trademark risks | PASS cho sàng lọc | Mọi candidate assessment tiếp tục có risk guidance; chưa có recommendation để đánh giá sản phẩm cụ thể. |
+| G6 — Product/Report persistence | PASS có giới hạn | Job v4 readback 7 assessments, 5 evidence scopes, zero recommendations; Product Ideas không được tạo khi không có candidate được phép. |
+| G7 — UI | PASS có giới hạn | Local browser smoke trước đó xác nhận Product/Reports; v4 analysis status đã thêm vào Reports. Runtime deployed chưa kiểm tra. |
+| G8 — Regression/business acceptance | PARTIAL | Focused Python: 103 passed, 33 subtests; Ruff, py_compile, Reports JS syntax và Product Analysis frontend test pass. Live model acceptance còn thiếu vì không có input hợp lệ. |
+
+### Kiểm tra focused mới nhất
+
+- `test_ai_engine.py`, `test_ai_recommendation_transfer_policy.py`, `test_product_eligibility.py`: **103 passed, 33 subtests**.
+- Ruff: pass. `py_compile`: pass.
+- `reports.js` syntax check: pass. Frontend Product Analysis contract test: **1 passed**.
+- Product Analysis job v4: PostgreSQL readback `COMPLETED`, 7 assessments, 5 evidence scopes, zero recommendations and zero provider calls.
+- G4 vẫn mở; không tính provider-skipped hoặc không có candidate là live acceptance PASS.
+
+## Cập nhật — recheck dữ liệu, lineage và UI contract (2026-12-05)
+
+- Đọc lại toàn bộ 1.420 keyword `LIVE` bằng pooled PostgreSQL transaction `READ ONLY`, dùng Product Analysis policy hiện hành và assessment v4. Có 1 `POTENTIAL_PRODUCT_CATEGORY` (`mms dark chocolate pretzel flavor`), nhưng 0/1 có evidence còn hạn được policy cho phép. Evidence duy nhất của candidate là Google Trends nên không đủ điều kiện chuyển sang Recommendation.
+- Đọc PostgreSQL coordination state qua transaction `READ ONLY`: job `ai_37866029a7674a9dbe2ea0de3d6662dc` còn `COMPLETED`, xử lý 7 business cases, có 5 evidence scopes với Wikimedia `OBSERVED_ACTIVITY`, 0 recommendation, `attempt_count=0`, `provider_request_count=0`. Kết quả không gọi model và không tạo Product Idea.
+- Hai Product Ideas hiện có tiếp tục ở `NEEDS_REVIEW`: “Hand-crafted Christmas Ornament Set” liên quan `Christmas`, và “Starfighter Replica Model” liên quan `Star Wars: Starfighter`. Cả hai lưu prompt v9 trong khi prompt hiện tại là v10, không có model/provider lineage; không xem chúng là cache hợp lệ hoặc bằng chứng xác nhận chất lượng output hiện tại. Không thay đổi review status.
+- Đọc cấu hình hiện hành từ `.env` theo whitelist không hiển thị credential: `PUBLIC_DATA`, Groq `openai/gpt-oss-20b`, Cloudflare `@cf/openai/gpt-oss-20b`, config hợp lệ.
+- Thêm assertions trong `Frontend/tests/ai-product-research-payload.test.mjs` cho Reports: trạng thái `product_analysis_eligible`, reason khi bị chặn và bản dịch EN/VI. Kết quả hiện tại: focused Python **103 passed, 33 subtests passed**; Ruff và `py_compile` pass; frontend contract **1 passed**, `reports.js` syntax pass; không có test skipped trong các lệnh này.
+- Browser hiện không có tab TrendScout và chưa có deployed-runtime verification. Bằng chứng UI trước đó là local smoke với fixture; contract mới xác minh wiring và bản dịch, không thay thế browser render với PostgreSQL result thật. G7 tiếp tục ghi `PASS có giới hạn`.
+
+**Trạng thái goal:** giữ `[95%]`; G4 vẫn `CHƯA ĐẠT` vì tập dữ liệu hợp lệ hiện tại không có candidate vừa phù hợp sản phẩm hữu hình vừa có evidence được phép chuyển. Không gọi Groq/Cloudflare khi thiếu candidate, không chạy Fetch, không dùng quota, không sửa ranking/Classification policy, và không sửa hai Product Ideas hiện có.

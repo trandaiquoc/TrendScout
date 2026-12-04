@@ -18,6 +18,24 @@ class ProductEligibilityTests(unittest.TestCase):
         self.assertTrue(assess_product_eligibility([], keyword="wireless headphones")[
             "recommendation_eligible"])
 
+    def test_direct_consumer_goods_are_recognized_without_changing_trend_ranking(self):
+        for keyword in (
+            "air purifier", "robot vacuum", "coffee maker", "digital camera",
+            "smartphone", "game controller", "electric bicycle", "baby stroller",
+            "pet carrier", "sleeping bag", "solar panel", "3D printer",
+            "coffee beans", "dark chocolate",
+        ):
+            with self.subTest(keyword=keyword):
+                result = assess_product_eligibility([], keyword=keyword)
+                self.assertEqual(result["status"], "POTENTIAL_PRODUCT_CATEGORY")
+                self.assertEqual(result["reason_code"], "KEYWORD_NAMES_A_TANGIBLE_PRODUCT_TYPE")
+                self.assertTrue(result["recommendation_eligible"])
+
+    def test_ambiguous_person_name_is_not_admitted_by_a_product_word_fragment(self):
+        result = assess_product_eligibility([], keyword="sauce walka")
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertFalse(result["recommendation_eligible"])
+
     def test_people_media_events_and_digital_topics_are_not_product_candidates(self):
         for category in (
             "celebrity_public_figures.performers", "entertainment.film",

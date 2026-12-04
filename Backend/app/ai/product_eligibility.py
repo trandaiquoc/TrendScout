@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-ASSESSMENT_VERSION = "product-opportunity-v3"
+ASSESSMENT_VERSION = "product-opportunity-v4"
 
 _NON_PRODUCT_ROOTS = frozenset({
     "celebrity_public_figures", "entertainment", "news_politics",
@@ -38,7 +38,19 @@ _TANGIBLE_KEYWORD = re.compile(
     r"kitchenware|lamps?|luggage|skincare|textiles?|tools?|toys?|wearables?|"
     r"household appliances?|consumer products?|home decor|gaming hardware|"
     r"electronics?|gadgets?|headphones?|earbuds?|speakers?|chargers?|power banks?|"
-    r"smartwatches?|phone cases?|storage containers?)\b",
+    r"smartwatches?|phone cases?|storage containers?|"
+    r"air purifiers?|air fryers?|vacuum cleaners?|robot vacuums?|water filters?|"
+    r"mattresses?|bedding|coffee makers?|espresso machines?|blenders?|toasters?|"
+    r"dishwashers?|washing machines?|refrigerators?|ovens?|cameras?|camcorders?|"
+    r"laptops?|tablets?|smartphones?|mobile phones?|computers?|game consoles?|"
+    r"game controllers?|vr headsets?|virtual reality headsets?|monitors?|keyboards?|"
+    r"computer mice|graphics cards?|drones?|projectors?|routers?|televisions?|smart tvs?|"
+    r"electric vehicles?|electric cars?|automobiles?|motorcycles?|scooters?|e-bikes?|"
+    r"bicycles?|strollers?|baby monitors?|car seats?|diapers?|pet carriers?|"
+    r"dog food|cat food|pet food|pet toys?|leashes?|kayaks?|surfboards?|paddleboards?|"
+    r"tents?|sleeping bags?|camping stoves?|snowboards?|solar panels?|generators?|"
+    r"3d printers?|laser cutters?|cnc machines?|coffee beans?|tea leaves?|chocolates?|"
+    r"snacks?|spices?|hot sauce|barbecue sauce|tomato sauce|soy sauce|soya sauce|pasta sauce)\b",
     re.IGNORECASE,
 )
 

@@ -264,6 +264,29 @@ def eligible_source_ids(profile: str, *, task: str = "classification") -> frozen
     return frozenset()
 
 
+def recommendation_evidence_allowed(source_id: str, query_scope: object) -> bool:
+    """Apply recommendation-only platform restrictions to shared source IDs.
+
+    Google Search and Google Trends currently share GOOGLE_SOURCE_ID. The
+    Product Analysis grant covers normalized Google Search SERP evidence only;
+    Google Trends evidence must fail closed even when that source ID is enabled.
+    """
+    if source_id != GOOGLE_SOURCE_ID:
+        return True
+    if not isinstance(query_scope, Mapping):
+        return False
+    provider_id = query_scope.get("provider_id")
+    data_source = query_scope.get("data_source")
+    if isinstance(data_source, str) and data_source.strip().upper() != "GOOGLE_SEARCH":
+        return False
+    plan_id = query_scope.get("plan_id")
+    discovery_mode = query_scope.get("discovery_mode")
+    if any(isinstance(value, str) and "trend" in value.strip().casefold()
+           for value in (plan_id, discovery_mode)):
+        return False
+    return provider_id == "serpapi_google"
+
+
 def public_input_fields(source_ids, *, task: str) -> frozenset[str]:
     """Return only fields authorized for every source represented in a group."""
     sources = tuple(sorted(set(source_ids)))

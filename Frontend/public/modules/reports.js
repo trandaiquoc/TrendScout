@@ -144,7 +144,12 @@ export function initializeReports() {
           status: candidate.status || t('common.unavailable'),
           reason: candidate.reason_code || t('common.unavailable'),
         }) + (Array.isArray(candidate.ip_trademark_risks) && candidate.ip_trademark_risks.length
-          ? ` · ${t('reports.candidate-ip-risk', { risk: candidate.ip_trademark_risks.join('; ') })}` : '')));
+          ? ` · ${t('reports.candidate-ip-risk', { risk: candidate.ip_trademark_risks.join('; ') })}` : '')
+          + (candidate.product_analysis_eligible === true
+            ? ` · ${t('reports.analysis-eligible')}`
+            : ` · ${t('reports.analysis-blocked', {
+              reason: candidate.analysis_reason_code || t('common.unavailable'),
+            })}`)));
       });
       screened.append(list);
       detail.append(screened);

@@ -2379,7 +2379,7 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(regenerated["lineage"]["model_provider"]["generation_id"], "gen-mock-2")
         self.assertEqual(len(provider.calls), 2)
         assessment = first["recommendations"][0]["opportunity_assessment"]
-        self.assertEqual(assessment["version"], "product-opportunity-v3")
+        self.assertEqual(assessment["version"], "product-opportunity-v4")
         self.assertIn(assessment["trend_attention"]["status"], {
             "MEASURED_TREND_SIGNAL", "SOURCE_ATTENTION_ONLY", "NO_CURRENT_TREND_EVIDENCE",
         })
@@ -2518,6 +2518,66 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(set(payload[0]["durable_keyword_ids"]), {"wiki-cafe", "google-cafe"})
         self.assertEqual(set(result["recommendations"][0]["related_keyword_ids"]),
                          {"wiki-cafe", "google-cafe"})
+
+    def test_recommendation_drops_google_trends_before_model_eligibility(self):
+        sources = frozenset({WIKIMEDIA_SOURCE_ID, "google_web_serp"})
+        product_id = "mms-keyword"
+        film_id = "star-wars-keyword"
+        store = FakeCollectionStore(keywords=[
+            {
+                "id": product_id,
+                "keyword": "mms dark chocolate pretzel flavor",
+                "normalized": "mms dark chocolate pretzel flavor",
+                "source": "google_web_serp",
+                "evidence_ids": ["google-trends-evidence"],
+                "evidence_expiry": {"google-trends-evidence": (NOW + timedelta(days=2)).isoformat()},
+                "evidence_context": [{
+                    "evidence_id": "google-trends-evidence",
+                    "source_id": "google_web_serp",
+                    "geography": {"region_code": "US"},
+                    "observed_at": NOW.isoformat(),
+                    "collected_at": NOW.isoformat(),
+                    "expires_at": (NOW + timedelta(days=2)).isoformat(),
+                    "content_digest": "google-trends-digest",
+                    "query_scope": {
+                        "data_mode": "LIVE", "data_source": "GOOGLE_TRENDS",
+                        "provider_id": "serpapi_google_trends_trending_now",
+                    },
+                }],
+            },
+            {
+                "id": film_id,
+                "keyword": "Star Wars: Starfighter",
+                "source": WIKIMEDIA_SOURCE_ID,
+                "categories": ["entertainment.film"],
+            },
+        ])
+        provider = FakeProvider([recommendation_response])
+        ai_config = AIConfig(
+            enabled=True, collection_model=MODEL_ID, recommendation_model=MODEL_ID,
+            allowed_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
+            transfer_approved_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
+            recommendation_allowed_sources=sources,
+            recommendation_transfer_approved_sources=sources,
+            api_key_present=True, data_profile=PUBLIC_DATA,
+        )
+        service = AIService(MemoryAtomicState(), config=ai_config,
+                            provider=provider, utcnow=lambda: NOW)
+
+        result = service.recommend(
+            store, [product_id, film_id], idempotency_key="recommend-google-trends-denied",
+        )
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["recommendations"], [])
+        self.assertEqual(provider.calls, [])
+        assessments = {item["keyword_id"]: item for item in result["candidate_assessments"]}
+        self.assertEqual(assessments[product_id]["status"], "POTENTIAL_PRODUCT_CATEGORY")
+        self.assertFalse(assessments[product_id]["policy_valid_evidence"])
+        self.assertFalse(assessments[product_id]["product_analysis_eligible"])
+        self.assertEqual(assessments[product_id]["analysis_reason_code"],
+                         "NO_POLICY_VALID_PRODUCT_ANALYSIS_EVIDENCE")
+        self.assertEqual(assessments[film_id]["status"], "NOT_PRODUCT_CANDIDATE")
 
     def test_recommendation_rejects_unknown_evidence_and_unapproved_sources(self):
         def unknown_evidence_response(messages):

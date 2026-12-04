@@ -44,6 +44,7 @@ from app.sources.ai_transfer_policy import (
     known_ai_source_ids,
     project_public_data_payload,
     public_child_fields,
+    recommendation_evidence_allowed,
 )
 
 STATE_KEY = "trendscout-ai-engine-v1"
@@ -2593,6 +2594,8 @@ class AIService:
                 source_id = reference.get("source_id")
                 if evidence_id not in evidence_ids or source_id not in allowed_sources:
                     continue
+                if not recommendation_evidence_allowed(source_id, reference.get("query_scope")):
+                    continue
                 expiry = _parse_time(reference.get("expires_at") or group["evidence_expiry"].get(evidence_id))
                 if expiry is None or expiry <= now:
                     continue
@@ -2707,6 +2710,41 @@ class AIService:
             })
         source_profile.sort(key=lambda item: (item["source_id"], item["platform_id"] or "",
                                               item["evidence_role"] or ""))
+        included_source_ids = {source["source_id"] for source in source_profile}
+        source_records = []
+        for source in source_profile:
+            references = source.get("evidence_references", [])
+            references = references if isinstance(references, list) else []
+            durable_ids = sorted({
+                keyword_id for reference in references
+                for keyword_id in reference.get("durable_keyword_ids", [])
+                if isinstance(keyword_id, str)
+            })
+            observed_pairs = sorted({
+                (keyword_id, reference.get("observed_at"))
+                for reference in references
+                for keyword_id in reference.get("durable_keyword_ids", [])
+                if isinstance(keyword_id, str)
+            })
+            collected = sorted(value for reference in references
+                               if isinstance((value := reference.get("collected_at")), str))
+            expires = sorted(value for reference in references
+                             if isinstance((value := reference.get("expires_at")), str))
+            source_records.append({
+                "source_id": source["source_id"],
+                "platform_id": source.get("platform_id"),
+                "durable_keyword_ids": durable_ids,
+                "data_mode": source.get("data_mode"),
+                "categories": group["categories"],
+                "geography_codes": sorted(set(source.get("geography", []))),
+                "observed_at_by_keyword": [
+                    {"durable_keyword_id": keyword_id, "observed_at": observed_at}
+                    for keyword_id, observed_at in observed_pairs
+                ],
+                "latest_collected_at": collected[-1] if collected else None,
+                "earliest_expires_at": expires[0] if expires else None,
+                "active_evidence_count": len(references),
+            })
         trend_signals = profile.get("trend_signal_outcomes", [])
         trend_signals = [item for item in trend_signals
                          if item.get("source_id") in allowed_sources]
@@ -2753,8 +2791,8 @@ class AIService:
             "categories": group["categories"],
             "entity_identity": group["entity_identity"],
             "data_mode": group["data_mode"],
-            "source_ids": group["source_ids"],
-            "source_records": group["source_records"],
+            "source_ids": sorted(included_source_ids),
+            "source_records": source_records,
             "collection_context": collection_context,
             "measured_trend_signals": trend_signals,
             "source_evidence_profile": source_profile,
@@ -2849,16 +2887,28 @@ class AIService:
             group, now=current_time, allowed_sources=allowed_sources,
         )
                         for group in keyword_groups]
-        eligibility_by_keyword = {
-            item["keyword_id"]: assess_product_eligibility(
+        eligibility_by_keyword = {}
+        for item in safe_context:
+            assessment = assess_product_eligibility(
                 item.get("categories", []), keyword=item.get("keyword", ""),
             )
-            for item in safe_context
-        }
+            has_policy_valid_evidence = bool(item.get("evidence_ids"))
+            analysis_eligible = (assessment["recommendation_eligible"]
+                                 and has_policy_valid_evidence)
+            eligibility_by_keyword[item["keyword_id"]] = {
+                **assessment,
+                "policy_valid_evidence": has_policy_valid_evidence,
+                "product_analysis_eligible": analysis_eligible,
+                "analysis_reason_code": (
+                    None if analysis_eligible else
+                    "NO_POLICY_VALID_PRODUCT_ANALYSIS_EVIDENCE" if assessment[
+                        "recommendation_eligible"] else assessment["reason_code"]
+                ),
+            }
         if self.config.data_profile == PUBLIC_DATA:
             safe_context = [project_public_data_payload(
                 item, item.get("source_ids", []), task="recommendation",
-            ) for item in safe_context]
+            ) if item.get("source_ids") else item for item in safe_context]
         evidence_ids = {value for item in safe_context for value in item["evidence_ids"]}
         evidence_expiry = {key: value for item in safe_context
                            for key, value in item["evidence_expiry"].items()}
@@ -2872,7 +2922,7 @@ class AIService:
         }, task="recommendation")
         model_context = [item for item in safe_context
                          if eligibility_by_keyword.get(item["keyword_id"], {}).get(
-                             "recommendation_eligible")]
+                             "product_analysis_eligible")]
         model_evidence_ids = {value for item in model_context for value in item["evidence_ids"]}
         eligibility_digest = [
             {"keyword_id": identifier, "assessment": eligibility_by_keyword[identifier]}

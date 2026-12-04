@@ -2123,6 +2123,8 @@ export const en = {
   "reports.ip-trademark-risks": "IP and trademark risks",
   "reports.candidate-screen": "Product eligibility screen",
   "reports.candidate-status": "{keyword_id}: {status} · {reason}",
+  "reports.analysis-eligible": "Evidence eligible for Product Analysis",
+  "reports.analysis-blocked": "Product Analysis blocked: {reason}",
   "reports.candidate-ip-risk": "IP / trademark check: {risk}",
   "reports.evidence-lineage": "Retained evidence lineage",
   "reports.save-product": "Save to Product Library",

@@ -6,11 +6,14 @@ const aiUrl = new URL('../public/modules/ai-ui.js', import.meta.url);
 const libraryUrl = new URL('../public/modules/product-library.js', import.meta.url);
 const reportsUrl = new URL('../public/modules/reports.js', import.meta.url);
 const htmlUrl = new URL('../public/index.html', import.meta.url);
+const englishUrl = new URL('../public/modules/i18n/en.js', import.meta.url);
+const vietnameseUrl = new URL('../public/modules/i18n/vi.js', import.meta.url);
 
 test('product recommendations use selected saved signals and expose supporting evidence', async () => {
-  const [ai, library, reports, html] = await Promise.all([
+  const [ai, library, reports, html, english, vietnamese] = await Promise.all([
     readFile(aiUrl, 'utf8'), readFile(libraryUrl, 'utf8'),
     readFile(reportsUrl, 'utf8'), readFile(htmlUrl, 'utf8'),
+    readFile(englishUrl, 'utf8'), readFile(vietnameseUrl, 'utf8'),
   ]);
   assert.match(ai, /requestJson\('\/api\/v1\/ai\/recommendations'/);
   assert.match(ai, /body: \{ keyword_ids: ids, regenerate:/);
@@ -30,6 +33,14 @@ test('product recommendations use selected saved signals and expose supporting e
   assert.match(library, /product-library\.review-status[\s\S]*?status: item\.status/);
   assert.match(reports, /job\.report_result\?\.candidate_assessments/);
   assert.match(reports, /job\.report_result\?\.evidence_scope/);
+  assert.match(reports, /candidate\.product_analysis_eligible === true/);
+  assert.match(reports, /candidate\.analysis_reason_code/);
+  assert.match(reports, /reports\.analysis-eligible/);
+  assert.match(reports, /reports\.analysis-blocked/);
+  assert.match(english, /"reports\.analysis-eligible"/);
+  assert.match(english, /"reports\.analysis-blocked"/);
+  assert.match(vietnamese, /"reports\.analysis-eligible"/);
+  assert.match(vietnamese, /"reports\.analysis-blocked"/);
   assert.match(reports, /recommendation\.opportunity_assessment/);
   assert.match(reports, /reports\.trend-results/);
   assert.match(reports, /reports\.ip-trademark-risks/);
