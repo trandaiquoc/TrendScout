@@ -369,6 +369,10 @@ class OutputContractTests(unittest.TestCase):
         self.assertIn("If the input is a person, company, brand, media title", prompt[0]["content"])
         self.assertIn("For a general commerce event, you may propose one adjacent tangible good",
                       prompt[0]["content"])
+        self.assertIn(
+            "If consumer_segment is non-empty, it must begin with 'Unvalidated research hypothesis:'",
+            prompt[0]["content"],
+        )
         self.assertIn("return an empty recommendations array", prompt[0]["content"])
 
     def test_recommendation_prompt_has_no_fixed_byte_cutoff(self):

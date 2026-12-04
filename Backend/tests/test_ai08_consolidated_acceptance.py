@@ -57,7 +57,9 @@ class ConsolidatedAcceptanceProvider:
                 "related_keyword_ids": [keyword["keyword_id"]],
                 "supporting_evidence_ids": keyword["evidence_ids"][:1],
                 "why_this_product": "A qualitative hypothesis for further export research.",
-                "consumer_segment": "Shoppers researching practical textile accessories.",
+                "consumer_segment": (
+                    "Unvalidated research hypothesis: interview people about practical textile accessories."
+                ),
                 "seasonality": "Check seasonality against current market evidence.",
                 "possible_materials": ["Cotton canvas"],
                 "manufacturing_considerations": ["Confirm supplier capability."],
