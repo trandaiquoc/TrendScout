@@ -2,7 +2,7 @@
 
 **Initial snapshot:** 2026-12-04, 03:02 ICT (historical baseline; see continuation update below)
 **Current goal status:** Incomplete; see the latest acceptance snapshot below.
-**Application code:** `d5e4a44af0365f74000ca728f01df060ba0feffb`, pushed to `origin/main`.
+**Initial application code:** `d5e4a44af0365f74000ca728f01df060ba0feffb`, previously pushed to `origin/main`.
 **Handoff report:** this file; committed to `main` after the application release.
 **Production:** Vercel deployment `dpl_9WsJxBXGkZdYcFJ96ppsD3Yv63Gz`, READY, production aliases assigned.
 
@@ -31,6 +31,7 @@
 - SerpApi Account API last retained numeric evidence after Google collection was 47 remaining (203 month-to-date, 94/250 current hour). One Bing provider query followed. The subsequent Account API response was received, but the script raised during async close before printing its numeric snapshot. Re-read account quota before any further search; no additional search was issued during persistence/readback.
 - Read-only local runtime probe returned HTTP 200, PostgreSQL `AVAILABLE`, 1,420 keywords; scheduler was disabled. The backend was stopped after the probe.
 - Code/test changes are present locally and are not yet committed: Google timeline adapter/recovery/tests, Bing order-manifest recovery fix/test, AI provider quota/adaptive batching fixes/tests, and a stale offline browser navigation expectation updated to include the existing Reports route. `verify_offline_readiness.ps1` completed all 8/8 steps. No secrets were added. No deployment was performed.
+- These continuation code/tests and the acceptance update are committed as `8deec3fd1938ea0dec24d3bbad3287d227fd6c90`; `git ls-remote origin refs/heads/main` matched that SHA. No secrets were added, and no deployment was performed.
 
 ### Remaining acceptance work
 

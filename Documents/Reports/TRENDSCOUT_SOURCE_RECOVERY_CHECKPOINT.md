@@ -23,6 +23,7 @@
 
 - Handoff began from clean `main` at `65a967b61df7a5609ad98730ae01f6dab594dce1`; `origin/main` matched that SHA.
 - Application changes are in `d5e4a44af0365f74000ca728f01df060ba0feffb`; recovery implementation, tests and English source-filter localization fix are pushed.
+- Office-machine continuation commit `8deec3fd1938ea0dec24d3bbad3287d227fd6c90` is pushed to `origin/main`; `git ls-remote` returned the same SHA and the working tree was clean at verification.
 - The detailed handoff report and prior docs-only pushes are also on `origin/main`. Vercel canceled the docs-only deployments; production remains on the READY application deployment `dpl_9WsJxBXGkZdYcFJ96ppsD3Yv63Gz` for code commit `d5e4a44`.
 - The initial machine-transfer handoff added only Markdown objective/checkpoint documentation. This office-machine continuation added runtime code/tests and persisted 14 validated Bing receipts, as recorded in the current acceptance snapshot below.
 - `.env` and provider credentials are intentionally not copied. On the office machine, use its private environment configuration and verify it resolves to the same Prisma database; never commit it.
