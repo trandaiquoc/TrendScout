@@ -8,18 +8,26 @@
 
 ## Continuation update — 2026-12-04, Asia/Ho_Chi_Minh
 
+### Authenticated read-only web continuation — 2026-12-04
+
+The owner supplied the production URL, confirmed an authenticated session, and requested web access rather than Computer Use. The logged-in Chrome DevTools tab on port 9223 was used for DOM inspection and read-only GETs only. No Fetch, inference, POST, or write action was issued.
+
+This check invalidates the continuation snapshot's P4 **PASS** claim below. The dashboard still reports 79 semantic `CLASSIFIED`, 3 `REVIEW`, and 1,338 `UNKNOWN`/insufficient records. GET `/api/v1/ai/jobs?task=classification&limit=20` returned five completed jobs processing 850 inputs total. Their persisted `result_summary` is about Collection membership (`assigned_count=240`, `unassigned_count=610`), not 850 semantic classification rows. Code review confirms `classify_keyword_ids` writes Collection memberships through `persist_ai_classification`; these jobs must not be counted as proof of semantic `classification_results` coverage. P4 is therefore **PARTIAL / NOT VERIFIED** until the intended classification contract is fulfilled and read back.
+
+Production Run History showed two recent partial Fetch rows: 01:11 ICT received 1,050 records, saved 500 keywords, rejected 68, and reported Collection processing unavailable; 01:09 ICT received 488 records and saved 0. The associated run detail did not finish loading. Reports and Algorithms connected to the backend but remained in their loading state after eight seconds, so these routes are not E2E-verified. Product and Collections were inspected read-only; product ideas remain empty. No new Fetch or inference was started.
+
 ### Current acceptance
 
 | Gate | State | Evidence / remaining work |
 |---|---|---|
-| AI classification | **PASS** | All 850 Wikimedia-eligible records classified across the five existing jobs. |
+| AI classification | **PARTIAL / NOT VERIFIED** | Five membership/classification jobs processed 850 inputs, but their persisted summaries show Collection assignments and unassigned inputs. Production topic statuses remain 79 `CLASSIFIED`, 3 `REVIEW`, and 1,338 `UNKNOWN`/insufficient; the jobs do not prove semantic classification coverage. |
 | Collection persistence | **PASS** | AI collection and membership state persisted without overriding user-protected records; 102 active AI Collections were used by the Top Hot readback. |
 | Top Hot | **PASS (insufficiency retained)** | 31 cohorts available, 71 insufficient; 398 rankable keywords. `INSUFFICIENT_BASELINE` remains visible. |
 | AI Product Analysis | **PARTIAL** | Five completed jobs processed 22 unique inputs and each returned zero recommendations. A fresh read-only recomputation across 102 active Collections confirmed 31 available Top Hot cohorts, all Wikimedia pageviews from `en.wikipedia`; the cohorts cover people/sports, politics/elections, historical events, and film/TV. No product or commerce cohort was present, so product affinity was not asserted without evidence. |
-| Product/report persistence | **PARTIAL** | Analysis job/result records exist; zero Product Opportunity rows were created because no valid recommendations were returned. The dedicated Reports view was not rechecked in the blocked browser session. |
+| Product/report persistence | **PARTIAL** | Analysis job/result records exist; zero Product Opportunity rows were created because no valid recommendations were returned. The authenticated Reports view connected but remained loading; no saved-report count was rendered. |
 | Google historical baseline | **PASS (ingestion/persistence)** | 488 saved candidates received 488 versioned algorithm result rows. PostgreSQL readback: 25,599 historical observations across 483 keywords, 302 `AVAILABLE`, 186 `INSUFFICIENT_BASELINE`; five provider-error/no-timeline cases have no invented points. Date span: 2025-11-30 through 2026-11-29. No discovery Fetch was repeated. |
 | Bing recovery | **PARTIAL** | 50 verified receipts are persisted and read back with 50 keyword-lineage links. The original ambiguous request remains excluded; 437 of 488 candidates remain pending. Child `f37a7eec1c6e9ab10b40a8e66db58e09` has `expires_at=2026-12-04T04:06:28.960971Z`, which is past; the read-only DB record still stores `state=QUEUED`. No replacement child or provider request was started. |
-| Dashboard E2E | **PARTIAL** | Local `/api/v1/runtime` returned HTTP 200, PostgreSQL `AVAILABLE`, 1,420 keywords, scheduler disabled. Offline Chrome/API E2E passed at six viewports, including keyboard/navigation and synthetic pipeline flows. Per the user's direction, use web access only, not Computer Use. `web.open` reports the supplied Vercel URL is inaccessible and search returns no result; Chrome DevTools has no connection and Vercel CLI is absent. Authenticated Vercel MCP fetch requires a temporary share link (new links expire after 23 hours); authorization is pending. No Fetch/inference was submitted. |
+| Dashboard E2E | **PARTIAL** | User-authenticated Chrome DevTools at port 9223 accessed production using web tooling only. Runs displayed two recent partial Fetches; run details, Reports, and Algorithms remained loading. Products and Collections were inspected read-only. No Fetch or inference was submitted during this continuation. |
 | Regression | **PASS** | Final `verify_offline_readiness.ps1` completed 8/8 after the recovery changes: D6.1B tests, complete unittest suite, golden tests under two hash seeds, dependency/JS checks, offline Chrome/API E2E, and bounded synthetic storage workloads. |
 
 ### Implementation and persistence notes
