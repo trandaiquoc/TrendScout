@@ -18,13 +18,14 @@ from app.sources.catalog import (
     YOUTUBE_SOURCE_ID,
 )
 
-AI_TRANSFER_POLICY_VERSION = "ai-transfer-policy-2026-12-02-v1"
+AI_TRANSFER_POLICY_VERSION = "ai-transfer-policy-2026-12-04-v1"
 
 
 @dataclass(frozen=True)
 class AITransferPolicy:
     source_id: str
     public_data_allowed: bool
+    recommendation_public_data_allowed: bool
     strict_private_allowed: bool
     synthetic_demo_allowed: bool
     classification_fields: frozenset[str]
@@ -49,6 +50,12 @@ _PUBLIC_RECOMMENDATION_FIELDS = frozenset({
     "measured_trend_signals", "source_evidence_profile", "market_relevance",
     "multi_source_corroboration", "insufficient_evidence", "limitations", "evidence_ids",
     "evidence_coverage", "evidence_expiry", "product_research_hypothesis",
+})
+_SERP_RECOMMENDATION_FIELDS = frozenset({
+    "keyword_id", "durable_keyword_ids", "canonical_keyword_identity", "keyword",
+    "data_mode", "source_ids", "source_records", "source_evidence_profile",
+    "limitations", "evidence_ids", "evidence_coverage", "evidence_expiry",
+    "product_research_hypothesis",
 })
 _CHILD_FIELDS = MappingProxyType({
     "source_records": frozenset({
@@ -117,6 +124,7 @@ _POLICIES = (
     AITransferPolicy(
         source_id=WIKIMEDIA_SOURCE_ID,
         public_data_allowed=True,
+        recommendation_public_data_allowed=True,
         strict_private_allowed=True,
         synthetic_demo_allowed=True,
         classification_fields=_PUBLIC_CLASSIFICATION_FIELDS,
@@ -146,46 +154,47 @@ _POLICIES = (
     AITransferPolicy(
         source_id=GOOGLE_SOURCE_ID,
         public_data_allowed=False,
+        recommendation_public_data_allowed=True,
         strict_private_allowed=False,
         synthetic_demo_allowed=True,
         classification_fields=frozenset(),
-        recommendation_fields=frozenset(),
-        child_fields=MappingProxyType({}),
-        retention="Underlying search/Trends retention terms have not been verified for this use.",
-        provider_use="No provider-transfer permission established; AI transfer denied.",
-        attribution="No AI transfer; source-specific attribution requirements remain unresolved.",
+        recommendation_fields=_SERP_RECOMMENDATION_FIELDS,
+        child_fields=_CHILD_FIELDS,
+        retention="SerpApi states search data is retained for 31 days. TrendScout evidence retention remains capped at 7 days.",
+        provider_use="TrendScout owner authorized normalized SERP evidence for AI Product Analysis only. Search-engine rights for downstream AI transfer are not established by SerpApi's terms; keep payloads minimal and review provider/source terms.",
+        attribution="Preserve SerpApi and Google source IDs, result URLs, and retrieval lineage for traceability.",
         references=(
             "https://policies.google.com/terms?hl=en-US",
             "https://serpapi.com/legal",
         ),
         restrictions=(
-            "Source ID covers Google Search and Google Trends evidence collected through "
-            "separate retrieval paths; the transfer grant is not established for either.",
-            "Google's current terms restrict automated access that violates machine-readable "
-            "instructions; SerpApi terms do not establish a license to transfer underlying "
-            "results to an AI provider.",
+            "AI transfer is allowed only for Product Analysis, not classification or other AI tasks.",
+            "Google Search and Google Trends share this source ID; Google Trends is not eligible under this grant.",
+            "Do not transfer raw result pages, snippets, credentials, or unrelated user context.",
         ),
     ),
     AITransferPolicy(
         source_id=BING_SOURCE_ID,
         public_data_allowed=False,
+        recommendation_public_data_allowed=True,
         strict_private_allowed=False,
         synthetic_demo_allowed=True,
         classification_fields=frozenset(),
-        recommendation_fields=frozenset(),
-        child_fields=MappingProxyType({}),
-        retention="Underlying search-result retention terms have not been verified for this use.",
-        provider_use="No provider-transfer permission established; AI transfer denied.",
-        attribution="No AI transfer; source-specific attribution requirements remain unresolved.",
+        recommendation_fields=_SERP_RECOMMENDATION_FIELDS,
+        child_fields=_CHILD_FIELDS,
+        retention="SerpApi states search data is retained for 31 days. TrendScout evidence retention remains capped at 7 days.",
+        provider_use="TrendScout owner authorized normalized SERP evidence for AI Product Analysis only. Search-engine rights for downstream AI transfer are not established by SerpApi's terms; keep payloads minimal and review provider/source terms.",
+        attribution="Preserve SerpApi and Bing source IDs, result URLs, and retrieval lineage for traceability.",
         references=("https://serpapi.com/legal",),
         restrictions=(
-            "Search results are retrieved through SerpApi; no source-specific permission to "
-            "transfer underlying Bing content to an AI provider was established.",
+            "AI transfer is allowed only for Product Analysis, not classification or other AI tasks.",
+            "Do not transfer raw result pages, snippets, credentials, or unrelated user context.",
         ),
     ),
     AITransferPolicy(
         source_id=YOUTUBE_SOURCE_ID,
         public_data_allowed=False,
+        recommendation_public_data_allowed=False,
         strict_private_allowed=False,
         synthetic_demo_allowed=False,
         classification_fields=frozenset(),
@@ -207,6 +216,7 @@ _POLICIES = (
     AITransferPolicy(
         source_id=WIKIMEDIA_CONTEXT_SOURCE_ID,
         public_data_allowed=False,
+        recommendation_public_data_allowed=False,
         strict_private_allowed=False,
         synthetic_demo_allowed=True,
         classification_fields=frozenset(),
@@ -237,16 +247,20 @@ def known_ai_source_ids() -> frozenset[str]:
     return frozenset(AI_TRANSFER_POLICIES)
 
 
-def eligible_source_ids(profile: str) -> frozenset[str]:
+def eligible_source_ids(profile: str, *, task: str = "classification") -> frozenset[str]:
+    if task not in {"classification", "recommendation"}:
+        return frozenset()
     if profile == "PUBLIC_DEMO":
         return frozenset(policy.source_id for policy in _POLICIES
-                         if policy.synthetic_demo_allowed)
+                         if policy.synthetic_demo_allowed and
+                         (task == "classification" or policy.recommendation_fields))
     if profile == "STRICT_PRIVATE":
         return frozenset(policy.source_id for policy in _POLICIES
                          if policy.strict_private_allowed)
     if profile == "PUBLIC_DATA":
-        return frozenset(policy.source_id for policy in _POLICIES
-                         if policy.public_data_allowed)
+        return frozenset(policy.source_id for policy in _POLICIES if
+                         (policy.public_data_allowed if task == "classification" else
+                          policy.public_data_allowed or policy.recommendation_public_data_allowed))
     return frozenset()
 
 
@@ -256,7 +270,10 @@ def public_input_fields(source_ids, *, task: str) -> frozenset[str]:
     if not sources or task not in {"classification", "recommendation"}:
         return frozenset()
     policies = [AI_TRANSFER_POLICIES.get(source_id) for source_id in sources]
-    if any(policy is None or not policy.public_data_allowed for policy in policies):
+    if any(policy is None or not (
+            policy.public_data_allowed if task == "classification" else
+            policy.public_data_allowed or policy.recommendation_public_data_allowed
+    ) for policy in policies):
         return frozenset()
     allowed = [policy.classification_fields if task == "classification"
                else policy.recommendation_fields for policy in policies]
@@ -266,12 +283,15 @@ def public_input_fields(source_ids, *, task: str) -> frozenset[str]:
     return frozenset(fields)
 
 
-def public_child_fields(source_ids, *, field: str) -> frozenset[str]:
+def public_child_fields(source_ids, *, field: str, task: str = "classification") -> frozenset[str]:
     sources = tuple(sorted(set(source_ids)))
     if not sources:
         return frozenset()
     policies = [AI_TRANSFER_POLICIES.get(source_id) for source_id in sources]
-    if any(policy is None or not policy.public_data_allowed for policy in policies):
+    if any(policy is None or not (
+            policy.public_data_allowed if task == "classification" else
+            policy.public_data_allowed or policy.recommendation_public_data_allowed
+    ) for policy in policies):
         return frozenset()
     children = [policy.child_fields.get(field, frozenset()) for policy in policies]
     if not children:
@@ -298,7 +318,7 @@ def project_public_data_payload(value, source_ids, *, task: str) -> dict:
                 if key in evidence_ids and isinstance(stamp, str) and len(stamp) <= 64
             }
         if isinstance(item, dict):
-            children = public_child_fields(source_ids, field=field)
+            children = public_child_fields(source_ids, field=field, task=task)
             if not children:
                 return None
             return {

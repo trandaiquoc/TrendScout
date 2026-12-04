@@ -120,6 +120,8 @@ class AIConfig:
     fallback_recommendation_model: str = "@cf/openai/gpt-oss-20b"
     allowed_sources: frozenset[str] = frozenset()
     transfer_approved_sources: frozenset[str] = frozenset()
+    recommendation_allowed_sources: frozenset[str] | None = None
+    recommendation_transfer_approved_sources: frozenset[str] | None = None
     api_key_present: bool = False
     config_error: str | None = None
     data_profile: str = STRICT_PRIVATE
@@ -158,6 +160,18 @@ class AIConfig:
                 environ.get("TRENDSCOUT_AI_TRANSFER_APPROVED_SOURCES", "")
             ).split(",") if item.strip()
         )
+        recommendation_sources = (
+            frozenset(item.strip() for item in str(
+                environ.get("TRENDSCOUT_AI_RECOMMENDATION_ALLOWED_SOURCES", "")
+            ).split(",") if item.strip())
+            if "TRENDSCOUT_AI_RECOMMENDATION_ALLOWED_SOURCES" in environ else None
+        )
+        recommendation_transfer_sources = (
+            frozenset(item.strip() for item in str(
+                environ.get("TRENDSCOUT_AI_RECOMMENDATION_TRANSFER_APPROVED_SOURCES", "")
+            ).split(",") if item.strip())
+            if "TRENDSCOUT_AI_RECOMMENDATION_TRANSFER_APPROVED_SOURCES" in environ else None
+        )
         if any(len(source) > 100 or any(ord(char) < 33 for char in source)
                or source not in _SUPPORTED_AI_SOURCES for source in sources):
             sources = frozenset()
@@ -165,6 +179,16 @@ class AIConfig:
         if any(len(source) > 100 or any(ord(char) < 33 for char in source)
                or source not in _SUPPORTED_AI_SOURCES for source in transfer_sources):
             transfer_sources = frozenset()
+            config_error = "AI_POLICY_DENIED"
+        if recommendation_sources is not None and any(
+               len(source) > 100 or any(ord(char) < 33 for char in source)
+               or source not in _SUPPORTED_AI_SOURCES for source in recommendation_sources):
+            recommendation_sources = frozenset()
+            config_error = "AI_POLICY_DENIED"
+        if recommendation_transfer_sources is not None and any(
+               len(source) > 100 or any(ord(char) < 33 for char in source)
+               or source not in _SUPPORTED_AI_SOURCES for source in recommendation_transfer_sources):
+            recommendation_transfer_sources = frozenset()
             config_error = "AI_POLICY_DENIED"
         public_context_ids = frozenset(
             item.strip() for item in str(
@@ -201,6 +225,8 @@ class AIConfig:
             fallback_recommendation_model=fallback_recommendation_model,
             allowed_sources=sources,
             transfer_approved_sources=transfer_sources,
+            recommendation_allowed_sources=recommendation_sources,
+            recommendation_transfer_approved_sources=recommendation_transfer_sources,
             api_key_present=bool(key_present),
             config_error=config_error,
             data_profile=data_profile,
@@ -398,19 +424,40 @@ class AIService:
         return (self.config.allowed_sources & self.config.transfer_approved_sources
                 & eligible)
 
-    def _source_allowed_for_item(self, item):
+    @property
+    def _allowed_recommendation_sources(self):
+        if self.config.data_profile == PUBLIC_DEMO:
+            return eligible_source_ids(PUBLIC_DEMO, task="recommendation")
+        eligible = eligible_source_ids(self.config.data_profile, task="recommendation")
+        if self.config.data_profile == STRICT_PRIVATE:
+            eligible |= eligible_source_ids(PUBLIC_DEMO, task="recommendation")
+        allowed = (self.config.recommendation_allowed_sources
+                   if self.config.recommendation_allowed_sources is not None
+                   else self.config.allowed_sources)
+        approved = (self.config.recommendation_transfer_approved_sources
+                    if self.config.recommendation_transfer_approved_sources is not None
+                    else self.config.transfer_approved_sources)
+        return allowed & approved & eligible
+
+    def _source_allowed_for_item(self, item, *, task="classification"):
         source_id, data_mode = item.get("source"), item.get("data_mode")
-        if source_id not in self._allowed_sources or not supported_ai_data_mode(
+        allowed_sources = (self._allowed_sources if task == "classification"
+                           else self._allowed_recommendation_sources)
+        if source_id not in allowed_sources or not supported_ai_data_mode(
                 source_id, data_mode):
             return False
+        eligibility_task = task
         if self.config.data_profile == PUBLIC_DEMO:
-            return data_mode == "SYNTHETIC" and source_id in eligible_source_ids(PUBLIC_DEMO)
+            return data_mode == "SYNTHETIC" and source_id in eligible_source_ids(
+                PUBLIC_DEMO, task=eligibility_task)
         if self.config.data_profile == PUBLIC_DATA:
-            return data_mode == "LIVE" and source_id in eligible_source_ids(PUBLIC_DATA)
+            return data_mode == "LIVE" and source_id in eligible_source_ids(
+                PUBLIC_DATA, task=eligibility_task)
         if self.config.data_profile == STRICT_PRIVATE:
             if data_mode == "SYNTHETIC":
-                return source_id in eligible_source_ids(PUBLIC_DEMO)
-            return data_mode == "LIVE" and source_id in eligible_source_ids(STRICT_PRIVATE)
+                return source_id in eligible_source_ids(PUBLIC_DEMO, task=eligibility_task)
+            return data_mode == "LIVE" and source_id in eligible_source_ids(
+                STRICT_PRIVATE, task=eligibility_task)
         return False
 
     def can_classify_item(self, item):
@@ -464,17 +511,29 @@ class AIService:
             })
         return result
 
-    def _source_policy_digest(self, relevant_sources):
+    def _source_policy_digest(self, relevant_sources, *, task="classification"):
         relevant_sources = set(relevant_sources)
+        is_classification = task == "classification"
         return _digest({
             "policy": POLICY_VERSION,
             "data_profile": self.config.data_profile,
             "data_profile_version": AI_DATA_PROFILE_VERSION,
             "contract": INPUT_CONTRACT_VERSION,
             "transfer_policy_version": AI_TRANSFER_POLICY_VERSION,
-            "ai_allowlist": sorted(self.config.allowed_sources & relevant_sources),
-            "transfer_approval": sorted(self.config.transfer_approved_sources & relevant_sources),
-            "effective_sources": sorted(self._allowed_sources & relevant_sources),
+            "ai_allowlist": sorted((self.config.allowed_sources if is_classification else
+                                     self.config.recommendation_allowed_sources
+                                     if self.config.recommendation_allowed_sources is not None
+                                     else self.config.allowed_sources)
+                                    & relevant_sources),
+            "transfer_approval": sorted((self.config.transfer_approved_sources if is_classification
+                                          else self.config.recommendation_transfer_approved_sources
+                                          if self.config.recommendation_transfer_approved_sources is not None
+                                          else self.config.transfer_approved_sources)
+                                         & relevant_sources),
+            "task": task,
+            "effective_sources": sorted((self._allowed_sources if task == "classification"
+                                          else self._allowed_recommendation_sources)
+                                         & relevant_sources),
             "public_data_collection_ids": sorted(self.config.public_data_collection_ids)
             if self.config.data_profile == PUBLIC_DATA else [],
         })
@@ -803,6 +862,15 @@ class AIService:
                 "profile": self.config.data_profile,
                 "eligible_sources": sorted(self._allowed_sources),
                 "restricted_sources": sorted(known_ai_source_ids() - self._allowed_sources),
+                "eligible_sources_by_task": {
+                    "classification": sorted(self._allowed_sources),
+                    "recommendation": sorted(self._allowed_recommendation_sources),
+                },
+                "restricted_sources_by_task": {
+                    "classification": sorted(known_ai_source_ids() - self._allowed_sources),
+                    "recommendation": sorted(known_ai_source_ids()
+                                              - self._allowed_recommendation_sources),
+                },
             },
             "provider_quota": quota.get("provider_quota"),
             "error_code": "AI_STORAGE_UNAVAILABLE" if storage_status != "AVAILABLE" else error,
@@ -2351,13 +2419,14 @@ class AIService:
             "source_scope": safe_scope,
         }
 
-    def _recommendation_input(self, group, *, now):
+    def _recommendation_input(self, group, *, now, allowed_sources=None):
         from app.analysis.keyword_identity import canonical_keyword_digest
         from app.discovery.multi_source import build_multi_source_profile
         from app.sources.catalog import source_capability
 
         records = group["_records"]
-        allowed_sources = self._allowed_sources
+        allowed_sources = (self._allowed_recommendation_sources if allowed_sources is None
+                           else allowed_sources)
         evidence_ids = set(group.get("evidence_ids", []))
         keyword_rows = [{
             "id": item["id"], "keyword": item.get("keyword"),
@@ -2577,10 +2646,11 @@ class AIService:
             raise AIExecutionError("AI_JOB_NOT_RESUMABLE")
         if self.config.data_profile == PUBLIC_DATA and research_constraints.strip():
             raise AIExecutionError("AI_POLICY_DENIED", status="POLICY_DENIED")
-        if not self._allowed_sources:
+        allowed_sources = self._allowed_recommendation_sources
+        if not allowed_sources:
             raise AIExecutionError("AI_POLICY_DENIED", status="POLICY_DENIED")
         try:
-            context = store.ai_recommendation_context(ids, allowed_sources=self._allowed_sources)
+            context = store.ai_recommendation_context(ids, allowed_sources=allowed_sources)
         except ValueError as exc:
             code = (str(exc) if str(exc) in {"AI_KEYWORD_NOT_FOUND", "AI_POLICY_DENIED"}
                     else "AI_STORAGE_UNAVAILABLE")
@@ -2589,14 +2659,14 @@ class AIService:
         if len(records) != len(ids):
             raise AIExecutionError("AI_KEYWORD_NOT_FOUND", status="FAILED")
         for item in records:
-            if (not self._source_allowed_for_item(item)
+            if (not self._source_allowed_for_item(item, task="recommendation")
                     or not item.get("eligible") or item.get("decision") == "EXCLUDED"
                     or item.get("classification_status") == "INELIGIBLE"
                     ):
                 raise AIExecutionError("AI_POLICY_DENIED", status="POLICY_DENIED")
         current_time = self._now()
         keyword_groups = group_keyword_records(
-            records, allowed_sources=self._allowed_sources, now=current_time,
+            records, allowed_sources=allowed_sources, now=current_time,
         )
         grouped_ids = {value for group in keyword_groups for value in group["durable_keyword_ids"]}
         if grouped_ids != set(ids):
@@ -2609,7 +2679,9 @@ class AIService:
         result_expiry = self._result_expiry(
             evidence_ids, evidence_expiry, RECOMMENDATION_CACHE_RETENTION,
         )
-        safe_context = [self._recommendation_input(group, now=current_time)
+        safe_context = [self._recommendation_input(
+            group, now=current_time, allowed_sources=allowed_sources,
+        )
                         for group in keyword_groups]
         if self.config.data_profile == PUBLIC_DATA:
             safe_context = [project_public_data_payload(
@@ -2625,7 +2697,7 @@ class AIService:
         )
         source_policy_digest = self._source_policy_digest({
             source_id for item in safe_context for source_id in item["source_ids"]
-        })
+        }, task="recommendation")
         cache_digest = _digest({"task": "recommendations", "context": safe_context,
                                 "evidence_expiry": evidence_expiry,
                                 "constraints": _clean_text(research_constraints, 500),

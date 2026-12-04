@@ -141,7 +141,7 @@ SOURCE_CAPABILITIES = (
         live_verification_status="NOT_VERIFIED",
         local_live_verification_status="NOT_VERIFIED",
         production_readiness="NOT_APPROVED",
-        supported_data_modes=("SYNTHETIC",),
+        supported_data_modes=("SYNTHETIC", "LIVE"),
         known_limitations=(
             "Offline mock transport only; live execution is not configured or enabled.",
             "SERP position is not search volume or purchase demand.",
@@ -177,7 +177,7 @@ SOURCE_CAPABILITIES = (
         live_verification_status="NOT_VERIFIED",
         local_live_verification_status="NOT_VERIFIED",
         production_readiness="NOT_APPROVED",
-        supported_data_modes=("SYNTHETIC",),
+        supported_data_modes=("SYNTHETIC", "LIVE"),
         known_limitations=(
             "Offline mock transport only; live execution is not configured or enabled.",
             "SERP position is not search volume or purchase demand.",

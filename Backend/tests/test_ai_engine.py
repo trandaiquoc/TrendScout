@@ -53,8 +53,17 @@ from app.api.ai import (
     update_product_idea,
     update_product_reference,
 )
-from app.sources.ai_transfer_policy import project_public_data_payload
-from app.sources.catalog import WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID
+from app.sources.ai_transfer_policy import (
+    eligible_source_ids,
+    project_public_data_payload,
+    public_input_fields,
+)
+from app.sources.catalog import (
+    BING_SOURCE_ID,
+    GOOGLE_SOURCE_ID,
+    WIKIMEDIA_SOURCE_ID,
+    YOUTUBE_SOURCE_ID,
+)
 
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 MODEL_ID = "openai/gpt-oss-20b"
@@ -1427,6 +1436,101 @@ class AIServiceTests(unittest.TestCase):
         self.assertIn("youtube_video_search", capabilities["source_policy"]["restricted_sources"])
         self.assertNotIn("api_key", capabilities)
 
+    def test_public_serp_transfer_is_recommendation_only(self):
+        classification_sources = eligible_source_ids(PUBLIC_DATA, task="classification")
+        recommendation_sources = eligible_source_ids(PUBLIC_DATA, task="recommendation")
+        self.assertEqual(classification_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
+        self.assertEqual(recommendation_sources, frozenset({
+            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID,
+        }))
+        self.assertNotIn(YOUTUBE_SOURCE_ID, recommendation_sources)
+        self.assertFalse(public_input_fields({GOOGLE_SOURCE_ID}, task="classification"))
+        recommendation_fields = public_input_fields(
+            {GOOGLE_SOURCE_ID, BING_SOURCE_ID}, task="recommendation",
+        )
+        self.assertIn("source_evidence_profile", recommendation_fields)
+        self.assertNotIn("measured_trend_signals", recommendation_fields)
+
+        projected = project_public_data_payload({
+            "keyword_id": "k-1", "keyword": "coffee",
+            "source_ids": [GOOGLE_SOURCE_ID], "evidence_ids": ["e-1"],
+            "measured_trend_signals": [{"unsupported": "omit"}],
+            "source_evidence_profile": [{
+                "source_id": GOOGLE_SOURCE_ID,
+                "evidence_references": [{
+                    "evidence_id": "e-1", "source_id": GOOGLE_SOURCE_ID,
+                    "metric": "organic_result_position", "unit": "rank",
+                    "raw_snippet": "must not transfer",
+                }],
+            }],
+        }, {GOOGLE_SOURCE_ID}, task="recommendation")
+        self.assertNotIn("measured_trend_signals", projected)
+        self.assertNotIn("raw_snippet", repr(projected))
+        self.assertIn("organic_result_position", repr(projected))
+
+    def test_serp_source_grants_do_not_expand_classification_runtime(self):
+        configured = AIConfig(
+            enabled=True, collection_model=MODEL_ID, recommendation_model=MODEL_ID,
+            allowed_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
+            transfer_approved_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
+            recommendation_allowed_sources=frozenset({GOOGLE_SOURCE_ID, BING_SOURCE_ID}),
+            recommendation_transfer_approved_sources=frozenset({
+                GOOGLE_SOURCE_ID, BING_SOURCE_ID,
+            }),
+            api_key_present=True, data_profile=PUBLIC_DATA,
+        )
+        service = AIService(MemoryAtomicState(), config=configured, provider=FakeProvider(),
+                            utcnow=lambda: NOW)
+        self.assertEqual(service._allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
+        self.assertEqual(service._allowed_recommendation_sources, frozenset({
+            GOOGLE_SOURCE_ID, BING_SOURCE_ID,
+        }))
+        self.assertFalse(service._source_allowed_for_item({
+            "source": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
+        }))
+        self.assertTrue(service._source_allowed_for_item({
+            "source": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
+        }, task="recommendation"))
+
+    def test_recommendation_environment_grants_are_separate_and_fail_closed(self):
+        configured = AIConfig.from_environment({
+            "TRENDSCOUT_AI_ENABLED": "true",
+            "TRENDSCOUT_AI_DATA_PROFILE": PUBLIC_DATA,
+            "TRENDSCOUT_AI_ALLOWED_SOURCES": WIKIMEDIA_SOURCE_ID,
+            "TRENDSCOUT_AI_TRANSFER_APPROVED_SOURCES": WIKIMEDIA_SOURCE_ID,
+            "TRENDSCOUT_AI_RECOMMENDATION_ALLOWED_SOURCES": (
+                f"{WIKIMEDIA_SOURCE_ID},{GOOGLE_SOURCE_ID},{BING_SOURCE_ID}"
+            ),
+            "TRENDSCOUT_AI_RECOMMENDATION_TRANSFER_APPROVED_SOURCES": (
+                f"{WIKIMEDIA_SOURCE_ID},{GOOGLE_SOURCE_ID},{BING_SOURCE_ID}"
+            ),
+            "TRENDSCOUT_AI_COLLECTION_MODEL": MODEL_ID,
+            "GROQ_API_KEY": "present",
+        })
+        service = AIService(MemoryAtomicState(), config=configured, provider=FakeProvider(),
+                            utcnow=lambda: NOW)
+        self.assertEqual(service._allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
+        self.assertEqual(service._allowed_recommendation_sources, frozenset({
+            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID,
+        }))
+        self.assertTrue(service._source_allowed_for_item({
+            "source": BING_SOURCE_ID, "data_mode": "LIVE",
+        }, task="recommendation"))
+
+        denied_config = AIConfig.from_environment({
+            "TRENDSCOUT_AI_ENABLED": "true",
+            "TRENDSCOUT_AI_DATA_PROFILE": PUBLIC_DATA,
+            "TRENDSCOUT_AI_ALLOWED_SOURCES": WIKIMEDIA_SOURCE_ID,
+            "TRENDSCOUT_AI_TRANSFER_APPROVED_SOURCES": WIKIMEDIA_SOURCE_ID,
+            "TRENDSCOUT_AI_RECOMMENDATION_ALLOWED_SOURCES": GOOGLE_SOURCE_ID,
+            "TRENDSCOUT_AI_RECOMMENDATION_TRANSFER_APPROVED_SOURCES": "",
+            "TRENDSCOUT_AI_COLLECTION_MODEL": MODEL_ID,
+            "GROQ_API_KEY": "present",
+        })
+        denied = AIService(MemoryAtomicState(), config=denied_config,
+                           provider=FakeProvider(), utcnow=lambda: NOW)
+        self.assertEqual(denied._allowed_recommendation_sources, frozenset())
+
     def test_unknown_provider_quota_allows_authorized_inference_without_fake_limits(self):
         state = MemoryAtomicState()
         state.synthetic_test_mode = False
@@ -2108,7 +2212,8 @@ class AIServiceTests(unittest.TestCase):
         first_lineage = first["lineage"]
         self.assertEqual(len(first_lineage["input_digest"]), 64)
         self.assertEqual(first_lineage["source_policy_digest"],
-                         service._source_policy_digest({WIKIMEDIA_SOURCE_ID}))
+                         service._source_policy_digest({WIKIMEDIA_SOURCE_ID},
+                                                       task="recommendation"))
         self.assertEqual(first_lineage["model_provider"]["status"], "RECORDED")
         self.assertEqual(first_lineage["model_provider"]["requested_model"], MODEL_ID)
         self.assertEqual(first_lineage["model_provider"]["provider_name"], "GroqCloud")

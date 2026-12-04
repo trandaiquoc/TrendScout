@@ -167,3 +167,11 @@ Until these items pass, the overall goal must remain incomplete.
 - Portable current state and next steps: `TRENDSCOUT_SOURCE_RECOVERY_CHECKPOINT.md`.
 - The repository was clean at handoff start on `main`; the then-current local and remote SHA both matched `65a967b61df7a5609ad98730ae01f6dab594dce1`. The handoff package is pushed afterward; use `origin/main` HEAD on the office machine.
 - Do not copy `.env` or secrets. Prisma data, the Bing archive/checkpoint and AI job remain in the shared Prisma database; this handoff made no database changes.
+
+## Follow-up: Product Analysis SERP source decision (2026-12-04)
+
+- The user approved adding Google and Bing SERP to AI Product Analysis. The grant is task-scoped; Classification remains Wikimedia-only, and YouTube and Google Trends remain excluded.
+- The implementation adds separate Product Analysis source and transfer allowlists, permits live SERP evidence for recommendation tasks, and projects a limited evidence payload without trend signals or raw snippets. Added regression tests pass: 87 tests and 8 subtests; Ruff is clean.
+- The production Vercel project `trend-scout` now has both task-specific environment variables set to Wikimedia, Google SERP and Bing SERP. Existing general source allowlists remain Wikimedia-only. The code change is not yet deployed or confirmed through production capabilities.
+- No SERP evidence was transferred to an AI provider in this follow-up. SerpApi's terms describe 31-day search-data retention; they do not establish downstream search-engine content rights for AI transfer. TrendScout's own evidence retention remains 7 days. [SerpApi legal documents](https://serpapi.com/legal) (checked 2026-12-04).
+- This follow-up did not consume SerpApi search quota, alter the database, or close other recovery gates. The overall goal remains incomplete.
