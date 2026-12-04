@@ -89,6 +89,7 @@ RECOMMENDATION_SCHEMA = {
                 "additionalProperties": False,
                 "required": ["product_name", "product_category", "related_keyword_ids",
                              "supporting_evidence_ids", "why_this_product", "consumer_segment",
+                             "consumer_use_case_hypothesis", "commercial_opportunity_hypothesis",
                              "seasonality", "possible_materials", "manufacturing_considerations",
                              "export_considerations", "competition_risks", "ip_risks",
                              "regulatory_risks", "uncertainty", "research_steps"],
@@ -102,23 +103,26 @@ RECOMMENDATION_SCHEMA = {
                                                 "minItems": 1, "uniqueItems": True,
                                                 "items": {"type": "string"}},
                     "why_this_product": {"type": "string", "minLength": 1, "maxLength": 700},
-                    "consumer_segment": {"type": "string", "maxLength": 300},
+                    "consumer_segment": {"type": "string", "minLength": 1, "maxLength": 300},
+                    "consumer_use_case_hypothesis": {"type": "string", "minLength": 1, "maxLength": 300},
+                    "commercial_opportunity_hypothesis": {"type": "string", "minLength": 1, "maxLength": 300},
                     "seasonality": {"type": "string", "maxLength": 300},
-                    "possible_materials": {"type": "array", "maxItems": 8,
+                    "possible_materials": {"type": "array", "minItems": 1, "maxItems": 8,
                                             "items": {"type": "string", "maxLength": 120}},
-                    "manufacturing_considerations": {"type": "array", "maxItems": 8,
+                    "manufacturing_considerations": {"type": "array", "minItems": 1, "maxItems": 8,
                                                       "items": {"type": "string", "maxLength": 300}},
-                    "export_considerations": {"type": "array", "maxItems": 8,
+                    "export_considerations": {"type": "array", "minItems": 1, "maxItems": 8,
                                               "items": {"type": "string", "maxLength": 300}},
                     "competition_risks": {"type": "array", "maxItems": 8,
                                           "items": {"type": "string", "maxLength": 300}},
-                    "ip_risks": {"type": "array", "maxItems": 8,
+                    "ip_risks": {"type": "array", "minItems": 1, "maxItems": 8,
                                  "items": {"type": "string", "maxLength": 300}},
                     "regulatory_risks": {"type": "array", "maxItems": 8,
                                           "items": {"type": "string", "maxLength": 300}},
                     "uncertainty": {"type": "string", "minLength": 1, "maxLength": 500},
                     "research_steps": {"type": "array", "minItems": 1, "maxItems": 8,
-                                       "items": {"type": "string", "maxLength": 300}},
+                                       "items": {"type": "string", "maxLength": 300,
+                                                  "pattern": r"^.+\?\s*$"}},
                 },
             },
         },
@@ -560,17 +564,21 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
     result = []
     required = {
         "product_name", "product_category", "related_keyword_ids", "supporting_evidence_ids",
-        "why_this_product", "consumer_segment", "seasonality", "possible_materials",
+        "why_this_product", "consumer_segment", "consumer_use_case_hypothesis",
+        "commercial_opportunity_hypothesis", "seasonality", "possible_materials",
         "manufacturing_considerations", "export_considerations", "competition_risks", "ip_risks",
         "regulatory_risks", "uncertainty", "research_steps",
     }
     text_fields = ("product_name", "product_category", "why_this_product", "consumer_segment",
+                   "consumer_use_case_hypothesis", "commercial_opportunity_hypothesis",
                    "seasonality", "uncertainty")
     list_fields = ("possible_materials", "manufacturing_considerations", "export_considerations",
                    "competition_risks", "ip_risks", "regulatory_risks", "research_steps")
     text_limits = {
         "product_name": (120, 2), "product_category": (120, 2),
-        "why_this_product": (700, 1), "consumer_segment": (300, 0),
+        "why_this_product": (700, 1), "consumer_segment": (300, 1),
+        "consumer_use_case_hypothesis": (300, 1),
+        "commercial_opportunity_hypothesis": (300, 1),
         "seasonality": (300, 0), "uncertainty": (500, 1),
     }
     item_limits = {"possible_materials": 120, "manufacturing_considerations": 300,
@@ -591,6 +599,12 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
             if not isinstance(values, list) or len(values) > 8:
                 raise InvalidAIOutput("INVALID_LIST_LENGTH_OR_ITEM", field_path=f"{base_path}.{field}",
                                       expected_constraint="zero_to_eight_items")
+            if field in {"possible_materials", "manufacturing_considerations",
+                         "export_considerations", "ip_risks", "research_steps"} and not values:
+                raise InvalidAIOutput(
+                    "MISSING_REQUIRED_CONTENT", field_path=f"{base_path}.{field}",
+                    expected_constraint="one_or_more_researchable_items",
+                )
             for item_index, item in enumerate(values):
                 if not _bounded_text(item, maximum_item_length, minimum=1):
                     raise InvalidAIOutput(
@@ -670,14 +684,25 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
             if claim_reason:
                 raise InvalidAIOutput(claim_reason, field_path=f"{base_path}.{field}",
                                       expected_constraint="no_unverified_numeric_or_commercial_claim")
-        segment = row["consumer_segment"].casefold().strip()
-        if segment and not re.search(
-                r"\b(?:potential|hypothes(?:is|ized)|unvalidated|to be validated|validate through research)\b",
-                segment):
+        hypothesis_label = re.compile(
+            r"\b(?:potential|hypothes(?:is|ized)|unvalidated|to be validated|validate through research)\b",
+            re.IGNORECASE,
+        )
+        for field in ("consumer_segment", "consumer_use_case_hypothesis",
+                      "commercial_opportunity_hypothesis"):
+            if not hypothesis_label.search(row[field]):
+                raise InvalidAIOutput(
+                    "UNSUPPORTED_COMMERCIAL_CLAIM",
+                    field_path=f"{base_path}.{field}",
+                    expected_constraint="commercial_hypothesis_must_be_labeled_unvalidated",
+                )
+        distinct_fields = ("consumer_segment", "why_this_product",
+                           "consumer_use_case_hypothesis", "commercial_opportunity_hypothesis")
+        normalized_hypotheses = [row[field].casefold().strip() for field in distinct_fields]
+        if len(set(normalized_hypotheses)) != len(normalized_hypotheses):
             raise InvalidAIOutput(
-                "UNSUPPORTED_COMMERCIAL_CLAIM",
-                field_path=f"{base_path}.consumer_segment",
-                expected_constraint="research_segment_must_be_labeled_as_unvalidated",
+                "DUPLICATE_OPPORTUNITY_HYPOTHESIS", field_path=f"{base_path}.commercial_opportunity_hypothesis",
+                expected_constraint="product_fit_use_case_consumer_and_commercial_fields_are_distinct",
             )
         for field in list_fields:
             for item_index, item in enumerate(row[field]):
@@ -686,6 +711,24 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                     raise InvalidAIOutput(
                         claim_reason, field_path=f"{base_path}.{field}[{item_index}]",
                         expected_constraint="no_unverified_numeric_or_commercial_claim",
+                    )
+                if field == "research_steps" and not item.rstrip().endswith("?"):
+                    raise InvalidAIOutput(
+                        "INVALID_MARKET_VALIDATION_QUESTION",
+                        field_path=f"{base_path}.{field}[{item_index}]",
+                        expected_constraint="market_validation_question_ends_with_question_mark",
+                    )
+                if field == "research_steps" and not item.rstrip().endswith("?"):
+                    raise InvalidAIOutput(
+                        "INVALID_MARKET_VALIDATION_QUESTION",
+                        field_path=f"{base_path}.{field}[{item_index}]",
+                        expected_constraint="market_validation_question_ends_with_question_mark",
+                    )
+                if field == "research_steps" and not item.rstrip().endswith("?"):
+                    raise InvalidAIOutput(
+                        "INVALID_MARKET_VALIDATION_QUESTION",
+                        field_path=f"{base_path}.{field}[{item_index}]",
+                        expected_constraint="market_validation_question_ends_with_question_mark",
                     )
         result.append({key: (list(value) if isinstance(value, list) else value.strip()
                              if isinstance(value, str) else value)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-ASSESSMENT_VERSION = "product-opportunity-v4"
+ASSESSMENT_VERSION = "product-opportunity-v5"
 
 _NON_PRODUCT_ROOTS = frozenset({
     "celebrity_public_figures", "entertainment", "news_politics",
@@ -162,8 +162,9 @@ def build_opportunity_assessment(recommendation: dict, contexts: list[dict]) -> 
             "status": "RESEARCH_HYPOTHESIS",
             "hypothesis": recommendation.get("why_this_product", ""),
         },
-        "consumer_use_case_hypothesis": recommendation.get("consumer_segment", ""),
-        "commercial_opportunity_hypothesis": recommendation.get("why_this_product", ""),
+        "consumer_use_case_hypothesis": recommendation.get("consumer_use_case_hypothesis", ""),
+        "commercial_opportunity_hypothesis": recommendation.get(
+            "commercial_opportunity_hypothesis", ""),
         "manufacturing_feasibility_hypothesis": list(
             recommendation.get("manufacturing_considerations", [])),
         "export_potential_hypothesis": list(recommendation.get("export_considerations", [])),

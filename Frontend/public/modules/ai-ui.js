@@ -394,6 +394,8 @@ function renderRecommendations(result) {
       (recommendation.related_keyword_ids || []).map((id) => selectedKeywords.get(id)?.name || id));
     appendSection(card, label('ai.products.rationale', 'Why this product'), recommendation.why_this_product);
     appendSection(card, label('ai.products.consumer-segment', 'Potential US consumer segment'), recommendation.consumer_segment);
+    appendSection(card, label('ai.products.use-case-hypothesis', 'Consumer use case hypothesis'), recommendation.consumer_use_case_hypothesis);
+    appendSection(card, label('ai.products.commercial-hypothesis', 'Commercial opportunity hypothesis'), recommendation.commercial_opportunity_hypothesis);
     appendSection(card, label('ai.products.seasonality', 'Seasonality'), recommendation.seasonality);
     appendSection(card, label('ai.products.materials', 'Possible materials'), recommendation.possible_materials);
     appendSection(card, label('ai.products.manufacturing', 'Manufacturing considerations'), recommendation.manufacturing_considerations);
@@ -404,7 +406,7 @@ function renderRecommendations(result) {
       ...(recommendation.regulatory_risks || []).map((value) => `${label('ai.products.regulatory-risk', 'Regulatory')}: ${value}`),
     ]);
     appendSection(card, label('ai.products.uncertainty', 'Uncertainty'), recommendation.uncertainty);
-    appendSection(card, label('ai.products.research-steps', 'Research steps'), recommendation.research_steps);
+    appendSection(card, label('ai.products.research-steps', 'Market validation questions'), recommendation.research_steps);
     appendSection(card, label('ai.products.target-market', 'Market framing'), recommendation.target_market);
     const evidenceIds = new Set(Array.isArray(recommendation.supporting_evidence_ids) ? recommendation.supporting_evidence_ids : []);
     const evidence = scopeRows.flatMap((row) => Array.isArray(row.evidence_context) ? row.evidence_context.map((item) => ({ ...item, source_id: row.source_id, observed_at: row.observed_at })) : [])

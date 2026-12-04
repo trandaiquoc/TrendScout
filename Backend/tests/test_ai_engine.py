@@ -328,8 +328,10 @@ def recommendation_response(messages):
         "product_category": "Textile accessories",
         "related_keyword_ids": [keyword["keyword_id"]],
         "supporting_evidence_ids": keyword["evidence_ids"][:1],
-        "why_this_product": "The keyword suggests a useful product hypothesis for export research.",
-            "consumer_segment": "Potential practical shoppers; validate interest through research.",
+        "why_this_product": "The tote is a distinct physical item linked to the supplied carrying concept.",
+        "consumer_segment": "Unvalidated research hypothesis: Practical shoppers who need a reusable carry option.",
+        "consumer_use_case_hypothesis": "Unvalidated research hypothesis: A tote could help carry small purchases.",
+        "commercial_opportunity_hypothesis": "Unvalidated research hypothesis: Repairable construction could distinguish this tote.",
         "seasonality": "Potential seasonal variation should be checked during research.",
         "possible_materials": ["Cotton canvas"],
         "manufacturing_considerations": ["Confirm supplier capacity and workmanship."],
@@ -338,7 +340,7 @@ def recommendation_response(messages):
         "ip_risks": ["Check relevant trademarks and protected designs."],
         "regulatory_risks": ["Confirm current product requirements before export."],
         "uncertainty": "The listed evidence is limited and does not establish a confirmed US market opportunity.",
-        "research_steps": ["Review current US marketplace listings."],
+        "research_steps": ["Which current US listings offer comparable totes and materials?"],
     }]})
 
 
@@ -386,10 +388,9 @@ class OutputContractTests(unittest.TestCase):
         self.assertIn("If the input is a person, company, brand, media title", prompt[0]["content"])
         self.assertIn("A commerce event may support one adjacent tangible good only when its",
                       prompt[0]["content"])
-        self.assertIn(
-            "If consumer_segment is non-empty, it must begin with 'Unvalidated research hypothesis:'",
-            prompt[0]["content"],
-        )
+        self.assertIn("Every recommendation must name a target consumer hypothesis", prompt[0]["content"])
+        self.assertIn("a distinct commercial_opportunity_hypothesis", prompt[0]["content"])
+        self.assertIn("make each item an actual question ending in '?'", prompt[0]["content"])
         self.assertIn(
             "If it does not, use exactly 'Seasonality is unknown; assess it through market research.'",
             prompt[0]["content"],
@@ -534,8 +535,10 @@ class OutputContractTests(unittest.TestCase):
             "product_category": "Textile accessories",
             "related_keyword_ids": ["keyword-1"],
             "supporting_evidence_ids": ["evidence-1"],
-            "why_this_product": "Research consumer demand and compare competitor prices before deciding.",
-            "consumer_segment": "Potential buyers could be interviewed during research.",
+            "why_this_product": "The tote is a physical carrying item linked to the supplied topic.",
+            "consumer_segment": "Potential practical shoppers could be interviewed during research.",
+            "consumer_use_case_hypothesis": "Unvalidated research hypothesis: A tote may help carry daily purchases.",
+            "commercial_opportunity_hypothesis": "Unvalidated research hypothesis: A repairable design may be worth testing.",
             "seasonality": "Seasonality remains an open research question.",
             "possible_materials": ["Cotton canvas"],
             "manufacturing_considerations": ["Verify supplier capabilities."],
@@ -544,7 +547,7 @@ class OutputContractTests(unittest.TestCase):
             "ip_risks": ["Check relevant trademarks."],
             "regulatory_risks": ["Confirm requirements before export."],
             "uncertainty": "The supplied evidence does not establish a market outcome.",
-            "research_steps": ["Research consumer demand.", "Verify certification requirements."],
+            "research_steps": ["Which shoppers would consider a reusable tote?", "Which export requirements apply?"],
         }]}
 
     def test_qualitative_research_language_passes_and_claims_fail_with_safe_field_diagnostics(self):
@@ -599,6 +602,35 @@ class OutputContractTests(unittest.TestCase):
                          "UNSUPPORTED_COMMERCIAL_CLAIM")
         self.assertEqual(caught.exception.diagnostics["field_path"],
                          "recommendations[0].consumer_segment")
+
+    def test_opportunity_fields_are_distinct_and_market_questions_are_questions(self):
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0]["commercial_opportunity_hypothesis"] = (
+            candidate["recommendations"][0]["consumer_use_case_hypothesis"]
+        )
+        with self.assertRaises(InvalidAIOutput) as duplicate:
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
+        self.assertEqual(duplicate.exception.diagnostics["reason_code"],
+                         "DUPLICATE_OPPORTUNITY_HYPOTHESIS")
+
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0]["research_steps"] = ["Review US listings."]
+        with self.assertRaises(InvalidAIOutput) as not_a_question:
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
+        self.assertEqual(not_a_question.exception.diagnostics["reason_code"],
+                         "INVALID_MARKET_VALIDATION_QUESTION")
+
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0]["possible_materials"] = []
+        with self.assertRaises(InvalidAIOutput) as missing_materials:
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
+        self.assertEqual(missing_materials.exception.diagnostics["reason_code"],
+                         "MISSING_REQUIRED_CONTENT")
+        self.assertEqual(missing_materials.exception.diagnostics["field_path"],
+                         "recommendations[0].possible_materials")
 
     def test_recommendation_cannot_repeat_the_related_keyword_as_a_product(self):
         candidate = self.recommendation()
@@ -2433,11 +2465,17 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(regenerated["lineage"]["model_provider"]["generation_id"], "gen-mock-2")
         self.assertEqual(len(provider.calls), 2)
         assessment = first["recommendations"][0]["opportunity_assessment"]
-        self.assertEqual(assessment["version"], "product-opportunity-v4")
+        self.assertEqual(assessment["version"], "product-opportunity-v5")
         self.assertIn(assessment["trend_attention"]["status"], {
             "MEASURED_TREND_SIGNAL", "SOURCE_ATTENTION_ONLY", "NO_CURRENT_TREND_EVIDENCE",
         })
         self.assertEqual(assessment["physical_product_relevance"]["status"], "RESEARCH_HYPOTHESIS")
+        self.assertEqual(assessment["consumer_use_case_hypothesis"],
+                         first["recommendations"][0]["consumer_use_case_hypothesis"])
+        self.assertEqual(assessment["commercial_opportunity_hypothesis"],
+                         first["recommendations"][0]["commercial_opportunity_hypothesis"])
+        self.assertNotEqual(assessment["physical_product_relevance"]["hypothesis"],
+                            assessment["commercial_opportunity_hypothesis"])
         self.assertEqual(assessment["ip_trademark_risks"], first["recommendations"][0]["ip_risks"])
 
     def test_nonphysical_top_hot_topic_is_reported_without_product_inference(self):
@@ -2639,12 +2677,17 @@ class AIServiceTests(unittest.TestCase):
             return json.dumps({"recommendations": [{
             "product_name": "Handwoven market tote", "product_category": "Textile accessories",
             "related_keyword_ids": [keyword["keyword_id"]], "supporting_evidence_ids": ["invented"],
-            "why_this_product": "A qualitative product research hypothesis.",
-            "consumer_segment": "Craft shoppers", "seasonality": "Review seasonal context.",
-            "possible_materials": [], "manufacturing_considerations": [],
-            "export_considerations": [], "competition_risks": [], "ip_risks": [],
+            "why_this_product": "The tote is a physical product concept linked to the keyword.",
+            "consumer_segment": "Unvalidated research hypothesis: Craft shoppers may be a group to interview.",
+            "consumer_use_case_hypothesis": "Unvalidated research hypothesis: A tote may help carry craft supplies.",
+            "commercial_opportunity_hypothesis": "Unvalidated research hypothesis: A washable design may be worth testing.",
+            "seasonality": "Review seasonal context.",
+            "possible_materials": ["Cotton canvas"],
+            "manufacturing_considerations": ["Check sewing and finishing capability."],
+            "export_considerations": ["Verify customs and product requirements."], "competition_risks": [],
+            "ip_risks": ["Check trademarks and protected designs."],
             "regulatory_risks": [], "uncertainty": "Evidence is limited.",
-            "research_steps": ["Check current listings."],
+            "research_steps": ["Which current listings offer comparable totes?"],
         }]})
 
         provider = FakeProvider([unknown_evidence_response])

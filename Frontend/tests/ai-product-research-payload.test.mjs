@@ -18,6 +18,10 @@ test('product recommendations use selected saved signals and expose supporting e
   assert.match(ai, /requestJson\('\/api\/v1\/ai\/recommendations'/);
   assert.match(ai, /body: \{ keyword_ids: ids, regenerate:/);
   assert.match(ai, /recommendation\.supporting_evidence_ids/);
+  assert.match(ai, /recommendation\.consumer_use_case_hypothesis/);
+  assert.match(ai, /recommendation\.commercial_opportunity_hypothesis/);
+  assert.match(ai, /ai\.products\.use-case-hypothesis/);
+  assert.match(ai, /ai\.products\.commercial-hypothesis/);
   assert.match(ai, /Related keywords/);
   assert.match(ai, /ai\.products\.evidence/);
   assert.match(ai, /addSaveToLibraryAction/);
@@ -48,6 +52,8 @@ test('product recommendations use selected saved signals and expose supporting e
   assert.match(vietnamese, /"reports\.analysis-eligible"/);
   assert.match(vietnamese, /"reports\.analysis-blocked"/);
   assert.match(reports, /recommendation\.opportunity_assessment/);
+  assert.match(reports, /assessment\.consumer_use_case_hypothesis/);
+  assert.match(reports, /assessment\.commercial_opportunity_hypothesis/);
   assert.match(reports, /reports\.trend-results/);
   assert.match(reports, /reports\.ip-trademark-risks/);
 });

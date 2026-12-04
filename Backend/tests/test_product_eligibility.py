@@ -79,6 +79,8 @@ class ProductEligibilityTests(unittest.TestCase):
         recommendation = {
             "why_this_product": "A testable product hypothesis.",
             "consumer_segment": "Potential users; validate through research.",
+            "consumer_use_case_hypothesis": "Unvalidated research hypothesis: The item may help with a daily carrying task.",
+            "commercial_opportunity_hypothesis": "Unvalidated research hypothesis: A repairable version may be worth testing.",
             "manufacturing_considerations": ["Check supplier capabilities."],
             "export_considerations": ["Verify export requirements."],
             "ip_risks": ["Check trademarks."],
@@ -87,7 +89,12 @@ class ProductEligibilityTests(unittest.TestCase):
         self.assertEqual(result["trend_attention"]["status"], "SOURCE_ATTENTION_ONLY")
         self.assertEqual(result["evidence_strength"]["label"], "SOURCE_EVIDENCE_WITHOUT_TREND_ASSESSMENT")
         self.assertIsNone(result["evidence_strength"]["calibrated_probability"])
-        self.assertEqual(result["consumer_use_case_hypothesis"], recommendation["consumer_segment"])
+        self.assertEqual(result["consumer_use_case_hypothesis"],
+                         recommendation["consumer_use_case_hypothesis"])
+        self.assertEqual(result["commercial_opportunity_hypothesis"],
+                         recommendation["commercial_opportunity_hypothesis"])
+        self.assertNotEqual(result["commercial_opportunity_hypothesis"],
+                            result["physical_product_relevance"]["hypothesis"])
         self.assertEqual(result["ip_trademark_risks"], recommendation["ip_risks"])
 
     def test_verification_evidence_is_not_labeled_as_trend_attention(self):
