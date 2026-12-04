@@ -373,6 +373,10 @@ class OutputContractTests(unittest.TestCase):
             "If consumer_segment is non-empty, it must begin with 'Unvalidated research hypothesis:'",
             prompt[0]["content"],
         )
+        self.assertIn(
+            "If it does not, use exactly 'Seasonality is unknown; assess it through market research.'",
+            prompt[0]["content"],
+        )
         self.assertIn("return an empty recommendations array", prompt[0]["content"])
 
     def test_recommendation_prompt_has_no_fixed_byte_cutoff(self):
@@ -552,6 +556,16 @@ class OutputContractTests(unittest.TestCase):
             self.assertEqual(caught.exception.diagnostics["field_path"],
                              "recommendations[0].why_this_product")
             self.assertNotIn(narrative, repr(caught.exception.diagnostics))
+
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0]["seasonality"] = "Peak demand arrives during holiday sales."
+        with self.assertRaises(InvalidAIOutput) as caught:
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
+        self.assertEqual(caught.exception.diagnostics["reason_code"],
+                         "UNSUPPORTED_COMMERCIAL_CLAIM")
+        self.assertEqual(caught.exception.diagnostics["field_path"],
+                         "recommendations[0].seasonality")
 
     def test_consumer_segment_must_be_a_labeled_research_hypothesis(self):
         candidate = deepcopy(self.recommendation())
