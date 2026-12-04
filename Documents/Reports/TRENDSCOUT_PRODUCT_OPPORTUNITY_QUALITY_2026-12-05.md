@@ -106,3 +106,9 @@ G4 cần một candidate có liên hệ trực tiếp với sản phẩm hữu h
 - Browser hiện không có tab TrendScout và chưa có deployed-runtime verification. Bằng chứng UI trước đó là local smoke với fixture; contract mới xác minh wiring và bản dịch, không thay thế browser render với PostgreSQL result thật. G7 tiếp tục ghi `PASS có giới hạn`.
 
 **Trạng thái goal:** giữ `[95%]`; G4 vẫn `CHƯA ĐẠT` vì tập dữ liệu hợp lệ hiện tại không có candidate vừa phù hợp sản phẩm hữu hình vừa có evidence được phép chuyển. Không gọi Groq/Cloudflare khi thiếu candidate, không chạy Fetch, không dùng quota, không sửa ranking/Classification policy, và không sửa hai Product Ideas hiện có.
+
+## Cập nhật — rà soát Google-source keyword đã lưu
+
+- Đọc bằng pooled PostgreSQL transaction `REPEATABLE READ READ ONLY`, quét 488 keyword rows `LIVE`, `eligible=1`, có source `google_web_serp`. Đây là số keyword rows trong nguồn Google, không phải số 302 historical result records nêu ở baseline.
+- Dùng assessment sản phẩm và active evidence context hiện tại: 1 keyword khớp loại hàng hữu hình (`mms dark chocolate pretzel flavor`); 0/1 có evidence còn hạn được phép cho Recommendation. Reference Google Trends tiếp tục bị chặn theo Recommendation transfer policy.
+- Không chạy model, không Fetch và không ghi dữ liệu. Kết quả củng cố quyết định giữ G4 `CHƯA ĐẠT` cho tới khi có candidate đủ điều kiện; không hạ eligibility hay source policy để tạo recommendation.
