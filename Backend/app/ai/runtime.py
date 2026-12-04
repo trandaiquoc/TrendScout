@@ -1923,11 +1923,35 @@ class AIService:
                     duplicate_check = store.collection_name_candidates(fingerprint(name))
                 except Exception:
                     raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
+                if not isinstance(duplicate_check, dict):
+                    duplicate_check = {}
                 if duplicate_check.get("suppressed"):
                     reject_proposal(support_ids, "PROPOSAL_NAME_SUPPRESSED")
                     continue
-                if any(_name_overlap(name, label) >= 0.70 for label in duplicate_check.get("labels", [])):
-                    reject_proposal(support_ids, "PROPOSAL_NAME_OVERLAPS_EXISTING_COLLECTION")
+                overlap_groups = (
+                    ("active_collection_labels", "PROPOSAL_NAME_OVERLAPS_EXISTING_COLLECTION"),
+                    ("pending_labels", "PROPOSAL_NAME_OVERLAPS_PENDING_PROPOSAL"),
+                    ("suppression_labels", "PROPOSAL_NAME_OVERLAPS_SUPPRESSED_LABEL"),
+                )
+                overlap_reason = next((
+                    reason_code for field, reason_code in overlap_groups
+                    if any(_name_overlap(name, label) >= 0.70
+                           for label in duplicate_check.get(field, [])
+                           if isinstance(label, str))
+                ), None)
+                # Keep the original adapter contract meaningful while stores
+                # migrate to typed labels: untyped labels historically mixed
+                # active Collections and other name guards.
+                if overlap_reason is None and not any(
+                    field in duplicate_check for field, _ in overlap_groups
+                ) and any(
+                    _name_overlap(name, label) >= 0.70
+                    for label in duplicate_check.get("labels", [])
+                    if isinstance(label, str)
+                ):
+                    overlap_reason = "PROPOSAL_NAME_OVERLAPS_EXISTING_COLLECTION"
+                if overlap_reason:
+                    reject_proposal(support_ids, overlap_reason)
                     continue
                 support_evidence_by_keyword = {
                     item["id"]: set(item.get("evidence_ids", [])) & evidence_ids

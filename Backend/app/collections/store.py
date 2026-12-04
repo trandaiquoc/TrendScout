@@ -1826,14 +1826,21 @@ class CollectionStore:
                 + ("AND EXISTS (SELECT 1 FROM json_each(p.support_ids) s JOIN keywords k ON k.id=s.value "
                    "WHERE k.data_mode=?)" if self.data_mode_scope else ""),
                 (self.data_mode_scope,) if self.data_mode_scope else ()).fetchall()
-            labels = [row["name"] for row in pending]
-            labels.extend(row["label"] for row in db.execute(
-                "SELECT label FROM suppression WHERE label<>''"))
+            pending_labels = [row["name"] for row in pending]
+            suppression_labels = [row["label"] for row in db.execute(
+                "SELECT label FROM suppression WHERE label<>''")]
             active = [dict(row) for row in db.execute(
                 "SELECT name,category_id FROM collections WHERE status='ACTIVE'")]
-            labels.extend(item["name"] for item in active
-                          if not item["category_id"] or fingerprint(item["name"]) == name_fingerprint)
-            return {"suppressed": suppressed, "labels": labels}
+            active_collection_labels = [item["name"] for item in active
+                                        if not item["category_id"]
+                                        or fingerprint(item["name"]) == name_fingerprint]
+            return {
+                "suppressed": suppressed,
+                "labels": pending_labels + suppression_labels + active_collection_labels,
+                "pending_labels": pending_labels,
+                "suppression_labels": suppression_labels,
+                "active_collection_labels": active_collection_labels,
+            }
 
     def user_member_examples(self, collection_ids):
         result = {identifier: [] for identifier in collection_ids}

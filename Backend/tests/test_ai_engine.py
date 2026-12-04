@@ -1376,6 +1376,57 @@ class AIServiceTests(unittest.TestCase):
              "keyword-2": "PROPOSAL_NAME_SUPPRESSED"},
         )
 
+    def test_preview_name_overlap_reason_identifies_the_blocking_label_source(self):
+        cases = (
+            ("active_collection_labels", "PROPOSAL_NAME_OVERLAPS_EXISTING_COLLECTION"),
+            ("pending_labels", "PROPOSAL_NAME_OVERLAPS_PENDING_PROPOSAL"),
+            ("suppression_labels", "PROPOSAL_NAME_OVERLAPS_SUPPRESSED_LABEL"),
+            (None, "PROPOSAL_NAME_OVERLAPS_EXISTING_COLLECTION"),
+        )
+        for index, (label_field, expected_reason) in enumerate(cases):
+            with self.subTest(label_field=label_field):
+                def proposal(messages):
+                    groups = json.loads(messages[1]["content"])["keywords"]
+                    return {
+                        "name": "Outdoor recreation",
+                        "description": "Activities involving outdoor equipment",
+                        "keyword_ids": [item["id"] for item in groups],
+                        "reason": "The terms form a coherent outdoor topic.",
+                        "score": None,
+                        "uncertainty": "Owner review is required.",
+                    }
+
+                provider = FakeProvider([lambda messages: classification_response(
+                    messages, collection_id=None, score=None, proposal=proposal,
+                )])
+                service = AIService(
+                    MemoryAtomicState(), config=config(), provider=provider,
+                    utcnow=lambda: NOW,
+                )
+                store = FakeCollectionStore(keywords=[
+                    {"id": "keyword-1", "keyword": "Hiking gear"},
+                    {"id": "keyword-2", "keyword": "Camping equipment"},
+                ])
+                labels = ["Outdoor recreation"]
+                duplicate_check = {"suppressed": False, "labels": labels}
+                if label_field:
+                    duplicate_check.update({
+                        "active_collection_labels": [],
+                        "pending_labels": [],
+                        "suppression_labels": [],
+                    })
+                    duplicate_check[label_field] = labels
+                store.collection_name_candidates = lambda _fingerprint: duplicate_check
+
+                result = service.classify_keyword_ids(
+                    store, ["keyword-1", "keyword-2"],
+                    idempotency_key=f"typed-overlap-reason-{index}", preview=True,
+                )
+                self.assertEqual(
+                    {row["reason_code"] for row in result["classification_outcomes"]},
+                    {expected_reason},
+                )
+
     def test_auto_create_mode_accepts_validated_proposal_and_assigns_memberships(self):
         def proposal(messages):
             groups = json.loads(messages[1]["content"])["keywords"]

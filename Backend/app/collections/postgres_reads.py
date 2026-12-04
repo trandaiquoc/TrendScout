@@ -450,17 +450,24 @@ class PostgresCollectionReader:
                                      "JOIN {} k ON k.id=s.value WHERE k.data_mode=%s)").format(
                                          self._table("keywords")) if self.data_mode_scope else sql.SQL(""))
             parameters = (self.data_mode_scope,) if self.data_mode_scope else ()
-            labels = [row["name"] for row in db.execute(sql.SQL(
+            pending_labels = [row["name"] for row in db.execute(sql.SQL(
                 "SELECT p.name FROM {} p WHERE p.status='PENDING' ").format(self._table("proposals"))
                 + pending_scope, parameters).fetchall()]
-            labels.extend(row["label"] for row in db.execute(sql.SQL(
-                "SELECT label FROM {} WHERE label<>''").format(self._table("suppression"))).fetchall())
+            suppression_labels = [row["label"] for row in db.execute(sql.SQL(
+                "SELECT label FROM {} WHERE label<>''").format(self._table("suppression"))).fetchall()]
             active = db.execute(sql.SQL("SELECT name,category_id FROM {} WHERE status='ACTIVE'")
                                 .format(self._table("collections"))).fetchall()
             from app.collections.identity import fingerprint
-            labels.extend(row["name"] for row in active
-                          if not row["category_id"] or fingerprint(row["name"]) == name_fingerprint)
-            return {"suppressed": suppressed, "labels": labels}
+            active_collection_labels = [row["name"] for row in active
+                                         if not row["category_id"]
+                                         or fingerprint(row["name"]) == name_fingerprint]
+            return {
+                "suppressed": suppressed,
+                "labels": pending_labels + suppression_labels + active_collection_labels,
+                "pending_labels": pending_labels,
+                "suppression_labels": suppression_labels,
+                "active_collection_labels": active_collection_labels,
+            }
 
         return self._read(read)
 

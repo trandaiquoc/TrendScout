@@ -146,6 +146,10 @@ def test_collection_mutations_are_serialized_and_preserve_legacy_rules():
             candidates = store.collection_name_candidates(fingerprint("Topic group"))
             assert candidates["suppressed"] is False
             assert {"Topic group", "Child"}.issubset(set(candidates["labels"]))
+            assert candidates["pending_labels"] == ["Topic group"]
+            assert "Child" in candidates["active_collection_labels"]
+            assert any(fingerprint(label) == fingerprint("Example Name")
+                       for label in candidates["suppression_labels"])
             assert any(fingerprint(label) == fingerprint("Example Name") for label in candidates["labels"])
             assert store.update(root, {"description": "updated"}) is True
             assert connection.execute(sql.SQL("SELECT fingerprint FROM {} ORDER BY fingerprint")
