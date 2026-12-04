@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 
 from app.jobs.public_admission import MANUAL_SOURCE_REFRESH_MARKER, AdmissionDenied
 from app.sources.bing_search.verification_plan import build_verification_plan
-from app.sources.catalog import BING_SOURCE_ID
+from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID
 
 OLD_BING_PILOT_JOB_ID = "08427545231aae73f06ffeac8acc20bd"
+_PERSISTED_BING_EVIDENCE_RETENTION = timedelta(days=7)
 
 
 def _json_digest(value):
@@ -65,6 +67,68 @@ def _validated_old_pilot(archive):
             or receipt["completed_candidate_ids"][0] != receipt["candidate_record_ids"][0]):
         raise AdmissionDenied("RECOVERY_RECEIPT_INVALID")
     return job, entry, snapshot, receipt
+
+
+def _persisted_verification_records(rows, completed_ids, *, now):
+    """Rebuild expired checkpoint records only from matching retained source evidence."""
+    by_id = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("record_id"), str):
+            continue
+        evidence = row.get("evidence")
+        if isinstance(evidence, str):
+            try:
+                evidence = json.loads(evidence)
+            except (TypeError, ValueError):
+                continue
+        if isinstance(evidence, dict):
+            by_id[row["record_id"]] = (row, evidence)
+
+    recovered = []
+    cutoff = now - _PERSISTED_BING_EVIDENCE_RETENTION
+    for candidate_id in completed_ids:
+        item = by_id.get(candidate_id)
+        if item is None:
+            return None
+        row, evidence = item
+        verification = evidence.get("bing_verification")
+        if not isinstance(verification, dict):
+            return None
+        fetched_at = verification.get("fetched_at")
+        try:
+            fetched = datetime.fromisoformat(fetched_at.replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError):
+            return None
+        if (fetched.tzinfo is None or fetched.utcoffset() is None
+                or not cutoff <= fetched.astimezone(timezone.utc) <= now
+                or verification.get("status") != "VERIFIED"
+                or verification.get("rejected_result_count") != 0
+                or type(verification.get("result_count")) is not int
+                or not 1 <= verification["result_count"] <= 10
+                or not isinstance(verification.get("results"), list)
+                or len(verification["results"]) != verification["result_count"]
+                or type(verification.get("provider_result_count")) is not int
+                or verification["provider_result_count"] < verification["result_count"]
+                or not isinstance(row.get("canonical_keyword"), str)
+                or row.get("source_id") != GOOGLE_SOURCE_ID
+                or row.get("data_mode") != "LIVE"):
+            return None
+        try:
+            from app.sources.google_trends.trending_now import normalize_keyword
+
+            _, normalized = normalize_keyword(row["canonical_keyword"])
+        except (TypeError, ValueError):
+            return None
+        recovered.append({
+            "record_type": "BING_SAVED_CANDIDATE_VERIFICATION",
+            "candidate_keyword_id": candidate_id,
+            "candidate_identity": hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
+            "candidate_keyword": row["canonical_keyword"],
+            "candidate_source_id": row["source_id"],
+            "candidate_observed_at": row.get("observed_at"),
+            "bing_verification": verification,
+        })
+    return recovered
 
 
 class BingPilotRecovery:
@@ -297,7 +361,10 @@ class BingCheckpointRecovery:
                     entry, source_id=BING_SOURCE_ID, data_mode="LIVE", now=now,
                 )
             except (AdmissionDenied, KeyError, TypeError, ValueError, UnicodeError):
-                raise AdmissionDenied("RECOVERY_CHECKPOINT_INVALID") from None
+                # Checkpoint blobs have a shorter lifetime than retained Collection
+                # evidence. Rebuild only if every completed ID has intact, recent,
+                # VERIFIED Bing evidence persisted on its exact Google candidate.
+                snapshot = deepcopy(entry.get("snapshot"))
         else:
             raise AdmissionDenied("RECOVERY_CHECKPOINT_INVALID")
         progress = snapshot.get("progress")
@@ -318,12 +385,26 @@ class BingCheckpointRecovery:
                 or not isinstance(completed_ids, list)
                 or len(completed_ids) != len(set(completed_ids))
                 or not set(completed_ids) <= set(candidate_ids)
-                or not isinstance(records, list) or len(records) != len(completed_ids)
+                or not isinstance(records, list)
+                or len(records) != len(completed_ids) and not (
+                    storage == "EXTERNAL_RECORDS" and not records
+                    and isinstance(entry.get("snapshot_ref"), dict)
+                    and entry["snapshot_ref"].get("item_count") == len(completed_ids)
+                )
                 or type(checkpoint_requests) is not int
                 or checkpoint_requests < len(completed_ids)
                 or checkpoint_requests > candidate_total
                 or not isinstance(reservations, dict)):
             raise AdmissionDenied("RECOVERY_RECEIPT_INVALID")
+        loaded = self.candidate_loader(now)
+        if not isinstance(loaded, (tuple, list)):
+            raise AdmissionDenied("GOOGLE_CANDIDATE_STORE_UNAVAILABLE")
+        if (storage == "EXTERNAL_RECORDS" and not records
+                and isinstance(entry.get("snapshot_ref"), dict)
+                and entry["snapshot_ref"].get("item_count") == len(completed_ids)):
+            records = _persisted_verification_records(loaded, completed_ids, now=now)
+            if records is None:
+                raise AdmissionDenied("RECOVERY_RECEIPT_INVALID")
         record_ids = []
         for record in records:
             verification = record.get("bing_verification") if isinstance(record, dict) else None
@@ -359,9 +440,6 @@ class BingCheckpointRecovery:
                 or request_count != len(completed_ids) + len(unknown_ids)):
             raise AdmissionDenied("RECOVERY_RECEIPT_INVALID")
 
-        loaded = self.candidate_loader(now)
-        if not isinstance(loaded, (tuple, list)):
-            raise AdmissionDenied("GOOGLE_CANDIDATE_STORE_UNAVAILABLE")
         plan = build_verification_plan(
             tuple(loaded), policy_fingerprint=parent.get("plan_fingerprint"),
             started_at=now, recently_verified=frozenset(),

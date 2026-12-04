@@ -152,12 +152,8 @@ The authenticated Prisma Marketplace integration reports the active installation
 
 ## Remaining acceptance
 
-1. Resolve local operational-policy mismatch without bypassing the fail-closed approval guard; then recover eligible Bing candidates using existing verified receipts and real provider quota.
-2. Obtain a supported Google historical observation path or retain the explicit insufficient-baseline state. Current adapters do not provide that path.
-3. Reconcile provider quota evidence for each live source. Production currently blocks Fetch because status is unknown.
-4. Run the Wikimedia-only AI classification batch after provider Retry-After/admission permits it; inspect the numeric-claim validator only with source-backed inputs and preserve it.
-5. Complete valid classification, Collection matching/creation, Top Hot, product analysis, persisted report and Prisma readback.
-6. Finish UI E2E over generated business data, including job progress/recovery and all required screens.
+1. After the local daily Bing allocation resets, continue child `4d75b741bcbc69bcc2d66ee36d1fff10` within the maximum of 9 additional SerpApi requests (Account API reported 10 monthly searches remaining). Keep the unknown candidate excluded.
+2. Run the final full offline readiness suite once after the remaining bounded recovery work and acceptance gates.
 
 Until these items pass, the overall goal must remain incomplete.
 
@@ -167,6 +163,15 @@ Until these items pass, the overall goal must remain incomplete.
 - Portable current state and next steps: `TRENDSCOUT_SOURCE_RECOVERY_CHECKPOINT.md`.
 - The repository was clean at handoff start on `main`; the then-current local and remote SHA both matched `65a967b61df7a5609ad98730ae01f6dab594dce1`. The handoff package is pushed afterward; use `origin/main` HEAD on the office machine.
 - Do not copy `.env` or secrets. Prisma data, the Bing archive/checkpoint and AI job remain in the shared Prisma database; this handoff made no database changes.
+
+## 2026-12-04 continuation: Top Hot Product Analysis and Bing checkpoint recovery
+
+- **Top Hot → Product Analysis:** Movies Top Hot ranked `Star Wars: Starfighter` first from a single US-scoped Wikimedia Pageviews record, `views_ceil=54,700` for 2026-12-01. It is an attention signal only; growth remains `INSUFFICIENT_BASELINE`. One authorized recommendation job (`ai_4c96c553b52b49d9b3b73d12a977840e`) completed 1/1 with one provider request and one recommendation. Product Idea `173c173950d5426682904411d3214334` was saved as `NEEDS_REVIEW`; its displayed rationale says the snapshot does not establish fan purchase intent or model demand and calls for licensing, collector demand, unit-economics, and small-parts safety research.
+- **Report/Product UI and persistence:** Authenticated Chrome DevTools on port 9223 showed the completed report with model, prompt/policy lineage, recommendation and evidence ID. The Products page loaded the persisted Starfighter idea and its edited caveats. A direct PostgreSQL read-only transaction confirmed the job, evidence, report result, Product Idea status and lineage. This is the bounded business-flow E2E; product generation used one authorized API submission. No Fetch was run.
+- **Expired Bing child:** A PostgreSQL read-only read confirmed child `f37a7eec1c6e9ab10b40a8e66db58e09` had 488 candidates, 50 completed records, one unknown-outcome ID, and 51 recorded provider requests. The child was expired. Its 50 receipt objects had been externalized to a checkpoint blob whose shorter retention had expired, while all 50 candidate Google rows still contained retained Bing evidence (48 results with 10 accepted items; 2 with 7). The original unknown candidate remains excluded.
+- **Recovery change:** `Backend/app/jobs/bing_pilot_recovery.py` now rebuilds expired external checkpoint records only when each completed ID has a matching LIVE Google candidate row with recent, VERIFIED Bing evidence, no rejected items, and internally consistent accepted-result counts. Otherwise recovery remains fail-closed. Six focused recovery tests pass and Ruff passes.
+- **Recovery child:** The owner-authorized local PostgreSQL composition is operationally ready and its source policy digest matches. Account API reported 10 monthly SerpApi searches remaining. The Bing daily policy allocation is exhausted (0 remaining), so no new search request was sent. Recovery prepared and persisted child `4d75b741bcbc69bcc2d66ee36d1fff10`, checkpoint revision 1, carrying 50 verified IDs, one excluded unknown outcome, and 437 pending. The parent archive is durable. Continue only after the policy's daily Bing allocation resets, with no more than 9 new requests and never retry the unknown ID.
+- **Current gate state:** P7 and bounded P8 pass. P2 remains partial until valid Bing evidence is recovered for pending candidates. The full offline regression remains deferred until the quota-window work and final acceptance; no full suite was run. The overall goal remains incomplete.
 
 ## Follow-up: Product Analysis SERP source decision (2026-12-04)
 

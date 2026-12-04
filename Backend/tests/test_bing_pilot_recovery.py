@@ -334,6 +334,107 @@ class BingPilotRecoveryTests(unittest.TestCase):
         self.assertEqual(chained_receipt["unknown_outcome_candidate_ids"], candidate_ids[1:])
         self.assertEqual(chained_receipt["provider_request_count"], 2)
 
+    def test_checkpoint_recovery_rebuilds_expired_external_receipt_from_retained_evidence(self):
+        now = NOW
+        verified_at = (now - timedelta(hours=1)).isoformat()
+        rows = tuple({
+            "record_id": f"{index:064x}",
+            "canonical_keyword": f"retained candidate {index}",
+            "source_id": GOOGLE_SOURCE_ID,
+            "data_mode": "LIVE",
+            "project": "google_trends:US:en",
+            "observed_at": (now - timedelta(hours=2)).isoformat(),
+            "fetched_at": (now - timedelta(hours=2)).isoformat(),
+            "evidence": {"trend_clusters": [{"active": True, "categories": []}]},
+        } for index in range(1, 3))
+        plan = build_verification_plan(
+            rows, policy_fingerprint=self.admission.policy.plan_fingerprint,
+            started_at=now, recently_verified=frozenset(),
+        )
+        candidate_ids = [item.record_id for item in plan.candidates]
+        completed = [candidate_ids[0]]
+        unknown = [candidate_ids[1]]
+        completed_row = next(row for row in rows if row["record_id"] == completed[0])
+        completed_row["evidence"]["bing_verification"] = {
+            "status": "VERIFIED", "fetched_at": verified_at,
+            "rejected_result_count": 0, "result_count": 1,
+            "provider_result_count": 1, "results": [{"title": "saved result"}],
+        }
+        snapshot = {
+            "schema": 1, "source_id": BING_SOURCE_ID, "data_mode": "LIVE",
+            "plan_fingerprint": self.admission.policy.plan_fingerprint,
+            "phase": "RUNNING",
+            "progress": {"bing_receipt": {
+                "candidate_record_ids": candidate_ids,
+                "completed_candidate_ids": completed,
+                "unknown_outcome_candidate_ids": unknown,
+                "records": [], "candidate_total": 2,
+                "provider_request_count": 2,
+            }},
+        }
+        accepted = self.admission.admit(
+            "expired-external-bing-parent-001", now=now - timedelta(hours=1),
+            request_metadata={"sources": [BING_SOURCE_ID, GOOGLE_SOURCE_ID]},
+        )
+        parent_id = accepted["job_id"]
+
+        def install_external_parent(state):
+            job = state["jobs"][parent_id]
+            job.update(state="QUEUED", attempts=1, owner=None, lease_until=None,
+                       expires_at=(now - timedelta(minutes=1)).isoformat())
+            job["source_checkpoints"] = {BING_SOURCE_ID: {
+                "policy_version": "TEST", "data_mode": "LIVE", "revision": 4,
+                "created_at": (now - timedelta(hours=1)).isoformat(),
+                "retain_until": (now - timedelta(minutes=1)).isoformat(),
+                "digest": "e" * 64, "snapshot_storage": "EXTERNAL_RECORDS",
+                "snapshot": snapshot,
+                "snapshot_ref": {
+                    "digest": "f" * 64, "raw_bytes": 256,
+                    "item_count": 1, "compression": "zlib",
+                    "path": ["progress", "bing_receipt", "records"],
+                },
+            }}
+            return state, None
+
+        self.admission.store.transact(self.admission.state_key, install_external_parent)
+        grant = CheckpointGrant(
+            BING_SOURCE_ID, "LIVE", "TEST", now + timedelta(minutes=10), 600,
+            allowed=True,
+        )
+
+        class ExpiredSnapshotBlobs:
+            def put(self, _records, *, now, retain_until):
+                raise AssertionError("prepare must not rewrite source payloads")
+
+            def get(self, _reference, *, now):
+                raise ValueError("source payload unavailable, expired or mismatched")
+
+        class Worker:
+            journal = SourceCheckpointJournal(
+                self.admission, snapshot_blobs=ExpiredSnapshotBlobs(),
+            )
+
+            async def run_once(self, *_args, **_kwargs):
+                raise AssertionError("prepare must not execute provider work")
+
+        recovery = BingCheckpointRecovery(
+            admission=self.admission, worker=Worker(),
+            candidate_loader=lambda _now: rows,
+            resolve_grant=lambda _source, _now: grant,
+            utcnow=lambda: now,
+        )
+        prepared = recovery.prepare(parent_id)
+        child = self.admission.read_job_unmetered(prepared["recovery_job_id"])
+        receipt = child["source_checkpoints"][BING_SOURCE_ID]["snapshot"][
+            "progress"]["bing_receipt"]
+        self.assertEqual(prepared["completed_before_recovery"], 1)
+        self.assertEqual(prepared["unknown_outcome_count"], 1)
+        self.assertEqual(receipt["completed_candidate_ids"], completed)
+        self.assertEqual(receipt["unknown_outcome_candidate_ids"], unknown)
+        self.assertEqual(receipt["records"][0]["candidate_keyword_id"], completed[0])
+        self.assertEqual(receipt["records"][0]["bing_verification"]["results"],
+                         [{"title": "saved result"}])
+
     def test_prepare_archives_parent_and_seeds_replayable_child(self):
         now = NOW
         rows = tuple({
