@@ -33,6 +33,8 @@ test('product recommendations use selected saved signals and expose supporting e
   assert.doesNotMatch(library, /statusValues|#product-library-status['"]|params\.set\('(created_from|updated_from|status|industry)'/);
   assert.match(library, /async function patchIdea\(item, updates, statusNode\)/);
   assert.match(library, /appendOpportunityAssessment\(summary, item\.recommendation\?\.opportunity_assessment\)/);
+  assert.match(library, /assessment\.consumer_use_case_hypothesis/);
+  assert.match(library, /assessment\.commercial_opportunity_hypothesis/);
   assert.match(library, /item\.lineage && typeof item\.lineage/);
   assert.match(library, /lineage\.prompt_version/);
   assert.match(library, /lineage\.transfer_policy_version/);
@@ -51,6 +53,10 @@ test('product recommendations use selected saved signals and expose supporting e
   assert.match(english, /"reports\.analysis-blocked"/);
   assert.match(vietnamese, /"reports\.analysis-eligible"/);
   assert.match(vietnamese, /"reports\.analysis-blocked"/);
+  assert.match(english, /"reports\.use-case-hypothesis"/);
+  assert.match(english, /"reports\.commercial-hypothesis"/);
+  assert.match(vietnamese, /"reports\.use-case-hypothesis"/);
+  assert.match(vietnamese, /"reports\.commercial-hypothesis"/);
   assert.match(reports, /recommendation\.opportunity_assessment/);
   assert.match(reports, /assessment\.consumer_use_case_hypothesis/);
   assert.match(reports, /assessment\.commercial_opportunity_hypothesis/);
