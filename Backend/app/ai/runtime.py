@@ -1901,21 +1901,33 @@ class AIService:
                         to_persist.append((collection_id, item["id"], score,
                             _clean_text(classification.get("reason"), 400)))
             valid_proposals = []
+            proposal_rejection_reasons = {}
+
+            def reject_proposal(keyword_ids, reason_code):
+                for keyword_id in keyword_ids:
+                    proposal_rejection_reasons.setdefault(keyword_id, reason_code)
+
             assigned_ids = {entry[1] for entry in to_persist}
             for proposal in proposals_by_digest.values():
                 support_ids = [value for value in proposal["keyword_ids"]
                                if value in {item["id"] for item in eligible} and value not in assigned_ids]
-                if len(support_ids) < 2 or not _clean_text(proposal.get("name"), 80):
+                if len(support_ids) < 2:
+                    reject_proposal(support_ids, "PROPOSAL_MINIMUM_SUPPORT")
                     continue
                 name = _clean_text(proposal.get("name"), 80)
+                if not name:
+                    reject_proposal(support_ids, "PROPOSAL_NAME_INVALID")
+                    continue
                 try:
                     from app.collections.identity import fingerprint
                     duplicate_check = store.collection_name_candidates(fingerprint(name))
                 except Exception:
                     raise AIExecutionError("AI_STORAGE_UNAVAILABLE", status="DEFERRED") from None
                 if duplicate_check.get("suppressed"):
+                    reject_proposal(support_ids, "PROPOSAL_NAME_SUPPRESSED")
                     continue
                 if any(_name_overlap(name, label) >= 0.70 for label in duplicate_check.get("labels", [])):
+                    reject_proposal(support_ids, "PROPOSAL_NAME_OVERLAPS_EXISTING_COLLECTION")
                     continue
                 support_evidence_by_keyword = {
                     item["id"]: set(item.get("evidence_ids", [])) & evidence_ids
@@ -1923,10 +1935,12 @@ class AIService:
                 }
                 if (set(support_evidence_by_keyword) != set(support_ids)
                         or any(not values for values in support_evidence_by_keyword.values())):
+                    reject_proposal(support_ids, "PROPOSAL_EVIDENCE_INELIGIBLE")
                     continue
                 evidence = sorted({value for values in support_evidence_by_keyword.values()
                                    for value in values})
                 if not evidence:
+                    reject_proposal(support_ids, "PROPOSAL_EVIDENCE_UNAVAILABLE")
                     continue
                 expiry_values = [
                     _parse_time((item.get("evidence_expiry") or {}).get(evidence_id))
@@ -1934,6 +1948,7 @@ class AIService:
                     for evidence_id in support_evidence_by_keyword[item["id"]]
                 ]
                 if not expiry_values or any(value is None for value in expiry_values):
+                    reject_proposal(support_ids, "PROPOSAL_EVIDENCE_EXPIRY_UNAVAILABLE")
                     continue
                 proposal_expires_at = min(expiry_values)
                 valid_proposals.append({
@@ -1971,6 +1986,8 @@ class AIService:
             if creation_mode not in {"AUTO_CREATE", "SUGGEST_ONLY", "OFF"}:
                 creation_mode = "SUGGEST_ONLY"
             if not preview and creation_mode == "OFF":
+                for proposal in valid_proposals:
+                    reject_proposal(proposal["support_ids"], "PROPOSAL_CREATION_DISABLED")
                 valid_proposals = []
             expected_input_states = input_state_by_id
             expected_keyword_states = {item["id"]: dict(expected_input_states[item["id"]])
@@ -2146,23 +2163,61 @@ class AIService:
                     } for keyword_id in proposal["support_ids"])
             proposal_ids = [proposal_id for proposal_id in proposal_ids
                             if proposal_id not in set(accepted_proposal_ids)]
+            stored_proposal_ids = set(proposal_ids) | set(accepted_proposal_ids)
+            for proposal in valid_proposals:
+                if proposal["id"] not in stored_proposal_ids:
+                    reject_proposal(proposal["support_ids"], "PROPOSAL_PERSISTENCE_REJECTED")
             proposed_ids = {keyword_id for proposal in valid_proposals
                             if proposal["id"] in proposal_ids for keyword_id in proposal["support_ids"]}
             unassigned = [item["id"] for item in eligible
                           if item["id"] not in actual_assigned_ids and item["id"] not in proposed_ids]
+            assigned_existing_ids = {item["keyword_id"] for item in assigned
+                                     if item.get("reason") != "AI-proposed Collection membership"}
+            created_membership_ids = {item["keyword_id"] for item in assigned
+                                      if item.get("reason") == "AI-proposed Collection membership"}
+            excluded_ids = [
+                identifier for group in keyword_groups
+                if group_results.get(group["id"], {}).get("decision") == "EXCLUDED"
+                for identifier in group["durable_keyword_ids"]
+            ]
+            unclassified_ids = [
+                identifier for group in keyword_groups
+                if group_results.get(group["id"], {}).get("decision") == "UNCLASSIFIED"
+                for identifier in group["durable_keyword_ids"]
+            ]
+            pending_support = {keyword_id for proposal in valid_proposals
+                               if proposal["id"] in proposal_ids
+                               for keyword_id in proposal["support_ids"]}
+            classification_outcomes = []
+            for identifier in ids:
+                if identifier in skip_reasons:
+                    outcome, reason_code = "SKIPPED", skip_reasons[identifier]
+                elif identifier in excluded_ids:
+                    outcome, reason_code = "EXCLUDED", "AI_EXCLUDED"
+                elif identifier in unclassified_ids:
+                    outcome, reason_code = "UNCLASSIFIED", "AI_UNCLASSIFIED"
+                elif identifier in assigned_existing_ids:
+                    outcome, reason_code = "ASSIGNED_EXISTING_COLLECTION", "EXISTING_COLLECTION_MATCH"
+                elif identifier in created_membership_ids:
+                    outcome, reason_code = "ASSIGNED_NEW_COLLECTION", "AI_CREATED_COLLECTION"
+                elif identifier in pending_support:
+                    outcome, reason_code = "PROPOSAL_PENDING_OWNER_REVIEW", "OWNER_REVIEW_REQUIRED"
+                else:
+                    outcome = "UNASSIGNED"
+                    reason_code = proposal_rejection_reasons.get(
+                        identifier, "NO_ELIGIBLE_COLLECTION_DECISION",
+                    )
+                classification_outcomes.append({
+                    "keyword_id": identifier,
+                    "outcome": outcome,
+                    "reason_code": reason_code,
+                })
             result = {
                 "job_id": job_id, "status": "COMPLETED", "processed": len(eligible),
                 "assigned": assigned, "unassigned_keyword_ids": unassigned,
-                "excluded_keyword_ids": [
-                    identifier for group in keyword_groups
-                    if group_results.get(group["id"], {}).get("decision") == "EXCLUDED"
-                    for identifier in group["durable_keyword_ids"]
-                ],
-                "unclassified_keyword_ids": [
-                    identifier for group in keyword_groups
-                    if group_results.get(group["id"], {}).get("decision") == "UNCLASSIFIED"
-                    for identifier in group["durable_keyword_ids"]
-                ],
+                "excluded_keyword_ids": excluded_ids,
+                "unclassified_keyword_ids": unclassified_ids,
+                "classification_outcomes": classification_outcomes,
                 "proposal_ids": proposal_ids, "skipped_keyword_ids": skipped,
                 "accepted_proposal_ids": accepted_proposal_ids,
                 "created_collection_ids": created_collection_ids,

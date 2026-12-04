@@ -655,6 +655,10 @@ def test_postgres_rejected_proposal_suppresses_same_keyword_content():
         )
         assert again["status"] == "COMPLETED"
         assert again["proposal_ids"] == []
+        outcomes = {row["keyword_id"]: row for row in again["classification_outcomes"]}
+        assert {outcomes[identifier]["reason_code"] for identifier in keyword_ids} == {
+            "PROPOSAL_NAME_SUPPRESSED",
+        }
         assert store.suggestions() == []
         assert provider.calls == 2
         assert connection.execute(sql.SQL("SELECT count(*) FROM {} WHERE kind='REJECTED_PROPOSAL_CONTENT'")

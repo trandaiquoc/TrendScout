@@ -1297,6 +1297,42 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(store.persist_calls[0]["proposals"][0]["evidence_ids"],
                          ["evidence-keyword-1", "evidence-keyword-2"])
         self.assertEqual(result["assigned"], [])
+        self.assertEqual({row["reason_code"] for row in result["classification_outcomes"]},
+                         {"OWNER_REVIEW_REQUIRED"})
+
+    def test_classification_result_persists_per_keyword_proposal_rejection_reason(self):
+        def proposal(messages):
+            groups = json.loads(messages[1]["content"])["keywords"]
+            return {
+                "name": "Outdoor recreation", "description": "Activities involving outdoor equipment",
+                "keyword_ids": [item["id"] for item in groups],
+                "reason": "The terms form a coherent outdoor topic.", "score": 0.81,
+                "uncertainty": "More review may change the suggested grouping.",
+            }
+
+        provider = FakeProvider([lambda messages: classification_response(
+            messages, collection_id=None, score=0.4, proposal=proposal)])
+        service = AIService(MemoryAtomicState(), config=config(), provider=provider,
+                            utcnow=lambda: NOW)
+        store = FakeCollectionStore(keywords=[
+            {"id": "keyword-1", "keyword": "Hiking gear"},
+            {"id": "keyword-2", "keyword": "Camping equipment"},
+        ])
+        store.collection_name_candidates = lambda _fingerprint: {
+            "suppressed": True, "labels": [],
+        }
+
+        result = service.classify_keyword_ids(
+            store, ["keyword-1", "keyword-2"], idempotency_key="proposal-rejection-reason",
+        )
+
+        self.assertEqual(result["proposal_ids"], [])
+        self.assertEqual(
+            {row["keyword_id"]: row["reason_code"]
+             for row in result["classification_outcomes"]},
+            {"keyword-1": "PROPOSAL_NAME_SUPPRESSED",
+             "keyword-2": "PROPOSAL_NAME_SUPPRESSED"},
+        )
 
     def test_auto_create_mode_accepts_validated_proposal_and_assigns_memberships(self):
         def proposal(messages):
@@ -1329,6 +1365,8 @@ class AIServiceTests(unittest.TestCase):
                          {"keyword-1", "keyword-2"})
         self.assertEqual(result["unassigned_keyword_ids"], [])
         self.assertEqual(result["proposal_creation_errors"], [])
+        self.assertEqual({row["reason_code"] for row in result["classification_outcomes"]},
+                         {"AI_CREATED_COLLECTION"})
         self.assertEqual(len(store.created_collections), 1)
 
     def test_collection_creation_off_skips_proposals_and_keeps_keywords_unassigned(self):
@@ -1358,6 +1396,8 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(result["proposal_ids"], [])
         self.assertEqual(result["assigned"], [])
         self.assertEqual(set(result["unassigned_keyword_ids"]), {"keyword-1", "keyword-2"})
+        self.assertEqual({row["reason_code"] for row in result["classification_outcomes"]},
+                         {"PROPOSAL_CREATION_DISABLED"})
 
     def test_automatic_fetch_splits_incomplete_batch_and_classifies_every_keyword(self):
         def partial_classifications(messages):
