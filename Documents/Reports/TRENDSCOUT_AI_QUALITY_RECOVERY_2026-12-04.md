@@ -1,6 +1,8 @@
+[99%] Final disposition: `ACCEPTED_WITH_DOCUMENTED_EXCEPTION` (2026-12-05). The owner accepts the historical resubmission of 20 EXCLUDED IDs and duplicate submission of 45 eligible IDs. All 535 eligible IDs completed; the 20 IDs remain EXCLUDED, no out-of-scope assignment occurred, and all 42 proposals remain PENDING. The incident history is preserved, and the original scope gate is not marked an unconditional PASS.
+
 # TrendScout AI Classification Quality Recovery — 2026-12-04
 
-**Status:** 46% handoff checkpoint. AI recovery and persistence remain blocked because the configured PostgreSQL pooled runtime connection is read-only. No provider inference, live fetch, Collection mutation, or Top Hot refresh occurred.
+**Historical status (2026-12-04):** 46% handoff checkpoint. At that time, AI recovery and persistence were blocked because the configured PostgreSQL pooled runtime connection was read-only. No provider inference, live fetch, Collection mutation, or Top Hot refresh had occurred then.
 
 **Baseline:** Repository and pre-handoff `origin/main` SHA `fec18ff690295f7663289a1ef1ebac58be03f236`. Read-only PostgreSQL counts match the prior report: 1,420 keywords, 102 active Collections, 319 memberships, 85 accepted proposals. Audit date is 2026-12-04 (Asia/Saigon).
 
