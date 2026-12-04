@@ -1878,6 +1878,32 @@ class AIServiceTests(unittest.TestCase):
         self.assertNotEqual(first._source_policy_digest({WIKIMEDIA_SOURCE_ID}),
                             third._source_policy_digest({WIKIMEDIA_SOURCE_ID}))
 
+    def test_recommendation_transfer_policy_version_does_not_change_classification_digest(self):
+        config = AIConfig(
+            enabled=True,
+            collection_model=MODEL_ID,
+            recommendation_model=MODEL_ID,
+            allowed_sources=frozenset({WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}),
+            transfer_approved_sources=frozenset({WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}),
+            recommendation_allowed_sources=frozenset({WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}),
+            recommendation_transfer_approved_sources=frozenset(
+                {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}),
+            api_key_present=True,
+        )
+        service = AIService(MemoryAtomicState(), config=config, provider=FakeProvider(),
+                            utcnow=lambda: NOW)
+        sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
+        classification_before = service._source_policy_digest(sources)
+        recommendation_before = service._source_policy_digest(sources, task="recommendation")
+
+        with patch("app.ai.runtime.AI_RECOMMENDATION_TRANSFER_POLICY_VERSION",
+                   "ai-recommendation-transfer-policy-test-v2"):
+            classification_after = service._source_policy_digest(sources)
+            recommendation_after = service._source_policy_digest(sources, task="recommendation")
+
+        self.assertEqual(classification_before, classification_after)
+        self.assertNotEqual(recommendation_before, recommendation_after)
+
     def test_public_source_projection_keeps_country_scope_and_drops_unapproved_fields(self):
         projected = project_public_data_payload({
             "keyword_id": "keyword-1",

@@ -39,6 +39,7 @@ from app.ai.schemas import (
 )
 from app.ports.atomic_state import AtomicStateStore
 from app.sources.ai_transfer_policy import (
+    AI_RECOMMENDATION_TRANSFER_POLICY_VERSION,
     AI_TRANSFER_POLICY_VERSION,
     eligible_source_ids,
     known_ai_source_ids,
@@ -522,7 +523,7 @@ class AIService:
     def _source_policy_digest(self, relevant_sources, *, task="classification"):
         relevant_sources = set(relevant_sources)
         is_classification = task == "classification"
-        return _digest({
+        payload = {
             "policy": POLICY_VERSION,
             "data_profile": self.config.data_profile,
             "data_profile_version": AI_DATA_PROFILE_VERSION,
@@ -544,7 +545,12 @@ class AIService:
                                          & relevant_sources),
             "public_data_collection_ids": sorted(self.config.public_data_collection_ids)
             if self.config.data_profile == PUBLIC_DATA else [],
-        })
+        }
+        if task == "recommendation":
+            payload["recommendation_transfer_policy_version"] = (
+                AI_RECOMMENDATION_TRANSFER_POLICY_VERSION
+            )
+        return _digest(payload)
 
     def _prepare_state(self, current):
         current = _ensure_state(current)
@@ -2946,7 +2952,7 @@ class AIService:
             "data_profile": self.config.data_profile,
             "data_profile_version": AI_DATA_PROFILE_VERSION,
             "policy_version": POLICY_VERSION,
-            "transfer_policy_version": AI_TRANSFER_POLICY_VERSION,
+            "transfer_policy_version": AI_RECOMMENDATION_TRANSFER_POLICY_VERSION,
             "source_policy_digest": source_policy_digest,
             "input_contract_version": INPUT_CONTRACT_VERSION,
             "prompt_version": RECOMMENDATION_PROMPT_VERSION,

@@ -19,6 +19,7 @@ from app.sources.catalog import (
 )
 
 AI_TRANSFER_POLICY_VERSION = "ai-transfer-policy-2026-12-04-v1"
+AI_RECOMMENDATION_TRANSFER_POLICY_VERSION = "ai-recommendation-transfer-policy-2026-12-05-v1"
 
 
 @dataclass(frozen=True)
