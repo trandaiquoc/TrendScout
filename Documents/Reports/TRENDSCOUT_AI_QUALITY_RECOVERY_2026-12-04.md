@@ -184,3 +184,26 @@ Progress estimate: **98%**. The remaining acceptance limitation is the disclosed
 - The v10 pair had no category context in the actual classifier input (`categories=[]` for both records). Added a location-evidence rule and advanced the prompt version to `trendscout-semantic-v11-location-evidence`: do not infer administrative location type or geographic grouping from a place name/state suffix alone.
 - Targeted preview `ai_f5e5d34b116b4d5484f04c853776d5da` reclassified only those two eligible records under v11. It completed both as `UNCLASSIFIED` with 1 provider request and no proposal. The ledger stores these two per-record results separately; no Apply occurred and no historically excluded ID was submitted.
 - This is a focused abstention check on one pair, not broad validation of v11 quality. The 42 older PENDING proposals remain unchanged for owner review; PostgreSQL readback and the handoff still disclose the earlier 20-ID scope exception.
+
+### Closure — owner accepted documented exception (2026-12-05)
+
+**Final disposition: `ACCEPTED_WITH_DOCUMENTED_EXCEPTION`.** The owner explicitly accepts the historical execution exception: 20 IDs whose saved status was `EXCLUDED` were submitted again, and 45 eligible IDs were submitted more than once. The incident record and original ledger fields are retained unchanged; this does not mark the original scope gate as an unconditional PASS.
+
+- Owner accepts the current business result: all 535/535 eligible IDs completed; the 20 excluded IDs remain EXCLUDED; no assignment was made outside the eligible scope. The 42 existing proposals remain PENDING; no owner approval was synthesized.
+- Added [the explicit recovery manifest](TRENDSCOUT_AI_RECOVERY_ELIGIBLE_MANIFEST_535.json): 535 unique IDs selected by the saved status values `NEW_COLLECTION_CANDIDATE_NOT_ASSIGNED` and `UNCLASSIFIED`, plus a distinct 75-ID excluded list. It records the source ledger SHA-256 and reconciles all 610 source rows against the detailed recovery ledger.
+- Added `Backend/app/ai/recovery_scope.py`. It builds the manifest by status rather than CSV position, validates every requested ID against the eligible manifest and current runtime status, rejects excluded or unmanifested IDs, deduplicates before chunking, and validates the complete scope before invoking any batch callback.
+- Added focused positional-slice and scope regressions in `Backend/tests/test_ai_recovery_scope.py`: **7 passed**. Ruff and `py_compile` passed. The dedicated PostgreSQL integration test remains **SKIPPED** because `TRENDSCOUT_TEST_POSTGRES_URL` is not configured; it is not counted as PASS.
+- No AI provider, source Fetch, replay, deployment, or business write was performed for this closure. Existing proposal and incident histories are preserved.
+
+| Gate | Closure disposition | Evidence |
+|---|---|---|
+| G1 — Analyze 257 candidates | PASS | Earlier audit and ID-keyed outcomes remain recorded above. |
+| G2 — Recover eligible saved results | PASS | Earlier exact-cache recovery/replay evidence covers the eligible records. |
+| G3 — Review 278 unclassified | PASS | Earlier deterministic review and per-record results remain recorded above. |
+| G4 — Complete necessary reclassification | ACCEPTED_WITH_DOCUMENTED_EXCEPTION | All 535 eligible IDs completed. Owner accepts the 20 excluded-ID resubmissions and 45 eligible duplicate submissions; the original scope gate is not labeled PASS. |
+| G5 — Persist per-record outcomes/reasons | PASS | Durable job outcomes and the separate replay/prompt follow-up fields remain in the ledger. |
+| G6 — Membership integrity | PASS | Prior pooled PostgreSQL readback: 102 active Collections, 319 memberships, zero memberships for recovery IDs. |
+| G7 — Top Hot snapshots | NOT APPLICABLE | No membership changed. |
+| G8 — Regression and before/after report | PASS WITH TEST LIMITATION | Focused checks and this report are complete. PostgreSQL integration remains SKIPPED, not passed. |
+
+No absolute PASS is claimed for the original scope gate. Goal disposition is `ACCEPTED_WITH_DOCUMENTED_EXCEPTION` as directed by the owner.
