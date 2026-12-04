@@ -15,10 +15,10 @@
 | AI classification | **PASS** | All 850 Wikimedia-eligible records classified across the five existing jobs. |
 | Collection persistence | **PASS** | AI collection and membership state persisted without overriding user-protected records; 102 active AI Collections were used by the Top Hot readback. |
 | Top Hot | **PASS (insufficiency retained)** | 31 cohorts available, 71 insufficient; 398 rankable keywords. `INSUFFICIENT_BASELINE` remains visible. |
-| AI Product Analysis | **PARTIAL** | Five jobs and their empty result payloads persisted; each returned zero recommendations. Current cohorts contain people, media, and political subjects, so product affinity was not asserted without evidence. |
+| AI Product Analysis | **PARTIAL** | Five completed jobs processed 22 unique inputs and each returned zero recommendations. The 31 available Top Hot cohorts all use Wikimedia pageviews from `en.wikipedia`; terms concern people, media or politics, so product affinity was not asserted without evidence. |
 | Product/report persistence | **PARTIAL** | Analysis job/result records exist; zero Product Opportunity rows were created because no valid recommendations were returned. The dedicated Reports view was not rechecked in the blocked browser session. |
 | Google historical baseline | **PASS (ingestion/persistence)** | 488 saved candidates received 488 versioned algorithm result rows. PostgreSQL readback: 25,599 historical observations across 483 keywords, 302 `AVAILABLE`, 186 `INSUFFICIENT_BASELINE`; five provider-error/no-timeline cases have no invented points. Date span: 2025-11-30 through 2026-11-29. No discovery Fetch was repeated. |
-| Bing recovery | **PARTIAL** | 50 verified receipts are persisted and read back with 50 keyword-lineage links. The original ambiguous request remains excluded; 437 of 488 candidates remain pending. Current child `f37a7eec1c6e9ab10b40a8e66db58e09` is queued with 51 provider requests recorded (50 complete, one unknown). |
+| Bing recovery | **PARTIAL** | 50 verified receipts are persisted and read back with 50 keyword-lineage links. The original ambiguous request remains excluded; 437 of 488 candidates remain pending. Child `f37a7eec1c6e9ab10b40a8e66db58e09` has `expires_at=2026-12-04T04:06:28.960971Z`, which is past; the read-only DB record still stores `state=QUEUED`. No replacement child or provider request was started. |
 | Dashboard E2E | **PARTIAL** | Local `/api/v1/runtime` returned HTTP 200, PostgreSQL `AVAILABLE`, 1,420 keywords, scheduler disabled. Offline Chrome/API E2E passed at six viewports, including keyboard/navigation and synthetic pipeline flows. Real Prisma-backed Dashboard viewing remains unverified because Computer Use stopped before safe browser navigation. No Fetch/inference was submitted. |
 | Regression | **PASS** | Final `verify_offline_readiness.ps1` completed 8/8 after the recovery changes: D6.1B tests, complete unittest suite, golden tests under two hash seeds, dependency/JS checks, offline Chrome/API E2E, and bounded synthetic storage workloads. |
 
@@ -32,14 +32,14 @@
 - SerpApi Account API read at 2026-12-04 03:59:23 UTC showed 10 monthly/total searches remaining, 240 month-to-date and 35/250 current-hour searches; renewal 2026-12-11. The latest Bing block deliberately stopped with 10 searches reserved.
 - Read-only local runtime probe returned HTTP 200, PostgreSQL `AVAILABLE`, 1,420 keywords; scheduler was disabled. The backend was stopped after the probe.
 - Final `verify_offline_readiness.ps1` passed 8/8 after the external-record recovery changes; focused Bing recovery/checkpoint tests and Ruff also passed. No secrets were added. No deployment was performed.
-- Earlier continuation commits `8deec3fd1938ea0dec24d3bbad3287d227fd6c90` and `d7bdd96e68052a5b73192aa3a5b9a0c8389b9f72` are pushed to `origin/main`; this final code, acceptance update and regression evidence are committed together below in the repository history.
+- Earlier continuation commits `8deec3fd1938ea0dec24d3bbad3287d227fd6c90` and `d7bdd96e68052a5b73192aa3a5b9a0c8389b9f72` and recovery fix `1b1ec9d9cae8d4b50ce789a2286d497a3c4ffa09` are pushed to `origin/main`; remote HEAD was verified to match. A later documentation-only update records the current expired-child and product-evidence status. No deployment was performed.
 
 ### Remaining acceptance work
 
-1. Establish a safe browser session and finish Dashboard E2E for the current data; do not submit Fetch or inference as part of read-only UI inspection. Computer Use stopped because it could not determine the Windows browser URL with enough confidence to enforce navigation policy; no browser navigation was attempted.
-2. Keep Bing's unknown-outcome candidate excluded. Current child `f37a7eec1c6e9ab10b40a8e66db58e09` has 50 verified receipts and 437 pending candidates; last SerpApi quota read showed 10 remaining. Obtain a fresh quota snapshot before any further search.
-4. Do not fabricate Product Opportunities. The product gate remains incomplete until eligible, source-supported product recommendations exist and are persisted.
-5. Commit and push the valid changes and verify the remote commit. Overall goal remains incomplete.
+1. Establish a safe browser session and finish Dashboard E2E for the current data; do not submit Fetch or inference as part of read-only UI inspection. Computer Use could not determine the Windows browser URL with enough confidence to enforce navigation policy, so no navigation was attempted. Do not use a different browser path to bypass this safety issue.
+2. Keep Bing's unknown-outcome candidate excluded. Child `f37a7eec1c6e9ab10b40a8e66db58e09` is past its recorded expiry (`2026-12-04T04:06:28.960971Z`); the database record still stores `QUEUED`. It has 50 verified receipts and 437 pending candidates. The last SerpApi quota read showed 10 remaining; obtain a fresh quota snapshot before any future search.
+3. Do not fabricate Product Opportunities. Five completed recommendation jobs processed 22 unique inputs and saved zero ideas; all 31 available Top Hot cohorts use Wikimedia pageviews from `en.wikipedia`. The product gate remains incomplete until evidence supports eligible product recommendations and they are persisted.
+4. Recovery code commit `1b1ec9d9cae8d4b50ce789a2286d497a3c4ffa09` is pushed and verified on `origin/main`. Overall goal remains incomplete pending the acceptance work above.
 
 ## Earlier handoff snapshot
 

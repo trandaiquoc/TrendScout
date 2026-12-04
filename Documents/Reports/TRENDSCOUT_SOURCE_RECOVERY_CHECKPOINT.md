@@ -10,12 +10,12 @@
 | Gate | State | Evidence / limitation |
 |---|---|---|
 | P1 Production API routing | **PASS** | Previously verified production runtime/capabilities/health HTTP 200; no deployment performed in this continuation. |
-| P2 Bing recovery | **PARTIAL** | 50 verified Bing receipts are persisted and read back with 50 keyword-lineage links. The original ambiguous candidate (`c260e39153b7720fa796c80e7e58ea2760bae40011cd255abba89d60e58adfff`) remains excluded; 437 of 488 candidates remain pending. Current child `f37a7eec1c6e9ab10b40a8e66db58e09` is queued with 51 total provider requests recorded (50 complete, one unknown). |
+| P2 Bing recovery | **PARTIAL** | 50 verified Bing receipts are persisted and read back with 50 keyword-lineage links. The original ambiguous candidate (`c260e39153b7720fa796c80e7e58ea2760bae40011cd255abba89d60e58adfff`) remains excluded; 437 of 488 candidates remain pending. Child `f37a7eec1c6e9ab10b40a8e66db58e09` has `expires_at=2026-12-04T04:06:28.960971Z`, which is past; the read-only DB record still stores `state=QUEUED`. No replacement child or provider request was started. |
 | P3 Google historical baseline | **PASS (ingestion/persistence)** | Historical `TIMESERIES` data is stored for the 488 saved candidates: 25,599 observations across 483 candidates and 488 versioned results (302 available, 186 insufficient). Five candidates returned no usable timeline and remain insufficient. This is normalized Google interest, not search volume or proof of US audience. |
 | P4 AI classification | **PASS** | All 850 Wikimedia-eligible records classified across the five existing jobs. |
 | P5 Collections and memberships | **PASS** | AI collection membership state persisted; 102 active AI Collections were available to Top Hot readback. Existing approval and user-protection rules were preserved. |
 | P6 Top Hot | **PASS (with insufficiency visible)** | Persisted/read back 31 available and 71 insufficient Collection cohorts; 398 keywords were rankable. Trend status remains `INSUFFICIENT_BASELINE`. |
-| P7 Product analysis/report | **PARTIAL** | Five AI Product Analysis jobs and their empty result payloads persisted, but each produced zero recommendations. No Product Opportunity rows were saved; the dedicated Reports view was not rechecked in the blocked browser session. Current evidence does not support product affinity for the people/media/politics topics in these cohorts. |
+| P7 Product analysis/report | **PARTIAL** | Five completed AI Product Analysis jobs processed 22 unique inputs and each produced zero recommendations; no Product Opportunity rows were saved. All 31 available Top Hot cohorts use Wikimedia pageviews (`en.wikipedia`) and the terms concern people, media or politics. The dedicated Reports view was not rechecked in the blocked browser session. |
 | P8 Dashboard E2E | **PARTIAL** | Local read-only runtime API returned HTTP 200 with PostgreSQL `AVAILABLE` and 1,420 keywords. Offline Chrome/API E2E passed at six viewports, including keyboard/navigation and synthetic pipeline checks. Real Prisma dashboard viewing remains unverified because Computer Use stopped before safe browser navigation. No Fetch or inference was submitted. |
 | Regression | **PASS** | Final `verify_offline_readiness.ps1` completed 8/8 after the recovery changes: D6.1B tests, complete unittest suite, golden tests under two hash seeds, dependency/JS checks, offline Chrome/API E2E, and bounded synthetic storage workloads. |
 
@@ -23,7 +23,7 @@
 
 - Handoff began from clean `main` at `65a967b61df7a5609ad98730ae01f6dab594dce1`; `origin/main` matched that SHA.
 - Application changes are in `d5e4a44af0365f74000ca728f01df060ba0feffb`; recovery implementation, tests and English source-filter localization fix are pushed.
-- Office-machine continuation commits `8deec3fd1938ea0dec24d3bbad3287d227fd6c90` and `d7bdd96e68052a5b73192aa3a5b9a0c8389b9f72` were on `origin/main` before this final recovery fix. The current fix, acceptance update, and final regression evidence are being committed together; no deployment is part of this change.
+- Office-machine continuation commits `8deec3fd1938ea0dec24d3bbad3287d227fd6c90` and `d7bdd96e68052a5b73192aa3a5b9a0c8389b9f72` and recovery fix `1b1ec9d9cae8d4b50ce789a2286d497a3c4ffa09` are pushed to `origin/main`; remote HEAD was verified to match. This follow-up only updates handoff documentation; no deployment is part of this change.
 - The detailed handoff report and prior docs-only pushes are also on `origin/main`. Vercel canceled the docs-only deployments; production remains on the READY application deployment `dpl_9WsJxBXGkZdYcFJ96ppsD3Yv63Gz` for code commit `d5e4a44`.
 - This continuation persisted 50 validated Bing receipts, kept the one unknown outcome excluded, and added checkpoint recovery support for archived and newly seeded checkpoints whose receipt records are externalized in the shared payload store.
 - `.env` and provider credentials are intentionally not copied. On the office machine, use its private environment configuration and verify it resolves to the same Prisma database; never commit it.
@@ -64,10 +64,10 @@
 
 ## Immediate next actions
 
-1. Keep the ambiguous Bing candidate excluded. Current recovery child `f37a7eec1c6e9ab10b40a8e66db58e09` has 50 VERIFIED receipts, one unknown outcome, and 437 pending candidates; it is queued and will expire at 2026-12-04 04:06:28 UTC. The last account read showed 10 remaining, so any later request needs a fresh account read and a quota plan that preserves other SerpApi use.
-2. Keep product recommendations empty until a supported source cohort and evidence allow valid product hypotheses; do not weaken the validator or infer product demand from person/media topics.
-3. Complete Dashboard E2E in a browser session whose URL/context can be established safely. The local backend was stopped after a read-only runtime probe.
-4. Commit and push the regression-passing changes and verify `origin/main` received the commit. No force push.
+1. Keep the ambiguous Bing candidate excluded. Child `f37a7eec1c6e9ab10b40a8e66db58e09` is past its recorded expiry (`2026-12-04T04:06:28.960971Z`); its stored state remains `QUEUED`. There are 50 VERIFIED receipts, one unknown outcome, and 437 pending candidates. The last account read showed 10 remaining; take a fresh account snapshot and preserve other SerpApi use before considering any future request.
+2. Keep product recommendations empty until a supported source cohort and evidence allow valid product hypotheses; do not weaken the validator or infer product demand from person/media topics. All 31 available Top Hot cohorts currently use Wikimedia pageviews from `en.wikipedia`; five completed recommendation jobs processed 22 unique inputs and saved zero ideas.
+3. Complete Dashboard E2E in a browser session whose URL/context can be established safely. The local backend was stopped after a read-only runtime probe. Computer Use could not establish the browser URL confidently enough to enforce safe navigation, so no browser navigation was attempted.
+4. Recovery code commit `1b1ec9d9cae8d4b50ce789a2286d497a3c4ffa09` is already pushed and verified on `origin/main`. This follow-up is documentation-only; keep the goal incomplete until the remaining acceptance work is resolved. No force push.
 
 ## Handoff limits
 
