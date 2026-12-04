@@ -61,3 +61,10 @@ Cues below use only proposal names and saved Wikimedia Pageviews keyword titles.
 - No external provider was called for this review. No proposal status, membership, Collection, or Top Hot snapshot was changed.
 
 This evidence supports keeping every proposal pending until owner review; it does not determine which suggestions should be accepted or rejected.
+
+## Follow-up prompt preview — 2026-12-04
+
+- A stricter coherence prompt was evaluated in preview-only job `ai_0007b7770b1d4bc49bd3179298b66f49` against 43 eligible support records from 20 mixed/weak proposals. One additional proposal was omitted because its support included a historically excluded record.
+- The job returned one preview-only suggestion: **U.S. Cities** for *New York City* and *Neatsville, Kentucky*. The titles alone do not verify that both are cities; review the underlying source context before considering it. The score is null and conveys no confidence.
+- No Apply occurred. The suggestion was not added to PostgreSQL. All 42 previously pending proposals remain PENDING, with no status or membership changes from this follow-up.
+- Both titles had empty category context in the classifier input. A location-specific prompt guard was added, and a v11 preview of only these two eligible records classified both as UNCLASSIFIED (job `ai_f5e5d34b116b4d5484f04c853776d5da`, one provider request). No suggestion was returned; the v10 suggestion remained preview-only and was never persisted.

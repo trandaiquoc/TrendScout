@@ -354,6 +354,14 @@ class OutputContractTests(unittest.TestCase):
         }], [], public_data=False)
         self.assertIn("Each input ID must appear exactly once", prompt[0]["content"])
         self.assertIn("do not repeat keyword text, durable IDs, evidence IDs", prompt[0]["content"])
+        self.assertIn("every member must share one specific, direct topic relationship", prompt[0]["content"])
+        self.assertIn("Broad labels such as people, sports, entertainment, or places do not establish coherence",
+                      prompt[0]["content"])
+        self.assertIn("leave the records unclassified; do not force a group to meet minimum support",
+                      prompt[0]["content"])
+        self.assertIn("Do not infer a place's city/settlement type, country", prompt[0]["content"])
+        self.assertIn("only when the supplied name or category explicitly supports the same type and region",
+                      prompt[0]["content"])
         keyword = json.loads(prompt[1]["content"])["keywords"][0]
         self.assertEqual(set(keyword), {
             "id", "display_keyword", "categories", "source_ids", "data_mode",
