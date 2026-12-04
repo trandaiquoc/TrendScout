@@ -280,9 +280,25 @@ class BingCheckpointRecovery:
         checkpoints = parent.get("source_checkpoints")
         entry = checkpoints.get(BING_SOURCE_ID) if isinstance(checkpoints, dict) else None
         snapshot = entry.get("snapshot") if isinstance(entry, dict) else None
-        if (not isinstance(entry, dict) or not isinstance(snapshot, dict)
-                or entry.get("snapshot_storage", "INLINE") != "INLINE"
-                or _json_digest(snapshot) != entry.get("digest")):
+        if not isinstance(entry, dict) or not isinstance(snapshot, dict):
+            raise AdmissionDenied("RECOVERY_CHECKPOINT_INVALID")
+        storage = entry.get("snapshot_storage", "INLINE")
+        if storage == "INLINE":
+            if entry.get("snapshot_ref") is not None or _json_digest(snapshot) != entry.get("digest"):
+                raise AdmissionDenied("RECOVERY_CHECKPOINT_INVALID")
+        elif storage == "EXTERNAL_RECORDS":
+            grant = self.resolve_grant(BING_SOURCE_ID, now)
+            journal = self.worker.journal
+            resolver = getattr(journal, "_resolve_snapshot", None)
+            if grant is None or not callable(resolver):
+                raise AdmissionDenied("CHECKPOINT_POLICY_UNAVAILABLE")
+            try:
+                snapshot = resolver(
+                    entry, source_id=BING_SOURCE_ID, data_mode="LIVE", now=now,
+                )
+            except (AdmissionDenied, KeyError, TypeError, ValueError, UnicodeError):
+                raise AdmissionDenied("RECOVERY_CHECKPOINT_INVALID") from None
+        else:
             raise AdmissionDenied("RECOVERY_CHECKPOINT_INVALID")
         progress = snapshot.get("progress")
         receipt = progress.get("bing_receipt") if isinstance(progress, dict) else None
@@ -301,10 +317,11 @@ class BingCheckpointRecovery:
                 or type(candidate_total) is not int or candidate_total != len(candidate_ids)
                 or not isinstance(completed_ids, list)
                 or len(completed_ids) != len(set(completed_ids))
-                or completed_ids != candidate_ids[:len(completed_ids)]
+                or not set(completed_ids) <= set(candidate_ids)
                 or not isinstance(records, list) or len(records) != len(completed_ids)
                 or type(checkpoint_requests) is not int
-                or checkpoint_requests != len(completed_ids)
+                or checkpoint_requests < len(completed_ids)
+                or checkpoint_requests > candidate_total
                 or not isinstance(reservations, dict)):
             raise AdmissionDenied("RECOVERY_RECEIPT_INVALID")
         record_ids = []
@@ -323,9 +340,24 @@ class BingCheckpointRecovery:
             1 for item in reservations.values()
             if isinstance(item, dict) and item.get("source_id") == BING_SOURCE_ID
         )
-        if reservation_count < len(completed_ids) or reservation_count > candidate_total:
+        if reservation_count > candidate_total:
             raise AdmissionDenied("RECOVERY_RESERVATIONS_INVALID")
-        unknown_ids = candidate_ids[len(completed_ids):reservation_count]
+        request_count = max(reservation_count, checkpoint_requests)
+        recorded_unknown_ids = receipt.get("unknown_outcome_candidate_ids")
+        if "unknown_outcome_candidate_ids" in receipt:
+            if not isinstance(recorded_unknown_ids, list):
+                raise AdmissionDenied("RECOVERY_RECEIPT_INVALID")
+            unknown_ids = recorded_unknown_ids
+        else:
+            remaining = [identifier for identifier in candidate_ids
+                         if identifier not in set(completed_ids)]
+            unknown_ids = remaining[:request_count - len(completed_ids)]
+        if (len(unknown_ids) != len(set(unknown_ids))
+                or any(not isinstance(value, str) for value in unknown_ids)
+                or not set(unknown_ids) <= set(candidate_ids)
+                or set(unknown_ids) & set(completed_ids)
+                or request_count != len(completed_ids) + len(unknown_ids)):
+            raise AdmissionDenied("RECOVERY_RECEIPT_INVALID")
 
         loaded = self.candidate_loader(now)
         if not isinstance(loaded, (tuple, list)):
@@ -378,7 +410,7 @@ class BingCheckpointRecovery:
                     "unknown_outcome_candidate_ids": unknown_ids,
                     "records": records,
                     "candidate_total": candidate_total,
-                    "provider_request_count": reservation_count,
+                    "provider_request_count": request_count,
                 }},
             }
             self.worker.journal.seed_unclaimed_recovery(

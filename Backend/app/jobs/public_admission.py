@@ -1870,27 +1870,49 @@ class PublicAdmission:
                 raise AdmissionDenied("RECOVERY_PARENT_SCOPE_INVALID")
             checkpoints = job.get("source_checkpoints")
             checkpoint = checkpoints.get(BING_SOURCE_ID) if isinstance(checkpoints, dict) else None
+            storage = checkpoint.get("snapshot_storage", "INLINE") if isinstance(checkpoint, dict) else None
+            reference = checkpoint.get("snapshot_ref") if isinstance(checkpoint, dict) else None
             if (not isinstance(checkpoint, dict)
-                    or checkpoint.get("snapshot_storage", "INLINE") != "INLINE"
-                    or checkpoint.get("snapshot_ref") is not None
                     or type(checkpoint.get("revision")) is not int
                     or checkpoint.get("revision") < 1
                     or checkpoint.get("data_mode") != "LIVE"):
                 raise AdmissionDenied("RECOVERY_CHECKPOINT_UNAVAILABLE")
             snapshot = checkpoint.get("snapshot")
             try:
-                encoded_snapshot = json.dumps(
-                    snapshot, sort_keys=True, ensure_ascii=False, allow_nan=False,
-                    separators=(",", ":"),
-                ).encode("utf-8")
-                snapshot_digest = hashlib.sha256(encoded_snapshot).hexdigest()
+                if storage == "INLINE" and reference is None:
+                    encoded_snapshot = json.dumps(
+                        snapshot, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                    snapshot_digest = hashlib.sha256(encoded_snapshot).hexdigest()
+                    digest_valid = snapshot_digest == checkpoint.get("digest")
+                elif storage == "EXTERNAL_RECORDS":
+                    progress = snapshot.get("progress") if isinstance(snapshot, dict) else None
+                    receipt = progress.get("bing_receipt") if isinstance(progress, dict) else None
+                    digest = checkpoint.get("digest")
+                    digest_valid = (
+                        isinstance(reference, dict)
+                        and reference.get("path") == ["progress", "bing_receipt", "records"]
+                        and isinstance(reference.get("digest"), str)
+                        and re.fullmatch(r"[a-f0-9]{64}", reference["digest"]) is not None
+                        and type(reference.get("raw_bytes")) is int
+                        and 0 <= reference["raw_bytes"] <= 5_700_000
+                        and type(reference.get("item_count")) is int
+                        and 0 <= reference["item_count"] <= 5000
+                        and isinstance(digest, str)
+                        and re.fullmatch(r"[a-f0-9]{64}", digest) is not None
+                        and isinstance(receipt, dict)
+                        and receipt.get("records") == []
+                    )
+                else:
+                    digest_valid = False
                 encoded_job = json.dumps(
                     job, sort_keys=True, ensure_ascii=False, allow_nan=False,
                     separators=(",", ":"),
                 ).encode("utf-8")
             except (TypeError, ValueError, UnicodeError, RecursionError):
                 raise AdmissionDenied("RECOVERY_ARCHIVE_INVALID") from None
-            if (snapshot_digest != checkpoint.get("digest")
+            if (not digest_valid
                     or not isinstance(snapshot, dict)
                     or snapshot.get("source_id") != BING_SOURCE_ID
                     or snapshot.get("data_mode") != "LIVE"

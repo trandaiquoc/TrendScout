@@ -308,10 +308,39 @@ class SourceCheckpointJournal:
                                  allow_nan=False, separators=(",", ":")).encode("utf-8")
         except (TypeError, ValueError, UnicodeError, RecursionError):
             raise ValueError("checkpoint must be finite JSON") from None
-        if len(encoded) > _MAX_INLINE_CHECKPOINT_BYTES:
-            raise AdmissionDenied("RECOVERY_CHECKPOINT_TOO_LARGE")
         snapshot_digest = hashlib.sha256(encoded).hexdigest()
         snapshot_copy = json.loads(encoded)
+        snapshot_storage = "INLINE"
+        snapshot_ref = None
+        retain_until = min(
+            _utc(grant.expires_at),
+            now + timedelta(seconds=grant.max_retention_seconds),
+        )
+        if retain_until <= now:
+            raise AdmissionDenied("CHECKPOINT_RETENTION_EXPIRED")
+        if len(encoded) > _MAX_INLINE_CHECKPOINT_BYTES:
+            if self.snapshot_blobs is None:
+                raise AdmissionDenied("RECOVERY_CHECKPOINT_TOO_LARGE")
+            record_path = next((path for path in _RECORD_PATHS
+                                if isinstance(self._at_path(snapshot_copy, path), list)), None)
+            if record_path is None:
+                raise AdmissionDenied("RECOVERY_CHECKPOINT_TOO_LARGE")
+            records = self._at_path(snapshot_copy, record_path)
+            self._set_path(snapshot_copy, record_path, [])
+            shell = json.dumps(snapshot_copy, sort_keys=True, ensure_ascii=False,
+                               allow_nan=False, separators=(",", ":")).encode("utf-8")
+            if len(shell) > _MAX_INLINE_CHECKPOINT_BYTES:
+                raise AdmissionDenied("RECOVERY_CHECKPOINT_TOO_LARGE")
+            try:
+                snapshot_ref = {
+                    **self.snapshot_blobs.put(
+                        records, now=now, retain_until=retain_until,
+                    ),
+                    "path": list(record_path),
+                }
+            except Exception:
+                raise AdmissionDenied("RECOVERY_CHECKPOINT_STORAGE_UNAVAILABLE") from None
+            snapshot_storage = "EXTERNAL_RECORDS"
 
         def operation(state):
             job = state.get("jobs", {}).get(job_id)
@@ -333,12 +362,6 @@ class SourceCheckpointJournal:
                 if existing.get("digest") != snapshot_digest:
                     raise AdmissionDenied("RECOVERY_CHECKPOINT_CONFLICT")
                 return existing["revision"]
-            retain_until = min(
-                _utc(grant.expires_at),
-                now + timedelta(seconds=grant.max_retention_seconds),
-            )
-            if retain_until <= now:
-                raise AdmissionDenied("CHECKPOINT_RETENTION_EXPIRED")
             checkpoints[source_id] = {
                 "policy_version": grant.policy_version,
                 "data_mode": grant.data_mode,
@@ -346,9 +369,9 @@ class SourceCheckpointJournal:
                 "created_at": now.isoformat(),
                 "retain_until": retain_until.isoformat(),
                 "digest": snapshot_digest,
-                "snapshot_storage": "INLINE",
+                "snapshot_storage": snapshot_storage,
                 "snapshot": snapshot_copy,
-                "snapshot_ref": None,
+                "snapshot_ref": snapshot_ref,
             }
             return 1
 

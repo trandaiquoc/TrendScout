@@ -2,6 +2,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -135,6 +136,61 @@ class BingPilotRecoveryTests(unittest.TestCase):
         self.assertEqual(checkpoint["snapshot"], snapshot)
         self.assertEqual(checkpoint["retain_until"], grant.expires_at.isoformat())
 
+    def test_unclaimed_recovery_checkpoint_externalizes_large_receipt_records(self):
+        parent_id = "f" * 32
+        manifest_digest = "a" * 64
+        accepted = self.admission.admit(
+            "bing-recovery-large-checkpoint-idempotency", now=NOW,
+            request_metadata={
+                "sources": [BING_SOURCE_ID],
+                "manual_source_refresh": "VERCEL_OPERATOR_AUTHENTICATED_MANUAL_REFRESH_V1",
+                "recovery_of_job_id": parent_id,
+                "candidate_manifest_digest": manifest_digest,
+            },
+        )
+        records = [{"result": "x" * 160_000}]
+
+        class SnapshotBlobs:
+            stored = None
+
+            def put(self, payload, *, now, retain_until):
+                self.stored = deepcopy(payload)
+                raw = json.dumps(payload, ensure_ascii=False, allow_nan=False,
+                                 separators=(",", ":")).encode("utf-8")
+                return {"digest": hashlib.sha256(raw).hexdigest(),
+                        "raw_bytes": len(raw), "item_count": len(payload)}
+
+            def get(self, _reference, *, now):
+                return deepcopy(self.stored)
+
+        blobs = SnapshotBlobs()
+        journal = SourceCheckpointJournal(self.admission, snapshot_blobs=blobs)
+        snapshot = {
+            "schema": 1, "source_id": BING_SOURCE_ID, "data_mode": "LIVE",
+            "plan_fingerprint": self.admission.policy.plan_fingerprint,
+            "phase": "RUNNING",
+            "progress": {"bing_receipt": {"records": records}},
+        }
+        grant = CheckpointGrant(
+            BING_SOURCE_ID, "LIVE", "TEST", NOW + timedelta(minutes=10),
+            600, allowed=True,
+        )
+
+        self.assertEqual(journal.seed_unclaimed_recovery(
+            accepted["job_id"], source_id=BING_SOURCE_ID, grant=grant, now=NOW,
+            snapshot=snapshot, recovery_of_job_id=parent_id,
+            manifest_digest=manifest_digest,
+        ), 1)
+        state = self.admission.store.transact(
+            self.admission.state_key, lambda value: (value, value),
+        )
+        checkpoint = state["jobs"][accepted["job_id"]]["source_checkpoints"][BING_SOURCE_ID]
+        self.assertEqual(checkpoint["snapshot_storage"], "EXTERNAL_RECORDS")
+        self.assertEqual(checkpoint["snapshot"]["progress"]["bing_receipt"]["records"], [])
+        self.assertEqual(journal._resolve_snapshot(
+            checkpoint, source_id=BING_SOURCE_ID, data_mode="LIVE", now=NOW,
+        ), snapshot)
+
     def test_checkpoint_recovery_archives_multisource_revision_and_skips_unknown_attempt(self):
         now = NOW
         rows = tuple({
@@ -166,6 +222,7 @@ class BingPilotRecoveryTests(unittest.TestCase):
             "progress": {"bing_receipt": {
                 "candidate_record_ids": candidate_ids,
                 "completed_candidate_ids": completed,
+                "unknown_outcome_candidate_ids": candidate_ids[1:],
                 "records": [verified_record], "candidate_total": len(candidate_ids),
                 "provider_request_count": 1,
             }},
@@ -203,15 +260,28 @@ class BingPilotRecoveryTests(unittest.TestCase):
             BING_SOURCE_ID, "LIVE", "TEST", recovery_now + timedelta(minutes=10), 600,
             allowed=True,
         )
+        recovery_clock = [recovery_now]
+        recovery_grant = [grant]
+
+        blob_payloads = {}
+
+        class SnapshotBlobs:
+            def put(self, records, *, now, retain_until):
+                raise AssertionError("test fixture should not externalize seeded snapshots")
+
+            def get(self, reference, *, now):
+                return deepcopy(blob_payloads[reference["digest"]])
 
         class Worker:
-            journal = SourceCheckpointJournal(self.admission)
+            journal = SourceCheckpointJournal(
+                self.admission, snapshot_blobs=SnapshotBlobs(),
+            )
 
         recovery = BingCheckpointRecovery(
             admission=self.admission, worker=Worker(),
             candidate_loader=lambda _now: rows,
-            resolve_grant=lambda _source, _now: grant,
-            utcnow=lambda: recovery_now,
+            resolve_grant=lambda _source, _now: recovery_grant[0],
+            utcnow=lambda: recovery_clock[0],
         )
         result = recovery.prepare(parent_id)
         child = self.admission.read_job_unmetered(result["recovery_job_id"])
@@ -226,6 +296,43 @@ class BingPilotRecoveryTests(unittest.TestCase):
         self.assertEqual(recovered["completed_candidate_ids"], completed)
         self.assertEqual(recovered["unknown_outcome_candidate_ids"], candidate_ids[1:])
         self.assertEqual(recovered["provider_request_count"], 2)
+
+        def expire_child(state):
+            job = state["jobs"][child["job_id"]]
+            job.update(
+                state="EXPIRED", owner=None, lease_until=None,
+            )
+            checkpoint = job["source_checkpoints"][BING_SOURCE_ID]
+            external_snapshot = deepcopy(checkpoint["snapshot"])
+            path = ("progress", "bing_receipt", "records")
+            records = external_snapshot["progress"]["bing_receipt"]["records"]
+            external_snapshot["progress"]["bing_receipt"]["records"] = []
+            digest = "e" * 64
+            blob_payloads[digest] = records
+            checkpoint.update(
+                snapshot=external_snapshot,
+                snapshot_storage="EXTERNAL_RECORDS",
+                snapshot_ref={
+                    "digest": digest, "raw_bytes": 128, "item_count": len(records),
+                    "path": list(path),
+                },
+            )
+            return state, None
+
+        self.admission.store.transact(self.admission.state_key, expire_child)
+        recovery_clock[0] = recovery_now + timedelta(minutes=2)
+        recovery_grant[0] = CheckpointGrant(
+            BING_SOURCE_ID, "LIVE", "TEST", recovery_clock[0] + timedelta(minutes=10),
+            600, allowed=True,
+        )
+        chained = recovery.prepare(child["job_id"])
+        chained_child = self.admission.read_job_unmetered(chained["recovery_job_id"])
+        chained_receipt = chained_child["source_checkpoints"][BING_SOURCE_ID][
+            "snapshot"]["progress"]["bing_receipt"]
+        self.assertNotEqual(chained_child["job_id"], child["job_id"])
+        self.assertEqual(chained_receipt["completed_candidate_ids"], completed)
+        self.assertEqual(chained_receipt["unknown_outcome_candidate_ids"], candidate_ids[1:])
+        self.assertEqual(chained_receipt["provider_request_count"], 2)
 
     def test_prepare_archives_parent_and_seeds_replayable_child(self):
         now = NOW

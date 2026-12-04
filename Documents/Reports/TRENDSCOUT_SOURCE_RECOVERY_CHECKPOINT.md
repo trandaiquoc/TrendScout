@@ -10,22 +10,22 @@
 | Gate | State | Evidence / limitation |
 |---|---|---|
 | P1 Production API routing | **PASS** | Previously verified production runtime/capabilities/health HTTP 200; no deployment performed in this continuation. |
-| P2 Bing recovery | **PARTIAL** | 14 verified Bing receipts now persisted and read back with source lineage. One ambiguous candidate (`c260e39153b7720fa796c80e7e58ea2760bae40011cd255abba89d60e58adfff`) remains excluded. 473 of 488 saved candidates remain pending; child job `e19b3620774d2b6deb7bb54f1a8ea6fd` is continuation-pending. |
+| P2 Bing recovery | **PARTIAL** | 50 verified Bing receipts are persisted and read back with 50 keyword-lineage links. The original ambiguous candidate (`c260e39153b7720fa796c80e7e58ea2760bae40011cd255abba89d60e58adfff`) remains excluded; 437 of 488 candidates remain pending. Current child `f37a7eec1c6e9ab10b40a8e66db58e09` is queued with 51 total provider requests recorded (50 complete, one unknown). |
 | P3 Google historical baseline | **PASS (ingestion/persistence)** | Historical `TIMESERIES` data is stored for the 488 saved candidates: 25,599 observations across 483 candidates and 488 versioned results (302 available, 186 insufficient). Five candidates returned no usable timeline and remain insufficient. This is normalized Google interest, not search volume or proof of US audience. |
 | P4 AI classification | **PASS** | All 850 Wikimedia-eligible records classified across the five existing jobs. |
 | P5 Collections and memberships | **PASS** | AI collection membership state persisted; 102 active AI Collections were available to Top Hot readback. Existing approval and user-protection rules were preserved. |
 | P6 Top Hot | **PASS (with insufficiency visible)** | Persisted/read back 31 available and 71 insufficient Collection cohorts; 398 keywords were rankable. Trend status remains `INSUFFICIENT_BASELINE`. |
 | P7 Product analysis/report | **PARTIAL** | Five AI Product Analysis jobs and their empty result payloads persisted, but each produced zero recommendations. No Product Opportunity rows were saved; the dedicated Reports view was not rechecked in the blocked browser session. Current evidence does not support product affinity for the people/media/politics topics in these cohorts. |
 | P8 Dashboard E2E | **PARTIAL** | Local read-only runtime API returned HTTP 200 with PostgreSQL `AVAILABLE` and 1,420 keywords. Offline Chrome/API E2E passed at six viewports, including keyboard/navigation and synthetic pipeline checks. Real Prisma dashboard viewing remains unverified because Computer Use stopped before safe browser navigation. No Fetch or inference was submitted. |
-| Regression | **PASS** | `verify_offline_readiness.ps1` completed 8/8 steps, including D6.1B, full unittests, two golden hash seeds, dependency/JS checks, offline browser/API E2E and bounded synthetic storage workloads. |
+| Regression | **PASS** | Final `verify_offline_readiness.ps1` completed 8/8 after the recovery changes: D6.1B tests, complete unittest suite, golden tests under two hash seeds, dependency/JS checks, offline Chrome/API E2E, and bounded synthetic storage workloads. |
 
 ## Repository handoff
 
 - Handoff began from clean `main` at `65a967b61df7a5609ad98730ae01f6dab594dce1`; `origin/main` matched that SHA.
 - Application changes are in `d5e4a44af0365f74000ca728f01df060ba0feffb`; recovery implementation, tests and English source-filter localization fix are pushed.
-- Office-machine continuation commit `8deec3fd1938ea0dec24d3bbad3287d227fd6c90` is pushed to `origin/main`; `git ls-remote` returned the same SHA and the working tree was clean at verification.
+- Office-machine continuation commits `8deec3fd1938ea0dec24d3bbad3287d227fd6c90` and `d7bdd96e68052a5b73192aa3a5b9a0c8389b9f72` were on `origin/main` before this final recovery fix. The current fix, acceptance update, and final regression evidence are being committed together; no deployment is part of this change.
 - The detailed handoff report and prior docs-only pushes are also on `origin/main`. Vercel canceled the docs-only deployments; production remains on the READY application deployment `dpl_9WsJxBXGkZdYcFJ96ppsD3Yv63Gz` for code commit `d5e4a44`.
-- The initial machine-transfer handoff added only Markdown objective/checkpoint documentation. This office-machine continuation added runtime code/tests and persisted 14 validated Bing receipts, as recorded in the current acceptance snapshot below.
+- This continuation persisted 50 validated Bing receipts, kept the one unknown outcome excluded, and added checkpoint recovery support for archived and newly seeded checkpoints whose receipt records are externalized in the shared payload store.
 - `.env` and provider credentials are intentionally not copied. On the office machine, use its private environment configuration and verify it resolves to the same Prisma database; never commit it.
 - Prisma rows, the Bing archive/checkpoint, AI job and provider receipts are durable in the shared Prisma database. No database export or Neon import was made.
 
@@ -59,16 +59,16 @@
 - Vercel Production model IDs were corrected to `openai/gpt-oss-20b` for classification and recommendations. Runtime reported GroqCloud primary and Cloudflare Workers AI fallback (`@cf/openai/gpt-oss-20b`). Credentials were preserved.
 - Vercel Marketplace owns `DATABASE_URL_POOLED`, `DATABASE_URL`, `POSTGRES_URL`, and `PRISMA_DATABASE_URL`; these were not modified. The shared resolver supports pooled/direct naming for Prisma and legacy Neon conventions.
 - Actual Prisma Marketplace Free plan: **100,000 operations/month**, **2 GB** included storage. Last usage returned: 12,367 operations at 2026-12-03 18:13:30 UTC; prior project-card figure 129.2K remains unreconciled. Do not assume a remaining quota from the stale card. Current DB size is about 0.03 GB.
-- SerpApi Account API last retained numeric evidence immediately after Google collection: 47 remaining, 203 month-to-date searches, and 94/250 current-hour searches. One Bing query was issued afterward. A subsequent Account API fetch returned, but its numeric output was lost when async client shutdown raised after the response; do not assume a current remaining count before another SerpApi search. No search was repeated during the readback.
+- SerpApi Account API read at 2026-12-04 03:59:23 UTC: 10 monthly/total searches remaining, 240 month-to-date searches, 35/250 current-hour searches; renewal 2026-12-11. The latest Bing block stopped with 10 searches reserved. No further search is planned in this continuation.
 - YouTube and AI provider quotas remain UNKNOWN. Production capabilities currently block Fetch with `QUOTA_UNKNOWN`; no quota reset is assumed.
 
 ## Immediate next actions
 
-1. Resume Bing only after a fresh quota read; never retry the ambiguous candidate. Candidate-to-keyword ID/identity/source/mode/eligibility must continue to match persisted Google records.
+1. Keep the ambiguous Bing candidate excluded. Current recovery child `f37a7eec1c6e9ab10b40a8e66db58e09` has 50 VERIFIED receipts, one unknown outcome, and 437 pending candidates; it is queued and will expire at 2026-12-04 04:06:28 UTC. The last account read showed 10 remaining, so any later request needs a fresh account read and a quota plan that preserves other SerpApi use.
 2. Keep product recommendations empty until a supported source cohort and evidence allow valid product hypotheses; do not weaken the validator or infer product demand from person/media topics.
 3. Complete Dashboard E2E in a browser session whose URL/context can be established safely. The local backend was stopped after a read-only runtime probe.
-4. Commit and push the valid local changes, then verify `origin/main` received the commit. No force push.
+4. Commit and push the regression-passing changes and verify `origin/main` received the commit. No force push.
 
 ## Handoff limits
 
-This checkpoint does not claim the goal is complete. In this continuation, Google historical requests were made, a single safe Bing continuation request was made, and 14 validated Bing receipts were persisted. No Wikimedia/YouTube Fetch or AI inference was repeated. The browser safety helper stopped before Dashboard navigation. No deployment was performed.
+This checkpoint does not claim the goal is complete. The continuation used 98 Google historical search requests and 36 additional successful Bing candidate requests after the original checkpoint; total Bing provider requests recorded are 51, comprising 50 verified receipts and one original unknown outcome. SerpApi showed 10 searches remaining after the Bing block. No Wikimedia/YouTube Fetch or AI inference was repeated. Computer Use stopped before Dashboard navigation because it could not establish the browser URL safely. No deployment was performed.
