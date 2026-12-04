@@ -78,6 +78,10 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
         async def ai_reclassify():
             return {"ok": True}
 
+        @app.post("/api/v1/ai/classifications/previews/{preview_job_id}/apply")
+        async def apply_classification_preview(preview_job_id: str):
+            return {"job_id": preview_job_id}
+
         @app.post("/api/v1/ai/product-ideas")
         async def create_ai_product_idea():
             return {"ok": True}
@@ -170,6 +174,7 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
             ("GET", "/api/v1/ai/jobs"),
             ("GET", "/api/v1/taxonomy/categories"),
             ("POST", "/api/v1/ai/classifications/reclassify"),
+            ("POST", "/api/v1/ai/classifications/previews/ai_0123456789/apply"),
             ("POST", "/api/v1/ai/product-ideas"),
             ("PATCH", "/api/v1/ai/product-ideas/0123456789abcdef0123456789abcdef"),
             ("POST", "/api/v1/ai/jobs/ai_0123456789/resume"),

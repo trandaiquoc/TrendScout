@@ -70,3 +70,82 @@ The runtime now includes `classification_outcomes` with a per-keyword `reason_co
 ## Resume condition
 
 Restore a writable pooled PostgreSQL runtime endpoint (or correct the runtime connection configuration) before continuing. Then resume with only the 257 candidate and 278 unclassified IDs, persist job checkpoints, honor provider `retry_at`, and leave all 75 excluded IDs untouched. Use pending proposals for any new Collection suggestion and require the existing owner approval workflow before creating memberships.
+
+### Continuation — Local classification recovery (2026-12-04, 20:13 Asia/Bangkok)
+
+The exact report and ledger named by the handoff were added by one safe fast-forward from `origin/main` to `3098863`. The worktree was clean before that sync. The report/ledger baseline above remains the recorded source audit; the checks below are new local-runtime evidence.
+
+#### Pooled PostgreSQL diagnostic
+
+- The current resolver used only the root `.env` values for all five database aliases; no process-level database overrides were present. Pooled/direct identity verification matched the same `postgres` database. The pooled session role was `prisma_migration`; `transaction_read_only=off`, `default_transaction_read_only=off` (`pg_settings.source=default`), `pg_is_in_recovery()=false`, and `trendscout` schema `USAGE`/`CREATE` privileges were true.
+- A pooled transaction created a uniquely named isolated schema/table, inserted one row, read it back, and rolled the transaction back. No probe schema remained. A later pooled `SELECT` and no-change `PostgresAtomicStateStore` transaction also passed. The direct endpoint was not used for runtime writes.
+- This clears the recorded read-only condition for this machine and configuration. It does not explain the intermittent pooled connection failures described below.
+
+#### Targeted classification progress
+
+- A loopback PostgreSQL LIVE app was configured with `PUBLIC_DATA`, Wikimedia Pageviews-only classification, Groq `openai/gpt-oss-20b` primary, and Cloudflare `@cf/openai/gpt-oss-20b` fallback. No source Fetch, SerpApi, Bing recovery, recommendation request, or Production change occurred.
+- First 200-ID preview job `ai_5159be374bee4e86a7fc05bfa6066ac1` completed after 49 attempts and 52 provider requests. It returned 16 proposal suggestions and zero existing-Collection assignments. All 16 were persisted as **PENDING** proposals through the existing owner-review flow; none was accepted. PostgreSQL readback remains 102 active Collections, 319 memberships, and 85 accepted proposals. The first batch has zero membership rows; its 16 proposal rows read back as pending.
+- Cache-only reason ledger job `ai_b22b4bfadc524c4591f41e99a301653b` processed the same 200 IDs with **0 attempts and 0 provider requests**. Its per-record outcomes are: 16 `AI_EXCLUDED`, 142 `PROPOSAL_NAME_OVERLAPS_EXISTING_COLLECTION`, and 42 `AI_UNCLASSIFIED`. The overlap screen includes active Collection labels and pending proposal labels. This ledger records the state after the 16 suggestions were persisted; it did not create or accept proposals.
+- The next 200-ID preview started as `ai_b6cab5ec5ba14c6998879aeecaeca801`, then returned `AI_STORAGE_UNAVAILABLE` before a provider request. It remains `RUNNING`, 0/200 processed, one reservation attempt, zero provider requests, no `retry_at`, and its five-minute lease has not expired. Sanitized logs show pooled `OperationalError` during `CONNECT` with no SQLSTATE. Independent pooled reads and a coordination no-op succeeded afterward, so the root provider/network cause remains undetermined. Do not create another job; resume this same job after its lease expires, and honor any subsequent `retry_at`.
+- The first 535-ID request exceeded the local 32 KiB body bound and returned 413 before creating a job or making inference. Recovery IDs are therefore submitted in bounded 200/200/135 requests; the 75 excluded IDs remain outside every request.
+
+#### Code and focused checks
+
+- `Backend/app/local_live_guard.py` now allows the existing guarded Preview → Apply route. The live attempt first returned `LOCAL_ROUTE_NOT_ALLOWED`; no data changed on that rejection. The regression case passes.
+- `Backend/app/ai/runtime.py` now includes per-keyword `classification_outcomes` and `reason_code` entries in Preview results and preserves them in Apply results/replays. This fills a gap where the non-preview workflow recorded outcomes but the Preview → Apply path did not. The exact result remains preview-only until Apply; no owner approval is synthesized.
+- Focused checks: `test_d6_local_live_guard.py` **13 passed, 18 subtests passed**; selected AI preview/reason-code tests **3 passed**; Ruff passed for the four touched Python files. No full regression suite was run.
+
+#### Updated gate state
+
+| Gate | Current result | Evidence still required |
+|---|---|---|
+| G1 Analyze all 257 candidates | PASS | Existing audit remains valid; review any new per-record overlap outcomes for false-positive rejection. |
+| G2 Recover eligible cached candidates | PARTIAL | Old exact cache hits remain 0/257; the first 200 were freshly classified and screened. Continue targeted cache reuse and classification. |
+| G3 Review all 278 unclassified | PARTIAL | Existing deterministic review remains valid; current reclassification still has 278 inputs to complete. |
+| G4 Necessary AI reclassification | PARTIAL | First 200/535 completed. Continue the same durable job/batches. |
+| G5 Persist per-record outcomes/reasons | PARTIAL | Durable reason-code ledger exists for the first 200; cover all remaining IDs. |
+| G6 Collection membership integrity | NOT RE-RUN | No membership was created in this continuation; run a focused integrity/readback gate after applicable assignments. |
+| G7 Affected Top Hot snapshots | NOT APPLICABLE YET | No membership changed; refresh only if later valid assignments affect a Collection. |
+| G8 Regression and before/after report | PARTIAL | Focused checks pass; finish remaining recovery/readbacks and write final before/after evidence. |
+
+**Progress estimate: 52%.** Overall acceptance remains incomplete. Do not report PASS for unfinished AI batches or infer that a name-overlap rejection is semantically correct without checking the affected record and Collection context.
+
+### Final continuation — 2026-12-04 (supersedes earlier running checkpoint)
+
+#### Completed classification work and scope reconciliation
+
+- The four provider-backed preview jobs are durable and COMPLETED: ai_5159be374bee4e86a7fc05bfa6066ac1 (200), ai_b6cab5ec5ba14c6998879aeecaeca801 (200), ai_963956ab11ef4febbb93e0df5f445e3f (135), and corrective job ai_d82b24129a6c405cb7e155968c98e084 (65). The cache-only reason job ai_b22b4bfadc524c4591f41e99a301653b completed 200 IDs with 0 attempts and 0 provider requests.
+- PostgreSQL job readback totals for the four inference jobs: 600 submitted record IDs (535 unique in-scope IDs, 45 repeated eligible IDs, and 20 previously excluded IDs), 160 attempts, 212 provider requests, 106,484 input tokens and 34,548 output tokens. The first job used Groq; the remaining completed jobs used the configured Groq/Cloudflare providers. A Groq token rate limit (429, retry-after: 108) and a Cloudflare error 8004 were recorded during the second batch. The saved retry time was honored, and the same job was resumed. No request used LIVE Fetch, SerpApi, or Bing.
+- SCOPE EXCEPTION: the source CSV is ordered by keyword ID, not by the three recovery cohorts. A positional 135-row slice therefore repeated 45 eligible IDs and included 20 of the 75 EXCLUDED IDs. The model returned EXCLUDED for those 20; the Apply results report zero assignments and no reconciliation. The other 55 excluded IDs were not submitted. The 65 eligible IDs missing from the first three jobs were inferred in the corrective job. This incident is recorded on those 20 CSV rows; it is not represented as a compliant 535-only run.
+- Merging by keyword ID now gives one latest durable outcome/reason for each of the 535 in-scope records. For 45 IDs that appeared in both the second and third jobs, the later third-job result is recorded, and the earlier job is retained in the CSV duplicate-submission field. For the first 200 IDs, the first job used the pre-fix Preview path without a full outcome list; the 0-request cache-only job, confirmed to cover the same 200 IDs, supplies the post-Apply reason codes and is explicitly labeled CACHE_ONLY_AFTER_PREVIEW_APPLY.
+- Outcomes for the 257 original candidates: 147 UNASSIGNED / PROPOSAL_NAME_OVERLAPS_EXISTING_COLLECTION; 57 UNCLASSIFIED / AI_UNCLASSIFIED; 14 EXCLUDED / AI_EXCLUDED; 28 PROPOSAL_PENDING_OWNER_REVIEW / OWNER_REVIEW_REQUIRED; 11 UNASSIGNED / PROPOSAL_MINIMUM_SUPPORT.
+- Outcomes for the 278 original unclassified records: 105 UNASSIGNED / PROPOSAL_NAME_OVERLAPS_EXISTING_COLLECTION; 118 UNCLASSIFIED / AI_UNCLASSIFIED; 25 EXCLUDED / AI_EXCLUDED; 27 PROPOSAL_PENDING_OWNER_REVIEW / OWNER_REVIEW_REQUIRED; 3 UNASSIGNED / PROPOSAL_MINIMUM_SUPPORT.
+- The 610-row CSV preserves its original audit columns and adds recovery job, evidence basis, outcome, reason, provider usage and duplicate/scope-exception fields. All 535 eligible rows have an outcome and reason. The 75 historical excluded rows retain their prior source outcome; 20 carry a scope-exception note, and the other 55 have no recovery fields.
+
+#### Proposal quality and database readback
+
+- The four Apply operations report 0 assignments, 0 changed assignments, 0 new assignments and membership_reconciliation_id=null. They created 42 suggestions. A read-only check of all 42 suggestion IDs returned PENDING; none was accepted or expired.
+- Support review found both coherent and clearly mixed-topic suggestions. Examples include the coherent Sports Players proposal for Josh Allen, Jason Witten, Jazz Chisholm Jr. and Jauan Jennings, but also Sports and Places for the National Football League and Neatsville, Kentucky; Music Artists for Stretch (rapper) and Sunrise on the Reaping; Tammy Faye Bakker Tampa Bay Buccaneers; and Kelly Clarkson & Ethnic Slurs. These remain pending for owner review; no owner decision was synthesized.
+- A pooled, read-only PostgreSQL query after Apply read back 102 Collections, 319 memberships, 0 memberships for the 535 recovery IDs, 85 accepted proposals and 42 pending proposals. No Collection or membership was created, so no Top Hot snapshot was affected and no refresh was needed. No direct PostgreSQL endpoint was used for runtime writes.
+
+#### Focused verification
+
+- Backend/.venv/Scripts/python.exe -m pytest tests/test_ai_engine.py tests/test_d6_local_live_guard.py -q: 102 passed, 26 subtests passed.
+- Ruff on app/ai/runtime.py, app/local_live_guard.py, tests/test_ai_engine.py and tests/test_d6_local_live_guard.py: passed.
+- The initial pooled writable-transaction probe, runtime database readback and membership query are recorded above. The configured dedicated PostgreSQL integration-test URL remains absent; this report does not claim that integration suite ran.
+- No full unrelated regression, Fetch, deployment, or provider-policy change was made.
+
+#### Final gate state
+
+| Gate | Final result | Evidence / remaining limitation |
+|---|---|---|
+| G1 Analyze all 257 candidates | PASS | Existing proposal/cache audit plus current ID-keyed outcomes cover all 257. The name-overlap reason is a screening result, not proof of semantic equivalence. |
+| G2 Recover eligible candidates from cache | PASS — no old exact hits | The preflight found 0/257 exact current-context cache hits; therefore no old candidate output was eligible for replay. Current cache-only outcome replay was used for the first 200 after their inference completed. |
+| G3 Review all 278 unclassified | PASS | All 278 are covered by current ID-keyed outcomes and reasons. |
+| G4 Complete necessary AI reclassification | PASS WITH SCOPE EXCEPTION | All 535 eligible IDs completed. The 45 duplicate and 20 excluded-ID submissions are disclosed above; the excluded submissions returned EXCLUDED with no assignments. |
+| G5 Persist per-record outcomes/reasons | PASS | The ledger has an outcome and reason for all 535 eligible IDs; it distinguishes the cache-only first-batch basis and duplicate IDs. |
+| G6 Collection membership integrity | PASS | Readback shows 102 Collections, 319 total memberships, and zero memberships for recovery IDs; no reconciliation or assignment was produced. |
+| G7 Affected Top Hot snapshots | NOT APPLICABLE | No membership changed, so no Collection Top Hot snapshot became affected. |
+| G8 Regression and before/after report | PARTIAL | Focused tests and Ruff pass, and the before/after database counts are recorded. Overall acceptance remains incomplete because the excluded-ID scope rule was violated for 20 IDs and the model produced mixed-topic pending proposals. |
+
+Progress estimate: 94%. Do not report 100% or close the goal while G8 remains PARTIAL. The 42 pending proposals require owner review, and the 20-ID excluded-scope incident must remain visible in the handoff record.

@@ -2060,6 +2060,44 @@ class AIService:
                                                 "status": "NEW_COLLECTION_PROPOSAL"})
                         else:
                             status_rows.append({"keyword_id": identifier, "status": "NO_COLLECTION"})
+                excluded_ids = [
+                    identifier for group in keyword_groups
+                    if group_results.get(group["id"], {}).get("decision") == "EXCLUDED"
+                    for identifier in group["durable_keyword_ids"]
+                ]
+                unclassified_ids = [
+                    identifier for group in keyword_groups
+                    if group_results.get(group["id"], {}).get("decision") == "UNCLASSIFIED"
+                    for identifier in group["durable_keyword_ids"]
+                ]
+                pending_support = {
+                    identifier for proposal in valid_proposals
+                    for identifier in proposal["support_ids"]
+                }
+                preview_assignment_ids = {entry[1] for entry in to_persist}
+                classification_outcomes = []
+                for identifier in ids:
+                    if identifier in skip_reasons:
+                        outcome = "USER_PROTECTED" if skip_reasons[identifier] == "USER_PROTECTED" else "SKIPPED"
+                        reason_code = skip_reasons[identifier]
+                    elif identifier in excluded_ids:
+                        outcome, reason_code = "EXCLUDED", "AI_EXCLUDED"
+                    elif identifier in unclassified_ids:
+                        outcome, reason_code = "UNCLASSIFIED", "AI_UNCLASSIFIED"
+                    elif identifier in preview_assignment_ids:
+                        outcome, reason_code = "ASSIGNED_EXISTING_COLLECTION", "EXISTING_COLLECTION_MATCH"
+                    elif identifier in pending_support:
+                        outcome, reason_code = "PROPOSAL_PENDING_OWNER_REVIEW", "OWNER_REVIEW_REQUIRED"
+                    else:
+                        outcome = "UNASSIGNED"
+                        reason_code = proposal_rejection_reasons.get(
+                            identifier, "NO_ELIGIBLE_COLLECTION_DECISION",
+                        )
+                    classification_outcomes.append({
+                        "keyword_id": identifier,
+                        "outcome": outcome,
+                        "reason_code": reason_code,
+                    })
                 result = {
                     "job_id": job_id, "status": "COMPLETED", "mode": "PREVIEW",
                     "processed": len(eligible),
@@ -2075,6 +2113,7 @@ class AIService:
                         for proposal in valid_proposals],
                     "proposal_ids": [], "skipped_keyword_ids": list(dict.fromkeys(skipped)),
                     "classification_statuses": status_rows,
+                    "classification_outcomes": classification_outcomes,
                     "unchanged_memberships": unchanged_memberships,
                     "changed_assignments": changed_assignments,
                     "new_assignments": new_assignments,
@@ -2251,7 +2290,14 @@ class AIService:
         if not isinstance(job, dict) or job.get("task") != "classification":
             raise AIExecutionError("AI_JOB_NOT_RESUMABLE", status="FAILED")
         if isinstance(job.get("apply_result"), dict):
-            return dict(job["apply_result"])
+            result = dict(job["apply_result"])
+            preview_result = job.get("result")
+            outcomes = (preview_result.get("classification_outcomes")
+                        if isinstance(preview_result, dict) else None)
+            if isinstance(outcomes, list) and result.get("classification_outcomes") != outcomes:
+                result["classification_outcomes"] = outcomes
+                self._update_job(preview_job_id, apply_result=result)
+            return result
         if self.config.config_error:
             raise AIExecutionError("AI_POLICY_DENIED", status="POLICY_DENIED")
         if not self.config.enabled:
@@ -2353,6 +2399,7 @@ class AIService:
             "new_assignment_count": len(preview_result.get("new_assignments", [])),
             "no_collection_count": len(preview_result.get("no_collection_keyword_ids", [])),
             "user_protected_count": len(preview_result.get("user_protected_keyword_ids", [])),
+            "classification_outcomes": preview_result.get("classification_outcomes", []),
             "membership_reconciliation_id": reconciliation_id,
             "retry_at": None, "error_code": None,
         }

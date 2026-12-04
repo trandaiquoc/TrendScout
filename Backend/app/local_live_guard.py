@@ -69,6 +69,8 @@ class LocalLiveGuard:
                 "/api/v1/ai/product-ideas",
             }
         ) or (method == "POST" and re.fullmatch(
+            r"/api/v1/ai/classifications/previews/[A-Za-z0-9_-]{1,80}/apply", path
+        )) or (method == "POST" and re.fullmatch(
             r"/api/v1/ai/jobs/[A-Za-z0-9_-]{1,80}/resume", path
         )) or (method == "PATCH" and re.fullmatch(
             r"/api/v1/ai/product-ideas/[a-f0-9]{32}", path

@@ -1206,6 +1206,10 @@ class AIServiceTests(unittest.TestCase):
         replay = service.apply_classification_preview(store, preview["job_id"])
         self.assertEqual(applied["mode"], "APPLIED")
         self.assertEqual(applied["unchanged_count"], 1)
+        self.assertEqual(applied["classification_outcomes"], [{
+            "keyword_id": "keyword-1", "outcome": "ASSIGNED_EXISTING_COLLECTION",
+            "reason_code": "EXISTING_COLLECTION_MATCH",
+        }])
         self.assertEqual(applied, replay)
         self.assertEqual(len(provider.calls), 1)
         self.assertEqual(len(store.persist_calls), 1)
@@ -1269,7 +1273,45 @@ class AIServiceTests(unittest.TestCase):
         })
         self.assertEqual(result["no_collection_keyword_ids"], ["keyword-new", "keyword-old"])
         self.assertEqual(result["changed_assignments"][0]["collection_id"], None)
+        self.assertEqual(
+            {row["keyword_id"]: row["reason_code"] for row in result["classification_outcomes"]},
+            {"keyword-new": "AI_UNCLASSIFIED", "keyword-old": "AI_UNCLASSIFIED"},
+        )
         self.assertEqual(store.persist_calls, [])
+
+    def test_preview_apply_persists_pending_proposal_reason_codes(self):
+        def proposal(messages):
+            groups = json.loads(messages[1]["content"])["keywords"]
+            return {
+                "name": "Outdoor recreation", "description": "Outdoor activities",
+                "keyword_ids": [item["id"] for item in groups],
+                "reason": "Both terms describe outdoor recreation.", "score": None,
+                "uncertainty": "Owner review is required.",
+            }
+
+        provider = FakeProvider([lambda messages: classification_response(
+            messages, collection_id=None, score=None, proposal=proposal,
+        )])
+        service = AIService(MemoryAtomicState(), config=config(), provider=provider,
+                            utcnow=lambda: NOW)
+        store = FakeCollectionStore(keywords=[
+            {"id": "keyword-1", "keyword": "Hiking gear"},
+            {"id": "keyword-2", "keyword": "Camping equipment"},
+        ])
+        preview = service.classify_keyword_ids(
+            store, ["keyword-1", "keyword-2"],
+            idempotency_key="preview-pending-proposal-reasons", preview=True,
+        )
+        self.assertEqual(
+            {row["keyword_id"]: row["reason_code"] for row in preview["classification_outcomes"]},
+            {"keyword-1": "OWNER_REVIEW_REQUIRED", "keyword-2": "OWNER_REVIEW_REQUIRED"},
+        )
+        applied = service.apply_classification_preview(store, preview["job_id"])
+        self.assertEqual(applied["classification_outcomes"], preview["classification_outcomes"])
+        self.assertEqual(applied["assigned"], [])
+        self.assertEqual(len(applied["proposal_ids"]), 1)
+        self.assertEqual(store.created_collections, [])
+        self.assertEqual(service.apply_classification_preview(store, preview["job_id"]), applied)
 
     def test_new_collection_proposal_gets_backend_evidence_and_is_not_created(self):
         def proposal(messages):
