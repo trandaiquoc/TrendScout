@@ -1791,7 +1791,8 @@ class PublicAdmission:
                 and 1 <= value["history_days"] <= 2):
             return {"kind": "WIKIMEDIA_HISTORY", "history_days": value["history_days"]}
         allowed = {"sources", "owner_fresh_acceptance", "manual_source_refresh", "cache_only",
-                   "recovery_of_job_id", "candidate_manifest_digest"}
+                   "recovery_of_job_id", "candidate_manifest_digest",
+                   "recovery_campaign_base_requests"}
         if (not isinstance(value, dict)
                 or "sources" not in value
                 or not set(value) <= allowed
@@ -1815,6 +1816,13 @@ class PublicAdmission:
                 raise ValueError("invalid bounded Bing recovery metadata")
             metadata["recovery_of_job_id"] = recovery_job_id
             metadata["candidate_manifest_digest"] = manifest_digest
+            if "recovery_campaign_base_requests" in value:
+                base_requests = value["recovery_campaign_base_requests"]
+                if type(base_requests) is not int or not 0 <= base_requests <= 1_000_000:
+                    raise ValueError("invalid Bing recovery campaign request baseline")
+                metadata["recovery_campaign_base_requests"] = base_requests
+        elif "recovery_campaign_base_requests" in value:
+            raise ValueError("recovery campaign baseline requires recovery metadata")
         if "cache_only" in value:
             if type(value["cache_only"]) is not bool:
                 raise ValueError("cache-only mode must be boolean")

@@ -244,7 +244,9 @@ class BingPilotRecovery:
         initial = self.admission.read_job_unmetered(job_id)
         initial_receipt = initial["source_checkpoints"][BING_SOURCE_ID]["snapshot"][
             "progress"]["bing_receipt"]
-        base_requests = initial_receipt["provider_request_count"]
+        campaign_base = self._campaign_base_requests(
+            job_id, initial_receipt["provider_request_count"],
+        )
         start_completed = len(initial_receipt["completed_candidate_ids"])
         slices = []
         while len(slices) < max_new_requests:
@@ -258,7 +260,8 @@ class BingPilotRecovery:
                 break
             if type(progress.get("provider_request_count")) is not int:
                 break
-            if progress["provider_request_count"] - base_requests >= max_new_requests:
+            if (progress["provider_request_count"] - campaign_base >= 9
+                    or not self._bing_daily_room()):
                 break
             available = before.get("available_at")
             if isinstance(available, str) and datetime.fromisoformat(available) > self.utcnow():
@@ -273,7 +276,9 @@ class BingPilotRecovery:
             if not isinstance(after, dict) or not isinstance(after_progress, dict):
                 break
             current_completed = len(after_progress.get("completed_candidate_ids", []))
-            current_requests = after_progress.get("provider_request_count", base_requests)
+            current_requests = after_progress.get(
+                "provider_request_count", initial_receipt["provider_request_count"],
+            )
             slice_status = {
                 "state": after.get("state"),
                 "completed": current_completed,
@@ -304,11 +309,50 @@ class BingPilotRecovery:
             "candidate_total": final_progress.get("candidate_total"),
             "provider_requests_total": final_progress.get("provider_request_count"),
             "new_request_count": max(0, final_progress.get("provider_request_count", 0)
-                                     - base_requests),
+                                     - initial_receipt["provider_request_count"]),
             "checkpoint_revision": final_cp.get("revision") if isinstance(final_cp, dict) else None,
             "slices": slices,
             "last_error": final_job.get("terminal_reason") if isinstance(final_job, dict) else None,
         }
+
+    def _state_snapshot_unmetered(self):
+        return self.admission.store.transact(
+            self.admission.state_key, lambda state: (state, deepcopy(state)),
+        )
+
+    def _bing_daily_room(self):
+        """Fail closed against the configured UTC Bing allocation, even locally."""
+        policy = self.admission.policy
+        pool_name = policy.source_allocations.get(BING_SOURCE_ID, "serpapi_bing")
+        limit = policy.pools.get(pool_name)
+        if limit is None:
+            return False
+        now = self.utcnow().astimezone(timezone.utc)
+        day = self.admission._quota_day(pool_name, now).isoformat()
+        state = self._state_snapshot_unmetered()
+        quota = state.get("quota", {})
+        bucket = quota.get(f"{pool_name}:day:{day}", {"requests": 0})
+        used = bucket.get("requests") if isinstance(bucket, dict) else None
+        return type(used) is int and 0 <= used < min(3, limit.daily_requests)
+
+    def _campaign_base_requests(self, job_id, current_requests):
+        """Persist the first observed count so retries and child jobs share one cap."""
+        def persist(state):
+            jobs = state.get("jobs")
+            job = jobs.get(job_id) if isinstance(jobs, dict) else None
+            metadata = job.get("request_metadata") if isinstance(job, dict) else None
+            if not isinstance(metadata, dict):
+                return state, max(0, current_requests - 9)
+            base = metadata.get("recovery_campaign_base_requests")
+            if type(base) is int and 0 <= base <= current_requests:
+                return state, base
+            if base is not None:
+                return state, max(0, current_requests - 9)
+            base = current_requests
+            metadata["recovery_campaign_base_requests"] = base
+            return state, base
+
+        return self.admission.store.transact(self.admission.state_key, persist)
 
 
 class BingCheckpointRecovery:
@@ -453,11 +497,15 @@ class BingCheckpointRecovery:
                 and expected_candidate_ids_digest != candidate_ids_digest):
             raise AdmissionDenied("RECOVERY_CANDIDATE_MANIFEST_MISMATCH")
         manifest_digest = _json_digest(_candidate_manifest(plan))
+        campaign_base = metadata.get("recovery_campaign_base_requests", checkpoint_requests)
+        if type(campaign_base) is not int or not 0 <= campaign_base <= request_count:
+            raise AdmissionDenied("RECOVERY_CAMPAIGN_BUDGET_INVALID")
         request_metadata = {
             "sources": [BING_SOURCE_ID],
             "manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER,
             "recovery_of_job_id": parent_job_id,
             "candidate_manifest_digest": manifest_digest,
+            "recovery_campaign_base_requests": campaign_base,
         }
         accepted = self.admission.admit(
             "bing-checkpoint-recovery-" + parent_job_id + "-v1",

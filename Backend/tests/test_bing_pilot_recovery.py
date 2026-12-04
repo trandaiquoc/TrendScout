@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import tempfile
@@ -46,6 +47,84 @@ class BingPilotRecoveryTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_run_remaining_enforces_campaign_cap_across_recovery_chain(self):
+        child_id, parent_id = "1" * 32, "2" * 32
+        child = {
+            "state": "QUEUED", "request_metadata": {
+                "recovery_of_job_id": parent_id, "recovery_campaign_base_requests": 51,
+            },
+            "source_checkpoints": {BING_SOURCE_ID: {"revision": 1, "snapshot": {
+                "progress": {"bing_receipt": {
+                    "provider_request_count": 60, "completed_candidate_ids": ["a"],
+                    "candidate_total": 10,
+                }},
+            }}},
+        }
+        parent = {
+            "job_id": parent_id, "request_metadata": {"sources": [BING_SOURCE_ID]},
+            "source_checkpoints": {BING_SOURCE_ID: {"snapshot": {
+                "progress": {"bing_receipt": {"provider_request_count": 51}},
+            }}},
+        }
+        def install(state):
+            state.update({"jobs": {child_id: child}, "bing_recovery_archives": {
+                parent_id: {"job": parent},
+            }})
+            return state, None
+        self.admission.store.transact(self.admission.state_key, install)
+        self.admission.read_job_unmetered = lambda identifier: child
+
+        class Worker:
+            async def run_once(self, *_args, **_kwargs):
+                raise AssertionError("campaign cap must prevent another provider request")
+
+        recovery = BingPilotRecovery.__new__(BingPilotRecovery)
+        recovery.admission, recovery.worker, recovery.utcnow = self.admission, Worker(), lambda: NOW
+        result = asyncio.run(recovery.run_remaining(
+            job_id=child_id, owner="test-owner", max_new_requests=9,
+        ))
+        self.assertEqual(result["new_request_count"], 0)
+        self.assertEqual(result["provider_requests_total"], 60)
+
+    def test_run_remaining_enforces_utc_daily_bing_cap(self):
+        child_id, parent_id = "3" * 32, "4" * 32
+        child = {
+            "state": "QUEUED", "request_metadata": {"recovery_of_job_id": parent_id},
+            "source_checkpoints": {BING_SOURCE_ID: {"revision": 1, "snapshot": {
+                "progress": {"bing_receipt": {
+                    "provider_request_count": 51, "completed_candidate_ids": ["a"],
+                    "candidate_total": 10,
+                }},
+            }}},
+        }
+        parent = {
+            "job_id": parent_id, "request_metadata": {"sources": [BING_SOURCE_ID]},
+            "source_checkpoints": {BING_SOURCE_ID: {"snapshot": {
+                "progress": {"bing_receipt": {"provider_request_count": 51}},
+            }}},
+        }
+        def install(state):
+            state.update({"jobs": {child_id: child}, "bing_recovery_archives": {
+                parent_id: {"job": parent},
+            }, "quota": {f"serpapi:day:{NOW.date().isoformat()}": {
+                "requests": 3, "cost": 3,
+            }}})
+            return state, None
+        self.admission.store.transact(self.admission.state_key, install)
+        self.admission.read_job_unmetered = lambda identifier: child
+
+        class Worker:
+            async def run_once(self, *_args, **_kwargs):
+                raise AssertionError("daily cap must prevent another provider request")
+
+        recovery = BingPilotRecovery.__new__(BingPilotRecovery)
+        recovery.admission, recovery.worker, recovery.utcnow = self.admission, Worker(), lambda: NOW
+        result = asyncio.run(recovery.run_remaining(
+            job_id=child_id, owner="test-owner", max_new_requests=9,
+        ))
+        self.assertEqual(result["new_request_count"], 0)
+        self.assertEqual(result["provider_requests_total"], 51)
 
     def test_archive_precedes_prune_and_preserves_expired_checkpoint(self):
         old_id = "a" * 32
