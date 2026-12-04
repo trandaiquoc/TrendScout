@@ -230,6 +230,22 @@ export function initializeProductLibrary() {
     }), 'product-idea-meta'));
     const freshness = create('p', t(`product-library.evidence.${(item.evidence_status || 'unknown').toLowerCase()}`), 'product-idea-meta');
     card.append(freshness);
+    const lineage = item.lineage && typeof item.lineage === 'object' ? item.lineage : {};
+    const modelProvider = lineage.model_provider && typeof lineage.model_provider === 'object'
+      ? lineage.model_provider : {};
+    const lineageValue = [
+      modelProvider.provider_name,
+      modelProvider.resolved_model || modelProvider.requested_model,
+      lineage.prompt_version,
+    ].filter((value) => typeof value === 'string' && value.trim()).join(' · ');
+    card.append(create('p', t('product-library.analysis-lineage', {
+      value: lineageValue || label('product-library.lineage-unavailable', 'Unavailable'),
+    }), 'product-idea-meta'));
+    if (typeof lineage.transfer_policy_version === 'string' && lineage.transfer_policy_version.trim()) {
+      card.append(create('p', t('product-library.transfer-policy', {
+        version: lineage.transfer_policy_version,
+      }), 'product-idea-meta'));
+    }
     const details = create('details'); details.append(create('summary', label('product-library.open-details', 'Open saved idea')));
     const summary = create('div', '', 'ai-product-output-section');
     for (const [key, value] of [

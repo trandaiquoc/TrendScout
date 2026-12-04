@@ -29,6 +29,12 @@ test('product recommendations use selected saved signals and expose supporting e
   assert.doesNotMatch(library, /statusValues|#product-library-status['"]|params\.set\('(created_from|updated_from|status|industry)'/);
   assert.match(library, /async function patchIdea\(item, updates, statusNode\)/);
   assert.match(library, /appendOpportunityAssessment\(summary, item\.recommendation\?\.opportunity_assessment\)/);
+  assert.match(library, /item\.lineage && typeof item\.lineage/);
+  assert.match(library, /lineage\.prompt_version/);
+  assert.match(library, /lineage\.transfer_policy_version/);
+  assert.match(library, /product-library\.analysis-lineage/);
+  assert.match(english, /"product-library\.analysis-lineage"/);
+  assert.match(vietnamese, /"product-library\.analysis-lineage"/);
   assert.match(library, /reports\.trend-results/);
   assert.match(library, /product-library\.review-status[\s\S]*?status: item\.status/);
   assert.match(reports, /job\.report_result\?\.candidate_assessments/);
