@@ -992,6 +992,35 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(service._batch_size(provider.verify_model(MODEL_ID),
                                              store.collections, 4), 2)
 
+    def test_provider_token_limit_adapts_the_next_classification_batch(self):
+        atomic = MemoryAtomicState()
+        provider = FakeProvider([AIProviderError(
+            "AI_RATE_LIMITED",
+            diagnostics={"provider_attempts": [{
+                "provider": "groq", "model": MODEL_ID,
+                "error_code": "AI_RATE_LIMITED", "http_status": 413,
+                "provider_error_code": "rate_limit_exceeded",
+                "provider_error_type": "tokens",
+            }]},
+        )])
+        service = AIService(atomic, config=config(), provider=provider, utcnow=lambda: NOW)
+        keywords = [{"id": f"token-keyword-{index}", "keyword": f"Topic {index}"}
+                    for index in range(4)]
+        store = FakeCollectionStore(keywords=keywords)
+
+        result = service.classify_keyword_ids(
+            store, [item["id"] for item in keywords], idempotency_key="token-limit-batch-profile",
+        )
+
+        self.assertEqual((result["status"], result["error_code"]),
+                         ("DEFERRED", "AI_RATE_LIMITED"))
+        profile = atomic.snapshot("trendscout-ai-engine-v1")["batch_profile"][MODEL_ID]
+        self.assertEqual(profile[-1]["batch_size"], 4)
+        self.assertFalse(profile[-1]["valid_output"])
+        self.assertTrue(profile[-1]["split_hint"])
+        self.assertEqual(service._batch_size(provider.verify_model(MODEL_ID),
+                                             store.collections, 4), 2)
+
     def test_idempotency_conflict_cache_input_change_and_missing_key(self):
         provider = FakeProvider([classification_response, classification_response])
         atomic = MemoryAtomicState()

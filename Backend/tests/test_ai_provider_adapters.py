@@ -8,7 +8,11 @@ import httpx
 from app.ai.cloudflare import CloudflareWorkersAIAdapter
 from app.ai.groq import GroqAdapter
 from app.ai.provider import AIProviderRouter
-from app.ai.provider_contract import AIProviderError
+from app.ai.provider_contract import (
+    AIProviderError,
+    rate_limit_headers_from_response,
+    retry_at_from_headers,
+)
 
 SCHEMA = {
     "type": "object",
@@ -143,6 +147,41 @@ class ProviderAdapterTests(unittest.TestCase):
         self.assertEqual(caught.exception.diagnostics["http_status"], 429)
         self.assertEqual(caught.exception.diagnostics["provider_error_code"], 1015)
         self.assertNotIn("private", repr(caught.exception.diagnostics))
+
+    def test_groq_token_budget_413_is_rate_limited_and_keeps_reset_headers(self):
+        response_headers = {
+            "X-RateLimit-Limit-Tokens": "8000",
+            "X-RateLimit-Remaining-Tokens": "0",
+            "X-RateLimit-Reset-Tokens": "7.66s",
+        }
+        client = httpx.Client(transport=httpx.MockTransport(
+            lambda _request: httpx.Response(413, headers=response_headers, json={"error": {
+                "type": "tokens", "code": "rate_limit_exceeded",
+                "message": "private token budget details",
+            }}),
+        ))
+        adapter = GroqAdapter("fixture", client=client)
+        with self.assertRaises(AIProviderError) as caught:
+            adapter.complete(
+                adapter.verify_model("openai/gpt-oss-20b"),
+                messages=[], schema=SCHEMA, max_tokens=32,
+            )
+
+        self.assertEqual(caught.exception.code, "AI_RATE_LIMITED")
+        self.assertEqual(caught.exception.diagnostics["http_status"], 413)
+        self.assertEqual(caught.exception.diagnostics["provider_error_type"], "tokens")
+        self.assertEqual(caught.exception.diagnostics["rate_limit_headers"], {
+            "x-ratelimit-limit-tokens": "8000",
+            "x-ratelimit-remaining-tokens": "0",
+            "x-ratelimit-reset-tokens": "7.66s",
+        })
+        self.assertIsNotNone(caught.exception.retry_at)
+        self.assertNotIn("private", repr(caught.exception.diagnostics))
+
+    def test_rate_limit_reset_header_is_not_invented_without_limit_type(self):
+        headers = {"x-ratelimit-reset-tokens": "7.66s"}
+        self.assertIsNone(retry_at_from_headers(headers))
+        self.assertEqual(rate_limit_headers_from_response(headers), headers)
 
     def test_router_falls_back_when_groq_access_is_denied(self):
         def groq_response(_request):

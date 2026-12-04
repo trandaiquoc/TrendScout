@@ -334,7 +334,9 @@ class BingCheckpointRecovery:
             tuple(loaded), policy_fingerprint=parent.get("plan_fingerprint"),
             started_at=now, recently_verified=frozenset(),
         )
-        if [item.record_id for item in plan.candidates] != candidate_ids:
+        current_candidate_ids = [item.record_id for item in plan.candidates]
+        if (len(current_candidate_ids) != len(candidate_ids)
+                or set(current_candidate_ids) != set(candidate_ids)):
             raise AdmissionDenied("RECOVERY_CANDIDATE_MANIFEST_MISMATCH")
         candidate_ids_digest = _json_digest(candidate_ids)
         if (expected_candidate_ids_digest is not None
@@ -367,7 +369,10 @@ class BingCheckpointRecovery:
                 "phase": "RUNNING",
                 "progress": {"bing_receipt": {
                     "plan_fingerprint": self.admission.policy.plan_fingerprint,
-                    "candidate_record_ids": candidate_ids,
+                    # The handler rebuilds the current plan in deterministic rank
+                    # order. Keep that order in the child checkpoint while all
+                    # receipt outcomes remain keyed by candidate ID.
+                    "candidate_record_ids": current_candidate_ids,
                     "candidate_manifest_digest": manifest_digest,
                     "completed_candidate_ids": completed_ids,
                     "unknown_outcome_candidate_ids": unknown_ids,

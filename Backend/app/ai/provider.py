@@ -148,7 +148,8 @@ class AIProviderRouter:
                                "error_code": error.code}
                     for key in ("transport_error", "transport_class", "transport_cause_class",
                                 "transport_errno", "http_status", "provider_error_type",
-                                "provider_error_code", "provider_error_param"):
+                                "provider_error_code", "provider_error_param",
+                                "rate_limit_headers"):
                         if key in diagnostic:
                             attempt[key] = diagnostic[key]
                     attempts.append(attempt)

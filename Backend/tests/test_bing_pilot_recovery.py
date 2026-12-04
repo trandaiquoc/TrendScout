@@ -151,7 +151,8 @@ class BingPilotRecoveryTests(unittest.TestCase):
             rows, policy_fingerprint=self.admission.policy.plan_fingerprint,
             started_at=now, recently_verified=frozenset(),
         )
-        candidate_ids = [item.record_id for item in plan.candidates]
+        current_candidate_ids = [item.record_id for item in plan.candidates]
+        candidate_ids = list(reversed(current_candidate_ids))
         completed = candidate_ids[:1]
         verified_record = {
             "candidate_keyword_id": completed[0],
@@ -221,6 +222,7 @@ class BingPilotRecoveryTests(unittest.TestCase):
         self.assertEqual(result["unknown_outcome_count"], 1)
         self.assertEqual(result["pending_before_recovery"], 0)
         self.assertEqual(child_checkpoint["revision"], 1)
+        self.assertEqual(recovered["candidate_record_ids"], current_candidate_ids)
         self.assertEqual(recovered["completed_candidate_ids"], completed)
         self.assertEqual(recovered["unknown_outcome_candidate_ids"], candidate_ids[1:])
         self.assertEqual(recovered["provider_request_count"], 2)

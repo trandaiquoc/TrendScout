@@ -278,7 +278,7 @@ CHECK = r"""<script>
     }
     check(document.documentElement.dataset.theme==='light','light default');
     check(document.documentElement.lang==='vi','Vietnamese default');
-    check(document.querySelectorAll('[data-nav]').length===8,'six primary views and two advanced destinations remain available');
+    check(document.querySelectorAll('[data-nav]').length===9,'six primary views and three advanced destinations remain available');
     check(document.querySelectorAll('#workspace-nav > .nav-link[data-nav]').length===6,'six primary navigation items');
     check(document.querySelector('.nav-advanced summary').textContent.includes('Nâng cao'),'technical navigation grouped under Advanced');
     check(document.querySelector('#open-fetch').disabled,'fetch disabled');
@@ -293,7 +293,7 @@ CHECK = r"""<script>
     check(wikimediaCard?.textContent.includes('\u0110\u00e3 x\u00e1c nh\u1eadn b\u1eb1ng Fetch LIVE local th\u00e0nh c\u00f4ng'),'historical verification status is localized');
     check(wikimediaCard?.textContent.includes('Ch\u01b0a s\u1eb5n s\u00e0ng production'),'production readiness stays separate');
     check([...document.querySelectorAll('#source-registry-list .source-card')].filter(card=>!card.querySelector('h2')?.textContent.includes('wikimedia_pageviews')).every(card=>card.textContent.includes('Đã xác minh adapter ngoại tuyến')),'offline adapter states are reported from runtime metadata');
-    const routePaths={overview:'/',keywords:'/keywords',collections:'/collections',products:'/products',trends:'/trends',sources:'/sources',settings:'/settings',runs:'/runs',algorithms:'/algorithms'};
+    const routePaths={overview:'/',keywords:'/keywords',collections:'/collections',products:'/products',trends:'/trends',sources:'/sources',settings:'/settings',runs:'/runs',reports:'/reports',algorithms:'/algorithms'};
     const go=async name=>{
       if(innerWidth<=900 && !document.querySelector('#app-shell').classList.contains('menu-open')){
         document.querySelector('#menu-toggle')?.click();

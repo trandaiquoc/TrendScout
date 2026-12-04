@@ -121,6 +121,22 @@ def sanitize_provider_diagnostics(value):
                         isinstance(candidate, str) and len(candidate) <= 80
                         and re.fullmatch(r"[A-Za-z0-9_.-]+", candidate)):
                     safe_item[key] = candidate
+            nested_headers = item.get("rate_limit_headers")
+            if isinstance(nested_headers, dict):
+                allowed_rate_headers = {
+                    "retry-after", "x-ratelimit-limit-requests", "x-ratelimit-limit-tokens",
+                    "x-ratelimit-remaining-requests", "x-ratelimit-remaining-tokens",
+                    "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens",
+                }
+                safe_headers = {
+                    str(header).lower(): header_value
+                    for header, header_value in nested_headers.items()
+                    if (isinstance(header, str) and header.lower() in allowed_rate_headers
+                        and isinstance(header_value, str) and len(header_value) <= 64
+                        and re.fullmatch(r"[0-9A-Za-z: .,_+/-]{1,64}", header_value))
+                }
+                if safe_headers:
+                    safe_item["rate_limit_headers"] = safe_headers
             if safe_item:
                 safe_attempts.append(safe_item)
         if safe_attempts:
@@ -166,13 +182,58 @@ def sanitize_provider_diagnostics(value):
                 continue
             if parsed.tzinfo is not None:
                 result[key] = parsed.astimezone(timezone.utc).isoformat()
+    rate_headers = value.get("rate_limit_headers")
+    if isinstance(rate_headers, dict):
+        allowed_rate_headers = {
+            "retry-after", "x-ratelimit-limit-requests", "x-ratelimit-limit-tokens",
+            "x-ratelimit-remaining-requests", "x-ratelimit-remaining-tokens",
+            "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens",
+        }
+        safe_rate_headers = {}
+        for key, item in rate_headers.items():
+            if (isinstance(key, str) and key.lower() in allowed_rate_headers
+                    and isinstance(item, str) and len(item) <= 64
+                    and re.fullmatch(r"[0-9A-Za-z: .,_+/-]{1,64}", item)):
+                safe_rate_headers[key.lower()] = item
+        if safe_rate_headers:
+            result["rate_limit_headers"] = safe_rate_headers
     return result or None
 
 
-def retry_at_from_headers(headers, *, now=None):
+def rate_limit_headers_from_response(headers):
+    """Return only documented, bounded provider rate-limit response headers."""
+    allowed = {
+        "retry-after", "x-ratelimit-limit-requests", "x-ratelimit-limit-tokens",
+        "x-ratelimit-remaining-requests", "x-ratelimit-remaining-tokens",
+        "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens",
+    }
+    result = {}
+    for key, value in headers.items():
+        normalized = str(key).lower()
+        candidate = str(value).strip()
+        if (normalized in allowed and len(candidate) <= 64
+                and re.fullmatch(r"[0-9A-Za-z: .,_+/-]{1,64}", candidate)):
+            result[normalized] = candidate
+    return result or None
+
+
+def retry_at_from_headers(headers, *, now=None, error_type=None):
     now = now or datetime.now(timezone.utc)
     raw = headers.get("Retry-After") or headers.get("retry-after")
     if not isinstance(raw, str) or not raw.strip():
+        normalized_type = str(error_type or "").casefold()
+        reset_header = ("x-ratelimit-reset-tokens" if normalized_type == "tokens"
+                        else "x-ratelimit-reset-requests" if normalized_type == "requests"
+                        else None)
+        raw = headers.get(reset_header) if reset_header else None
+        if isinstance(raw, str):
+            match = re.fullmatch(r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?", raw.strip(), re.I)
+            if match and any(match.groups()):
+                seconds = (float(match.group(1) or 0) * 3600
+                           + float(match.group(2) or 0) * 60
+                           + float(match.group(3) or 0))
+                if 0 <= seconds <= 7 * 24 * 60 * 60:
+                    return datetime.fromtimestamp(now.timestamp() + seconds, timezone.utc).isoformat()
         return None
     try:
         seconds = float(raw)

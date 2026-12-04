@@ -10,6 +10,7 @@ import httpx
 from app.ai.provider_contract import (
     AIProviderError,
     VerifiedModel,
+    rate_limit_headers_from_response,
     retry_at_from_headers,
     safe_provider_error_fields,
 )
@@ -96,14 +97,19 @@ class GroqAdapter:
                                                "transport_class": type(exc).__name__,
                                                **_safe_transport_detail(exc)}) from None
         if response.status_code == 429:
-            retry_at = retry_at_from_headers(response.headers)
             try:
-                provider_error = safe_provider_error_fields(response.json())
+                error_payload = response.json()
             except (ValueError, TypeError):
-                provider_error = {}
+                error_payload = None
+            provider_error = safe_provider_error_fields(error_payload)
+            retry_at = retry_at_from_headers(
+                response.headers, error_type=provider_error.get("provider_error_type"),
+            )
             raise AIProviderError("AI_RATE_LIMITED", retry_at=retry_at,
                                   diagnostics={"http_status": 429, "provider": self.provider_id,
-                                               **provider_error})
+                                               **provider_error,
+                                               "rate_limit_headers": rate_limit_headers_from_response(
+                                                   response.headers)})
         if response.status_code in (401, 403):
             raise AIProviderError(
                 "AI_PROVIDER_ACCESS_DENIED",
@@ -111,13 +117,27 @@ class GroqAdapter:
             )
         if not 200 <= response.status_code < 300:
             try:
-                provider_error = safe_provider_error_fields(response.json())
+                error_payload = response.json()
             except (ValueError, TypeError):
-                provider_error = {}
+                error_payload = None
+            provider_error = safe_provider_error_fields(error_payload)
+            diagnostics = {"http_status": response.status_code, "provider": self.provider_id,
+                           **provider_error}
+            rate_headers = rate_limit_headers_from_response(response.headers)
+            if rate_headers:
+                diagnostics["rate_limit_headers"] = rate_headers
+            if (response.status_code == 413
+                    and provider_error.get("provider_error_code") == "rate_limit_exceeded"
+                    and provider_error.get("provider_error_type") == "tokens"):
+                retry_at = retry_at_from_headers(
+                    response.headers,
+                    error_type=provider_error.get("provider_error_type"),
+                )
+                raise AIProviderError("AI_RATE_LIMITED", retry_at=retry_at,
+                                      diagnostics=diagnostics)
             raise AIProviderError(
                 "AI_PROVIDER_UNAVAILABLE",
-                diagnostics={"http_status": response.status_code, "provider": self.provider_id,
-                             **provider_error},
+                diagnostics=diagnostics,
             )
         try:
             payload = response.json()

@@ -1,12 +1,47 @@
 # TrendScout Source Recovery & AI Business Pipeline — Handoff
 
-**Snapshot:** 2026-12-04, 03:02 ICT
-**Goal status:** Incomplete; P1 passes, P2–P4 are partial or blocked, P5–P7 are not complete, and P8 is partial.
+**Initial snapshot:** 2026-12-04, 03:02 ICT (historical baseline; see continuation update below)
+**Current goal status:** Incomplete; see the latest acceptance snapshot below.
 **Application code:** `d5e4a44af0365f74000ca728f01df060ba0feffb`, pushed to `origin/main`.
 **Handoff report:** this file; committed to `main` after the application release.
 **Production:** Vercel deployment `dpl_9WsJxBXGkZdYcFJ96ppsD3Yv63Gz`, READY, production aliases assigned.
 
-## Summary
+## Continuation update — 2026-12-04, Asia/Ho_Chi_Minh
+
+### Current acceptance
+
+| Gate | State | Evidence / remaining work |
+|---|---|---|
+| AI classification | **PASS** | All 850 Wikimedia-eligible records classified across the five existing jobs. |
+| Collection persistence | **PASS** | AI collection and membership state persisted without overriding user-protected records; 102 active AI Collections were used by the Top Hot readback. |
+| Top Hot | **PASS (insufficiency retained)** | 31 cohorts available, 71 insufficient; 398 rankable keywords. `INSUFFICIENT_BASELINE` remains visible. |
+| AI Product Analysis | **PARTIAL** | Five jobs and their empty result payloads persisted; each returned zero recommendations. Current cohorts contain people, media, and political subjects, so product affinity was not asserted without evidence. |
+| Product/report persistence | **PARTIAL** | Analysis job/result records exist; zero Product Opportunity rows were created because no valid recommendations were returned. The dedicated Reports view was not rechecked in the blocked browser session. |
+| Google historical baseline | **PASS (ingestion/persistence)** | 488 saved candidates received 488 versioned algorithm result rows. PostgreSQL readback: 25,599 historical observations across 483 keywords, 302 `AVAILABLE`, 186 `INSUFFICIENT_BASELINE`; five provider-error/no-timeline cases have no invented points. Date span: 2025-11-30 through 2026-11-29. No discovery Fetch was repeated. |
+| Bing recovery | **PARTIAL** | 14 verified receipts, including one safe new continuation query, are persisted and read back with source lineage. The previously ambiguous request remains excluded; 473 candidates remain pending in child job `e19b3620774d2b6deb7bb54f1a8ea6fd`. |
+| Dashboard E2E | **PARTIAL** | Local `/api/v1/runtime` returned HTTP 200, PostgreSQL `AVAILABLE`, 1,420 keywords, scheduler disabled. Offline Chrome/API E2E passed at six viewports, including keyboard/navigation and synthetic pipeline flows. Real Prisma-backed Dashboard viewing remains unverified because Computer Use stopped before safe browser navigation. No Fetch/inference was submitted. |
+| Regression | **PASS** | `verify_offline_readiness.ps1` completed 8/8 steps: 89 focused D6.1B tests, complete unittest regression, golden tests under both hash seeds, `pip check`, JavaScript syntax checks, five offline browser/API E2E scripts, and bounded synthetic storage workloads. |
+
+### Implementation and persistence notes
+
+- Added a bounded SerpApi Google Trends `TIMESERIES` adapter and recovery script. It groups up to five saved candidates per request, uses `geo=US` and `date=today 12-m`, avoids discovery refetch, and stops on quota/provider/transport issues without automatic retries. The baseline compares adjacent four-point windows only within each keyword's own normalized interest series; it is not volume, calibrated growth, or proof of a US audience.
+- SerpApi's official documentation, accessed 2026-12-04, confirms that the Interest Over Time endpoint requires `data_type=TIMESERIES`, supports multiple queries, and returns per-query values under `interest_over_time.timeline_data`. A single `geo` applies to every query; a location filter still does not prove the audience's residence. [SerpApi Google Trends API](https://serpapi.com/google-trends-api), [Interest Over Time](https://serpapi.com/google-trends-interest-over-time).
+- Historical collection used 98 bounded search requests for 488 candidates. Provider payload error/no-timeline cases were retained as insufficient instead of being filled with zero. Request processing had timeouts; the controlled client uses zero retries and work resumed only from saved candidate checkpoints.
+- Bing receipt validation initially found that checkpoint candidate timestamps differed from stored candidate timestamps. Before persistence, all 14 updates were rechecked against PostgreSQL by candidate ID, canonical identity, keyword, source, LIVE mode and eligibility; only the candidate observation timestamp was aligned to the already stored row. Bing's own `fetched_at` and result timestamps were preserved. PostgreSQL readback confirmed 14 VERIFIED records; the unknown candidate remained absent.
+- SerpApi Account API last retained numeric evidence after Google collection was 47 remaining (203 month-to-date, 94/250 current hour). One Bing provider query followed. The subsequent Account API response was received, but the script raised during async close before printing its numeric snapshot. Re-read account quota before any further search; no additional search was issued during persistence/readback.
+- Read-only local runtime probe returned HTTP 200, PostgreSQL `AVAILABLE`, 1,420 keywords; scheduler was disabled. The backend was stopped after the probe.
+- Code/test changes are present locally and are not yet committed: Google timeline adapter/recovery/tests, Bing order-manifest recovery fix/test, AI provider quota/adaptive batching fixes/tests, and a stale offline browser navigation expectation updated to include the existing Reports route. `verify_offline_readiness.ps1` completed all 8/8 steps. No secrets were added. No deployment was performed.
+
+### Remaining acceptance work
+
+1. Regression is complete and passed 8/8 steps; preserve this result in any commit summary.
+2. Establish a safe browser session and finish Dashboard E2E for the current data; do not submit Fetch or inference as part of read-only UI inspection.
+3. Keep Bing's unknown-outcome candidate excluded; read quota before any further SerpApi search and preserve quota for both Google and Bing.
+4. Do not fabricate Product Opportunities. The product gate remains incomplete until eligible, source-supported product recommendations exist and are persisted.
+5. Commit and push the valid changes and verify the remote commit. Overall goal remains incomplete.
+
+## Earlier handoff snapshot
+
 
 The Prisma Postgres cutover is serving the same fresh-start database locally and in Vercel. Production API routing, database availability, AI configuration and health checks return real JSON. A bilingual dashboard label bug was fixed and deployed. Bing recovery code now preserves verified receipts and skips a candidate whose provider outcome is unknown.
 

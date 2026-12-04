@@ -1721,11 +1721,19 @@ class AIService:
                                  or any(isinstance(item, dict)
                                         and item.get("transport_error") == "TIMEOUT"
                                         for item in timeout_attempts))
+                    token_limited = (
+                        diagnostics.get("provider_error_type") == "tokens"
+                        or any(isinstance(item, dict)
+                               and (item.get("provider_error_type") == "tokens"
+                                    or item.get("provider_error_code") == "rate_limit_exceeded"
+                                    and item.get("http_status") == 413)
+                               for item in timeout_attempts)
+                    )
                     split_hint = (
                         exc.code == "AI_INVALID_OUTPUT"
                         and (diagnostics.get("finish_reason") == "length"
                              or diagnostics.get("response_state") == "TRUNCATED")
-                    ) or (exc.code == "AI_PROVIDER_UNAVAILABLE" and timed_out)
+                    ) or (exc.code == "AI_PROVIDER_UNAVAILABLE" and timed_out) or token_limited
                     if exc.code == "AI_INVALID_OUTPUT" or split_hint:
                         self._save_batch_profile(self.config.collection_model,
                                                  provider_latency_ms, valid_output=False,
