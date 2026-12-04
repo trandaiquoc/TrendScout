@@ -395,6 +395,7 @@ class OutputContractTests(unittest.TestCase):
             prompt[0]["content"],
         )
         self.assertIn("return an empty recommendations array", prompt[0]["content"])
+        self.assertIn("product_name must name a concrete physical item", prompt[0]["content"])
 
     def test_recommendation_prompt_has_no_fixed_byte_cutoff(self):
         service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
@@ -610,6 +611,23 @@ class OutputContractTests(unittest.TestCase):
         self.assertEqual(caught.exception.diagnostics["reason_code"], "PRODUCT_ECHOES_KEYWORD")
         self.assertEqual(caught.exception.diagnostics["field_path"],
                          "recommendations[0].product_name")
+
+    def test_recommendation_name_must_be_a_concrete_physical_good(self):
+        for product_name in (
+                "AI-powered export research service",
+                "Sustainable lifestyle solution",
+                "Handwoven tote subscription",
+        ):
+            candidate = deepcopy(self.recommendation())
+            candidate["recommendations"][0]["product_name"] = product_name
+            with self.subTest(product_name=product_name), self.assertRaises(InvalidAIOutput) as caught:
+                validate_recommendations(
+                    candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+                )
+            self.assertEqual(caught.exception.diagnostics["reason_code"],
+                             "NONPHYSICAL_PRODUCT_CONCEPT")
+            self.assertEqual(caught.exception.diagnostics["field_path"],
+                             "recommendations[0].product_name")
 
     def test_recommendation_accepts_a_distinct_physical_product_hypothesis(self):
         accepted = validate_recommendations(

@@ -131,6 +131,30 @@ _UNSUPPORTED_NUMERIC_METRIC = re.compile(
     re.IGNORECASE,
 )
 _NUMERIC_LITERAL = re.compile(r"\b\d{2,}\b")
+_CONCRETE_PHYSICAL_PRODUCT_TYPE = re.compile(
+    r"\b(?:totes?|bags?|backpacks?|baskets?|bottles?|mugs?|cups?|cookware|pans?|pots?|"
+    r"containers?|lunch boxes|chairs?|tables?|shelves|storage units|beds?|mattresses?|"
+    r"lamps?|lights?|rugs?|curtains?|blankets?|pillows?|candles?|ornaments?|"
+    r"shirts?|jackets?|dresses?|trousers|pants|shoes?|sandals?|boots?|scarves?|hats?|"
+    r"jewelry|watches|wallets?|suitcases?|cosmetics?|skincare products?|soaps?|shampoos?|"
+    r"conditioners?|lotions?|cleansers?|"
+    r"coffee beans|tea leaves|chocolates?|snacks?|spices?|food products?|"
+    r"headphones?|earbuds?|speakers?|chargers?|power banks?|smartphones?|mobile phones?|"
+    r"laptops?|tablets?|computers?|game consoles?|game controllers?|vr headsets?|"
+    r"cameras?|drones?|routers?|televisions?|smart tvs?|smartwatches?|solar panels?|generators?|"
+    r"air purifiers?|air fryers?|vacuum cleaners?|robot vacuums?|water filters?|"
+    r"coffee makers?|espresso machines?|blenders?|toasters?|dishwashers?|washing machines?|"
+    r"refrigerators?|ovens?|electric cars?|automobiles?|electric vehicles?|"
+    r"bicycles?|e-bikes?|motorcycles?|scooters?|strollers?|car seats?|pet carriers?|"
+    r"pet toys?|kayaks?|surfboards?|tents?|sleeping bags?|camping stoves?|"
+    r"3d printers?|laser cutters?|cnc machines?)\b",
+    re.IGNORECASE,
+)
+_NONPHYSICAL_PRODUCT_CONCEPT = re.compile(
+    r"\b(?:software|applications?|online services?|platforms?|consulting|consultancy|"
+    r"courses?|e-books?|ebooks?|digital downloads?|webinars?|subscriptions?|SaaS)\b",
+    re.IGNORECASE,
+)
 _UNSUPPORTED_COMMERCIAL_ASSERTION = re.compile(
     r"\bguarantee(?:d)?(?:\s+\w+){0,3}\s+(?:sales?|revenue|buyers?|profits?|margins?)\b|"
     r"\b(?:estimated|projected|forecast|predicted)\s+(?:\w+\s+){0,3}"
@@ -603,6 +627,13 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                     "PRODUCT_ECHOES_KEYWORD", field_path=f"{base_path}.product_name",
                     expected_constraint="concrete_physical_product_distinct_from_keyword",
                 )
+        if (not _CONCRETE_PHYSICAL_PRODUCT_TYPE.search(row["product_name"])
+                or _NONPHYSICAL_PRODUCT_CONCEPT.search(row["product_name"])):
+            raise InvalidAIOutput(
+                "NONPHYSICAL_PRODUCT_CONCEPT",
+                field_path=f"{base_path}.product_name",
+                expected_constraint="name_a_concrete_physical_good_not_a_service_or_digital_product",
+            )
         if not isinstance(refs, list) or not refs:
             raise InvalidAIOutput("MISSING_REFERENCE",
                                   field_path=f"{base_path}.supporting_evidence_ids",

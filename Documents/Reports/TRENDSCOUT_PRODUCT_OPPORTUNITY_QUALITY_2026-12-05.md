@@ -112,3 +112,9 @@ G4 cần một candidate có liên hệ trực tiếp với sản phẩm hữu h
 - Đọc bằng pooled PostgreSQL transaction `REPEATABLE READ READ ONLY`, quét 488 keyword rows `LIVE`, `eligible=1`, có source `google_web_serp`. Đây là số keyword rows trong nguồn Google, không phải số 302 historical result records nêu ở baseline.
 - Dùng assessment sản phẩm và active evidence context hiện tại: 1 keyword khớp loại hàng hữu hình (`mms dark chocolate pretzel flavor`); 0/1 có evidence còn hạn được phép cho Recommendation. Reference Google Trends tiếp tục bị chặn theo Recommendation transfer policy.
 - Không chạy model, không Fetch và không ghi dữ liệu. Kết quả củng cố quyết định giữ G4 `CHƯA ĐẠT` cho tới khi có candidate đủ điều kiện; không hạ eligibility hay source policy để tạo recommendation.
+
+## Cập nhật — validator yêu cầu tên hàng hữu hình cụ thể
+
+- Nâng Recommendation prompt lên `trendscout-product-hypothesis-v11-physical-name`: `product_name` phải gọi tên một mặt hàng hữu hình cụ thể; prompt nêu ví dụ mặt hàng và yêu cầu trả zero recommendation nếu không xác định được loại hàng.
+- Validator giờ từ chối tên dịch vụ/phần mềm/khóa học/đăng ký số và tên ý tưởng chung không chỉ ra mặt hàng. Guard chỉ áp dụng cho Recommendation; không đổi Classification, ranking hay source policy. Prompt version mới tham gia cache digest nên kết quả v10 cũ không được xem là cache của v11.
+- Focused verification: `test_ai_engine.py`, `test_ai_recommendation_transfer_policy.py`, `test_product_eligibility.py` — **105 passed, 36 subtests passed**; Ruff và `py_compile` đều pass. Không có inference live vì hiện chưa có candidate với evidence chuyển hợp lệ; G4 vẫn `CHƯA ĐẠT`.

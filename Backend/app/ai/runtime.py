@@ -50,7 +50,7 @@ from app.sources.ai_transfer_policy import (
 
 STATE_KEY = "trendscout-ai-engine-v1"
 PROMPT_VERSION = "trendscout-semantic-v11-location-evidence"
-RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v10"
+RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v11-physical-name"
 SCHEMA_VERSION = "trendscout-ai-json-v4-compact-classification"
 POLICY_VERSION = "free-source-transfer-public-data-v1"
 STRICT_PRIVATE = "STRICT_PRIVATE"
@@ -2473,7 +2473,9 @@ class AIService:
         system = (
             "Create qualitative product hypotheses for physical goods that could plausibly be manufactured "
             "or sourced in Vietnam and researched for export to the United States. Never recommend the input "
-            "keyword itself as the product. A trend, event, person, company, brand, media title, video game, "
+            "keyword itself as the product. The product_name must name a concrete physical item such as a tote, "
+            "lamp, lunch container, appliance, or phone charger; do not use a service, software, course, or broad lifestyle "
+            "concept as the product. A trend, event, person, company, brand, media title, video game, "
             "software, service, or online platform is not a physical product. Recommend only when a direct, "
             "practical connection to a tangible good is supported by the supplied keyword and evidence; "
             "otherwise return an empty recommendations array. Never infer a product connection from attention "
