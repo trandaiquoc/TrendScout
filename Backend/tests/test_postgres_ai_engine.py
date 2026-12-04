@@ -30,7 +30,10 @@ from app.storage.postgres_atomic_state import PostgresAtomicStateStore
 from app.storage.postgres_connection import postgres_connection
 from app.storage.postgres_migrations import apply_migrations
 
-NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
+# Keep provider evidence current relative to PostgreSQL statement_timestamp().
+# A fixed historical timestamp makes the evidence expire and the integration
+# tests fail as wall-clock time advances.
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
 MODEL_ID = "openai/gpt-oss-20b"
 
 
@@ -69,24 +72,16 @@ class ProposalThenAssignProvider:
         self.inputs.append(request)
         keywords = request["keywords"]
         collections = request["collections"]
-        collection_id = collections[0]["id"] if collections else None
-        payload = {
-            "classifications": [{
-                "keyword_id": item["id"], "collection_id": collection_id,
-                "score": 0.94 if collection_id else 0.25,
-                "reason": "The term fits the supplied topic context.",
-            } for item in keywords],
-            "proposals": [],
-        }
-        if not collections and len(keywords) >= 2:
-            payload["proposals"].append({
-                "name": self.proposal_name,
-                "description": "Topics about recreation and equipment outdoors.",
-                "keyword_ids": [item["id"] for item in keywords],
-                "reason": "The terms describe a coherent outdoor activity topic.",
-                "score": 0.81,
-                "uncertainty": "This is a suggestion that needs user review.",
+        keyword_ids = [item["id"] for item in keywords]
+        payload = {"existing": [], "new": [], "excluded": [], "unclassified": []}
+        if collections:
+            payload["existing"].append({
+                "id": collections[0]["id"], "keywords": keyword_ids,
             })
+        elif len(keyword_ids) >= 2:
+            payload["new"].append({"name": self.proposal_name, "keywords": keyword_ids})
+        else:
+            payload["unclassified"] = keyword_ids
         return json.dumps(payload), {"input_tokens": 12, "output_tokens": 9}, None
 
 
@@ -268,11 +263,11 @@ def test_postgres_reclassification_scope_preview_apply_and_rollback():
         assert applied["mode"] == "APPLIED"
         assert applied["new_assignment_count"] == 2
         assert applied["membership_reconciliation_id"]
-        rows = connection.execute(sql.SQL("SELECT keyword_id,origin FROM {} WHERE collection_id=%s")
+        rows = connection.execute(sql.SQL("SELECT keyword_id,origin,score FROM {} WHERE collection_id=%s")
                                  .format(membership), (collection_id,)).fetchall()
-        assert {(row[0], row[1]) for row in rows} == {
-            (keyword_ids[0], "USER"), (keyword_ids[1], "LOCAL_AI"),
-            (keyword_ids[2], "LOCAL_AI"),
+        assert {(row[0], row[1], row[2]) for row in rows} == {
+            (keyword_ids[0], "USER", None), (keyword_ids[1], "LOCAL_AI", None),
+            (keyword_ids[2], "LOCAL_AI", None),
         }
         replay = service.apply_classification_preview(store, preview["job_id"])
         assert replay == applied
@@ -390,7 +385,9 @@ def test_postgres_ai_proposal_acceptance_and_targeted_reclassification():
         )
         assert reclassified["status"] == "COMPLETED"
         assert {row["keyword_id"] for row in reclassified["assigned"]} == set(keyword_ids)
-        assert reclassified["membership_reconciliation_id"].startswith("reconcile-")
+        # Accepted proposal memberships already match the compact AI result, so
+        # reconciliation must remain a no-op.
+        assert reclassified["membership_reconciliation_id"] is None
         assert provider.calls == 2
         assert connection.execute(sql.SQL("SELECT count(*) FROM {} WHERE origin='LOCAL_AI'")
                                    .format(sql.Identifier(schema, "memberships"))).fetchone()[0] == 2
@@ -488,17 +485,15 @@ def test_public_data_ai_context_includes_only_approved_auto_match_taxonomy():
         assert result["status"] == "COMPLETED", result.get("error_code")
         assert result["assigned"] == [{
             "keyword_id": keyword_ids[0], "collection_id": approved_id,
-            "score": 0.94, "reason": "The term fits the supplied topic context.",
+            "score": None, "reason": "Assigned by compact AI classification.",
         }]
         assert provider.inputs[0]["collections"] == [{
-            "id": approved_id, "name": "Video Games",
-            "description": "Public taxonomy for video games.",
-            "version": 1, "auto_match": True,
+            "id": 1, "name": "Video Games", "auto_match": True,
         }]
-        membership = connection.execute(sql.SQL("SELECT collection_id,origin FROM {} "
+        membership = connection.execute(sql.SQL("SELECT collection_id,origin,score FROM {} "
             "WHERE keyword_id=%s").format(sql.Identifier(schema, "memberships")),
             (keyword_ids[0],)).fetchone()
-        assert tuple(membership) == (approved_id, "LOCAL_AI")
+        assert tuple(membership) == (approved_id, "LOCAL_AI", None)
 
 
 def test_postgres_proposal_edit_and_concurrent_accept_are_atomic_and_idempotent():
@@ -759,10 +754,10 @@ def test_postgres_ai_assignment_revalidates_a_concurrent_user_pin():
                     pinned,score,reason,created_at) VALUES (%s,%s,'USER',1,NULL,'Concurrent pin',%s)""")
                     .format(tables["memberships"]), (collection_id, keyword_id, stamp))
                 keyword = json.loads(messages[1]["content"])["keywords"][0]
-                return json.dumps({"classifications": [{
-                    "keyword_id": keyword["id"], "collection_id": collection["id"],
-                    "score": 0.94, "reason": "The keyword fits this topic.",
-                }], "proposals": []}), {"input_tokens": 12, "output_tokens": 9}, None
+                return json.dumps({
+                    "existing": [{"id": collection["id"], "keywords": [keyword["id"]]}],
+                    "new": [], "excluded": [], "unclassified": [],
+                }), {"input_tokens": 12, "output_tokens": 9}, None
 
         provider = ConcurrentPinProvider()
         service = AIService(PostgresAtomicStateStore(environment, schema=schema),

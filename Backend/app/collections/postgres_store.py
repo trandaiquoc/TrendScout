@@ -1777,8 +1777,10 @@ class PostgresCollectionStore(PostgresCollectionReader):
             raise ValueError("AI_INPUT_CHANGED")
         if (any(not isinstance(row, (tuple, list)) or len(row) != 4
                 or row[1] not in identifiers or not isinstance(row[0], str) or not row[0].strip()
-                or type(row[2]) not in (int, float) or not math.isfinite(row[2])
-                or not 0 <= row[2] <= 1 or not isinstance(row[3], str) for row in assignments)
+                or (row[2] is not None and (
+                    type(row[2]) not in (int, float) or not math.isfinite(row[2])
+                    or not 0 <= row[2] <= 1
+                )) or not isinstance(row[3], str) for row in assignments)
                 or len({row[1] for row in assignments}) != len(assignments)):
             raise ValueError("AI_INPUT_CHANGED")
         stamp = datetime.now(timezone.utc)
@@ -1975,7 +1977,9 @@ class PostgresCollectionStore(PostgresCollectionReader):
             current_assignments = {(row["collection_id"], row["keyword_id"]):
                                    (float(row["score"]) if row["score"] is not None else None,
                                     row["reason"]) for row in current_rows}
-            desired_assignments = {(collection_id, keyword_id): (float(score), str(reason)[:500])
+            desired_assignments = {(collection_id, keyword_id): (
+                float(score) if score is not None else None, str(reason)[:500]
+            )
                                    for collection_id, keyword_id, score, reason in assignments}
             reconcile = current_assignments != desired_assignments
             if reconcile:
