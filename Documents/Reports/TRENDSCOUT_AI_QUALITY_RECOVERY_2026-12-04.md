@@ -140,7 +140,7 @@ The exact report and ledger named by the handoff were added by one safe fast-for
 | Gate | Final result | Evidence / remaining limitation |
 |---|---|---|
 | G1 Analyze all 257 candidates | PASS | Existing proposal/cache audit plus current ID-keyed outcomes cover all 257. The name-overlap reason is a screening result, not proof of semantic equivalence. |
-| G2 Recover eligible candidates from cache | PASS — no old exact hits | The preflight found 0/257 exact current-context cache hits; therefore no old candidate output was eligible for replay. Current cache-only outcome replay was used for the first 200 after their inference completed. |
+| G2 Recover eligible candidates from cache | PASS — no old exact hits | The initial preflight found 0/257 exact current-context hits for the old saved candidate outputs. After current inference completed, exact current-context cached results were available and used for the zero-provider replay recorded below. |
 | G3 Review all 278 unclassified | PASS | All 278 are covered by current ID-keyed outcomes and reasons. |
 | G4 Complete necessary AI reclassification | PASS WITH SCOPE EXCEPTION | All 535 eligible IDs completed. The 45 duplicate and 20 excluded-ID submissions are disclosed above; the excluded submissions returned EXCLUDED with no assignments. |
 | G5 Persist per-record outcomes/reasons | PASS | The ledger has an outcome and reason for all 535 eligible IDs; it distinguishes the cache-only first-batch basis and duplicate IDs. |
@@ -158,3 +158,17 @@ Progress estimate: 94%. Do not report 100% or close the goal while G8 remains PA
 - This fix applies to new previews. The saved 610-row ledger and PostgreSQL job results were not rewritten or reclassified: doing so could trigger provider calls if any exact cache entry were missing. Historical `PROPOSAL_NAME_OVERLAPS_EXISTING_COLLECTION` counts therefore reflect the pre-fix merged-label behavior and cannot be treated as verified active-Collection collisions.
 - Verification: `tests/test_ai_engine.py` and `tests/test_d6_local_live_guard.py` passed (**103 passed, 30 subtests**); Ruff passed for all changed Python modules and tests; `py_compile` passed for the changed runtime/store modules. The PostgreSQL collection integration test was invoked and **skipped** because `TRENDSCOUT_TEST_POSTGRES_URL` is not configured. No production database rows changed in this continuation.
 - G8 remains PARTIAL. The code reporting defect is fixed and covered offline, but PostgreSQL integration verification is unavailable, all pending proposals still need owner review, and the excluded-ID scope exception remains an unresolved acceptance failure. Progress remains **94%**; do not close the goal or report 100%.
+
+### Cache-only replay — corrected reason evidence (2026-12-04)
+
+- Recomputed exact classification cache keys from the current pooled PostgreSQL LIVE context for the 535 eligible recovery IDs. All **535/535** were eligible and had an exact, unexpired cache entry under the current model/input context; no excluded ID was included.
+- Ran preview job `ai_1c9174696bf04fea95d74ae6d7346a59` with provider access disabled. The durable job readback is COMPLETED for 535 records with **0 attempts, 0 provider requests, and 535 unique per-record outcomes**. No Apply was called.
+- The 610-row ledger now retains the original recovery fields and adds separate replay fields for job ID, evidence basis, outcome and current reason code. Coverage is 535/535 eligible records; all 75 historical EXCLUDED rows have blank replay fields. This preserves the earlier decision trail instead of overwriting it.
+- Current replay reason counts are: 223 `PROPOSAL_NAME_OVERLAPS_EXISTING_COLLECTION`, 96 `PROPOSAL_NAME_OVERLAPS_PENDING_PROPOSAL`, 175 `AI_UNCLASSIFIED`, 39 `AI_EXCLUDED`, and 2 `PROPOSAL_MINIMUM_SUPPORT`. The two original cohorts break down as follows:
+  - 257 original `NEW_COLLECTION` candidates: 138 active-Collection overlaps, 46 pending-proposal overlaps, 57 unclassified, 14 excluded, and 2 below minimum support.
+  - 278 original `UNCLASSIFIED` records: 85 active-Collection overlaps, 50 pending-proposal overlaps, 118 unclassified, and 25 excluded.
+- The 96 pending-proposal overlaps include previously saved pending suggestions being screened again in the current context. These are preview outcomes only; they do not withdraw or reject any of the 42 existing PENDING proposals. No Apply or owner decision occurred.
+- Read-only PostgreSQL verification after replay still returns 102 active Collections, 319 memberships, zero memberships for the 535 recovery IDs, 42 pending proposals and 85 accepted proposals. The replay only added durable AI job evidence; it did not change Collection membership or proposal status.
+- G2 and G5 now include exact-cache replay and durable corrected reasons. G4 retains the disclosed 20-ID scope exception. G8 remains PARTIAL: the incident cannot be undone, and the 42 existing proposals remain in owner review. Do not report full acceptance or 100% while the gate table says otherwise.
+
+Progress estimate: **98%**. The remaining acceptance limitation is the disclosed scope exception; all 42 existing proposals are still pending owner review, and no approval or membership change has been inferred.
