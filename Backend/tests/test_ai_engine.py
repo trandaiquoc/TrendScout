@@ -722,6 +722,11 @@ class OutputContractTests(unittest.TestCase):
         )["properties"]["recommendations"]
         self.assertEqual((recommendation["minItems"], recommendation["maxItems"]), (0, 1))
         rec_props = recommendation["items"]["properties"]
+        for field in ("possible_materials", "manufacturing_considerations",
+                      "export_considerations", "competition_risks", "ip_risks",
+                      "regulatory_risks", "research_steps"):
+            with self.subTest(recommendation_list=field):
+                self.assertEqual(rec_props[field]["maxItems"], 2)
         self.assertEqual(rec_props["related_keyword_ids"]["items"]["enum"], ["keyword-a"])
         self.assertEqual(rec_props["supporting_evidence_ids"]["items"]["enum"], ["evidence-a"])
         self.assertTrue(rec_props["supporting_evidence_ids"]["uniqueItems"])

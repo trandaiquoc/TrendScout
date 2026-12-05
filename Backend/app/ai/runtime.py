@@ -50,7 +50,8 @@ from app.sources.ai_transfer_policy import (
 
 STATE_KEY = "trendscout-ai-engine-v1"
 PROMPT_VERSION = "trendscout-semantic-v11-location-evidence"
-RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v14-direct-indirect-ip"
+RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v15-two-items"
+RECOMMENDATION_SCHEMA_VERSION = "trendscout-product-schema-v2-two-items"
 SCHEMA_VERSION = "trendscout-ai-json-v4-compact-classification"
 POLICY_VERSION = "free-source-transfer-public-data-v1"
 STRICT_PRIVATE = "STRICT_PRIVATE"
@@ -2953,7 +2954,8 @@ class AIService:
                                 "evidence_expiry": evidence_expiry,
                                 "constraints": _clean_text(research_constraints, 500),
                                 "model": self.config.recommendation_model,
-                                "prompt": RECOMMENDATION_PROMPT_VERSION, "schema": SCHEMA_VERSION,
+                                "prompt": RECOMMENDATION_PROMPT_VERSION,
+                                "schema": RECOMMENDATION_SCHEMA_VERSION,
                                 "policy": POLICY_VERSION,
                                 "source_policy_digest": source_policy_digest,
                                 "input_contract": INPUT_CONTRACT_VERSION})
@@ -2969,7 +2971,7 @@ class AIService:
             "source_policy_digest": source_policy_digest,
             "input_contract_version": INPUT_CONTRACT_VERSION,
             "prompt_version": RECOMMENDATION_PROMPT_VERSION,
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": RECOMMENDATION_SCHEMA_VERSION,
         }
         request_digest = _digest({"business_digest": cache_digest, "regenerate": bool(regenerate)})
         job = self._new_job(task="recommendations", ids=ids, request_digest=request_digest,

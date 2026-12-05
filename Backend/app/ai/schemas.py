@@ -107,20 +107,20 @@ RECOMMENDATION_SCHEMA = {
                     "consumer_use_case_hypothesis": {"type": "string", "minLength": 1, "maxLength": 300},
                     "commercial_opportunity_hypothesis": {"type": "string", "minLength": 1, "maxLength": 300},
                     "seasonality": {"type": "string", "maxLength": 300},
-                    "possible_materials": {"type": "array", "minItems": 1, "maxItems": 8,
+                    "possible_materials": {"type": "array", "minItems": 1, "maxItems": 2,
                                             "items": {"type": "string", "maxLength": 120}},
-                    "manufacturing_considerations": {"type": "array", "minItems": 1, "maxItems": 8,
+                    "manufacturing_considerations": {"type": "array", "minItems": 1, "maxItems": 2,
                                                       "items": {"type": "string", "maxLength": 300}},
-                    "export_considerations": {"type": "array", "minItems": 1, "maxItems": 8,
+                    "export_considerations": {"type": "array", "minItems": 1, "maxItems": 2,
                                               "items": {"type": "string", "maxLength": 300}},
-                    "competition_risks": {"type": "array", "maxItems": 8,
+                    "competition_risks": {"type": "array", "maxItems": 2,
                                           "items": {"type": "string", "maxLength": 300}},
-                    "ip_risks": {"type": "array", "minItems": 1, "maxItems": 8,
+                    "ip_risks": {"type": "array", "minItems": 1, "maxItems": 2,
                                  "items": {"type": "string", "maxLength": 300}},
-                    "regulatory_risks": {"type": "array", "maxItems": 8,
+                    "regulatory_risks": {"type": "array", "maxItems": 2,
                                           "items": {"type": "string", "maxLength": 300}},
                     "uncertainty": {"type": "string", "minLength": 1, "maxLength": 500},
-                    "research_steps": {"type": "array", "minItems": 1, "maxItems": 8,
+                    "research_steps": {"type": "array", "minItems": 1, "maxItems": 2,
                                        "items": {"type": "string", "maxLength": 300,
                                                   "pattern": r"^.+\?\s*$"}},
                 },
@@ -596,9 +596,9 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                                       expected_constraint=f"utf8_string_{minimum}_to_{maximum}")
         for field, maximum_item_length in item_limits.items():
             values = row[field]
-            if not isinstance(values, list) or len(values) > 8:
+            if not isinstance(values, list) or len(values) > 2:
                 raise InvalidAIOutput("INVALID_LIST_LENGTH_OR_ITEM", field_path=f"{base_path}.{field}",
-                                      expected_constraint="zero_to_eight_items")
+                                      expected_constraint="zero_to_two_items")
             if field in {"possible_materials", "manufacturing_considerations",
                          "export_considerations", "ip_risks", "research_steps"} and not values:
                 raise InvalidAIOutput(
