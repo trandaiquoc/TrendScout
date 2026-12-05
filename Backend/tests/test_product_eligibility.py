@@ -36,6 +36,35 @@ class ProductEligibilityTests(unittest.TestCase):
         self.assertEqual(result["status"], "REVIEW_REQUIRED")
         self.assertFalse(result["recommendation_eligible"])
 
+    def test_approved_indirect_topics_are_candidates_but_unrelated_topics_are_not(self):
+        examples = {
+            "Christmas": "SEASONAL_NEED",
+            "camping": "OUTDOOR_ACTIVITY",
+            "home gardening": "OUTDOOR_ACTIVITY",
+            "pickleball": "OUTDOOR_ACTIVITY",
+            "winter storm": "WEATHER_PREPAREDNESS",
+        }
+        for keyword, opportunity_type in examples.items():
+            with self.subTest(keyword=keyword):
+                result = assess_product_eligibility([], keyword=keyword)
+                self.assertEqual(result["status"], "POTENTIAL_PRODUCT_CATEGORY")
+                self.assertEqual(result["opportunity_type"], "INDIRECT_PRODUCT_OPPORTUNITY")
+                self.assertEqual(result["indirect_opportunity_type"], opportunity_type)
+                self.assertTrue(result["recommendation_eligible"])
+        for keyword in ("a celebrity", "generic festival", "election", "weather"):
+            with self.subTest(keyword=keyword):
+                self.assertFalse(assess_product_eligibility([], keyword=keyword)[
+                    "recommendation_eligible"])
+        for keyword in ("Christmas Vacation (film)", "Christmas music"):
+            with self.subTest(keyword=keyword):
+                self.assertFalse(assess_product_eligibility([], keyword=keyword)[
+                    "recommendation_eligible"])
+
+    def test_direct_opportunity_is_identified_separately(self):
+        result = assess_product_eligibility([], keyword="portable lamp")
+        self.assertEqual(result["opportunity_type"], "DIRECT_PRODUCT_OPPORTUNITY")
+        self.assertIsNone(result["indirect_opportunity_type"])
+
     def test_people_media_events_and_digital_topics_are_not_product_candidates(self):
         for category in (
             "celebrity_public_figures.performers", "entertainment.film",
@@ -54,6 +83,9 @@ class ProductEligibilityTests(unittest.TestCase):
         linked = assess_product_eligibility(["events.festivals"], keyword="portable lamp expo")
         self.assertEqual(linked["status"], "POTENTIAL_PRODUCT_CATEGORY")
         self.assertTrue(linked["recommendation_eligible"])
+        seasonal = assess_product_eligibility(["events.holidays"], keyword="Christmas")
+        self.assertEqual(seasonal["opportunity_type"], "INDIRECT_PRODUCT_OPPORTUNITY")
+        self.assertTrue(seasonal["recommendation_eligible"])
 
     def test_unknown_and_mixed_topics_require_review(self):
         self.assertEqual(assess_product_eligibility([])["status"], "REVIEW_REQUIRED")

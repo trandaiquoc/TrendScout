@@ -2128,6 +2128,7 @@ export const vi = {
   "reports.ip-trademark-risks": "Rủi ro sở hữu trí tuệ và nhãn hiệu",
   "reports.candidate-screen": "Sàng lọc mức phù hợp sản phẩm",
   "reports.candidate-status": "{keyword_id}: {status} · {reason}",
+  "reports.opportunity-type": "Loại cơ hội",
   "reports.analysis-eligible": "Bằng chứng phù hợp cho Product Analysis",
   "reports.analysis-blocked": "Chặn Product Analysis: {reason}",
   "reports.candidate-ip-risk": "Kiểm tra sở hữu trí tuệ / nhãn hiệu: {risk}",

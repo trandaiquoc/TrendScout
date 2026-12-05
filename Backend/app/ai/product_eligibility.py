@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-ASSESSMENT_VERSION = "product-opportunity-v5"
+ASSESSMENT_VERSION = "product-opportunity-v6"
 
 _NON_PRODUCT_ROOTS = frozenset({
     "celebrity_public_figures", "entertainment", "news_politics",
@@ -54,6 +54,28 @@ _TANGIBLE_KEYWORD = re.compile(
     re.IGNORECASE,
 )
 
+# Narrow approved topic families with a plausible consumer-goods bridge.
+# Eligibility permits hypothesis generation; it does not imply demand.
+_INDIRECT_OPPORTUNITY_RULES = (
+    ("SEASONAL_NEED", re.compile(
+        r"\b(?:christmas|halloween|thanksgiving|easter|hanukkah|diwali|lunar new year)\b",
+        re.IGNORECASE,
+    )),
+    ("OUTDOOR_ACTIVITY", re.compile(
+        r"\b(?:camping|backpacking|hiking|home gardening|vegetable gardening|"
+        r"pickleball|kayaking|fishing)\b", re.IGNORECASE,
+    )),
+    ("WEATHER_PREPAREDNESS", re.compile(
+        r"\b(?:winter storm|blizzard|ice storm|extreme cold|heat wave|heatwave)\b",
+        re.IGNORECASE,
+    )),
+)
+_NON_PRODUCT_KEYWORD_HINT = re.compile(
+    r"\b(?:film|movie|song|album|music|television series|tv series|episode|"
+    r"video game|esports|election|politician|actor|actress|celebrity)\b",
+    re.IGNORECASE,
+)
+
 
 def assess_product_eligibility(categories, *, keyword="") -> dict:
     """Assess whether a classified topic is suitable for product inference.
@@ -70,20 +92,29 @@ def assess_product_eligibility(categories, *, keyword="") -> dict:
                    if item in _NON_PRODUCT_CATEGORIES or item.split(".", 1)[0] in _NON_PRODUCT_ROOTS]
     physical = [item for item in normalized if item in _PHYSICAL_PRODUCT_CATEGORIES]
     event_topics = [item for item in normalized if item.split(".", 1)[0] in _REVIEW_REQUIRED_ROOTS]
-    tangible_keyword = bool(isinstance(keyword, str) and _TANGIBLE_KEYWORD.search(keyword))
+    safe_keyword = keyword if isinstance(keyword, str) else ""
+    tangible_keyword = bool(_TANGIBLE_KEYWORD.search(safe_keyword))
+    keyword_names_non_product = bool(_NON_PRODUCT_KEYWORD_HINT.search(safe_keyword))
+    indirect_kind = (None if keyword_names_non_product else next(
+        (kind for kind, pattern in _INDIRECT_OPPORTUNITY_RULES
+         if pattern.search(safe_keyword)), None))
     if non_product and physical:
         status = "REVIEW_REQUIRED"
         reason = "MIXED_PHYSICAL_AND_NONPHYSICAL_CLASSIFICATION"
     elif non_product:
         status = "NOT_PRODUCT_CANDIDATE"
         reason = "TOPIC_IS_NONPHYSICAL_OR_IP_DEPENDENT"
-    elif event_topics and not (physical or tangible_keyword):
-        status = "REVIEW_REQUIRED"
-        reason = "EVENT_TOPIC_REQUIRES_DIRECT_PRODUCT_LINK"
     elif physical or tangible_keyword:
         status = "POTENTIAL_PRODUCT_CATEGORY"
         reason = ("CLASSIFIED_TANGIBLE_PRODUCT_CATEGORY" if physical
                   else "KEYWORD_NAMES_A_TANGIBLE_PRODUCT_TYPE")
+    elif indirect_kind:
+        status = "POTENTIAL_PRODUCT_CATEGORY"
+        reason = ("APPROVED_SEASONAL_OR_EVENT_PRODUCT_LINK" if event_topics
+                  else "APPROVED_INDIRECT_CONSUMER_PRODUCT_LINK")
+    elif event_topics:
+        status = "REVIEW_REQUIRED"
+        reason = "EVENT_TOPIC_REQUIRES_DIRECT_PRODUCT_LINK"
     else:
         status = "REVIEW_REQUIRED"
         reason = "NO_DIRECT_TANGIBLE_PRODUCT_CLASSIFICATION"
@@ -93,6 +124,9 @@ def assess_product_eligibility(categories, *, keyword="") -> dict:
         "reason_code": reason,
         "supporting_categories": normalized,
         "physical_product_categories": physical,
+        "opportunity_type": ("DIRECT_PRODUCT_OPPORTUNITY" if physical or tangible_keyword
+                             else "INDIRECT_PRODUCT_OPPORTUNITY" if indirect_kind else None),
+        "indirect_opportunity_type": indirect_kind,
         "non_product_categories": non_product,
         "ip_trademark_risks": [
             "Check trademark, copyright, publicity, and licensing rights before product use.",

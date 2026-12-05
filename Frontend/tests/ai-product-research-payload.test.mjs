@@ -47,6 +47,10 @@ test('product recommendations use selected saved signals and expose supporting e
   assert.match(reports, /job\.report_result\?\.evidence_scope/);
   assert.match(reports, /candidate\.product_analysis_eligible === true/);
   assert.match(reports, /candidate\.analysis_reason_code/);
+  assert.match(reports, /candidate\.opportunity_type/);
+  assert.match(reports, /candidate\.indirect_opportunity_type/);
+  assert.match(english, /"reports\.opportunity-type"/);
+  assert.match(vietnamese, /"reports\.opportunity-type"/);
   assert.match(reports, /reports\.analysis-eligible/);
   assert.match(reports, /reports\.analysis-blocked/);
   assert.match(english, /"reports\.analysis-eligible"/);

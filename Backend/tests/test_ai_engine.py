@@ -2465,7 +2465,7 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(regenerated["lineage"]["model_provider"]["generation_id"], "gen-mock-2")
         self.assertEqual(len(provider.calls), 2)
         assessment = first["recommendations"][0]["opportunity_assessment"]
-        self.assertEqual(assessment["version"], "product-opportunity-v5")
+        self.assertEqual(assessment["version"], "product-opportunity-v6")
         self.assertIn(assessment["trend_attention"]["status"], {
             "MEASURED_TREND_SIGNAL", "SOURCE_ATTENTION_ONLY", "NO_CURRENT_TREND_EVIDENCE",
         })
@@ -2496,6 +2496,25 @@ class AIServiceTests(unittest.TestCase):
                          "NOT_CALLED_NO_ELIGIBLE_PRODUCT_CANDIDATES")
         self.assertEqual(result["candidate_assessments"][0]["status"], "NOT_PRODUCT_CANDIDATE")
         self.assertEqual(result["evidence_scope"][0]["keyword_id"], "film-topic")
+
+    def test_indirect_product_topic_with_current_allowed_evidence_reaches_model(self):
+        service, provider, store, _atomic = self.build(
+            responses=[recommendation_response], keywords=[{
+                "id": "christmas-topic", "keyword": "Christmas", "categories": [],
+            }],
+        )
+
+        result = service.recommend(
+            store, ["christmas-topic"], idempotency_key="indirect-christmas",
+        )
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(result["candidate_assessments"][0]["opportunity_type"],
+                         "INDIRECT_PRODUCT_OPPORTUNITY")
+        self.assertEqual(result["candidate_assessments"][0]["indirect_opportunity_type"],
+                         "SEASONAL_NEED")
+        self.assertEqual(result["recommendations"][0]["product_name"], "Handwoven market tote")
 
     def test_product_library_saves_verified_job_result_without_inference_and_keeps_edits_separate(self):
         service, provider, store, _atomic = self.build(responses=[recommendation_response])
