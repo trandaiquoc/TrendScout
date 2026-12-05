@@ -155,3 +155,26 @@ G4 cần một candidate có liên hệ trực tiếp với sản phẩm hữu h
 | G8 — Regression/business acceptance | PASS | Python **108 passed**; frontend contract **1 passed**; Ruff, `py_compile`, JS syntax và `git diff --check` pass; browser/API acceptance hoàn tất. |
 
 **Tiến độ:** `[100%]` — các gate yêu cầu đã hoàn tất; giới hạn local-runtime được ghi nhận ở trên.
+
+## Follow-up — targeted SERP Product Acceptance (2026-12-05)
+
+**Trạng thái follow-up:** Chưa nghiệm thu LIVE SERP Product Analysis. Follow-up này không làm lại các gate Goal 09 đã PASS ở trên.
+
+### Quota snapshot — một lần kiểm tra
+
+- SerpApi Account API được đọc một lần lúc `2026-12-05T05:05:04.430985Z`: monthly limit **250**, used **240**, remaining **10**; current-hour searches **0/250**; provider renewal/reset **2026-12-11**. Account API là endpoint quota metadata, không phải Search request. [SerpApi Account API](https://serpapi.com/account-api)
+- Application policy cấu hình Google daily **6**, monthly **180**, cross-machine reserve **6**. Shared coordination ledger lúc kiểm tra ghi global cycle **240/244** (trong đó Google allocation **3**, Bing allocation **51**, và 186 usage chưa attribution theo source); Google cycle **3/122**, Google daily **0/6**, global daily **0/9**. Đây là application accounting, tách biệt provider remaining.
+- Một-request campaign dự kiến nằm trong provider reserve remainder (10−6=4) và application source allowance, nhưng chỉ admission guard trong production runtime mới có thể cho phép attempt sau khi reconcile quota. Không dùng quota suy đoán để bypass guard. Không phát sinh Google Search/Bing Search request trong follow-up.
+
+### Candidate và evidence eligibility
+
+- `mms dark chocolate pretzel flavor` là candidate **DIRECT_PRODUCT_OPPORTUNITY** vì chỉ ra snack vật lý. Điều đó không chứng minh quyền sản xuất hàng mang nhãn M&M’s; chỉ có thể nghiên cứu giả thuyết nhóm hàng chocolate-coated pretzels không phụ thuộc thương hiệu sau khi xem xét IP/trademark.
+- Evidence đang lưu cho candidate này là Google Trends discovery. Theo Recommendation transfer guard hiện tại, Google Trends không được gửi cho Product Analysis. Không có Google Search receipt gắn đúng keyword ID/query; 50 Bing receipts lưu trước đó không xác minh candidate này và không được chuyển sang keyword khác. Các Google Search receipt lịch sử còn lại cũng thuộc query không liên quan.
+- Candidate `Christmas` có LIVE Wikimedia attention và đã được model phân tích trong Goal 09; Cloudflare trả zero recommendations hợp lệ. Kết quả đó vẫn là attention-only/zero recommendation, không phải xác minh SERP, không phải bằng chứng purchase demand và không thay thế targeted analysis yêu cầu ở follow-up này.
+
+### Nguyên nhân chặn và gate outcome
+
+- Kiểm tra API implementation cho thấy `POST /api/v1/fetches` chỉ nhận source/mode; chọn `google_web_serp` chạy Google Trends discovery trước, không nhận keyword ID đã lưu làm target. Vì vậy dùng route đó sẽ vi phạm yêu cầu không Full Fetch. Route Product Analysis hiện có chỉ nhận keyword IDs và tuân transfer policy; nó không thể tạo/persist Google SERP receipt. Không có targeted Google verification endpoint/job hiện hành.
+- Không gọi provider Search hoặc AI cho follow-up này, không ghi receipt giả, không tạo Product Idea/Report mới và không thay dữ liệu PostgreSQL. Không có implementation bug trong eligibility/transfer guard được phát hiện; guard đang chặn đúng Google Trends. Thiếu capability là targeted, approval-guarded Google SERP workflow cho một persisted candidate, không phải quota exhaustion.
+- A1 **BLOCKED — missing targeted workflow**. A2 **BLOCKED — chưa có Google Search evidence hợp lệ để transfer**; guard itself vẫn giữ đúng policy. A3 **NOT RUN for targeted input**; Goal 09 live zero-output record không được tính thay. A4 **NOT APPLICABLE — không có recommendation mới**, không có Product Idea/Report persistence mới để xác minh. A5 giữ nguyên kết quả production browser acceptance đã ghi ở Goal 09; không có runtime data mới trong follow-up. A6 **NOT APPLICABLE — không đổi code**, vì vậy không chạy regression.
+- Evidence/capability cần bổ sung để tiếp tục mà không lặp scan: một owner-approved targeted operation nhận đúng persisted `keyword_id`, dựng exact-query/US/en Google SERP context, qua production source approval và `PublicAdmission` quota guard, lưu receipt `LIVE/VERIFIED` cùng keyword/query/provider/result/collection/expiry lineage, và chỉ sau đó gọi Product Analysis bằng input policy-valid. Cần giữ giới hạn một query cho candidate được chọn; không dùng Google Trends evidence thay thế.
