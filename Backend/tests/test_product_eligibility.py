@@ -59,6 +59,20 @@ class ProductEligibilityTests(unittest.TestCase):
             with self.subTest(keyword=keyword):
                 self.assertFalse(assess_product_eligibility([], keyword=keyword)[
                     "recommendation_eligible"])
+        for keyword in (
+            "nfl thanksgiving eve game ratings",
+            "snoop dogg christmas special",
+        ):
+            with self.subTest(keyword=keyword):
+                result = assess_product_eligibility([], keyword=keyword)
+                self.assertEqual(result["status"], "REVIEW_REQUIRED")
+                self.assertFalse(result["recommendation_eligible"])
+
+        # A concrete item can still pass the direct-product path when the
+        # query also names a sports league or seasonal event.
+        direct = assess_product_eligibility([], keyword="nfl football helmet")
+        self.assertEqual(direct["opportunity_type"], "DIRECT_PRODUCT_OPPORTUNITY")
+        self.assertTrue(direct["recommendation_eligible"])
 
     def test_direct_opportunity_is_identified_separately(self):
         result = assess_product_eligibility([], keyword="portable lamp")

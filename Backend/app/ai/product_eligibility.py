@@ -72,7 +72,10 @@ _INDIRECT_OPPORTUNITY_RULES = (
 )
 _NON_PRODUCT_KEYWORD_HINT = re.compile(
     r"\b(?:film|movie|song|album|music|television series|tv series|episode|"
-    r"video game|esports|election|politician|actor|actress|celebrity)\b",
+    r"video game|esports|election|politician|actor|actress|celebrity|"
+    r"nfl|nba|nhl|mlb|ncaa|game ratings?|match ratings?|tv ratings?|"
+    r"television ratings?|broadcast ratings?|holiday special|christmas special|"
+    r"thanksgiving special|halloween special|easter special)\b",
     re.IGNORECASE,
 )
 
