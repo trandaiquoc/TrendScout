@@ -50,7 +50,7 @@ from app.sources.ai_transfer_policy import (
 
 STATE_KEY = "trendscout-ai-engine-v1"
 PROMPT_VERSION = "trendscout-semantic-v11-location-evidence"
-RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v13-direct-indirect"
+RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v14-direct-indirect-ip"
 SCHEMA_VERSION = "trendscout-ai-json-v4-compact-classification"
 POLICY_VERSION = "free-source-transfer-public-data-v1"
 STRICT_PRIVATE = "STRICT_PRIVATE"
@@ -2485,6 +2485,8 @@ class AIService:
             "alone. Do not use protected names, logos, likenesses, or fictional elements in a proposed product. "
             "If the product would depend on a person, brand, franchise, game, media property, or event rights, "
             "return no recommendation. Every recommendation must name a target consumer hypothesis in "
+            "ip_risks must contain at least one concise, product-specific rights or clearance check; "
+            "when no protected element is evident, state that names, logos, and protected designs still need review. "
             "consumer_segment; prefix it with 'Unvalidated research hypothesis:' or include 'potential', "
             "'hypothesis', 'unvalidated', 'to be validated', or 'validate through research'. Never state a buyer "
             "segment as an observed audience. Keep why_this_product focused on the physical product fit supported "

@@ -389,6 +389,7 @@ class OutputContractTests(unittest.TestCase):
         self.assertIn("A commerce event may support one adjacent tangible good only when its",
                       prompt[0]["content"])
         self.assertIn("Every recommendation must name a target consumer hypothesis", prompt[0]["content"])
+        self.assertIn("ip_risks must contain at least one concise", prompt[0]["content"])
         self.assertIn("a distinct commercial_opportunity_hypothesis", prompt[0]["content"])
         self.assertIn("make each item an actual question ending in '?'", prompt[0]["content"])
         self.assertIn(
