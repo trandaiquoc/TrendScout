@@ -50,6 +50,7 @@ _MAX_TERMINAL_STATUS_RECEIPT_BYTES = 1_000_000
 OWNER_FRESH_ACCEPTANCE_MARKER = "D6_FOUR_SOURCE_FRESH_V1"
 MANUAL_SOURCE_REFRESH_MARKER = "VERCEL_OPERATOR_AUTHENTICATED_MANUAL_REFRESH_V1"
 _CLOCK_REGRESSION_TOLERANCE = timedelta(seconds=5)
+_INTERNAL_LEDGER_QUOTA_POOLS = frozenset({"google_rss"})
 
 
 class AdmissionDenied(Exception):
@@ -1119,6 +1120,33 @@ class PublicAdmission:
                                 or not isinstance(evidence_source, str)
                                 or key not in state["quota"]):
                             raise AdmissionDenied("STATE_INVALID")
+
+            if self.require_quota_evidence:
+                for pool_name in _INTERNAL_LEDGER_QUOTA_POOLS & self._pools.keys():
+                    limit = self._pools[pool_name]
+                    pool_state = verifications[pool_name]
+                    for period, request_cap, cost_cap in (
+                            ("daily", limit.daily_requests, limit.daily_cost_units),
+                            ("monthly", limit.monthly_requests, limit.monthly_cost_units)):
+                        current = pool_state[period]
+                        key = current.get("window")
+                        if (current.get("status") == "VERIFIED"
+                                or not isinstance(key, str)):
+                            continue
+                        usage = state["quota"].get(key, {"requests": 0, "cost": 0})
+                        if not isinstance(usage, dict):
+                            raise AdmissionDenied("QUOTA_EVIDENCE_INVALID")
+                        requests, cost = usage.get("requests"), usage.get("cost")
+                        if (type(requests) is not int or type(cost) is not int
+                                or requests < 0 or cost < 0
+                                or requests > request_cap or cost > cost_cap):
+                            raise AdmissionDenied("QUOTA_EVIDENCE_INVALID")
+                        # This pool counts only TrendScout's durable RSS attempts.
+                        # It does not represent a provider-wide quota or billing meter.
+                        self._store_quota_window_evidence(
+                            state, pool_name, period, key, requests, cost,
+                            "trendscout_guarded_ledger_v1", now,
+                        )
 
             # Existing counters without matching verification remain preserved
             # but cannot be used as proof that the ledger is complete.

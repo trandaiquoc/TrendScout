@@ -82,6 +82,54 @@ def test_cutover_preserves_history_and_requires_new_pool_evidence():
     ) == ()
 
 
+def test_rss_internal_quota_uses_exact_preserved_ledger_after_cutover():
+    store = _MemoryStore()
+    previous, current = _policies()
+    old_admission = PublicAdmission(
+        store, previous, state_key=GOOGLE_STATE_KEY, require_quota_evidence=True,
+    )
+    old_admission.initialize_operational_state(now=NOW)
+    store.state["quota"]["google_rss:day:2026-12-06"] = {
+        "requests": 1, "cost": 1,
+    }
+    store.state["quota"]["google_rss:month:2026-12"] = {
+        "requests": 4, "cost": 4,
+    }
+    new_admission = PublicAdmission(
+        store, current, state_key=GOOGLE_STATE_KEY, require_quota_evidence=True,
+    )
+
+    new_admission.migrate_legacy_google_bulk_cutover(
+        previous, authorization_note="GOAL_AUTHORIZED_GOOGLE_BULK_CUTOVER_V1",
+        now=NOW,
+    )
+    new_admission.initialize_operational_state(now=NOW)
+    quota = new_admission.quota_runtime_snapshot(
+        ["google_rss"], now=NOW,
+    )["pools"]["google_rss"]
+
+    assert quota["daily"]["status"] == "VERIFIED"
+    assert quota["daily"]["used"] == 1
+    assert quota["monthly"]["status"] == "VERIFIED"
+    assert quota["monthly"]["used"] == 4
+
+
+def test_rss_internal_quota_fresh_ledger_records_exact_zero_usage():
+    store = _MemoryStore()
+    _previous, current = _policies()
+    admission = PublicAdmission(
+        store, current, state_key=GOOGLE_STATE_KEY, require_quota_evidence=True,
+    )
+
+    admission.initialize_operational_state(now=NOW)
+    quota = admission.quota_runtime_snapshot(["google_rss"], now=NOW)["pools"]["google_rss"]
+
+    assert quota["daily"]["status"] == "VERIFIED"
+    assert quota["daily"]["used"] == 0
+    assert quota["monthly"]["status"] == "VERIFIED"
+    assert quota["monthly"]["used"] == 0
+
+
 def test_cutover_refuses_active_jobs_and_unrecognized_policy():
     store = _MemoryStore()
     previous, current = _policies()
