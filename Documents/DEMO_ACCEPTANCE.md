@@ -3,8 +3,8 @@
 Cập nhật: 2026-12-06
 Nhánh: `codex/trendscout-bulk-data-rebuild`
 Checkpoint ban đầu: `92a5396079de9c88bfbef28037b84c17938a4a29`
-`origin/main` lúc tiếp tục: `52cfae9bb70432bc5ce126e71a0404543ebfd4a4`; đã fast-forward tới `e48b9e43eed1b06dcccfba3a328ae9ad8f90f35d`.
-Production deployment: `dpl_714figCgTVDJgW63zyFjPNHqSssW`, READY, alias `trend-scout-mu.vercel.app`.
+`origin/main` lúc tiếp tục: `52cfae9bb70432bc5ce126e71a0404543ebfd4a4`; đã fast-forward tới `f8ec223d54e43997e1a2350e7d4112232ff541b8`.
+Production deployment: `dpl_Be2ai4WQAvQ5JthS9TGfooF9D11A`, READY from commit `f8ec223d54e43997e1a2350e7d4112232ff541b8`, alias `trend-scout-mu.vercel.app`; root and runtime HTTP 200, PostgreSQL AVAILABLE.
 
 ## Phạm vi nghiệp vụ và kiến trúc hiện hành
 
