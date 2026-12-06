@@ -58,18 +58,21 @@ Local `.env` tối thiểu hiện còn (chỉ liệt kê tên):
 | G4 Wikipedia compatibility | 5% | PASS | Giữ nguyên adapter. Snapshot LIVE còn hợp lệ trong retention: 1.000 records, collected 2026-12-04, observation 2026-12-01. Không Fetch lặp. |
 | G5 Algorithms + PostgreSQL | 15% | PASS | Hot/Trend expected-outcome regression và replay Google bulk LIVE đã lưu đạt; 47 keywords, 3 supported / 44 insufficient, Top Hot không phát HOT giả, Trending không tạo Rising thiếu evidence. Raw metrics và lý do giữ được. PostgreSQL test service riêng không được cấu hình; replay đọc dữ liệu persisted hiện hữu. |
 | G6 AI + Product Recommendations | 10% | BLOCKED | Transfer Google chưa được phê duyệt; recommendation rỗng không tính positive acceptance. |
-| G7 Cleanup | 15% | IN PROGRESS | Legacy Google/Bing SERP, SerpApi, YouTube video-search flows và phần lớn tài liệu cũ đã xóa. Một commit cleanup trước đó ghi 639 files changed; lịch sử cleanup gồm 501 tracked file delete và 418 tài liệu/báo cáo cũ. Local ENV đã giảm. Còn Vercel ENV/deployment xác minh và full-tree cleanup audit. |
+| G7 Cleanup | 15% | IN PROGRESS | Legacy Google/Bing SERP, SerpApi, YouTube video-search flows và phần lớn tài liệu cũ đã xóa. Một commit cleanup trước đó ghi 639 files changed; lịch sử cleanup gồm 501 tracked file delete và 418 tài liệu/báo cáo cũ. Local ENV đã giảm. Còn Vercel ENV/deployment xác minh; Firestore fallback code vẫn có consumer có điều kiện, nên chưa thể xóa các adapter/runtime đó. |
 | G8 Frontend + Dashboard | 10% | NOT ACCEPTED | Giao diện hiện hành tiếng Việt/light mặc định; chưa nghiệm thu end-to-end production. |
-| G9 Full regression + Production E2E | 10% | NOT ACCEPTED | Chạy regression focused sau thay đổi. Full final suite và Production E2E chưa thực hiện; production hiện ở deployment trước cutover. |
+| G9 Full regression + Production E2E | 10% | FAIL | Full Backend suite chạy một lần: 1.329 passed, 89 skipped, 17 failed (fixture/quota pool cũ); Frontend 113 passed. Sau khi sửa, toàn bộ nhóm bị ảnh hưởng đạt 102 passed, 9 skipped, 26 subtests; không chạy full lần hai. Production chưa deploy/có E2E. |
 
 **Tiến độ acceptance: 20%** (G4 + G5). Không cộng điểm cho request PARTIAL, cache-only hoặc code chỉ mới triển khai.
 
 ## Regression, cleanup và checkpoint
 
-- Sau các sửa đổi receipt/pool fixtures: `tests/test_d5_distributed_worker.py` + `tests/test_d5_public_admission.py`: **81 passed**; focused terminal receipt tests **2 passed**; Ruff focused và `git diff --check` PASS.
-- Các focused regression trước checkpoint: trend/Top Hot, AI, BigQuery handler/policy, PostgreSQL composition, Vercel policy sync đều đã chạy; full regression phải chạy một lần ở cuối sau khi hoàn tất thay đổi.
-- HEAD khi bắt đầu checkpoint: `6e6f5ddbb5cdeb243d25783cf695cae67542ca6f`; `origin/main`: `52cfae9bb70432bc5ce126e71a0404543ebfd4a4`. Branch `codex/trendscout-bulk-data-rebuild`; thay đổi receipt/policy/test hiện chưa commit/push.
-- Production domain: https://trend-scout-mu.vercel.app/. Chưa redeploy hoặc xác minh flow production; HTTP 200/deployment READY một mình không đủ nghiệm thu. Browser CDP `127.0.0.1:9223` lần kiểm tra trước không kết nối được.
+- Focused regression cuối cho policy, Fetch, PostgreSQL, migration và các adapter liên quan: **102 passed, 9 skipped, 26 subtests**; Ruff trên file sửa đổi và `git diff --check` PASS. Full-tree Ruff vẫn báo **1.351 findings** ở legacy files; không chạy auto-fix hàng loạt.
+- Full Backend suite chạy một lần trên trạng thái trước sửa fixture: **1.329 passed, 89 skipped, 17 failed, 1.137 subtests**. Các lỗi được khoanh vào quota pool fixtures/legacy SERP assertions, đã sửa và nhóm ảnh hưởng focused PASS. Theo giới hạn nghiệm thu, không chạy full suite lần hai; G9 vì vậy FAIL.
+- Frontend `node --test tests/*.test.mjs`: **113 passed, 0 failed**.
+- Final code commit: `7e50a19` (`Finalize bulk TrendScout pipeline acceptance fixes`), branch `codex/trendscout-bulk-data-rebuild`, đã push lên `origin`. Tài liệu acceptance hiện hành được cập nhật sau commit. `origin/main` vẫn là base `52cfae9bb70432bc5ce126e71a0404543ebfd4a4` khi nhận task. Commit code: 40 files, **1.193 insertions / 530 deletions** gồm code, tests, docs và config; tổng tracked cleanup so với base gồm 501 file delete. Optional dependency `fastembed==0.9.1` và các SerpApi adapters/tests đã loại bỏ. Không tính số dòng này là LOC production.
+- Documents được rút gọn về 4 tài liệu còn hiệu lực; acceptance hiện tập trung trong trang này. Một commit cleanup trước ghi 639 files changed; lịch sử tổng hợp gồm 418 tài liệu/báo cáo cũ đã xóa. Giữ rights, security, deletion và migration evidence cần thiết.
+- Vercel project hiện chỉ có ENV target Production; các key/model/source approval và Firestore smoke variables cũ vẫn còn. Integration MCP không hỗ trợ xóa Vercel ENV; Vercel CLI chưa cài. Chưa xóa biến trước khi bản cutover đạt LIVE acceptance.
+- Production domain: https://trend-scout-mu.vercel.app/. Chưa redeploy hoặc xác minh flow production; HTTP 200/deployment READY một mình không đủ nghiệm thu. Browser CDP `127.0.0.1:9223` lần kiểm tra trước không kết nối được. Không deploy lên Production vì credential BigQuery đã bị lộ trong output công cụ ở một bước trước; chưa thể xác minh việc owner rotate key và cập nhật Vercel secret.
 - PostgreSQL retention giữ 7 ngày. Historical provider observations chỉ được giữ tính từ lúc thu thập và theo source policy.
 - Source credential đã từng xuất hiện ngoài repo trong output của phiên làm việc trước; trước LIVE/redeploy tiếp theo phải thay key tại owner/provider và cập nhật secret manager. Không ghi lại hoặc sử dụng giá trị đó trong báo cáo.
 
@@ -79,6 +82,7 @@ Local `.env` tối thiểu hiện còn (chỉ liệt kê tên):
 - Bing/YouTube chưa cung cấp hoặc chưa xác minh được contract phù hợp; không tạo dữ liệu giả.
 - G6 cần source-transfer rights được chấp thuận cho dữ liệu thích hợp và product evidence đủ mạnh.
 - Production chưa deploy cutover; Vercel Development/Preview/Production ENV inventory cần được xác minh khi replacement ready.
+- Firestore request-scoped fallback còn được main/router gọi khi PostgreSQL runtime flag tắt; Production hiện được cấu hình PostgreSQL, nhưng fallback này phải được gỡ trước khi có thể nghiệm thu yêu cầu loại bỏ Firebase runtime.
 - G9 cần final isolated full regression, deployed production Fetch và E2E đến retention cleanup.
 
 ## References
