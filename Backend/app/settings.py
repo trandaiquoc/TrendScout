@@ -79,8 +79,6 @@ class Settings:
     query_plan_version: int
     query_request_budget_per_source: int
     http_policy: HttpPolicy
-    google_cloud_project: str | None
-    google_wif_audience: str | None = field(repr=False)
     operator_token: str | None = field(repr=False)
     read_password: str | None = field(repr=False)
     lock_path: str
@@ -88,7 +86,6 @@ class Settings:
     wikimedia_user_agent: str
     allowed_fetch_operations: frozenset[str]
     public_fetch_enabled: bool = False
-    vercel_shared_live_enabled: bool = False
     postgres_runtime_enabled: bool = False
     public_fetch_deadline_seconds: float = 60.0
     scheduler_enabled: bool = False
@@ -129,8 +126,6 @@ class Settings:
             raise ValueError("Run cooldown must be between 0 and 86400 seconds")
         if type(self.public_fetch_enabled) is not bool:
             raise ValueError("Public Fetch setting must be boolean")
-        if type(self.vercel_shared_live_enabled) is not bool:
-            raise ValueError("Vercel shared LIVE setting must be boolean")
         if type(self.postgres_runtime_enabled) is not bool:
             raise ValueError("PostgreSQL runtime setting must be boolean")
         local_postgres_live_fetch = (
@@ -145,21 +140,8 @@ class Settings:
             or self.read_only
             or self.run_mode != "live"
             or self.public_fetch_enabled and not local_postgres_live_fetch
-            or self.vercel_shared_live_enabled
         ):
             raise ValueError("PostgreSQL runtime requires a writable LIVE local or Vercel profile")
-        if self.vercel_shared_live_enabled and (
-            self.environment_profile != "vercel"
-            or self.read_only
-            or self.run_mode != "live"
-            or self.public_fetch_enabled
-            or self.google_cloud_project != "trendscout-192e4"
-            or self.google_wif_audience != (
-                "//iam.googleapis.com/projects/556422620769/locations/global/"
-                "workloadIdentityPools/trendscout-vercel/providers/vercel-production"
-            )
-        ):
-            raise ValueError("Vercel shared LIVE requires the pinned production WIF identity")
         if (
             isinstance(self.public_fetch_deadline_seconds, bool)
             or not isinstance(self.public_fetch_deadline_seconds, (int, float))
@@ -169,10 +151,7 @@ class Settings:
         if self.public_fetch_enabled and not (
             self.environment_profile in {"local", "test"}
             and not self.read_only
-            and (
-                self.run_mode == "synthetic" and not self.google_cloud_project
-                or local_postgres_live_fetch
-            )
+            and (self.run_mode == "synthetic" or local_postgres_live_fetch)
         ):
             raise ValueError(
                 "Public Fetch requires a local synthetic profile or loopback PostgreSQL LIVE runtime"
@@ -184,7 +163,6 @@ class Settings:
             or self.run_mode != "synthetic"
             or not self.public_fetch_enabled
             or self.read_only
-            or self.google_cloud_project
             or not self.operator_token
             or len(self.operator_token) < 24
         ):
@@ -306,9 +284,6 @@ class Settings:
         public_fetch_enabled = _boolean(
             environment, "TREND_SCOUT_PUBLIC_FETCH_ENABLED", False
         )
-        vercel_shared_live_enabled = _boolean(
-            environment, "TREND_SCOUT_VERCEL_SHARED_LIVE_ENABLED", False
-        )
         postgres_runtime_enabled = _boolean(
             environment, "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED", False
         )
@@ -355,8 +330,6 @@ class Settings:
             query_plan_version=query_plan.version,
             query_request_budget_per_source=query_plan.query_request_budget_per_source,
             http_policy=http_policy,
-            google_cloud_project=environment.get("GOOGLE_CLOUD_PROJECT") or None,
-            google_wif_audience=environment.get("GOOGLE_WIF_AUDIENCE") or None,
             operator_token=operator_token,
             read_password=environment.get("TREND_SCOUT_READ_PASSWORD") or None,
             lock_path=lock_path,
@@ -366,7 +339,6 @@ class Settings:
             wikimedia_user_agent=user_agent,
             allowed_fetch_operations=allowed_fetch_operations,
             public_fetch_enabled=public_fetch_enabled,
-            vercel_shared_live_enabled=vercel_shared_live_enabled,
             postgres_runtime_enabled=postgres_runtime_enabled,
             public_fetch_deadline_seconds=public_fetch_deadline_seconds,
             scheduler_enabled=scheduler_enabled,

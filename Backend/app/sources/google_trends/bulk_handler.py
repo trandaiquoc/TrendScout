@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 from datetime import date, datetime, timezone
 
-from app.algorithms.trend_state import ALGORITHM_VERSION as TREND_ALGORITHM_VERSION
 from app.algorithms.trend_state import classify_google_bulk_records
 from app.analysis.keyword_identity import normalize_keyword_text
 from app.jobs.public_admission import AdmissionDenied
@@ -73,7 +73,23 @@ class GoogleTrendsBulkHandler:
             return result
         cached = self._cached_result()
         if cached is not None:
-            return cached
+            rss_coverage = (cached.get("coverage", {}).get("providers", {})
+                            if isinstance(cached.get("coverage"), dict) else {})
+            rss_status = (rss_coverage.get("google_trends_rss", {}).get("status")
+                          if isinstance(rss_coverage, dict)
+                          and isinstance(rss_coverage.get("google_trends_rss"), dict)
+                          else None)
+            if rss_status == "SUCCESS":
+                return cached
+            if context.request_metadata.get("cache_only") is True:
+                return _failure("CACHE_ONLY_MISS")
+            context.heartbeat()
+            rss_result = await self._fetch_rss(context)
+            result = _combine_cached_bigquery_with_rss(
+                cached, rss_result, fetched_at=self.utcnow(),
+            )
+            self._cache_result(result)
+            return result
         if context.request_metadata.get("cache_only") is True:
             return _failure("CACHE_ONLY_MISS")
 
@@ -144,8 +160,6 @@ class GoogleTrendsBulkHandler:
             return None
         result = _reanalyze_cached_result(result)
         output = {**result, "delivery_state": "CACHED",
-                  "shared_cache_state": "CACHED",
-                  "shared_cache_fetched_at": cached.get("fetched_at"),
                   "provider_request_count": 0}
         coverage = dict(output.get("coverage", {}))
         coverage["cached_provider_request_count"] = coverage.get("provider_request_count", 0)
@@ -265,13 +279,24 @@ class GoogleTrendsBulkHandler:
             code = getattr(error, "code", None)
             if not isinstance(code, str) or not code:
                 code = "GOOGLE_RSS_REQUEST_FAILED"
+            diagnostic = getattr(error, "diagnostic", None)
             started_at = getattr(self.rss_gateway, "last_provider_request_started_at", None)
-            return {"status": "FAILED", "error_code": code,
+            failure = {"status": "FAILED", "error_code": code,
                     "provider_request_count": (
                         int(started_at is not None) if hasattr(
                             self.rss_gateway, "last_provider_request_started_at"
                         ) else None
                     ), "records": []}
+            if isinstance(diagnostic, dict):
+                for key in ("phase", "http_status", "exception_class", "bytes_received",
+                            "response_size_limit"):
+                    value = diagnostic.get(key)
+                    if value is not None:
+                        failure[f"failure_{key}" if key == "phase" else key] = value
+                reason = diagnostic.get("error_code")
+                if isinstance(reason, str):
+                    failure["failure_reason"] = reason
+            return failure
         if not receipt:
             return {"status": "FAILED", "error_code": "GOOGLE_RSS_RECEIPT_MISSING",
                     "provider_request_count": 1, "records": []}
@@ -500,6 +525,74 @@ def _combine(bigquery_result, rss_result, *, fetched_at):
     return result
 
 
+def _combine_cached_bigquery_with_rss(cached, rss_result, *, fetched_at):
+    """Refresh RSS against a still-fresh BigQuery snapshot without another BQ request."""
+    records = {
+        record["canonical_keyword_identity"]: copy.deepcopy(record)
+        for record in cached.get("records", [])
+        if isinstance(record, dict)
+        and isinstance(record.get("canonical_keyword_identity"), str)
+    }
+    for rss_record in rss_result.get("records", []):
+        keyword, normalized = _normalize_keyword(rss_record.get("canonical_keyword"))
+        identity = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        record = records.setdefault(identity, _new_record(keyword, identity, fetched_at))
+        record["trend_clusters"].extend(rss_record.get("trend_clusters", []))
+        record["google_trends_rss"] = {
+            "source_url": "https://trends.google.com/trending/rss?geo=US",
+            "region": "US",
+            "language": "en",
+            "provider_data_at": rss_record.get("provider_data_at"),
+            "fetched_at": rss_record.get("fetched_at"),
+            "trend_clusters": rss_record.get("trend_clusters", []),
+            "limitations": ["LIMITED_FEED_SAMPLE", "TRAFFIC_BUCKET_NOT_SEARCH_VOLUME"],
+        }
+        record["provider_ids"] = list(dict.fromkeys(
+            [*record.get("provider_ids", []), "google_trends_rss"]
+        ))
+
+    normalized_records = sorted(
+        records.values(), key=lambda item: item["canonical_keyword"].casefold()
+    )
+    previous_coverage = cached.get("coverage")
+    coverage = copy.deepcopy(previous_coverage) if isinstance(previous_coverage, dict) else {}
+    providers = coverage.get("providers")
+    providers = copy.deepcopy(providers) if isinstance(providers, dict) else {}
+    bigquery = providers.get("google_bigquery")
+    if isinstance(bigquery, dict):
+        bigquery["delivery_state"] = "CACHED"
+        bigquery["provider_request_count"] = 0
+    rss_coverage = _rss_coverage(rss_result)
+    rss_coverage["delivery_state"] = (
+        "FRESH" if rss_result.get("status") in {"SUCCESS", "PARTIAL"}
+        else "UNAVAILABLE"
+    )
+    providers["google_trends_rss"] = rss_coverage
+    coverage["providers"] = providers
+    rss_requests = rss_result.get("provider_request_count", 0)
+    coverage["provider_request_count"] = rss_requests
+    bq_status = bigquery.get("status") if isinstance(bigquery, dict) else None
+    rss_status = rss_result.get("status")
+    status = ("SUCCESS" if bq_status == "SUCCESS" and rss_status == "SUCCESS"
+              else "PARTIAL" if bq_status == "SUCCESS"
+              and rss_status in {"SUCCESS", "PARTIAL", "FAILED"} else "FAILED")
+    flags = set(cached.get("quality_flags", []))
+    if rss_status == "SUCCESS":
+        flags.discard("RSS_DATA_UNAVAILABLE")
+    flags.update(rss_coverage.get("quality_flags", []))
+    return {
+        "status": status,
+        "data_mode": "LIVE",
+        "delivery_state": ("FRESH" if rss_status in {"SUCCESS", "PARTIAL"}
+                           else "CACHED"),
+        "records": normalized_records,
+        "record_count": len(normalized_records),
+        "coverage": coverage,
+        "quality_flags": sorted(flags),
+        "provider_request_count": rss_requests,
+    }
+
+
 def _new_record(keyword, identity, fetched_at):
     timestamp = (fetched_at.astimezone(timezone.utc).isoformat()
                  if fetched_at.tzinfo is not None else fetched_at.replace(
@@ -628,8 +721,6 @@ def _reanalyze_cached_result(result):
     return {
         **result,
         "records": updated_records,
-        "analysis_replayed_from_bulk_history": True,
-        "analysis_algorithm_version": TREND_ALGORITHM_VERSION,
     }
 
 
@@ -653,7 +744,7 @@ def _parse_date(value):
 
 
 def _rss_coverage(result):
-    return {
+    coverage = {
         "status": result.get("status", "FAILED"),
         "error_code": result.get("error_code"),
         "provider_data_at": result.get("provider_data_at"),
@@ -668,6 +759,12 @@ def _rss_coverage(result):
         "quality_flags": (["RSS_LIMITED_COVERAGE"]
                            if result.get("status") == "SUCCESS" else ["RSS_DATA_UNAVAILABLE"]),
     }
+    for key in ("failure_phase", "failure_reason", "exception_class", "http_status",
+                "bytes_received", "response_size_limit"):
+        value = result.get(key)
+        if value is not None:
+            coverage[key] = value
+    return coverage
 
 
 def _failure(error_code):

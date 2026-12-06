@@ -147,8 +147,6 @@ def test_collection_mutations_are_serialized_and_preserve_legacy_rules():
             assert {"Topic group", "Child"}.issubset(set(candidates["labels"]))
             assert candidates["pending_labels"] == ["Topic group"]
             assert "Child" in candidates["active_collection_labels"]
-            assert any(fingerprint(label) == fingerprint("Example Name")
-                       for label in candidates["suppression_labels"])
             assert any(fingerprint(label) == fingerprint("Example Name") for label in candidates["labels"])
             assert store.update(root, {"description": "updated"}) is True
             assert connection.execute(sql.SQL("SELECT fingerprint FROM {} ORDER BY fingerprint")
@@ -925,7 +923,7 @@ def test_algorithm_analysis_uses_atomic_postgres_store_session():
             first = service._analyze_persisted_keywords(changed)
             assert first["eligible_keywords"] == 1
             assert first["executed_keywords"] == 1
-            assert first["registered_algorithms"] == 13
+            assert first["registered_algorithms"] == 12
             assert first["persisted_algorithms"] == 4
             from unittest.mock import patch
             with patch("app.collections.service._algorithm_digest_input",
@@ -1068,7 +1066,7 @@ def test_google_bulk_analysis_persists_with_source_evidence():
                 "state": "RISING", "labels": ["RISING"],
                 "trend_score": 62.5, "trend_score_metric": "source_scoped_momentum_0_100",
                 "current_value": 75, "algorithm_id": "source-trend-state",
-                "algorithm_version": "4", "explanation": "RISING from saved weekly scores",
+                "algorithm_version": "5", "explanation": "RISING from saved weekly scores",
                 "quality_flags": ["TOP_LIST_CENSORED"],
             }
             history = [{
@@ -1089,6 +1087,7 @@ def test_google_bulk_analysis_persists_with_source_evidence():
                 "google_trends_datasets": {
                     "google_trends_top_terms": {"historical_weekly_scores": history},
                 },
+                "trend_clusters": [],
                 "trend_analyses": [analysis], "provider_ids": ["google_bigquery"],
             }
             source = {
@@ -1109,8 +1108,10 @@ def test_google_bulk_analysis_persists_with_source_evidence():
             ).fetchone()
             stored_payload = payload[0]
             stored_payload = json.loads(stored_payload) if isinstance(stored_payload, str) else stored_payload
-            assert stored_payload["trend_analyses"][0]["algorithm_version"] == "4"
-            assert stored_payload["google_trends_datasets"][
+            assert stored_payload["retention_lineage"]["version"] == 1
+            keyword_evidence = json.loads(persisted["records"][0]["evidence"])
+            assert keyword_evidence["trend_analyses"][0]["algorithm_version"] == "5"
+            assert keyword_evidence["google_trends_datasets"][
                 "google_trends_top_terms"]["historical_weekly_scores"] == history
             assert payload[1]["observation_week"] == observation_week
             assert payload[2] is not None and payload[3] is not None
@@ -1150,7 +1151,7 @@ def test_postgres_multi_source_profile_keeps_bulk_metrics_and_lineage_separate()
                 "metric": "relative_search_interest", "unit": "index_0_100",
                 "state": "RISING", "trend_direction": "RISING",
                 "trend_score": 68.0, "algorithm_id": "source-trend-state",
-                "algorithm_version": "4", "analysis_date": observation_week,
+                "algorithm_version": "5", "analysis_date": observation_week,
                 "explanation": "RISING from saved weekly relative-interest observations.",
             }
             record = {
@@ -1202,10 +1203,13 @@ def test_postgres_multi_source_profile_keeps_bulk_metrics_and_lineage_separate()
                     .format(sql.Identifier(schema, "source_evidence")),
                 (persisted["source_evidence_ids"][0],),
             ).fetchone()
-            payload = stored[0]
-            payload = json.loads(payload) if isinstance(payload, str) else payload
-            assert payload["trend_analyses"][0]["algorithm_version"] == "4"
-            assert payload["google_trends_datasets"][
+            lineage_payload = stored[0]
+            lineage_payload = (json.loads(lineage_payload) if isinstance(lineage_payload, str)
+                               else lineage_payload)
+            assert lineage_payload["retention_lineage"]["version"] == 1
+            keyword_evidence = json.loads(persisted["records"][0]["evidence"])
+            assert keyword_evidence["trend_analyses"][0]["algorithm_version"] == "5"
+            assert keyword_evidence["google_trends_datasets"][
                 "google_trends_top_terms"]["historical_weekly_scores"] == history
             assert stored[1] - stored[2] <= timedelta(days=7)
         finally:

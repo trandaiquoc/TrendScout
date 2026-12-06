@@ -31,7 +31,7 @@ from app.api.health import router as health_router
 from app.api.runs import router as runs_router
 from app.api.scheduler import router as scheduler_router
 from app.collections.entity_context import WikimediaEntityContextResolver
-from app.composition import build_run_service, read_only_storage
+from app.composition import build_run_service
 from app.local_live_guard import LocalLiveGuard
 from app.observability.postgres_diagnostics import (
     RequestCorrelationMiddleware,
@@ -60,6 +60,10 @@ from app.sources.catalog import (
 )
 
 _logger = logging.getLogger(__name__)
+
+
+def _postgres_read_storage_unavailable(_oidc_token):
+    raise ValueError("PostgreSQL analysis storage is not configured")
 _SAFE_EXCEPTION_CLASS = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 _SAFE_EXCEPTION_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _VERCEL_STATIC_API_TIMING_ROUTES = frozenset({
@@ -107,8 +111,7 @@ async def _run_local_retention_sweeper(cleanup, *, sleep=asyncio.sleep):
 
 def _is_vercel_shared_live_request(settings, method, path, *, enabled):
     if (settings.environment_profile != "vercel" or not enabled
-            or not (settings.vercel_shared_live_enabled
-                    or getattr(settings, "vercel_postgres_runtime_enabled", False))):
+            or not getattr(settings, "vercel_postgres_runtime_enabled", False)):
         return False
     method = method.upper()
     return (
@@ -142,35 +145,6 @@ def _is_vercel_shared_live_request(settings, method, path, *, enabled):
 
 def _is_vercel_fetch_submission(method, path):
     return method.upper() == "POST" and path == "/api/v1/fetches"
-
-
-def _vercel_collection_snapshot_required(method, path):
-    """Limit the large SQLite restore to routes that actually read or write it."""
-    method = method.upper()
-    if method in {"GET", "HEAD"}:
-        return (
-            path == "/api/v1/runtime"
-            or path.startswith("/api/v1/analytics/")
-            or path == "/api/v1/algorithms/results"
-            or path == "/api/v1/collections"
-            or path.startswith("/api/v1/collections/")
-            or path == "/api/v1/datasets/latest"
-            or path.startswith("/api/v1/datasets/latest/")
-            or path == "/api/v1/dashboard/bootstrap"
-        )
-    if method in {"POST", "PATCH", "PUT", "DELETE"}:
-        return (
-            path == "/api/v1/collections"
-            or path.startswith("/api/v1/collections/")
-            or _is_vercel_fetch_collections_recovery(path)
-        )
-    return False
-
-
-def _vercel_collection_read_composition_required(method, path):
-    """Use the read-only Collections context instead of building source workers."""
-    return (method.upper() in {"GET", "HEAD"}
-            and _vercel_collection_snapshot_required(method, path))
 
 
 def _vercel_postgres_lightweight_read_request(method, path):
@@ -260,19 +234,6 @@ def _default_run_history_projection_request(scope):
             "q": "", "status": "", "mode": "", "limit": "20", "offset": "0",
         }.items())
     )
-
-
-def _vercel_fetch_read_composition_required(method, path):
-    """Avoid constructing provider adapters for durable Fetch metadata reads."""
-    if method.upper() not in {"GET", "HEAD"}:
-        return False
-    parts = path.split("/")
-    fetch_status = (
-        len(parts) == 5 and parts[:3] == ["", "api", "v1"]
-        and parts[3] == "fetches" and re.fullmatch(r"[a-f0-9]{32}", parts[4])
-    )
-    return (fetch_status or path == "/api/v1/runs/history"
-            or path.startswith("/api/v1/runs/history/"))
 
 
 def _vercel_fetch_submission_read_context_required(method, path, headers):
@@ -473,14 +434,11 @@ def _persists_vercel_collections(method, path):
 class VercelSharedLiveMiddleware:
     """Keep the selected shared storage and provider resources alive for a request."""
 
-    def __init__(self, app, *, settings, enabled, client_factory=None, context_factory=None,
-                 postgres_environment=None, postgres_schema="trendscout",
-                 postgres_context_factory=None):
+    def __init__(self, app, *, settings, enabled, postgres_environment=None,
+                 postgres_schema="trendscout", postgres_context_factory=None):
         self.app = app
         self.settings = settings
         self.enabled = enabled
-        self.client_factory = client_factory
-        self.context_factory = context_factory
         self.postgres_environment = postgres_environment
         self.postgres_schema = postgres_schema
         self.postgres_context_factory = postgres_context_factory
@@ -514,323 +472,16 @@ class VercelSharedLiveMiddleware:
                 await response(scope, receive, send)
                 return
 
-        if getattr(self.settings, "vercel_postgres_runtime_enabled", False):
-            await self._serve_postgres(scope, receive, send)
-            return
-
-        oidc_token = request.headers.get("x-vercel-oidc-token")
-        if not oidc_token:
+        if not getattr(self.settings, "vercel_postgres_runtime_enabled", False):
             response = JSONResponse(
-                {"detail": {"code": "FIRESTORE_IDENTITY_REQUIRED"}},
-                status_code=401,
-                headers={"Cache-Control": "no-store"},
-            )
-            await response(scope, receive, send)
-            return
-
-        request_started_at = perf_counter()
-        client_ready_at = None
-        composition_started_at = None
-        composition_ready_at = None
-        try:
-            if self.client_factory is None:
-                from app.storage.vercel_identity import firestore_client_for_request
-                client = firestore_client_for_request(oidc_token, settings=self.settings)
-            else:
-                client = self.client_factory(oidc_token)
-            client_ready_at = perf_counter()
-        except Exception as error:
-            _logger.error(
-                "Vercel Firestore client construction failed exception_class=%s",
-                _safe_exception_class(error),
-            )
-            response = JSONResponse(
-                {"detail": {"code": "FIRESTORE_IDENTITY_REJECTED"}},
-                status_code=403,
-                headers={"Cache-Control": "no-store"},
-            )
-            await response(scope, receive, send)
-            return
-
-        context_manager = None
-        context_entered = False
-        try:
-            context_factory = self.context_factory
-            use_default_context = context_factory is None
-            use_collection_read_context = False
-            use_fetch_read_context = False
-            use_fetch_submission_context = False
-            use_fetch_recovery_context = False
-            if context_factory is None:
-                if _vercel_fetch_submission_read_context_required(
-                    scope.get("method", ""), scope.get("path", ""),
-                    scope.get("headers", ()),
-                ):
-                    from app.orchestration.vercel_fetch_read_composition import (
-                        vercel_fetch_read_composition,
-                    )
-                    context_factory = vercel_fetch_read_composition
-                    use_fetch_read_context = True
-                    use_fetch_submission_context = True
-                elif _vercel_fetch_collection_recovery_read_context_required(
-                    scope.get("method", ""), scope.get("path", "")
-                ):
-                    from app.orchestration.vercel_fetch_read_composition import (
-                        vercel_fetch_read_composition,
-                    )
-                    context_factory = vercel_fetch_read_composition
-                    use_fetch_read_context = True
-                    use_fetch_recovery_context = True
-                elif _vercel_fetch_read_composition_required(
-                    scope.get("method", ""), scope.get("path", "")
-                ):
-                    from app.orchestration.vercel_fetch_read_composition import (
-                        vercel_fetch_read_composition,
-                    )
-                    context_factory = vercel_fetch_read_composition
-                    use_fetch_read_context = True
-                elif _vercel_collection_read_composition_required(
-                    scope.get("method", ""), scope.get("path", "")
-                ):
-                    from app.orchestration.vercel_collection_read_composition import (
-                        vercel_collection_read_composition,
-                    )
-                    context_factory = vercel_collection_read_composition
-                    use_collection_read_context = True
-                else:
-                    from app.orchestration.vercel_wikimedia_live_composition import (
-                        vercel_shared_live_composition,
-                    )
-                    context_factory = vercel_shared_live_composition
-            request_method = scope.get("method", "")
-            request_path = scope.get("path", "")
-            defer_collection_snapshot = (
-                _is_vercel_fetch_collection_action(request_method, request_path)
-                or not _vercel_collection_snapshot_required(request_method, request_path)
-            )
-            context_options = {"user_agent": self.settings.wikimedia_user_agent}
-            if use_default_context:
-                context_options["defer_collection_snapshot"] = defer_collection_snapshot
-                if use_fetch_read_context:
-                    history_read = (
-                        request_path == "/api/v1/runs/history"
-                        or request_path.startswith("/api/v1/runs/history/")
-                    )
-                    run_history_projection_only = (
-                        request_method.upper() == "GET"
-                        and _default_run_history_projection_request(scope)
-                    )
-                    context_options["read_latest_dataset_summary"] = (
-                        not use_fetch_submission_context
-                    )
-                    context_options["restore_collection_snapshot"] = (
-                        history_read and not run_history_projection_only
-                    )
-                    context_options["allow_collection_restore"] = (
-                        history_read or use_fetch_recovery_context
-                    )
-                    context_options["run_history_projection_only"] = (
-                        run_history_projection_only
-                    )
-                elif use_collection_read_context:
-                    context_options["latest_dataset_summary_only"] = (
-                        request_method.upper() == "GET"
-                        and request_path == "/api/v1/datasets/latest"
-                    )
-                    context_options["dashboard_bootstrap_only"] = (
-                        request_method.upper() == "GET"
-                        and _default_dashboard_bootstrap_request(scope)
-                    )
-                    context_options["analytics_overview_only"] = (
-                        request_method.upper() == "GET"
-                        and request_path == "/api/v1/analytics/overview"
-                    )
-                    context_options["collection_workbench_only"] = (
-                        request_method.upper() == "GET"
-                        and request_path == "/api/v1/collections"
-                        and scope.get("query_string", b"") == b""
-                    )
-                    context_options["algorithm_results_only"] = (
-                        request_method.upper() == "GET"
-                        and _algorithm_results_projection_request(scope)
-                    )
-                else:
-                    context_options["capability_metadata_request"] = (
-                        request_method.upper() == "GET"
-                        and request_path == "/api/v1/capabilities"
-                    )
-            composition_started_at = perf_counter()
-            context_manager = context_factory(client, **context_options)
-            distributed = await context_manager.__aenter__()
-            composition_ready_at = perf_counter()
-            context_entered = True
-        except Exception as error:
-            _logger.error(
-                "Vercel shared LIVE composition failed exception_class=%s",
-                _safe_exception_class(error),
-            )
-            await _close_request_client(client)
-            response = JSONResponse(
-                {"detail": {"code": "SHARED_FETCH_UNAVAILABLE"}},
+                {"detail": {"code": "POSTGRES_RUNTIME_REQUIRED"}},
                 status_code=503,
                 headers={"Cache-Control": "no-store"},
             )
             await response(scope, receive, send)
             return
 
-        state = scope.setdefault("state", {})
-        state["distributed_public_fetch"] = (
-            None if use_collection_read_context else distributed
-        )
-        state["collection_service"] = getattr(distributed, "collection_service", None)
-        state["ai_service"] = getattr(distributed, "ai_service", None)
-        state["latest_dataset_summary_available"] = getattr(
-            distributed, "latest_dataset_summary_available", False
-        )
-        state["latest_dataset_summary"] = getattr(
-            distributed, "latest_dataset_summary", None
-        )
-        state["dashboard_bootstrap_available"] = getattr(
-            distributed, "dashboard_bootstrap_available", False
-        )
-        state["dashboard_bootstrap"] = getattr(
-            distributed, "dashboard_bootstrap", None
-        )
-        state["analytics_overview_available"] = getattr(
-            distributed, "analytics_overview_available", False
-        )
-        state["analytics_overview"] = getattr(
-            distributed, "analytics_overview", None
-        )
-        state["collection_workbench_available"] = getattr(
-            distributed, "collection_workbench_available", False
-        )
-        state["collection_workbench"] = getattr(
-            distributed, "collection_workbench", None
-        )
-        state["algorithm_results_available"] = getattr(
-            distributed, "algorithm_results_available", False
-        )
-        state["algorithm_results"] = getattr(
-            distributed, "algorithm_results", None
-        )
-        state["run_history_projection_available"] = getattr(
-            distributed, "run_history_projection_available", False
-        )
-        state["run_history_projection"] = getattr(
-            distributed, "run_history_projection", None
-        )
-        state["public_fetch_source_ids"] = tuple(sorted(
-            getattr(distributed, "available_sources", {"wikimedia_pageviews_top_per_country"})
-        ))
-
-        async def send_no_store(message):
-            if message.get("type") == "http.response.start":
-                finished_at = perf_counter()
-                route = _vercel_timing_route(scope, self.app)
-                status_code = message.get("status")
-                if type(status_code) is not int:
-                    status_code = 0
-                _logger.info(
-                    "Vercel Shared LIVE request timing method=%s route=%s status_code=%d "
-                    "client_setup_ms=%d composition_ms=%d handler_ms=%d total_ms=%d",
-                    scope.get("method", "UNKNOWN"), route, status_code,
-                    _elapsed_milliseconds(request_started_at, client_ready_at),
-                    _elapsed_milliseconds(composition_started_at, composition_ready_at),
-                    _elapsed_milliseconds(composition_ready_at, finished_at),
-                    _elapsed_milliseconds(request_started_at, finished_at),
-                )
-                headers = [
-                    (name, value) for name, value in message.get("headers", [])
-                    if name.lower() != b"cache-control"
-                ]
-                headers.append((b"cache-control", b"no-store"))
-                message = {**message, "headers": headers}
-            await send(message)
-
-        try:
-            is_collection_write = _persists_vercel_collections(
-                scope.get("method", ""), scope.get("path", "")
-            )
-            is_fetch_action = _is_vercel_fetch_collection_action(
-                scope.get("method", ""), scope.get("path", "")
-            )
-            if is_fetch_action:
-                # Keep replay/continuation invocations alive for their bounded
-                # source slice and, on the terminal slice, Collections and
-                # snapshot persistence. The first Fetch POST deliberately has
-                # no BackgroundTask so its durable job ID can return promptly.
-                messages = []
-
-                async def capture_fetch_response(message):
-                    messages.append(message)
-
-                try:
-                    await self.app(scope, receive, capture_fetch_response)
-                except Exception as error:
-                    _logger.error(
-                        "Vercel Fetch execution failed failure_phase=REQUEST_EXECUTION exception_class=%s",
-                        _safe_exception_class(error),
-                    )
-                    response = JSONResponse(
-                        {"detail": {"code": "FETCH_EXECUTION_FAILED"}},
-                        status_code=503,
-                        headers={"Cache-Control": "no-store"},
-                    )
-                    await response(scope, receive, send)
-                    return
-
-                # Source checkpoints and shared provider caches commit to their
-                # Firestore stores inside each slice. The larger Collections
-                # SQLite snapshot is needed after terminal Fetch processing.
-                needs_snapshot = not (
-                    _is_vercel_fetch_submission(
-                        scope.get("method", ""), scope.get("path", "")
-                    )
-                    and getattr(distributed, "firestore_shared_live", False)
-                    and not getattr(request.state, "vercel_fetch_snapshot_required", False)
-                ) and not (
-                    _is_vercel_fetch_collections_recovery(scope.get("path", ""))
-                    and getattr(request.state, "vercel_fetch_snapshot_unchanged", False)
-                )
-                if needs_snapshot:
-                    persistence_error = await _save_vercel_collection_snapshot(
-                        distributed, failure_code="COLLECTIONS_PERSISTENCE_FAILED"
-                    )
-                    if persistence_error is not None:
-                        await persistence_error(scope, receive, send)
-                        return
-                for message in messages:
-                    await send_no_store(message)
-                return
-
-            if not is_collection_write:
-                await self.app(scope, receive, send_no_store)
-                return
-
-            # A mutation must not report success until the request-local SQLite
-            # working copy has been committed to the shared Firestore snapshot.
-            messages = []
-
-            async def capture(message):
-                messages.append(message)
-
-            await self.app(scope, receive, capture)
-            persistence_error = await _save_vercel_collection_snapshot(
-                distributed, failure_code="COLLECTIONS_PERSISTENCE_FAILED"
-            )
-            if persistence_error is not None:
-                await persistence_error(scope, receive, send)
-                return
-            for message in messages:
-                await send_no_store(message)
-        finally:
-            if context_entered:
-                try:
-                    await context_manager.__aexit__(None, None, None)
-                except Exception:
-                    _logger.error("Vercel shared LIVE cleanup failed")
-            await _close_request_client(client)
+        await self._serve_postgres(scope, receive, send)
 
     async def _serve_postgres(self, scope, receive, send):
         """Serve a request against PostgreSQL without Firestore identity or snapshots."""
@@ -966,8 +617,6 @@ def create_app(
     local_live_opt_in: bool = False,
     local_live_context_factory=None,
     scheduler_store=None,
-    vercel_firestore_client_factory=None,
-    vercel_live_context_factory=None,
     vercel_postgres_environment=None,
     vercel_postgres_schema=None,
     vercel_postgres_context_factory=None,
@@ -996,7 +645,6 @@ def create_app(
                 or run_mode != "live"
                 or read_only
                 or settings.read_only
-                or settings.google_cloud_project
                 or settings.public_fetch_enabled and not settings.postgres_runtime_enabled
                 or os.environ.get("VERCEL")):
             raise ValueError(
@@ -1078,14 +726,10 @@ def create_app(
                 or not isinstance(resolved_postgres_schema, str)
                 or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", resolved_postgres_schema)):
             raise ValueError("PostgreSQL runtime requires one validated PostgreSQL configuration")
-        if settings.environment_profile == "vercel":
-            if (vercel_firestore_client_factory is not None
-                    or vercel_live_context_factory is not None):
-                raise ValueError("Vercel PostgreSQL runtime cannot use Firestore composition")
-        elif (settings.environment_profile != "local" or not local_live_opt_in
-              or os.environ.get("VERCEL") or vercel_firestore_client_factory is not None
-              or vercel_live_context_factory is not None
-              or vercel_postgres_context_factory is not None):
+        if (settings.environment_profile != "vercel"
+                and (settings.environment_profile != "local" or not local_live_opt_in
+                     or os.environ.get("VERCEL")
+                     or vercel_postgres_context_factory is not None)):
             raise ValueError("Local PostgreSQL runtime requires the guarded local LIVE app")
         from app.storage.postgres_connection import PostgresConnectionError
         from app.storage.postgres_runtime import initialize_postgres_runtime_defaults
@@ -1337,10 +981,8 @@ def create_app(
     application.state.read_storage_factory = (
         read_storage_factory
         if read_storage_factory is not None
-        else lambda oidc_token: read_only_storage(oidc_token, settings=settings)
+        else _postgres_read_storage_unavailable
     )
-    application.state.vercel_firestore_client_factory = vercel_firestore_client_factory
-    application.state.vercel_live_context_factory = vercel_live_context_factory
     application.state.vercel_postgres_context_factory = vercel_postgres_context_factory
     if settings.postgres_runtime_enabled:
         from app.scheduling.postgres import PostgresScheduleStore
@@ -1444,8 +1086,6 @@ def create_app(
             VercelSharedLiveMiddleware,
             settings=settings,
             enabled=public_fetch_enabled and run_mode == "live" and not read_only,
-            client_factory=vercel_firestore_client_factory,
-            context_factory=vercel_live_context_factory,
             postgres_environment=resolved_postgres_environment,
             postgres_schema=resolved_postgres_schema or "trendscout",
             postgres_context_factory=vercel_postgres_context_factory,
@@ -1648,8 +1288,7 @@ def _validate_local_live_facade(facade):
 def _public_fetch_policy(settings, *, read_only, run_mode, storage, adapter_factory,
                          distributed_public_fetch=None):
     if settings.environment_profile == "vercel":
-        if (settings.vercel_shared_live_enabled or settings.vercel_postgres_runtime_enabled) \
-                and not read_only and run_mode == "live":
+        if settings.vercel_postgres_runtime_enabled and not read_only and run_mode == "live":
             return True, None
         return False, "VERCEL_SHARED_LIVE_DISABLED"
     if not settings.public_fetch_enabled:
@@ -1660,8 +1299,6 @@ def _public_fetch_policy(settings, *, read_only, run_mode, storage, adapter_fact
         return False, "UNAPPROVED_ENVIRONMENT"
     if run_mode != "synthetic":
         return False, "LIVE_FETCH_NOT_APPROVED"
-    if settings.google_cloud_project:
-        return False, "CLOUD_STORAGE_NOT_ALLOWED"
     if distributed_public_fetch is not None:
         if (not isinstance(distributed_public_fetch, DistributedPublicFetch)
                 or distributed_public_fetch.data_mode != "SYNTHETIC"

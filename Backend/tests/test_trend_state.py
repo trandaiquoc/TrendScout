@@ -434,6 +434,70 @@ class TrendStateTests(unittest.TestCase):
         self.assertTrue(all(item["product_opportunity_score"] is None
                             for item in replay.values()))
 
+    def test_current_hot_score_does_not_require_historical_trend_baseline(self):
+        cohort = []
+        values = [("candidate", 95), *[(f"peer {index}", index * 10)
+                                       for index in range(1, 9)]]
+        for keyword, value in values:
+            cohort.append({
+                "source_id": SOURCE,
+                "metric": METRIC,
+                "unit": UNIT,
+                "date": LATEST,
+                "geography": "CURRENT_DMA_AGGREGATE",
+                "geography_count": 100,
+                "keyword": keyword,
+                "value": value,
+            })
+        result = classify_trend(
+            source_id=SOURCE,
+            keyword="candidate",
+            metric=METRIC,
+            unit=UNIT,
+            analysis_date=LATEST,
+            observations=[cohort[0]],
+            cohort_observations=cohort,
+            top_list_censored=True,
+            geography_population_size=100,
+        )
+        self.assertEqual(result["status"], "INSUFFICIENT_DATA")
+        self.assertEqual(result["reason_code"], "INSUFFICIENT_BASELINE")
+        self.assertEqual(result["state"], None)
+        self.assertIsNone(result["trend_score"])
+        self.assertEqual(result["hot_status"], "HOT")
+        self.assertEqual(result["computed_hot_score"], 94.44)
+        self.assertIn("HOT", result["labels"])
+        self.assertIn("top-list membership", result["explanation"])
+
+    def test_google_provider_rising_is_not_computed_historical_rising(self):
+        history = [{
+            "week": LATEST.isoformat(),
+            "mean_relative_interest": 44,
+            "scored_dma_count": 210,
+            "ranked_dma_count": 205,
+            "best_provider_rank": 1,
+            "worst_provider_rank": 20,
+            "percent_gain_dma_count": 205,
+            "min_provider_percent_gain": 250,
+            "max_provider_percent_gain": 900,
+        }]
+        replay = classify_google_bulk_records([{
+            "canonical_keyword": "provider rising term",
+            "google_trends_datasets": {
+                "google_trends_top_rising_terms": {
+                    "refresh_date": "2026-12-05",
+                    "historical_weekly_scores": history,
+                },
+            },
+        }], observation_week=LATEST, dma_population=210)
+        result = replay[("google_trends_top_rising_terms", "provider rising term")]
+        self.assertEqual(result["reason_code"], "INSUFFICIENT_BASELINE")
+        self.assertIsNone(result["trend_score"])
+        self.assertEqual(result["provider_evidence"]["provider_label"],
+                         "PROVIDER_REPORTED_RISING")
+        self.assertEqual(result["provider_evidence"]["provider_rank_min"], 1)
+        self.assertEqual(result["provider_evidence"]["provider_percent_gain_max"], 900)
+
 
 if __name__ == "__main__":
     unittest.main()

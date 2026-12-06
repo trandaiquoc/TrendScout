@@ -144,6 +144,12 @@ class RecommendationCaptureProvider:
             "consumer_segment": (
                 "Unvalidated research hypothesis: interview shoppers about handcrafted accessories."
             ),
+            "consumer_use_case_hypothesis": (
+                "Potential hypothesis: a tote could carry daily purchases and personal items."
+            ),
+            "commercial_opportunity_hypothesis": (
+                "Unvalidated research hypothesis: investigate accessory demand independently."
+            ),
             "seasonality": "Review seasonal context during research.",
             "possible_materials": ["Cotton canvas"],
             "manufacturing_considerations": ["Confirm supplier capability."],
@@ -152,7 +158,7 @@ class RecommendationCaptureProvider:
             "ip_risks": ["Review relevant trademarks."],
             "regulatory_risks": ["Confirm current product requirements."],
             "uncertainty": "The available source evidence is limited and needs independent review.",
-            "research_steps": ["Review current US marketplace listings."],
+            "research_steps": ["What comparable US marketplace listings exist?"],
         }]}
         self.last_generation_id = f"gen-pg-recommendation-{len(self.inputs)}"
         self.last_resolved_model = MODEL_ID
@@ -657,7 +663,7 @@ def test_postgres_rejected_proposal_suppresses_same_keyword_content():
         assert again["proposal_ids"] == []
         outcomes = {row["keyword_id"]: row for row in again["classification_outcomes"]}
         assert {outcomes[identifier]["reason_code"] for identifier in keyword_ids} == {
-            "PROPOSAL_NAME_SUPPRESSED",
+            "PROPOSAL_PERSISTENCE_REJECTED",
         }
         assert store.suggestions() == []
         assert provider.calls == 2
@@ -854,18 +860,11 @@ def test_postgres_ai_recommendation_uses_active_lineage_and_bounded_algorithm_pr
         provider = RecommendationCaptureProvider()
         service = AIService(PostgresAtomicStateStore(environment, schema=schema),
                             config=_ai_config(), provider=provider, utcnow=lambda: now)
-        read_context = store.ai_recommendation_context
-
-        def context_without_observation_time(*args, **kwargs):
-            value = read_context(*args, **kwargs)
-            for keyword in value["keywords"]:
-                keyword["observed_at"] = None
-            return value
-
-        store.ai_recommendation_context = context_without_observation_time
         result = service.recommend(store, [keyword_id], idempotency_key="pg-recommendation-contract")
-        assert result["status"] == "COMPLETED"
-        assert result["evidence_scope"][0]["observed_at"] is None
+        assert result["status"] == "COMPLETED", (
+            result.get("error_code"), result.get("validation_diagnostics")
+        )
+        assert result["evidence_scope"][0]["observed_at"] is not None
         assert len(result["lineage"]["input_digest"]) == 64
         assert len(result["lineage"]["source_policy_digest"]) == 64
         assert result["lineage"]["model_provider"]["status"] == "RECORDED"

@@ -41,9 +41,10 @@ _SCOPE_FIELDS = (
     "access", "canonical_keyword_identity", "context_version", "country_scope",
     "data_source", "discovery_mode", "entity_id", "entity_type", "is_disambiguation",
     "is_main_page", "is_main_page_known", "language", "market", "method",
-    "observation_date", "page_id", "page_language", "page_namespace", "plan_id",
+    "observation_date", "observation_week", "page_id", "page_language", "page_namespace",
+    "plan_id",
     "plan_version", "project", "provider_id", "query", "redirected_from", "region",
-    "regionCode", "source_metric_name", "source_metric_unit", "source_url", "status",
+    "refresh_date", "regionCode", "source_metric_name", "source_metric_unit", "source_url", "status",
     "time_window_hours", "title", "transport_id",
     "verification_mode",
 )

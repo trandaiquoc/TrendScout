@@ -16,8 +16,7 @@ def test_local_env_loads_all_config_keys_and_keeps_process_precedence(tmp_path):
         "CLOUDFLARE_ACCOUNT_ID=dummy-cloudflare-account\n"
         "CLOUDFLARE_API_TOKEN=dummy-cloudflare-token\n"
         "GOOGLE_BIGQUERY_PROJECT_ID='dummy-serpapi-key' # fixture\n"
-        "export TREND_SCOUT_DEMO_PORT=8123\n"
-        "GOOGLE_CLOUD_PROJECT=demo-project\n",
+        "export TREND_SCOUT_DEMO_PORT=8123\n",
         encoding="utf-8",
     )
     environment = {
@@ -37,10 +36,9 @@ def test_local_env_loads_all_config_keys_and_keeps_process_precedence(tmp_path):
         "CLOUDFLARE_API_TOKEN": "dummy-cloudflare-token",
         "GOOGLE_BIGQUERY_PROJECT_ID": "dummy-serpapi-key",
         "TREND_SCOUT_DEMO_PORT": "8123",
-        "GOOGLE_CLOUD_PROJECT": "demo-project",
     }
     assert set(loaded) == {
-        "GOOGLE_BIGQUERY_PROJECT_ID", "TREND_SCOUT_DEMO_PORT", "GOOGLE_CLOUD_PROJECT",
+        "GOOGLE_BIGQUERY_PROJECT_ID", "TREND_SCOUT_DEMO_PORT",
     }
     assert "dummy" not in repr(loaded)
 

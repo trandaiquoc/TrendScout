@@ -291,8 +291,7 @@ async def capabilities(request: Request, response: Response):
     )
     vercel_shared_live = bool(
         settings.environment_profile == "vercel"
-        and (settings.vercel_shared_live_enabled
-             or settings.vercel_postgres_runtime_enabled)
+        and settings.vercel_postgres_runtime_enabled
         and not request.app.state.read_only
         and distributed is not None
         and (getattr(distributed, "vercel_shared_live", False)

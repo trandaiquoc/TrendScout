@@ -1,4 +1,3 @@
-# Runtime pins live in pyproject.toml. The Vercel runtime keeps Firestore
-# required until the legacy data path is safely cut over; local-only support
-# and the Uvicorn launcher remain explicit extras.
+# Core production pins live in pyproject.toml. Legacy Firestore migration
+# tooling and the local Uvicorn launcher stay explicit development extras.
 -e .[local-firestore,local-runtime]

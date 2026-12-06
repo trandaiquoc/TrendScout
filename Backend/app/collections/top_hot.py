@@ -11,7 +11,7 @@ from app.retention.source_policy import source_evidence_timestamp_status
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID
 
 ALGORITHM_ID = "collection-observed-volume-rank"
-ALGORITHM_VERSION = "1.1.0"
+ALGORITHM_VERSION = "1.2.0"
 MIN_COMPARABLE_SUPPORT = 3
 TOP_KEYWORD_COUNT = 5
 
@@ -50,18 +50,25 @@ def _trend_analysis_rows(record, evidence):
     rows = []
     for analysis in analyses:
         if (not isinstance(analysis, dict)
-                or analysis.get("status") != "COMPLETED"
                 or not isinstance(analysis.get("source_id"), str)
                 or not isinstance(analysis.get("metric"), str)
                 or not isinstance(analysis.get("unit"), str)
                 or not isinstance(analysis.get("algorithm_id"), str)
-                or not isinstance(analysis.get("algorithm_version"), str)
-                or analysis.get("state") not in {
-                    "HOT", "RISING", "FALLING", "STABLE", "SPIKE", "SEASONAL",
-                }):
+                or not isinstance(analysis.get("algorithm_version"), str)):
             continue
         score = _numeric(analysis.get("trend_score"))
-        if score is None or score > 100:
+        if score is not None and score > 100:
+            score = None
+        state = analysis.get("state")
+        trend_valid = (analysis.get("status") == "COMPLETED"
+                       and state in {"RISING", "FALLING", "STABLE", "SPIKE", "SEASONAL"}
+                       and score is not None)
+        hot_score = _numeric(analysis.get("computed_hot_score"))
+        if hot_score is not None and hot_score > 100:
+            hot_score = None
+        hot_valid = (analysis.get("hot_status") in {"HOT", "NOT_HOT"}
+                     and hot_score is not None)
+        if not trend_valid and not hot_valid:
             continue
         current = _numeric(analysis.get("current_value"))
         popularity = _numeric(analysis.get("popularity_percentile"))
@@ -75,10 +82,14 @@ def _trend_analysis_rows(record, evidence):
             "metric": analysis["metric"],
             "unit": analysis["unit"],
             "observation_week": observation_week,
-            "state": analysis["state"],
+            "state": state,
+            "trend_status": (state if trend_valid else
+                             analysis.get("reason_code", "INSUFFICIENT_DATA")),
             "trend_direction": analysis.get("trend_direction"),
             "labels": [label for label in labels if isinstance(label, str)],
-            "trend_score": score,
+            "trend_score": score if trend_valid else None,
+            "computed_hot_score": hot_score if hot_valid else None,
+            "hot_status": analysis.get("hot_status") if hot_valid else None,
             "current_value": current,
             "popularity_percentile": popularity,
             "product_opportunity_score": analysis.get("product_opportunity_score"),
@@ -106,6 +117,7 @@ def build_collection_top_hot(records, *, collection_id, collection_name, generat
     eligible_ids = set()
     unrankable_reasons = Counter()
     trend_cohorts = defaultdict(dict)
+    hot_cohorts = defaultdict(dict)
     trend_failure_reasons = Counter()
     for record in records:
         if not isinstance(record, dict) or record.get("eligible") not in (True, 1):
@@ -147,7 +159,10 @@ def build_collection_top_hot(records, *, collection_id, collection_name, generat
                 analysis["observation_week"], analysis["algorithm_id"],
                 analysis["algorithm_version"],
             )
-            trend_cohorts[scope][keyword_id] = analysis
+            if analysis["computed_hot_score"] is not None:
+                hot_cohorts[scope][keyword_id] = analysis
+            if analysis["trend_score"] is not None:
+                trend_cohorts[scope][keyword_id] = analysis
         measured = _measurement(record, evidence)
         if measured is None:
             unrankable_reasons["METRIC_NOT_AVAILABLE"] += 1
@@ -207,20 +222,13 @@ def build_collection_top_hot(records, *, collection_id, collection_name, generat
         })
 
     hot_results = []
-    trend_results = []
-    for scope, members in sorted(trend_cohorts.items(), key=lambda item: str(item[0])):
+    for scope, members in sorted(hot_cohorts.items(), key=lambda item: str(item[0])):
         source, metric, unit, observation_week, algorithm_id, algorithm_version = scope
-        comparable = sorted(members.values(), key=lambda item: (
-            -item["trend_score"], item["keyword"].casefold(), item["keyword_id"],
-        ))
         hot = sorted(
-            (item for item in comparable if "HOT" in item["labels"]
-             and item["popularity_percentile"] is not None),
-            key=lambda item: (-item["popularity_percentile"],
+            (item for item in members.values() if item["hot_status"] == "HOT"),
+            key=lambda item: (-item["computed_hot_score"],
                               -(item["current_value"] or 0), item["keyword"].casefold()),
         )
-        trending = [item for item in comparable
-                    if item["state"] in {"RISING", "SPIKE", "SEASONAL"}]
         trend_scope = {
             "source_id": source, "metric": metric, "unit": unit,
             "observation_week": observation_week,
@@ -228,11 +236,27 @@ def build_collection_top_hot(records, *, collection_id, collection_name, generat
         }
         hot_results.append({
             "status": "AVAILABLE" if hot else "NO_HOT_KEYWORDS",
-            "ranking_basis": "source_scoped_popularity_percentile",
-            "support_count": len(members), "scope": trend_scope,
+            "ranking_basis": "source_scoped_computed_hot_score_descending",
+            "support_count": len(hot),
+            "comparable_keyword_count": len(members),
+            "scope": trend_scope,
             "items": [{"rank": index, **item}
                       for index, item in enumerate(hot[:TOP_KEYWORD_COUNT], start=1)],
         })
+
+    trend_results = []
+    for scope, members in sorted(trend_cohorts.items(), key=lambda item: str(item[0])):
+        source, metric, unit, observation_week, algorithm_id, algorithm_version = scope
+        comparable = sorted(members.values(), key=lambda item: (
+            -item["trend_score"], item["keyword"].casefold(), item["keyword_id"],
+        ))
+        trending = [item for item in comparable
+                    if item["state"] in {"RISING", "SPIKE", "SEASONAL"}]
+        trend_scope = {
+            "source_id": source, "metric": metric, "unit": unit,
+            "observation_week": observation_week,
+            "algorithm_id": algorithm_id, "algorithm_version": algorithm_version,
+        }
         trend_results.append({
             "status": "AVAILABLE" if trending else "NO_TRENDING_KEYWORDS",
             "ranking_basis": "source_scoped_upward_trend_score_descending",

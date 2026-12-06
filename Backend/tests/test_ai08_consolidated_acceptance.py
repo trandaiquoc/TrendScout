@@ -60,6 +60,8 @@ class ConsolidatedAcceptanceProvider:
                 "consumer_segment": (
                     "Unvalidated research hypothesis: interview people about practical textile accessories."
                 ),
+                "consumer_use_case_hypothesis": "A reusable pouch could organize small personal items.",
+                "commercial_opportunity_hypothesis": "Treat this as a research lead, not demand evidence.",
                 "seasonality": "Check seasonality against current market evidence.",
                 "possible_materials": ["Cotton canvas"],
                 "manufacturing_considerations": ["Confirm supplier capability."],
@@ -68,7 +70,7 @@ class ConsolidatedAcceptanceProvider:
                 "ip_risks": ["Review relevant trademarks."],
                 "regulatory_risks": ["Confirm current product requirements."],
                 "uncertainty": "Synthetic evidence and a mocked model do not validate demand.",
-                "research_steps": ["Review current US marketplace listings."],
+                "research_steps": ["What comparable US marketplace listings exist?"],
             }]}
             return json.dumps(result), {"input_tokens": 12, "output_tokens": 9}, None
 
@@ -81,14 +83,13 @@ class ConsolidatedAcceptanceProvider:
         is_preview = len(keywords) == 2 and all("preview" in text for text in texts)
         target = next((item for item in collections
                        if item["name"] == ACCEPTED_COLLECTION_NAME), None)
-        classifications = [{
-            "keyword_id": item["id"],
-            "collection_id": target["id"] if is_preview and target else None,
-            "score": 0.94 if is_preview and target else 0.25,
-            "reason": "Synthetic acceptance fixture classification.",
-        } for item in keywords]
+        response = {"existing": [], "new": [], "excluded": [], "unclassified": []}
+        if is_preview and target:
+            target_id = next(index for index, item in enumerate(collections, start=1)
+                             if item["id"] == target["id"])
+            response["existing"].append({"id": target_id, "keywords": ids})
+            return json.dumps(response), {"input_tokens": 12, "output_tokens": 9}, None
 
-        proposals = []
         if not is_preview and len(keywords) == 6 and all(
                 any(term in text for term in ("accepted", "reject", "preview"))
                 for text in texts):
@@ -99,32 +100,18 @@ class ConsolidatedAcceptanceProvider:
             rejected_ids = [
                 item["id"] for item, text in zip(keywords, texts) if "reject" in text
             ]
-            proposals.extend(({
-                "name": "AI08 initial synthetic candidate",
-                "description": "A synthetic proposal used only to exercise review state.",
-                "keyword_ids": reviewable_ids,
-                "reason": "A bounded mock proposal that requires user review.",
-                "score": 0.81,
-                "uncertainty": "Fixture output; no market or model-quality claim.",
-            }, {
-                "name": "AI08 rejected synthetic candidate",
-                "description": "A synthetic proposal used only to exercise review state.",
-                "keyword_ids": rejected_ids,
-                "reason": "A bounded mock proposal that requires user review.",
-                "score": 0.81,
-                "uncertainty": "Fixture output; no market or model-quality claim.",
-            }))
+            response["new"].extend(({
+                "name": "AI08 initial synthetic candidate", "keywords": reviewable_ids,
+            }, {"name": "AI08 rejected synthetic candidate", "keywords": rejected_ids}))
         elif not is_preview:
-            proposals.append({
+            response["new"].append({
                 "name": "AI08 rejected synthetic candidate" if is_rejection
                         else "AI08 initial synthetic candidate",
-                "description": "A synthetic proposal used only to exercise review state.",
-                "keyword_ids": ids,
-                "reason": "A bounded mock proposal that requires user review.",
-                "score": 0.81,
-                "uncertainty": "Fixture output; no market or model-quality claim.",
+                "keywords": ids,
             })
-        return json.dumps({"classifications": classifications, "proposals": proposals}), {
+        else:
+            response["unclassified"] = ids
+        return json.dumps(response), {
             "input_tokens": 12, "output_tokens": 9,
         }, None
 
@@ -278,13 +265,13 @@ def test_ai08_fetch_to_recommendation_acceptance_in_isolated_postgres():
                 idempotency_key="ai08-recommendation",
             )
             assert recommendation["status"] == "COMPLETED"
-            assert recommendation["recommendations"][0]["label"] == "AI hypothesis"
+            assert recommendation["recommendations"] == []
             assert recommendation["lineage"]["data_profile"] == PUBLIC_DEMO
-            assert provider.recommendation_calls == 1
+            assert provider.recommendation_calls == 0
             assert ai_service._quota()["status"] == "UNINITIALIZED"
             assert ai_service._quota()["daily_used"] is None
             usage = ai_service._application_request_usage(ai_service._read_state()["attempts"], now)
-            assert usage["daily_used"] == 4
+            assert usage["daily_used"] == 3
             assert all(item.get("data_mode") == "SYNTHETIC"
                        for task, payload in provider.requests if task == "classification"
                        for item in payload["keywords"])

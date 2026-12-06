@@ -67,6 +67,7 @@ def _seed_cutover_readiness(connection, environment, schema, *, now):
 
     google = GoogleLiveSettings()
     policy = normal_google_live_policy(fetch_starts_per_hour=google.fetch_starts_per_hour)
+    policy = replace(policy, max_job_seconds=600)
     store = PostgresAtomicStateStore(environment, schema=schema)
     admission = PublicAdmission(
         store, policy, state_key=GOOGLE_STATE_KEY, require_quota_evidence=True
@@ -250,16 +251,10 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
             "DATABASE_URL": "postgresql://runtime.invalid/db",
             "DATABASE_URL_UNPOOLED": "postgresql://runtime.invalid/db",
         })
-        firestore_calls = []
-
         @asynccontextmanager
         async def unavailable_context(**_kwargs):
             raise RuntimeError("connection unavailable")
             yield None
-
-        async def firestore_factory(_token):
-            firestore_calls.append(True)
-            raise AssertionError("PostgreSQL runtime must not fall back to Firestore")
 
         async def app(_scope, _receive, _send):
             raise AssertionError("unavailable PostgreSQL request reached the app")
@@ -268,7 +263,6 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
             app,
             settings=settings,
             enabled=True,
-            client_factory=firestore_factory,
             postgres_environment={
                 "DATABASE_URL": "postgresql://runtime.invalid/db",
                 "DATABASE_URL_UNPOOLED": "postgresql://runtime.invalid/db",
@@ -294,7 +288,6 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
         bodies = [item.get("body", b"") for item in messages if item["type"] == "http.response.body"]
         self.assertEqual(starts[0]["status"], 503)
         self.assertIn(b"POSTGRES_RUNTIME_UNAVAILABLE", b"".join(bodies))
-        self.assertEqual(firestore_calls, [])
 
     async def test_shared_local_and_vercel_composition_reads_and_writes_one_schema(self):
         url = os.environ.get("TRENDSCOUT_TEST_POSTGRES_URL")

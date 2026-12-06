@@ -153,6 +153,20 @@ def _metric_observations(source_row, evidence_row, scope):
                     latest = next((item for item in history
                                    if isinstance(item, dict)
                                    and item.get("week") == latest_week), None)
+                    for observation in history:
+                        if not isinstance(observation, dict):
+                            continue
+                        metrics.append({
+                            "metric": "relative_search_interest",
+                            "unit": "index_0_100",
+                            "value": observation.get("mean_relative_interest"),
+                            "observation_week": observation.get("week"),
+                            "dataset_id": dataset_id,
+                            "coverage": {
+                                "scored_dma_count": observation.get("scored_dma_count"),
+                                "dma_count": observation.get("dma_count"),
+                            },
+                        })
                     if latest is None:
                         continue
                     coverage = {
@@ -160,12 +174,6 @@ def _metric_observations(source_row, evidence_row, scope):
                         "dma_count": latest.get("dma_count"),
                     }
                     for metric, unit, value in (
-                        ("relative_search_interest", "index_0_100",
-                         latest.get("mean_relative_interest")),
-                        ("relative_search_interest_min", "index_0_100",
-                         latest.get("min_relative_interest")),
-                        ("relative_search_interest_max", "index_0_100",
-                         latest.get("max_relative_interest")),
                         ("mean_provider_rank", "ordinal_dma_rank",
                          latest.get("mean_provider_rank")),
                         ("best_provider_rank", "ordinal_dma_rank",

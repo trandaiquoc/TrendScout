@@ -42,7 +42,7 @@ def test_ranks_only_comparable_live_pageviews_and_labels_baseline_missing():
     assert result["status"] == "AVAILABLE"
     assert result["trend_status"] == "INSUFFICIENT_BASELINE"
     assert result["algorithm"] == {
-        "id": "collection-observed-volume-rank", "version": "1.1.0",
+        "id": "collection-observed-volume-rank", "version": "1.2.0",
     }
     cohort = result["cohorts"][0]
     assert cohort["scope"]["unit"] == "approx_pageviews_upper_bound"
@@ -135,6 +135,8 @@ def test_google_trend_rankings_keep_hot_and_momentum_separate():
                     "trend_direction": state,
                     "labels": labels,
                     "trend_score": score,
+                    "computed_hot_score": popularity * 100,
+                    "hot_status": "HOT" if popularity >= 0.8 else "NOT_HOT",
                     "current_value": value,
                     "popularity_percentile": popularity,
                     "product_opportunity_score": None,
@@ -185,6 +187,8 @@ def test_trending_ranking_excludes_stable_hot_and_falling_keywords():
                     "metric": "relative_search_interest",
                     "unit": "index_0_100", "state": state,
                     "labels": labels, "trend_score": score,
+                    "computed_hot_score": 95 if state == "STABLE" else 40,
+                    "hot_status": "HOT" if state == "STABLE" else "NOT_HOT",
                     "current_value": 90 if state == "STABLE" else 20,
                     "popularity_percentile": 0.95 if state == "STABLE" else 0.4,
                     "algorithm_id": "source-trend-state",
@@ -198,10 +202,52 @@ def test_trending_ranking_excludes_stable_hot_and_falling_keywords():
     assert [item["state"] for item in result["trend_cohorts"][0]["items"]] == [
         "SPIKE", "SEASONAL", "RISING",
     ]
-    assert [item["state"] for item in result["hot_cohorts"][0]["items"]] == ["STABLE"]
+    assert [item["hot_status"] for item in result["hot_cohorts"][0]["items"]] == ["HOT"]
     assert result["trend_cohorts"][0]["state_counts"] == {
         "FALLING": 1, "RISING": 1, "SEASONAL": 1, "SPIKE": 1, "STABLE": 1,
     }
+
+
+def test_top_hot_ranks_current_popularity_without_historical_baseline():
+    records = []
+    for index, status in enumerate(("HOT", "NOT_HOT", "HOT"), start=1):
+        records.append({
+            "id": f"keyword-{index}", "keyword": f"keyword {index}",
+            "source": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
+            "observed_at": "2026-11-29", "eligible": 1,
+            "evidence": {
+                "snapshot_status": "SUCCESS",
+                "fetched_at": "2026-12-02T00:00:00+00:00",
+                "observation_week": "2026-11-29",
+                "trend_analyses": [{
+                    "status": "INSUFFICIENT_DATA",
+                    "reason_code": "INSUFFICIENT_BASELINE",
+                    "source_id": "google_trends_top_terms",
+                    "metric": "relative_search_interest",
+                    "unit": "index_0_100",
+                    "state": None,
+                    "labels": ["HOT"] if status == "HOT" else [],
+                    "trend_score": None,
+                    "computed_hot_score": 91 if status == "HOT" else 55,
+                    "hot_status": status,
+                    "current_value": index * 10,
+                    "popularity_percentile": 0.91 if status == "HOT" else 0.55,
+                    "algorithm_id": "source-trend-state",
+                    "algorithm_version": "5",
+                    "explanation": "Current cohort popularity; trend baseline unavailable.",
+                }],
+            },
+        })
+
+    result = build(records)
+
+    assert result["counts"]["analyzed_keywords"] == 0
+    assert result["hot_cohorts"][0]["support_count"] == 2
+    assert result["hot_cohorts"][0]["comparable_keyword_count"] == 3
+    assert [item["keyword_id"] for item in result["hot_cohorts"][0]["items"]] == [
+        "keyword-3", "keyword-1",
+    ]
+    assert result["trend_cohorts"] == []
 
 
 def test_legacy_serp_search_volume_is_not_a_current_top_hot_metric():

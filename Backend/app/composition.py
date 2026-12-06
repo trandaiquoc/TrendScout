@@ -39,10 +39,6 @@ def build_run_service(
 ):
     """Build the local service; callers must never invoke this in read-only mode."""
     settings = settings or Settings.from_environment()
-    if storage is None and settings.google_cloud_project:
-        from app.storage.firestore import FirestoreStorage
-
-        storage = FirestoreStorage.from_project(settings.google_cloud_project)
     if storage is None:
         return None
     path = lock_path or settings.lock_path
@@ -58,15 +54,4 @@ def build_run_service(
         score_trends=algorithm_engine().legacy_results,
         day_data_factory=DayData,
         **extra,
-    )
-
-
-def read_only_storage(oidc_token, *, settings: Settings | None = None):
-    """Construct a per-request WIF client without a local ADC fallback."""
-    from app.storage.vercel_identity import storage_for_request
-
-    settings = settings or Settings.from_environment()
-    return storage_for_request(
-        oidc_token,
-        settings=settings,
     )

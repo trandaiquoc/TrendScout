@@ -415,16 +415,22 @@ def test_postgres_snapshot_persists_lineage_and_relationships_idempotently():
                 "canonical_keyword_identity": hashlib.sha256(
                     b"portable solar generator"
                 ).hexdigest(),
-                "provider_id": "serpapi_google_trends_trending_now",
-                "transport_id": "serpapi",
-                "discovery_mode": "SERPAPI_TRENDING_NOW",
-                "region": "US", "language": "en", "time_window_hours": 24,
+                "provider_id": "google_trends_public_bigquery",
+                "transport_id": "bigquery_rest_and_trends_rss",
+                "region": "US", "language": "en", "time_window_hours": 168,
+                "project": "google_trends:US:en",
                 "fetched_at": "2026-11-26T12:00:00Z",
-                "source_url": "https://trends.google.com/trending?geo=US",
-                "trend_clusters": [{"trend_cluster_id": "trend-1", "started_at": None,
-                                    "search_volume": None}],
+                "source_url": "https://trends.google.com/trends/",
+                "trend_clusters": [],
+                "google_trends_datasets": {
+                    "google_trends_top_terms": {
+                        "rank": 4,
+                        "percent_gain": None,
+                        "historical_weekly_scores": [],
+                    },
+                },
             }
-            google_keyword = keyword_record(google_raw, "google_web_serp", "LIVE")
+            google_keyword = keyword_record(google_raw, GOOGLE_SOURCE_ID, "LIVE")
             assert google_keyword is not None
             keyword_table = sql.Identifier(schema, "keywords")
             keyword_insert = sql.SQL(
@@ -476,7 +482,7 @@ def test_postgres_snapshot_persists_lineage_and_relationships_idempotently():
             )
             assert google_evidence["id"] != wikimedia_evidence["id"]
             assert google_evidence["query_scope"]["source_metric_unit"] == (
-                "provider-defined per cluster"
+                "multiple_non_comparable_metrics"
             )
             snapshot = {
                 "status": "COMPLETED", "data_mode": "LIVE", "source_manifest": [],
@@ -501,13 +507,13 @@ def test_postgres_snapshot_persists_lineage_and_relationships_idempotently():
             evidence_keywords_table = sql.Identifier(schema, "evidence_keywords")
             saved = connection.execute(sql.SQL("""SELECT payload,content_digest,expires_at
                 FROM {} WHERE id=%s""").format(source_evidence_table),
-                (evidence_rows[0]["id"],)).fetchone()
-            assert saved[0] == evidence_rows[0]["payload"]
-            assert saved[1] == evidence_rows[0]["content_digest"]
-            assert saved[2] == evidence_rows[0]["expires_at"]
+                (wikimedia_evidence["id"],)).fetchone()
+            assert saved[0] == wikimedia_evidence["payload"]
+            assert saved[1] == wikimedia_evidence["content_digest"]
+            assert saved[2] == wikimedia_evidence["expires_at"]
             saved_policy = connection.execute(sql.SQL("""SELECT configuration
                 FROM {} WHERE id=%s""").format(sql.Identifier(schema, "sources")),
-                (evidence_rows[0]["source_id"],)).fetchone()[0]["retention_policy"]
+                (wikimedia_evidence["source_id"],)).fetchone()[0]["retention_policy"]
             assert saved_policy["version"] == SOURCE_RETENTION_POLICY_VERSION
             assert saved_policy["provider_max_age_days"] is None
             wikimedia_row = next(row for row in evidence_rows
@@ -519,8 +525,13 @@ def test_postgres_snapshot_persists_lineage_and_relationships_idempotently():
             assert saved_wikimedia["retention_lineage"]["keyword_fields"]
             assert connection.execute(sql.SQL("SELECT count(*) FROM {} WHERE dataset_id=%s")
                 .format(dataset_evidence_table), ("lineage-fetch",)).fetchone()[0] == 3
-            assert connection.execute(sql.SQL("SELECT count(*) FROM {} WHERE evidence_id=%s")
-                .format(evidence_keywords_table), (evidence_rows[0]["id"],)).fetchone()[0] == 1
+            linked = connection.execute(sql.SQL("SELECT evidence_id,keyword_id FROM {} "
+                "WHERE evidence_id=ANY(%s)").format(evidence_keywords_table),
+                ([wikimedia_evidence["id"], google_evidence["id"]],)).fetchall()
+            assert set(linked) == {
+                (wikimedia_evidence["id"], keyword["id"]),
+                (google_evidence["id"], google_keyword["id"]),
+            }
         finally:
             if created:
                 connection.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))

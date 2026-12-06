@@ -1,94 +1,82 @@
-# TrendScout — Demo Architecture & Final Acceptance
+# TrendScout — Nghiệm thu Demo
 
 Cập nhật: 2026-12-06
-Mục tiêu: nghiên cứu tín hiệu nhu cầu tại Mỹ để đánh giá sản phẩm hữu hình có thể sản xuất và xuất khẩu từ Việt Nam. Đây là demo heuristic, không dự báo xác suất mua hàng.
+Nhánh: `codex/trendscout-bulk-data-rebuild`
+Checkpoint ban đầu: `92a5396079de9c88bfbef28037b84c17938a4a29`
+`origin/main` tại lúc tiếp tục: `52cfae9bb70432bc5ce126e71a0404543ebfd4a4`
 
-## Business requirements và luồng xử lý
+## Phạm vi nghiệp vụ và kiến trúc hiện hành
 
-Fetch bulk theo nguồn → normalize → deduplicate → validate → score/rank → classify → Collections → Top Hot → Product Recommendations → Dashboard. Thuật toán và AI chạy lại trên dữ liệu đã lưu, không phát sinh request nguồn. PostgreSQL giữ dữ liệu nguồn tối đa 7 ngày tính từ thời điểm thu thập; observation time lịch sử riêng với collection time, freshness của provider và expiry.
+Pipeline demo: **Fetch dữ liệu theo lô → chuẩn hóa/khử trùng/kiểm định → thuật toán nội bộ → phân loại → Collections/Top Hot → AI product research → Dashboard**. PostgreSQL là runtime persistence; retention tối đa 7 ngày. Tính điểm và phân tích chạy trên dữ liệu đã lưu, không gọi lại nguồn chỉ để tính điểm hoặc AI.
 
-Search volume, relative search interest, search impressions, growth, regional popularity, pageviews và source ranking giữ nguyên định nghĩa/đơn vị. Missing/NULL, censored top-list absence, insufficient baseline, partial coverage và zero là các trạng thái khác nhau. Không cộng metric khác đơn vị. Trend Score tách biệt Product Opportunity Score; không suy ra tiềm năng thương mại chỉ từ độ hot.
+Nguồn được nghiệm thu:
 
-## System architecture và source contracts
+- **Google BigQuery**: `google_trends.top_terms` và `top_rising_terms`, snapshot/observation week, term, provider rank, percent gain, DMA scores và provenance. Lịch sử được compact theo term/DMA/week, không sao chép toàn bộ historical rows vào PostgreSQL.
+- **Google Trends RSS US**: tín hiệu bổ sung có coverage giới hạn và timestamp Fetch; RSS không cung cấp provider observation/build time nên không được gọi là realtime.
+- **Wikimedia Pageviews**: giữ adapter đã nghiệm thu; metric là pageviews xấp xỉ theo cửa sổ/ngày, không phải search volume.
+- **Bing**: một `GetRelatedKeywords` trả HTTP 200 nhưng không có record/metric đủ điều kiện; không có bằng chứng LIVE phù hợp.
+- **YouTube**: chưa xác minh được bulk YouTube Search Top/Rising query data theo US/7 ngày. Video metadata không được xem là keyword search.
 
-- **Google Trends BigQuery** (`bigquery-public-data.google_trends.top_terms`, `top_rising_terms`): SQL chọn snapshot mới nhất khả dụng, Top Terms/Rising Terms, mọi DMA trong snapshot và weekly history có sẵn. Giữ rank, percent_gain, score NULL, geography, refresh date, observation week, provenance. Compact lịch sử trước PostgreSQL; không đếm historical rows như unique keywords hay cộng lặp rank/growth qua DMA. Relative interest 0–100 không phải search volume.
-- **Google Trends RSS** (`trending/rss?geo=US`): tín hiệu top list/freshness riêng, không phải search volume. Freshness tách khỏi BigQuery; BigQuery snapshot trễ không được gọi realtime.
-- **Wikimedia Pageviews**: adapter hiện có được giữ nguyên. Pageviews xấp xỉ, censored top list; không phải audience duy nhất hoặc mua hàng.
-- **Bing Webmaster Tools**: nguồn website-specific và yêu cầu site xác minh; không đại diện toàn Bing. Một request `GetRelatedKeywords` trả HTTP 200 nhưng không có records/metric đủ điều kiện. G2 BLOCKED EXTERNAL; không thay bằng SERP.
-- **YouTube Search Trends**: chưa xác minh được hợp đồng bulk query Top/Rising cho US, 7 ngày. Video metadata không phải search query. G3 BLOCKED EXTERNAL.
-- **AI transfer**: Groq primary `openai/gpt-oss-20b`, Cloudflare fallback `@cf/openai/gpt-oss-20b`. Quyền transfer fail-closed trong registry tập trung; dữ liệu Google/Bing không được gửi AI nếu chưa có quyền. Không dùng AI tính Trend Score. Wikimedia-only policy không tạo căn cứ cho product recommendation dựa trên Google.
-- **Persistence**: Prisma/PostgreSQL hiện hữu; pooled runtime và direct migration connection riêng. Không reset DB, xóa nghiệp vụ hoặc sửa migration đã áp dụng.
+Google Trends `relative search interest`, provider rank, `percent_gain`, RSS coverage, Wikimedia pageviews và website impressions là những metric khác nhau. Không cộng trực tiếp hoặc đổi thành search volume giả. Vắng mặt trong Top list là dữ liệu không quan sát được, không phải zero.
 
-## Hot/Trend algorithm quality
+## Hot và Trend — chất lượng thuật toán
 
-`source-trend-state` v4 phân tích cohort tương thích theo nguồn, metric/unit, cadence, địa lý và observation window. Google weekly relative interest và Wikimedia daily approximate pageviews dùng baseline riêng; cùng keyword trên nhiều nền tảng không bị cộng metric trực tiếp. Retain raw measures, baseline, coverage, algorithm version và explanation.
+`source-trend-state` v5 phân tích cohort tương thích theo dataset, metric/unit, cadence, geography và observation window. BigQuery Top Terms, BigQuery Rising Terms, RSS và Wikimedia giữ nguồn metric/provenance riêng. Dữ liệu historical BigQuery hợp lệ được dùng làm baseline trong replay; retention PostgreSQL vẫn 7 ngày.
 
-Google weekly comparison dùng median 4 tuần gần nhất so median 4 tuần baseline; minimum DMA score coverage 50%. Rising/Falling là thay đổi tối thiểu ±5 điểm Google hoặc ±20% pageviews. Hot là mid-rank percentile ≥80 trong cohort có tối thiểu 5 peer đủ điều kiện. Spike so latest với median/MAD; seasonal cần đỉnh lặp theo tuần trong 2 năm. Các ngưỡng là heuristic, chưa được hiệu chỉnh với doanh số.
+- **Provider Top/Rising, rank và percent gain** được giữ như provider evidence riêng; Provider Rising không được gắn nhãn computed historical Rising.
+- **Computed Hot Score** là percentile popularity hiện tại trong cohort cùng nguồn/dataset, cần tối thiểu 5 peer hợp lệ; không đòi baseline lịch sử nếu current metric đủ điều kiện.
+- **Trend Score/State** cần baseline và coverage tương thích. So sánh Google dùng median 4 tuần gần nhất với median 4 tuần baseline; DMA score coverage tối thiểu 50%. Ngưỡng heuristic: Google ±5 điểm, Wikimedia pageviews ±20%. Spike dùng median/MAD; seasonal cần đỉnh lặp theo tuần trong 2 năm.
+- NULL/missing không thành 0; duplicate DMA/history không cộng lặp; thiếu baseline/geography giữ `insufficient_data`; outlier không tự tạo xu hướng. Scores là heuristic xếp hạng, không phải xác suất hay ý định mua.
+- Trend Score tách khỏi Product Opportunity Score. Keyword nóng không tự tạo cơ hội thương mại; AI không thay phép tính toán học và có thể trả về không có product recommendation khi evidence không đủ.
 
-Expected-outcome regression bao gồm: popularity cao/growth thấp; popularity thấp/growth cao; tăng ổn định; giảm; spike rồi mất; seasonal; thiếu baseline; DMA trùng/xung đột; NULL; keyword vắng trong top list; coverage thiếu; keyword đa nền tảng; metric/unit không tương thích; outlier. Falling/Stable không được gắn Rising; missing values không đổi thành 0; `product_opportunity_score` không được suy từ Trend Score.
+Regression cases bao gồm popularity cao/growth thấp; popularity thấp/growth cao; tăng đều; giảm; spike rồi mất; mùa vụ; thiếu baseline; DMA duplicate; NULL; đa nền tảng; metric không tương thích; censored Top-list absence và outlier.
 
-Replay read-only PostgreSQL trên Google bulk LIVE đã lưu: 47 unique keywords; 3 analysis đủ điều kiện, 44 `INSUFFICIENT_DATA` (33 baseline, 11 geographic coverage). Top Hot không có HOT dương tính vì không đủ 5 peer cùng cohort. Trend Rising không có kết quả; một Top Terms được gắn SEASONAL với đủ historical evidence. Kết quả không ép tạo hot keyword hoặc sản phẩm khi evidence chưa đủ. Regression và replay này đáp ứng G5; không gọi API nguồn để chỉnh thuật toán.
+Replay read-only trên Google LIVE PostgreSQL Fetch `913b4988568ad8f7f363df86efa66652` (không Fetch lại nguồn): 47 unique BigQuery keywords — 22 Provider Top Terms, 25 Provider Rising Terms — và 10 RSS records. Có 41 computed Hot Scores: 10 HOT, 0 computed RISING, 1 FALLING, 1 STABLE, 1 SEASONAL. 44/47 trend states chưa đủ baseline/geographic evidence (33 thiếu baseline, 11 thiếu coverage); đây không chặn Hot popularity khi current data đủ. 210 DMA/dataset và lịch sử compact được giữ trong replay. Top Hot replay cho 3 HOT item trên các Collections hiện có; số thành viên/peer nhỏ được thể hiện như coverage limit. G5 PASS: regression và PostgreSQL replay xác nhận các phân biệt metric/label trên.
 
-## Configuration and deployment
+## Quyền AI và product research
 
-Local `.env` tối thiểu hiện còn (chỉ liệt kê tên):
+Owner đã phê duyệt riêng BigQuery và RSS gửi **các trường tối thiểu đã chuẩn hóa** (keyword, source/dataset, rank/percent gain, relative-interest history kể cả NULL, US/DMA coverage, observation/fetch time và provenance) đến Groq `openai/gpt-oss-20b`, Cloudflare Workers AI `@cf/openai/gpt-oss-20b` làm fallback. Credential, raw provider payload và raw DMA rows không được gửi. Policy tập trung và fail-closed; AI không tạo trend metric.
 
-- `GOOGLE_CLOUD_PROJECT` — Google Cloud project dùng bởi các consumer Cloud còn lại.
-- `GOOGLE_BIGQUERY_PROJECT_ID` — billing/query project cho BigQuery; giá trị khác `GOOGLE_CLOUD_PROJECT`, vì vậy giữ tách biệt.
-- `GOOGLE_BIGQUERY_CREDENTIALS_BASE64` — BigQuery service credential.
-- `TREND_SCOUT_OPERATOR_TOKEN` — xác thực operator.
-- `PRISMA_DATABASE_URL` — direct/migration connection.
-- `DATABASE_URL_POOLED` — pooled runtime connection.
-- `TREND_SCOUT_POSTGRES_RUNTIME_ENABLED`, `TREND_SCOUT_POSTGRES_SCHEMA` — bật/chọn runtime schema.
-- `TREND_SCOUT_RUN_MODE`, `TREND_SCOUT_SOURCE_WIKIMEDIA_ENABLED`, `TREND_SCOUT_VERCEL_SHARED_LIVE_ENABLED` — runtime mode, source enablement và Vercel shared Fetch.
-- `GOOGLE_WIF_AUDIENCE` — xác thực identity cho các consumer Firestore còn được giữ.
-- `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` — Cloudflare fallback.
-- `GROQ_API_KEY` — Groq primary.
-- `TRENDSCOUT_AI_ENABLED`, `TRENDSCOUT_AI_DATA_PROFILE`, `TRENDSCOUT_AI_PUBLIC_DATA_COLLECTION_IDS` — bật AI, profile và collection IDs public.
+AI classification LIVE chạy trên 57 Google records, Groq primary, hoàn tất 15 provider requests; 17 keyword được đưa vào Collections hiện có, 40 còn unassigned, 0 collection proposal được tự áp dụng. Google cohort hiện chủ yếu là thể thao/sự kiện, chưa đủ căn cứ tự tạo sản phẩm xuất khẩu.
 
-`.env.example` đã bỏ ENV model và source-transfer allowlist cố định. Local đã xóa Bing Webmaster, SerpApi, YouTube API, model override và source allowlist cũ. Vercel ENV chưa dọn vì Production replacement/deploy chưa được xác minh; không xóa key Google đang được consumer dùng. Không có giá trị secret nào được ghi trong tài liệu.
+Product recommendation dương tính hiện có từ **Wikimedia-only** evidence: 2 ý tưởng sản phẩm hữu hình, trạng thái `NEEDS_REVIEW`. Đây là giả thuyết nghiên cứu xuất khẩu Mỹ, không phải bằng chứng doanh số, search demand hay product-market fit; một ý tưởng cần review IP. Kết quả `recommendations=[]` không được tính là positive acceptance.
 
-## Final demo acceptance — 2026-12-06
+## Nghiệm thu theo gate
 
-| Gate | Trọng số | Kết quả | Evidence / giới hạn |
+| Gate | Trọng số | Trạng thái | Bằng chứng và giới hạn |
 |---|---:|---|---|
-| G1 Google BigQuery + RSS LIVE | 15% | FAIL / PARTIAL | Local Fetch job `3542e57eef859504049a3344d1679cd5`: BigQuery SUCCESS từ cache, RSS FAILED upstream; 47 unique keywords được persist. Receipt có 3 request BigQuery provenance/cache (10,485,760 bytes processed; không tính là 3 request mới của Fetch) và 1 RSS request; RSS nhận 0 records. BigQuery refresh 2026-12-05, observation week 2026-11-29, 210 DMA; 22 unique Top Terms, 25 unique Rising Terms. Fetch PARTIAL; lần này không gọi lại. Receipt terminal ban đầu vượt 1 MB nên không lưu được; đã compact receipt và regression xác nhận giới hạn lưu trữ. G1 chưa PASS vì RSS chưa thành công và receipt lần fetch này mất trạng thái terminal. |
-| G2 Bing keyword data LIVE | 10% | BLOCKED EXTERNAL | Một `GetRelatedKeywords` HTTP 200, response không có record/metric đủ điều kiện; website-specific coverage không đại diện toàn Bing. |
-| G3 YouTube Search Trends LIVE | 10% | BLOCKED EXTERNAL | Chưa có bulk Top/Rising query contract khả dụng và được xác minh. |
-| G4 Wikipedia compatibility | 5% | PASS | Giữ nguyên adapter. Snapshot LIVE còn hợp lệ trong retention: 1.000 records, collected 2026-12-04, observation 2026-12-01. Không Fetch lặp. |
-| G5 Algorithms + PostgreSQL | 15% | PASS | Hot/Trend expected-outcome regression và replay Google bulk LIVE đã lưu đạt; 47 keywords, 3 supported / 44 insufficient, Top Hot không phát HOT giả, Trending không tạo Rising thiếu evidence. Raw metrics và lý do giữ được. PostgreSQL test service riêng không được cấu hình; replay đọc dữ liệu persisted hiện hữu. |
-| G6 AI + Product Recommendations | 10% | BLOCKED | Transfer Google chưa được phê duyệt; recommendation rỗng không tính positive acceptance. |
-| G7 Cleanup | 15% | IN PROGRESS | Legacy Google/Bing SERP, SerpApi, YouTube video-search flows và phần lớn tài liệu cũ đã xóa. Một commit cleanup trước đó ghi 639 files changed; lịch sử cleanup gồm 501 tracked file delete và 418 tài liệu/báo cáo cũ. Local ENV đã giảm. Còn Vercel ENV/deployment xác minh; Firestore fallback code vẫn có consumer có điều kiện, nên chưa thể xóa các adapter/runtime đó. |
-| G8 Frontend + Dashboard | 10% | NOT ACCEPTED | Giao diện hiện hành tiếng Việt/light mặc định; chưa nghiệm thu end-to-end production. |
-| G9 Full regression + Production E2E | 10% | FAIL | Full Backend suite chạy một lần: 1.329 passed, 89 skipped, 17 failed (fixture/quota pool cũ); Frontend 113 passed. Sau khi sửa, toàn bộ nhóm bị ảnh hưởng đạt 102 passed, 9 skipped, 26 subtests; không chạy full lần hai. Production chưa deploy/có E2E. |
+| G1 Google BigQuery + RSS LIVE | 15% | PASS | Fetch `913b4988568ad8f7f363df86efa66652`, PostgreSQL receipt compact và đọc lại được, `COMPLETED`, mode `LIVE`: 57 records, 0 rejected. BigQuery dùng snapshot LIVE còn hạn (refresh 2026-12-05, observation week 2026-11-29; 210 DMA mỗi dataset; 22 Top / 25 Rising terms; 12.267 compact query rows; SQL ban đầu 10 MiB, 3 BigQuery provider requests; 0 BigQuery request mới khi replay). RSS: HTTP 200, 10 records/10 unique, 0 rejected, 1 fresh request ngày 2026-12-06; feed coverage giới hạn, provider observation time không có. RSS decompression root cause đã sửa bằng `Accept-Encoding: identity`; test bao phủ status/parser/cache receipt. |
+| G2 Bing keyword data LIVE | 10% | BLOCKED EXTERNAL | `GetRelatedKeywords` HTTP 200 nhưng không có record/metric đủ điều kiện; website-specific impressions không đại diện toàn Bing. Không thay bằng SERP. |
+| G3 YouTube Search Trends LIVE | 10% | BLOCKED EXTERNAL | Chưa có phương thức bulk Top/Rising YouTube Search query US/7 ngày phù hợp đã được xác minh; không dùng video metadata thay keyword. |
+| G4 Wikipedia compatibility | 5% | PASS | Adapter không viết lại. LIVE snapshot còn hợp lệ trong retention: 1.000 records, collected 2026-12-04, observation 2026-12-01; không Fetch lặp. |
+| G5 Algorithms + PostgreSQL | 15% | PASS | `source-trend-state` v5 regression và replay LIVE đã lưu như phần Hot/Trend; PostgreSQL persistence/retention kiểm tra. Không gọi nguồn để chạy lại thuật toán. |
+| G6 AI + Product Recommendations | 10% | PASS | Owner-approved BigQuery/RSS minimal-field transfer; Google classification 57 processed/15 requests, 17 collection assignments; Wikimedia-only có 2 product hypotheses `NEEDS_REVIEW`. Không tuyên bố nhu cầu mua hàng. |
+| G7 Code/ENV/dependencies/docs cleanup | 15% | IN PROGRESS | Đã bỏ runtime Vercel Firestore fallback, obsolete Vercel read compositions, WIF identity/smoke/multihost scripts/tests; xóa Firebase Admin constructor và chuyển Firestore client thành optional local migration dependency. Còn Firestore storage/migration compatibility hợp lệ. Vercel Production vẫn còn legacy ENV; Development/Preview chưa có ENV; chưa deploy cutover nên chưa xóa biến Production. |
+| G8 Frontend + Dashboard | 10% | BLOCKED | Frontend regression 113/113; Dashboard routes được test. Production hiện vẫn chạy bản cũ khi kiểm tra trước deploy: source list cũ, trạng thái “verifying backend”, Fetch disabled; chưa nghiệm thu UI trên bản cutover. |
+| G9 Full regression + Production E2E | 10% | BLOCKED | Full Backend suite cuối: 1.317 passed, 27 skipped, 0 failed; 27 skipped không tính là PASS (gồm emulator/optional integration). Frontend `node --test`: 113 passed, 0 failed. Production Fetch → PostgreSQL → Algorithms → AI → Collections → Top Hot → Products → Dashboard → retention chưa chạy trên bản cutover. |
 
-**Tiến độ acceptance: 20%** (G4 + G5). Không cộng điểm cho request PARTIAL, cache-only hoặc code chỉ mới triển khai.
+**Tiến độ acceptance: 45%** (G1 + G4 + G5 + G6). G2/G3 tiếp tục BLOCKED EXTERNAL; không đổi trọng số/phạm vi để tăng điểm. Chỉ nâng G7–G9 sau khi ENV/deploy/E2E có bằng chứng thực tế.
 
-## Regression, cleanup và checkpoint
+## Regression, cleanup và cấu hình
 
-- Focused regression cuối cho policy, Fetch, PostgreSQL, migration và các adapter liên quan: **102 passed, 9 skipped, 26 subtests**; Ruff trên file sửa đổi và `git diff --check` PASS. Full-tree Ruff vẫn báo **1.351 findings** ở legacy files; không chạy auto-fix hàng loạt.
-- Full Backend suite chạy một lần trên trạng thái trước sửa fixture: **1.329 passed, 89 skipped, 17 failed, 1.137 subtests**. Các lỗi được khoanh vào quota pool fixtures/legacy SERP assertions, đã sửa và nhóm ảnh hưởng focused PASS. Theo giới hạn nghiệm thu, không chạy full suite lần hai; G9 vì vậy FAIL.
-- Frontend `node --test tests/*.test.mjs`: **113 passed, 0 failed**.
-- Final code commit: `7e50a19` (`Finalize bulk TrendScout pipeline acceptance fixes`), branch `codex/trendscout-bulk-data-rebuild`, đã push lên `origin`. Tài liệu acceptance hiện hành được cập nhật sau commit. `origin/main` vẫn là base `52cfae9bb70432bc5ce126e71a0404543ebfd4a4` khi nhận task. Commit code: 40 files, **1.193 insertions / 530 deletions** gồm code, tests, docs và config; tổng tracked cleanup so với base gồm 501 file delete. Optional dependency `fastembed==0.9.1` và các SerpApi adapters/tests đã loại bỏ. Không tính số dòng này là LOC production.
-- Documents được rút gọn về 4 tài liệu còn hiệu lực; acceptance hiện tập trung trong trang này. Một commit cleanup trước ghi 639 files changed; lịch sử tổng hợp gồm 418 tài liệu/báo cáo cũ đã xóa. Giữ rights, security, deletion và migration evidence cần thiết.
-- Vercel project hiện chỉ có ENV target Production; các key/model/source approval và Firestore smoke variables cũ vẫn còn. Integration MCP không hỗ trợ xóa Vercel ENV; Vercel CLI chưa cài. Chưa xóa biến trước khi bản cutover đạt LIVE acceptance.
-- Production domain: https://trend-scout-mu.vercel.app/. Chưa redeploy hoặc xác minh flow production; HTTP 200/deployment READY một mình không đủ nghiệm thu. Browser CDP `127.0.0.1:9223` lần kiểm tra trước không kết nối được. Không deploy lên Production vì credential BigQuery đã bị lộ trong output công cụ ở một bước trước; chưa thể xác minh việc owner rotate key và cập nhật Vercel secret.
-- PostgreSQL retention giữ 7 ngày. Historical provider observations chỉ được giữ tính từ lúc thu thập và theo source policy.
-- Source credential đã từng xuất hiện ngoài repo trong output của phiên làm việc trước; trước LIVE/redeploy tiếp theo phải thay key tại owner/provider và cập nhật secret manager. Không ghi lại hoặc sử dụng giá trị đó trong báo cáo.
+- Focused Backend trước full suite: 102 passed, 3 skipped. Final full Backend: 1.317 passed, 27 skipped, 0 failed, 1 deprecation warning. Skipped không được tính là PASS. Frontend: 113 passed.
+- Ruff trên các file đã sửa: PASS. `git diff --check`: PASS; còn warning Git chuẩn hóa LF/CRLF trên working tree, không phải whitespace error.
+- Trong diff từ checkpoint này có 13 tracked files legacy bị xóa; tổng diff hiện tại sẽ được ghi theo `git diff --numstat` khi commit. `google-cloud-firestore` chỉ còn trong optional `local-firestore` extra cho migration; Firebase Admin runtime dependency đã bỏ. Storage migration, retention, privacy deletion và historical compatibility không bị xóa.
+- ENV Local hiện cần (chỉ tên và mục đích): `GOOGLE_BIGQUERY_PROJECT_ID` (query/billing project), `GOOGLE_BIGQUERY_CREDENTIALS_BASE64` (BigQuery auth), `TREND_SCOUT_OPERATOR_TOKEN` (operator auth), `PRISMA_DATABASE_URL` (direct/migration PostgreSQL), `DATABASE_URL_POOLED` (runtime PostgreSQL), `TREND_SCOUT_POSTGRES_RUNTIME_ENABLED` (bật PostgreSQL runtime), `TREND_SCOUT_POSTGRES_SCHEMA` (schema), `GROQ_API_KEY` (AI primary), `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN` (AI fallback), `TRENDSCOUT_AI_ENABLED` (AI on/off), `TRENDSCOUT_AI_DATA_PROFILE` (transfer profile), `TRENDSCOUT_AI_PUBLIC_DATA_COLLECTION_IDS` (public collections). `.env.example` còn thêm `TREND_SCOUT_RUN_MODE` và `TREND_SCOUT_SOURCE_WIKIMEDIA_ENABLED` làm runtime/source setting.
+- Vercel project `rakoon1/trend-scout`: chỉ Production target có biến; Preview/Development trống. Production đang có legacy Bing/YouTube/SerpApi/OpenRouter/WIF/Firestore smoke/AI model override/approval flags và DB alias trùng; không xóa trước khi bản thay thế deploy và xác minh thành công. Không ghi giá trị secret trong tài liệu.
+- Giữ PostgreSQL pooled/direct distinction, không đổi hoặc xóa dữ liệu nghiệp vụ owner; test schema chỉ dùng `ts_test_*` ngẫu nhiên và tự cleanup. Không thay đổi migration đã áp dụng.
 
-## Limitations và blocker còn lại
+## Blocker và bước còn lại
 
-- Google RSS upstream failure khiến G1 chưa PASS; không dùng request cache làm bằng chứng fetch mới.
-- Bing/YouTube chưa cung cấp hoặc chưa xác minh được contract phù hợp; không tạo dữ liệu giả.
-- G6 cần source-transfer rights được chấp thuận cho dữ liệu thích hợp và product evidence đủ mạnh.
-- Production chưa deploy cutover; Vercel Development/Preview/Production ENV inventory cần được xác minh khi replacement ready.
-- Firestore request-scoped fallback còn được main/router gọi khi PostgreSQL runtime flag tắt; Production hiện được cấu hình PostgreSQL, nhưng fallback này phải được gỡ trước khi có thể nghiệm thu yêu cầu loại bỏ Firebase runtime.
-- G9 cần final isolated full regression, deployed production Fetch và E2E đến retention cleanup.
+1. Commit/push branch đã nghiệm thu; sau đó merge main/deploy Production khi build và readiness an toàn.
+2. Đồng bộ Vercel ENV sau cutover: bỏ aliases/flags/provider secrets không còn consumer; giữ PostgreSQL direct/pooled, Google BigQuery, Groq/Cloudflare, operator và cấu hình runtime cần thiết. Kiểm tra Production/Preview/Development; không dùng chung Production schema cho Preview.
+3. Chạy Production E2E trên bản mới và xác nhận Fetch LIVE, receipt, PostgreSQL persist, algorithm replay, AI, Collections, Top Hot, product review, Dashboard và retention. HTTP 200/READY riêng lẻ không đủ.
+4. G2/G3 cần provider trả dữ liệu đúng hợp đồng; không tạo dữ liệu giả hoặc khôi phục SERP/video-only adapter.
 
-## References
+## Tham chiếu
 
 - [Google Trends data FAQ](https://support.google.com/trends/answer/4365533) — relative interest không phải search count/purchase intent.
-- [Google Trends BigQuery dataset](https://support.google.com/trends/answer/12764470) — định nghĩa dataset/chuẩn hóa.
+- [Google Trends BigQuery dataset](https://support.google.com/trends/answer/12764470) — dataset/chuẩn hóa.
 - [BigQuery public datasets](https://cloud.google.com/bigquery/public-data) — project billing và quota.
-- [Bing Webmaster API](https://learn.microsoft.com/en-us/bingwebmaster/) và [GetRelatedKeywords](https://learn.microsoft.com/en-us/dotnet/api/microsoft.bing.webmaster.api.interfaces.iwebmasterapi.getrelatedkeywords?view=bing-webmaster-dotnet) — API/website scope, kiểm tra 2026-12-06.
-- [Google Trends API alpha](https://developers.google.com/search/apis/trends) và [SerpApi Google Trends API](https://serpapi.com/google-trends-api) — phương án YouTube đã khảo sát, chưa chứng minh bulk keyword phù hợp.
+- [Bing Webmaster API](https://learn.microsoft.com/en-us/bingwebmaster/) và [GetRelatedKeywords](https://learn.microsoft.com/en-us/dotnet/api/microsoft.bing.webmaster.api.interfaces.iwebmasterapi.getrelatedkeywords?view=bing-webmaster-dotnet) — quyền và website scope.
+- [Google Trends API](https://developers.google.com/search/apis/trends) — nguồn chính thức được kiểm tra cho YouTube Search Trends; chưa xác nhận được bulk query contract.

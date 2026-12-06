@@ -37,15 +37,12 @@ class SettingsTests(unittest.TestCase):
     def test_existing_environment_names_remain_supported(self):
         token = "synthetic-operator-token-never-log"
         password = "synthetic-read-password-never-log"
-        audience = "synthetic-audience-never-log"
         settings = Settings.from_environment(
             {
                 "TREND_SCOUT_APP_NAME": "TrendScout test API",
                 "VERCEL": "1",
                 "TREND_SCOUT_READ_PASSWORD": password,
                 "TREND_SCOUT_OPERATOR_TOKEN": token,
-                "GOOGLE_CLOUD_PROJECT": "synthetic-project",
-                "GOOGLE_WIF_AUDIENCE": audience,
                 "TREND_SCOUT_LOCK_PATH": "/tmp/trendscout-test.lock",
                 "TREND_SCOUT_RUN_COOLDOWN_SECONDS": "75",
                 "WIKIMEDIA_USER_AGENT": "TrendScout test (mailto:test@example.invalid)",
@@ -58,8 +55,6 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.operator_token, token)
         self.assertEqual(settings.allowed_fetch_operations, frozenset())
         self.assertEqual(settings.read_password, password)
-        self.assertEqual(settings.google_cloud_project, "synthetic-project")
-        self.assertEqual(settings.google_wif_audience, audience)
         self.assertEqual(settings.lock_path, "/tmp/trendscout-test.lock")
         self.assertEqual(settings.run_cooldown_seconds, 75)
         self.assertEqual(
@@ -77,7 +72,6 @@ class SettingsTests(unittest.TestCase):
             "DATABASE_URL_UNPOOLED": direct,
         })
         self.assertTrue(settings.vercel_postgres_runtime_enabled)
-        self.assertFalse(settings.vercel_shared_live_enabled)
 
         with self.assertRaisesRegex(ValueError, "pooled and direct"):
             Settings.from_environment({
@@ -131,15 +125,6 @@ class SettingsTests(unittest.TestCase):
         self.assertFalse(Settings.from_environment({}).scheduler_enabled)
         with self.assertRaisesRegex(ValueError, "Scheduler requires"):
             Settings.from_environment({"TREND_SCOUT_SCHEDULER_ENABLED": "true"})
-        with self.assertRaisesRegex(ValueError, "Public Fetch"):
-            Settings.from_environment({
-                "TREND_SCOUT_ENVIRONMENT": "test",
-                "TREND_SCOUT_RUN_MODE": "synthetic",
-                "TREND_SCOUT_PUBLIC_FETCH_ENABLED": "true",
-                "TREND_SCOUT_SCHEDULER_ENABLED": "true",
-                "TREND_SCOUT_OPERATOR_TOKEN": "synthetic-scheduler-operator-token",
-                "GOOGLE_CLOUD_PROJECT": "production-project",
-            })
         synthetic = Settings.from_environment({
             "TREND_SCOUT_ENVIRONMENT": "test",
             "TREND_SCOUT_RUN_MODE": "synthetic",
@@ -194,7 +179,7 @@ class SettingsTests(unittest.TestCase):
         })
         self.assertFalse(forced_vercel.read_only)
 
-    def test_public_fetch_flag_requires_local_synthetic_non_cloud_runtime(self):
+    def test_public_fetch_flag_requires_local_synthetic_runtime(self):
         settings = Settings.from_environment(
             {
                 "TREND_SCOUT_ENVIRONMENT": "test",
@@ -220,12 +205,6 @@ class SettingsTests(unittest.TestCase):
                 "TREND_SCOUT_RUN_MODE": "synthetic",
                 "TREND_SCOUT_PUBLIC_FETCH_ENABLED": "true",
                 "TREND_SCOUT_READ_ONLY": "true",
-            },
-            {
-                "TREND_SCOUT_ENVIRONMENT": "test",
-                "TREND_SCOUT_RUN_MODE": "synthetic",
-                "TREND_SCOUT_PUBLIC_FETCH_ENABLED": "true",
-                "GOOGLE_CLOUD_PROJECT": "must-not-be-used",
             },
         )
         for environ in unsafe:
@@ -278,7 +257,6 @@ class SettingsApiTests(unittest.IsolatedAsyncioTestCase):
                 "VERCEL": "1",
                 "TREND_SCOUT_OPERATOR_TOKEN": token,
                 "TREND_SCOUT_READ_PASSWORD": password,
-                "GOOGLE_CLOUD_PROJECT": "synthetic-project-id",
             }
         )
         app = create_app(settings=settings)

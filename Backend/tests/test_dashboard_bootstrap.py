@@ -16,8 +16,7 @@ from app.main import (
     _algorithm_results_projection_request,
     _default_dashboard_bootstrap_request,
     _default_run_history_projection_request,
-    _is_vercel_shared_live_request,
-    _vercel_collection_read_composition_required,
+    _vercel_postgres_lightweight_read_request,
 )
 
 
@@ -365,29 +364,13 @@ class DashboardBootstrapTests(unittest.TestCase):
         self.assertEqual(result["new_keywords"]["total"], 1)
         self.assertEqual(result["new_keywords"]["items"][0]["keyword"], "new keyword")
 
-    def test_bootstrap_uses_provider_free_collection_read_composition(self):
-        settings = SimpleNamespace(
-            environment_profile="vercel",
-            vercel_shared_live_enabled=True,
-        )
-        self.assertTrue(_is_vercel_shared_live_request(
-            settings,
-            "GET",
+    def test_dashboard_read_routes_use_postgres_lightweight_context(self):
+        for path in (
             "/api/v1/dashboard/bootstrap",
-            enabled=True,
-        ))
-        self.assertTrue(_vercel_collection_read_composition_required(
-            "GET", "/api/v1/dashboard/bootstrap",
-        ))
-        self.assertTrue(_is_vercel_shared_live_request(
-            settings, "GET", "/api/v1/algorithms/results", enabled=True,
-        ))
-        self.assertTrue(_vercel_collection_read_composition_required(
-            "GET", "/api/v1/algorithms/results",
-        ))
-        self.assertTrue(_vercel_collection_read_composition_required(
-            "GET", "/api/v1/analytics/overview",
-        ))
+            "/api/v1/analytics/overview",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(_vercel_postgres_lightweight_read_request("GET", path))
 
     def test_dashboard_projection_reuses_the_snapshot_summary_query(self):
         summary = {

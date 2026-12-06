@@ -57,7 +57,7 @@ def _client_project_id(client) -> str:
         raise ValueError("unsupported Firestore project")
     # google-cloud-firestore remains a required project dependency while the
     # Vercel runtime uses the legacy Firestore path. Fail closed for named
-    # databases; the dependency moves out only after a safe PostgreSQL cutover.
+    # databases; this adapter remains optional and is reserved for migration work.
     if getattr(client, "_database", None) != "(default)":
         raise ValueError("Firestore client must target the existing (default) database")
     return project_id

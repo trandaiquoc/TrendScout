@@ -16,7 +16,12 @@ from app.sources.gateway_contracts import (
 )
 from app.sources.google_trends.errors import GoogleTrendsError
 from app.sources.google_trends.rss import RSS_ENDPOINT, parse_google_trends_rss
-from app.sources.http_policy import HttpPolicy
+from app.sources.http_policy import (
+    HttpDeadlineExceeded,
+    HttpPolicy,
+    HttpRequestFailure,
+    HttpResponseTooLarge,
+)
 from app.workers.guarded_attempt import GuardedAttemptRunner
 
 _NETWORK_CONSTRUCTION = object()
@@ -59,6 +64,7 @@ class GoogleTrendsRSSGateway:
             raise ValueError("RSS gateway performs one reserved physical attempt")
         self._closed = False
         self._last_provider_request_started_at = None
+        self.last_diagnostic = None
         self._shared_transport = _SharedTransport(inner)
         self._client = httpx.AsyncClient(
             transport=self._shared_transport, follow_redirects=False, trust_env=False
@@ -106,11 +112,30 @@ class GoogleTrendsRSSGateway:
         approved = self._check_approval()
         parsed = []
         self._last_provider_request_started_at = None
+        self.last_diagnostic = None
+
+        def set_diagnostic(code, phase, *, status=None, exception_class=None,
+                           bytes_received=0, response_size_limit=1_000_000):
+            self.last_diagnostic = {
+                "error_code": code,
+                "phase": phase,
+                "http_status": status,
+                "exception_class": exception_class,
+                "bytes_received": bytes_received,
+                "response_size_limit": response_size_limit,
+            }
 
         async def parse(response):
-            page = parse_google_trends_rss(
-                response, fetched_at=self.clock(), data_mode=self.data_mode
-            )
+            try:
+                page = parse_google_trends_rss(
+                    response, fetched_at=self.clock(), data_mode=self.data_mode
+                )
+            except GoogleTrendsError as error:
+                set_diagnostic(
+                    error.code, "RESPONSE_VALIDATION", status=error.status,
+                    bytes_received=len(response.content),
+                )
+                raise
             receipt = GatewayPage(GOOGLE_SOURCE_ID, self.data_mode, page)
             if on_page_receipt is not None:
                 value = await asyncio.to_thread(on_page_receipt, receipt)
@@ -119,6 +144,9 @@ class GoogleTrendsRSSGateway:
             return receipt
 
         async def before_settle(response):
+            if (isinstance(response, tuple) and len(response) == 2
+                    and response[0] == "RESPONSE"):
+                response = response[1]
             if not isinstance(response, httpx.Response):
                 return
             try:
@@ -130,11 +158,43 @@ class GoogleTrendsRSSGateway:
             if self._check_approval() != approved:
                 return ("SOURCE_NOT_APPROVED", None)
             self._last_provider_request_started_at = self.clock()
-            response = await self.policy.get_bounded(
-                self._client, RSS_ENDPOINT,
-                headers={"Accept": "application/rss+xml, application/xml;q=0.9"},
-                max_response_bytes=1_000_000, total_timeout_seconds=timeout_seconds,
-            )
+            try:
+                response = await self.policy.get_bounded(
+                    self._client, RSS_ENDPOINT,
+                    headers={"Accept": "application/rss+xml, application/xml;q=0.9",
+                             "Accept-Encoding": "identity"},
+                    max_response_bytes=1_000_000, total_timeout_seconds=timeout_seconds,
+                )
+            except HttpRequestFailure as error:
+                detail = error.diagnostic
+                code = ("UPSTREAM_TIMEOUT" if detail.exception_class in {
+                    "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout",
+                    "TimeoutException",
+                } else "UPSTREAM_ERROR")
+                set_diagnostic(
+                    code, detail.phase, status=detail.http_status,
+                    exception_class=detail.exception_class,
+                    bytes_received=detail.bytes_received,
+                    response_size_limit=detail.max_response_bytes,
+                )
+                raise
+            except HttpDeadlineExceeded as error:
+                detail = error.diagnostic
+                set_diagnostic(
+                    "UPSTREAM_TIMEOUT", detail.phase if detail else "REQUEST_DISPATCH",
+                    status=detail.http_status if detail else None,
+                    exception_class=detail.exception_class if detail else "HttpDeadlineExceeded",
+                    bytes_received=detail.bytes_received if detail else 0,
+                    response_size_limit=(detail.max_response_bytes if detail else 1_000_000),
+                )
+                raise
+            except HttpResponseTooLarge as error:
+                set_diagnostic(
+                    "RESPONSE_TOO_LARGE", error.phase, status=error.status_code,
+                    bytes_received=error.bytes_received,
+                    response_size_limit=error.max_response_bytes or 1_000_000,
+                )
+                raise
             return ("RESPONSE", response)
 
         outcome = await self.runner.run(
@@ -143,16 +203,21 @@ class GoogleTrendsRSSGateway:
             timeout_seconds=timeout_seconds, request=request, before_settle=before_settle,
         )
         if outcome.status != "COMPLETED":
-            raise GatewayError(outcome.status)
+            if self.last_diagnostic is None:
+                set_diagnostic(
+                    outcome.status, outcome.failure_phase or "PROVIDER_REQUEST",
+                    exception_class=outcome.exception_class,
+                )
+            raise GatewayError(outcome.status, diagnostic=self.last_diagnostic)
         if outcome.settlement_pending and not parsed:
-            raise GatewayError("SETTLEMENT_PENDING")
+            raise GatewayError("SETTLEMENT_PENDING", diagnostic=self.last_diagnostic)
         code, response = outcome.value
         if code != "RESPONSE":
-            raise GatewayError(code)
+            raise GatewayError(code, diagnostic=self.last_diagnostic)
         if parsed:
             receipt, error = parsed[0]
             if error is not None:
-                raise error
+                raise GatewayError(error.code, diagnostic=self.last_diagnostic) from error
             return receipt
         return await parse(response)
 

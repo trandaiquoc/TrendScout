@@ -14,7 +14,6 @@ from app import composition
 from app.main import create_app
 from app.orchestration.runs import HostRunLock, RunService
 from app.storage.fake import FakeStorage
-from app.storage.firestore import FirestoreStorage
 
 
 class FakeSource:
@@ -36,7 +35,6 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(composition, 'clean_snapshot', clean), \
                  patch.object(composition, 'extract_keywords', extract), \
                  patch.object(composition, 'score_trends', score), \
-                 patch.object(FirestoreStorage, 'from_project', side_effect=AssertionError('ADC used')), \
                  patch.object(composition, 'WikimediaAdapter', side_effect=AssertionError('real adapter used')):
                 service = composition.build_run_service(
                     storage=store, adapter_factory=FakeSource, lock_path=str(Path(directory)/'lock'),
@@ -65,7 +63,6 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
         password = 'synthetic-password-' + 'x'*32
         with patch.dict('os.environ', {'VERCEL':'1', 'TREND_SCOUT_READ_PASSWORD':password}), \
              patch('app.main.build_run_service', side_effect=AssertionError('service initialized')), \
-             patch.object(FirestoreStorage, 'from_project', side_effect=AssertionError('ADC used')), \
              patch.object(composition, 'WikimediaAdapter', side_effect=AssertionError('source created')):
             app = create_app(read_storage_factory=lambda _: store)
             async with app.router.lifespan_context(app):

@@ -1645,14 +1645,15 @@ class AIServiceTests(unittest.TestCase):
         self.assertIn("youtube_video_search", capabilities["source_policy"]["restricted_sources"])
         self.assertNotIn("api_key", capabilities)
 
-    def test_google_and_bing_source_transfer_is_denied_for_both_ai_tasks(self):
+    def test_google_bulk_is_allowed_and_bing_stays_denied(self):
         classification_sources = eligible_source_ids(PUBLIC_DATA, task="classification")
         recommendation_sources = eligible_source_ids(PUBLIC_DATA, task="recommendation")
-        self.assertEqual(classification_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
-        self.assertEqual(recommendation_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
+        expected_sources = frozenset({WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID})
+        self.assertEqual(classification_sources, expected_sources)
+        self.assertEqual(recommendation_sources, expected_sources)
         self.assertNotIn(YOUTUBE_SOURCE_ID, recommendation_sources)
-        self.assertFalse(public_input_fields({GOOGLE_SOURCE_ID}, task="classification"))
-        self.assertFalse(public_input_fields({GOOGLE_SOURCE_ID}, task="recommendation"))
+        self.assertTrue(public_input_fields({GOOGLE_SOURCE_ID}, task="classification"))
+        self.assertTrue(public_input_fields({GOOGLE_SOURCE_ID}, task="recommendation"))
         self.assertFalse(public_input_fields({BING_SOURCE_ID}, task="recommendation"))
 
         projected = project_public_data_payload({
@@ -1668,9 +1669,14 @@ class AIServiceTests(unittest.TestCase):
                 }],
             }],
         }, {GOOGLE_SOURCE_ID}, task="recommendation")
-        self.assertEqual(projected, {})
+        self.assertEqual(projected["keyword"], "coffee")
+        self.assertEqual(projected["source_evidence_profile"][0]["evidence_references"][0]["metric"],
+                         "organic_result_position")
+        self.assertNotIn("raw_snippet", projected["source_evidence_profile"][0]
+                         ["evidence_references"][0])
+        self.assertNotIn("measured_trend_signals", projected)
 
-    def test_google_and_bing_environment_grants_do_not_override_registry_denial(self):
+    def test_environment_grants_cannot_override_central_google_and_bing_policy(self):
         configured = AIConfig(
             enabled=True, collection_model=MODEL_ID, recommendation_model=MODEL_ID,
             allowed_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
@@ -1684,12 +1690,15 @@ class AIServiceTests(unittest.TestCase):
         service = AIService(MemoryAtomicState(), config=configured, provider=FakeProvider(),
                             utcnow=lambda: NOW)
         self.assertEqual(service._allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
-        self.assertEqual(service._allowed_recommendation_sources, frozenset())
+        self.assertEqual(service._allowed_recommendation_sources, frozenset({GOOGLE_SOURCE_ID}))
         self.assertFalse(service._source_allowed_for_item({
             "source": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
         }))
-        self.assertFalse(service._source_allowed_for_item({
+        self.assertTrue(service._source_allowed_for_item({
             "source": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
+        }, task="recommendation"))
+        self.assertFalse(service._source_allowed_for_item({
+            "source": BING_SOURCE_ID, "data_mode": "LIVE",
         }, task="recommendation"))
 
     def test_environment_cannot_expand_central_ai_source_policy(self):
@@ -1708,9 +1717,10 @@ class AIServiceTests(unittest.TestCase):
         })
         service = AIService(MemoryAtomicState(), config=configured, provider=FakeProvider(),
                             utcnow=lambda: NOW)
-        self.assertEqual(service._allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
+        self.assertEqual(service._allowed_sources,
+                         frozenset({WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}))
         self.assertEqual(service._allowed_recommendation_sources, frozenset({
-            WIKIMEDIA_SOURCE_ID,
+            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID,
         }))
         self.assertFalse(service._source_allowed_for_item({
             "source": BING_SOURCE_ID, "data_mode": "LIVE",
@@ -1728,9 +1738,9 @@ class AIServiceTests(unittest.TestCase):
         denied = AIService(MemoryAtomicState(), config=denied_config,
                            provider=FakeProvider(), utcnow=lambda: NOW)
         self.assertEqual(denied._allowed_recommendation_sources, frozenset({
-            WIKIMEDIA_SOURCE_ID,
+            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID,
         }))
-        self.assertFalse(denied._source_allowed_for_item({
+        self.assertTrue(denied._source_allowed_for_item({
             "source": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
         }, task="recommendation"))
 
@@ -1869,12 +1879,12 @@ class AIServiceTests(unittest.TestCase):
             "TRENDSCOUT_AI_ALLOWED_SOURCES": WIKIMEDIA_SOURCE_ID,
             "GROQ_API_KEY": "present",
         })
-        self.assertEqual(configured.transfer_approved_sources,
-                         frozenset({WIKIMEDIA_SOURCE_ID}))
-        self.assertEqual(configured.allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
+        central_sources = frozenset({WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID})
+        self.assertEqual(configured.transfer_approved_sources, central_sources)
+        self.assertEqual(configured.allowed_sources, central_sources)
         service = AIService(MemoryAtomicState(), config=configured,
                             provider=FakeProvider(), utcnow=lambda: NOW)
-        self.assertEqual(service._allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
+        self.assertEqual(service._allowed_sources, central_sources)
         approved = AIConfig.from_environment({
             "TRENDSCOUT_AI_ENABLED": "true",
             "TRENDSCOUT_AI_ALLOWED_SOURCES": WIKIMEDIA_SOURCE_ID,
@@ -1883,7 +1893,7 @@ class AIServiceTests(unittest.TestCase):
         })
         self.assertEqual(AIService(MemoryAtomicState(), config=approved,
                                   provider=FakeProvider(), utcnow=lambda: NOW)._allowed_sources,
-                         frozenset({WIKIMEDIA_SOURCE_ID}))
+                         central_sources)
 
     def test_private_provider_controls_do_not_override_source_transfer_policy(self):
         configured = AIConfig.from_environment({
@@ -2000,7 +2010,7 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(public.public_data_collection_ids, frozenset({"public-outdoors"}))
         self.assertEqual(AIService(MemoryAtomicState(), config=public, provider=FakeProvider(),
                                    utcnow=lambda: NOW)._allowed_sources,
-                         frozenset({WIKIMEDIA_SOURCE_ID}))
+                         frozenset({WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}))
         allowed = AIConfig.from_environment({
             "TREND_SCOUT_ENVIRONMENT": "local",
             "TRENDSCOUT_AI_DATA_PROFILE": PUBLIC_DEMO,
@@ -2284,7 +2294,7 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(AIService(
             MemoryAtomicState(), config=configured, provider=FakeProvider(),
             utcnow=lambda: NOW,
-        )._allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
+        )._allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}))
 
         unsupported_config = AIConfig(
             enabled=True, collection_model=MODEL_ID, recommendation_model=MODEL_ID,

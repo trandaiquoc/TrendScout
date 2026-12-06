@@ -101,6 +101,9 @@ def test_dma_metric_projection_preserves_units_and_nulls():
                     "google_trends_top_terms": {
                         "latest_observation_week": "2026-11-22",
                         "historical_weekly_scores": [{
+                            "week": "2026-11-15", "mean_relative_interest": None,
+                            "scored_dma_count": 0, "dma_count": 210,
+                        }, {
                             "week": "2026-11-22", "mean_relative_interest": 45,
                             "min_relative_interest": None, "max_relative_interest": 80,
                             "mean_provider_rank": 12, "scored_dma_count": 180,
@@ -117,11 +120,13 @@ def test_dma_metric_projection_preserves_units_and_nulls():
                   and item["evidence_status"] == "PRESENT")
     metrics = source["metric_observations"]
     assert {item["metric"] for item in metrics} == {
-        "relative_search_interest", "relative_search_interest_max", "mean_provider_rank",
+        "relative_search_interest", "mean_provider_rank",
     }
     assert all(item["unit"] in {"index_0_100", "ordinal_dma_rank"} for item in metrics)
-    assert all(item["coverage"] == {"scored_dma_count": 180, "dma_count": 210}
-               for item in metrics)
+    historical = [item for item in metrics if item["metric"] == "relative_search_interest"]
+    assert any(item["value"] is None and item["observation_week"] == "2026-11-15"
+               for item in historical)
+    assert all(item["coverage"]["dma_count"] == 210 for item in metrics)
 
 
 def test_distinct_datasets_are_not_deduplicated_into_one_outcome():

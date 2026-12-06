@@ -28,7 +28,7 @@ def read_storage(request):
     try:
         return factory(request.headers.get("x-vercel-oidc-token"))
     except ValueError:
-        raise HTTPException(503, "Firestore run storage identity is not configured") from None
+        raise HTTPException(503, "PostgreSQL run storage is not configured") from None
 
 
 def check_run_id(value):

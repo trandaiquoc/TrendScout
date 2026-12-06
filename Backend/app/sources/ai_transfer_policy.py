@@ -108,6 +108,31 @@ _CHILD_FIELDS = MappingProxyType({
     }),
     "collection": frozenset({"id", "name", "description", "version", "auto_match"}),
 })
+_GOOGLE_CHILD_FIELDS = MappingProxyType({
+    "source_records": frozenset({
+        "source_id", "platform_id", "durable_keyword_ids", "data_mode",
+        "geography_codes", "observed_at_by_keyword", "latest_collected_at",
+        "earliest_expires_at", "active_evidence_count",
+    }),
+    "observed_at_by_keyword": frozenset({"durable_keyword_id", "observed_at"}),
+    "source_evidence_profile": frozenset({
+        "source_id", "platform_id", "evidence_role", "data_mode", "geography",
+        "evidence_references", "metric_contracts", "metric_observations", "limitations",
+    }),
+    "evidence_references": frozenset({
+        "evidence_id", "source_id", "platform_id", "evidence_role", "observed_at",
+        "collected_at", "expires_at", "geography", "metric", "unit", "limitations",
+        "durable_keyword_ids",
+    }),
+    "metric_contracts": frozenset({"metric", "unit"}),
+    "metric_observations": frozenset({
+        "metric", "unit", "value", "observation_week", "dataset_id", "coverage",
+    }),
+    "coverage": frozenset({"scored_dma_count", "dma_count"}),
+    "geography": frozenset({
+        "country_code", "country", "region_code", "region", "language_code", "language",
+    }),
+})
 
 
 _CC0_REFERENCES = (
@@ -148,24 +173,44 @@ _POLICIES = (
     ),
     AITransferPolicy(
         source_id=GOOGLE_SOURCE_ID,
-        public_data_allowed=False,
-        recommendation_public_data_allowed=False,
+        public_data_allowed=True,
+        recommendation_public_data_allowed=True,
         strict_private_allowed=False,
         synthetic_demo_allowed=True,
-        classification_fields=frozenset(),
-        recommendation_fields=frozenset(),
-        child_fields=_CHILD_FIELDS,
-        retention="TrendScout evidence retention is capped at 7 days; provider terms require separate review.",
-        provider_use="AI transfer denied until rights for Google Trends, RSS, and any search data are documented.",
-        attribution="Preserve source identity and retrieval lineage for traceability.",
+        classification_fields=frozenset({
+            # `id` is a per-request compact integer, and `display_keyword` is
+            # the normalized phrase supplied to the classification contract.
+            "id", "display_keyword", "categories", "source_ids", "data_mode",
+        }),
+        recommendation_fields=frozenset({
+            "keyword_id", "durable_keyword_ids", "canonical_keyword_identity", "keyword",
+            "categories", "data_mode", "source_ids", "source_records",
+            "source_evidence_profile", "market_relevance", "insufficient_evidence",
+            "limitations", "evidence_ids", "evidence_coverage",
+        }),
+        child_fields=_GOOGLE_CHILD_FIELDS,
+        retention="Google source evidence is eligible only within TrendScout's 7-day retention.",
+        provider_use=("Owner-approved limited fields may be sent to Groq primary and Cloudflare "
+                      "Workers AI fallback for classification and product-research assistance. "
+                      "Groq says inference inputs/outputs are not retained by default; Cloudflare "
+                      "says it processes Customer Content only as long as needed for inference."),
+        attribution="Preserve Google Trends source, dataset/provider, geography, observation and fetch lineage.",
         references=(
             "https://support.google.com/trends/answer/4365533?hl=en",
+            "https://support.google.com/trends/answer/4365538?hl=en",
             "https://policies.google.com/terms?hl=en-US",
-            "https://serpapi.com/legal",
+            "https://cloud.google.com/bigquery/public-data",
+            "https://console.groq.com/docs/your-data",
+            "https://developers.cloudflare.com/workers-ai/platform/data-usage/",
         ),
+        reviewed_on="2026-12-06",
         restrictions=(
-            "Google Trends, RSS and historical score evidence are not approved for AI transfer.",
-            "Do not transfer raw provider data, credentials, or unrelated user context.",
+            "Approval covers only normalized keyword, Google source/dataset, provider rank and "
+            "percent gain, compact weekly relative-interest observations including NULL state, "
+            "US/DMA coverage, observation/fetch timestamps, and provenance.",
+            "Do not transfer raw payloads, credentials, unrelated user context, or additional "
+            "provider fields. Google Trends use remains subject to Google's Terms of Service.",
+            "Relative interest is not search volume, and US filtering is not proof of US audience.",
         ),
     ),
     AITransferPolicy(
@@ -260,9 +305,15 @@ def eligible_source_ids(profile: str, *, task: str = "classification") -> frozen
 
 
 def recommendation_evidence_allowed(source_id: str, query_scope: object) -> bool:
-    """Keep Google and Bing source transfer disabled until approval is explicit."""
-    if source_id in {GOOGLE_SOURCE_ID, BING_SOURCE_ID}:
+    """Require source policy and a structured evidence scope before AI transfer."""
+    if source_id == BING_SOURCE_ID:
         return False
+    if source_id == GOOGLE_SOURCE_ID:
+        return (isinstance(query_scope, Mapping)
+                and query_scope.get("data_source") == "GOOGLE_TRENDS"
+                and query_scope.get("provider_id") in {
+                    "google_trends_public_bigquery", "google_trends_rss",
+                })
     return source_id in AI_TRANSFER_POLICIES and isinstance(query_scope, Mapping)
 
 
@@ -325,7 +376,7 @@ def project_public_data_payload(value, source_ids, *, task: str) -> dict:
                 return None
             return {
                 key: projected for key, raw in item.items() if key in children
-                if (projected := project(raw, key)) is not None
+                if (projected := project(raw, key)) is not None or raw is None
             }
         if isinstance(item, list):
             if any(isinstance(row, dict) for row in item):
@@ -338,5 +389,5 @@ def project_public_data_payload(value, source_ids, *, task: str) -> dict:
 
     return {
         key: projected for key, raw in value.items() if key in allowed
-        if (projected := project(raw, key)) is not None
+        if (projected := project(raw, key)) is not None or raw is None
     }

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from app.algorithms.trend_state import ALGORITHM_VERSION as TREND_ALGORITHM_VERSION
 from app.jobs.shared_cache import CacheGrant, SharedCache, _safe_payload
 from app.sources.catalog import GOOGLE_SOURCE_ID
+from app.sources.gateway_contracts import GatewayError
 from app.sources.google_trends.bigquery import BigQuerySnapshot
 from app.sources.google_trends.bulk_handler import (
     LEGACY_PARSER_VERSIONS,
@@ -16,6 +17,7 @@ from app.sources.google_trends.bulk_handler import (
     GoogleTrendsBulkHandler,
     _checkpoint_safe_result,
     _combine,
+    _combine_cached_bigquery_with_rss,
 )
 
 
@@ -92,7 +94,33 @@ class _RSS:
         kwargs["on_page_receipt"](SimpleNamespace(page=_Page()))
 
 
+class _DiagnosticRSS:
+    def __init__(self):
+        self.calls = 0
+        self.last_provider_request_started_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+
+    async def fetch_page(self, **_kwargs):
+        self.calls += 1
+        raise GatewayError("UPSTREAM_ERROR", diagnostic={
+            "error_code": "UPSTREAM_ERROR", "phase": "REQUEST_DISPATCH",
+            "http_status": None, "exception_class": "ConnectError",
+            "bytes_received": 0, "response_size_limit": 1_000_000,
+        })
+
+
 class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rss_failure_retains_safe_transport_diagnostics(self):
+        result = await create_handler(
+            bigquery_adapter=_BigQuery(), rss_gateway=_DiagnosticRSS(),
+        )(_Context())
+
+        coverage = result["coverage"]["providers"]["google_trends_rss"]
+        self.assertEqual(coverage["status"], "FAILED")
+        self.assertEqual(coverage["failure_phase"], "REQUEST_DISPATCH")
+        self.assertEqual(coverage["exception_class"], "ConnectError")
+        self.assertEqual(coverage["failure_reason"], "UPSTREAM_ERROR")
+        self.assertEqual(coverage["bytes_received"], 0)
+
     def test_checkpoint_receipt_is_json_safe_for_tuple_aggregates(self):
         snapshot = _BigQuery().fetch()
         result = _checkpoint_safe_result({
@@ -144,7 +172,7 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scope.parser_version, PARSER_VERSION)
         self.assertNotIn(str(TREND_ALGORITHM_VERSION), scope.parser_version)
 
-    def test_partial_live_bigquery_receipt_is_reusable_without_a_second_provider_call(self):
+    def test_partial_live_receipt_retains_bigquery_cache_provenance(self):
         now = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
         cache = SharedCache(_Atomic())
         def grant(source_id, _now):
@@ -168,7 +196,7 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
         handler._cache_result(result)
         replay = handler._cached_result()
 
-        self.assertEqual(replay["shared_cache_state"], "CACHED")
+        self.assertEqual(replay["delivery_state"], "CACHED")
         self.assertEqual(replay["coverage"]["providers"]["google_bigquery"][
             "cached_provider_request_count"], 2)
         self.assertEqual(replay["coverage"]["providers"]["google_bigquery"][
@@ -260,7 +288,7 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(replay["delivery_state"], "CACHED")
         self.assertEqual(analysis["algorithm_version"], TREND_ALGORITHM_VERSION)
         self.assertEqual(analysis["state"], "RISING")
-        self.assertTrue(replay["analysis_replayed_from_bulk_history"])
+        self.assertNotIn("analysis_replayed_from_bulk_history", replay)
         self.assertEqual(bigquery.calls, 0)
         self.assertEqual(rss.calls, 0)
 
@@ -413,6 +441,63 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second["coverage"]["provider_request_count"], 0)
         self.assertEqual(bigquery.calls, 1)
         self.assertEqual(rss.calls, 1)
+
+    async def test_fresh_bigquery_cache_retries_failed_rss_without_refetching_bigquery(self):
+        now = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+        cache = SharedCache(_Atomic())
+        rss = _DiagnosticRSS()
+
+        def grant(source_id, _now):
+            return CacheGrant(
+                source_id, "google-cache-v1", now + timedelta(days=7),
+                max_fresh_seconds=3600, max_stale_seconds=7 * 86400,
+                max_retention_seconds=7 * 86400, allowed=True,
+            )
+
+        first_bigquery = _BigQuery()
+        first = await create_handler(
+            bigquery_adapter=first_bigquery, rss_gateway=rss, cache=cache,
+            resolve_cache_grant=grant, policy_fingerprint="a" * 64,
+            utcnow=lambda: now,
+        )(_Context())
+        self.assertEqual(first["status"], "PARTIAL")
+
+        second_bigquery, second_rss = _BigQuery(), _DiagnosticRSS()
+        second = await create_handler(
+            bigquery_adapter=second_bigquery, rss_gateway=second_rss, cache=cache,
+            resolve_cache_grant=grant, policy_fingerprint="a" * 64,
+            utcnow=lambda: now + timedelta(minutes=1),
+        )(_Context())
+
+        self.assertEqual(second["status"], "PARTIAL")
+        self.assertEqual(second_bigquery.calls, 0)
+        self.assertEqual(second_rss.calls, 1)
+        providers = second["coverage"]["providers"]
+        self.assertEqual(providers["google_bigquery"]["delivery_state"], "CACHED")
+        self.assertEqual(providers["google_bigquery"]["provider_request_count"], 0)
+        self.assertEqual(providers["google_trends_rss"]["failure_phase"],
+                         "REQUEST_DISPATCH")
+
+    async def test_live_rss_success_clears_cached_unavailable_flag(self):
+        fetched_at = datetime(2026, 12, 6, tzinfo=timezone.utc)
+        cached = {
+            "records": [],
+            "coverage": {"providers": {"google_bigquery": {"status": "SUCCESS"}}},
+            "quality_flags": ["RSS_DATA_UNAVAILABLE", "HISTORICAL_SCORE_NULLS_PRESERVED"],
+        }
+        rss_result = {
+            "status": "SUCCESS", "records": [], "provider_record_count": 0,
+            "provider_request_count": 1, "fetched_at": fetched_at.isoformat(),
+        }
+
+        combined = _combine_cached_bigquery_with_rss(
+            cached, rss_result, fetched_at=fetched_at,
+        )
+
+        self.assertEqual(combined["status"], "SUCCESS")
+        self.assertNotIn("RSS_DATA_UNAVAILABLE", combined["quality_flags"])
+        self.assertIn("RSS_LIMITED_COVERAGE", combined["quality_flags"])
+        self.assertIn("HISTORICAL_SCORE_NULLS_PRESERVED", combined["quality_flags"])
 
 
 if __name__ == "__main__":

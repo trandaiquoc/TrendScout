@@ -9,7 +9,7 @@ from statistics import median
 from typing import Any
 
 ALGORITHM_ID = "source-trend-state"
-ALGORITHM_VERSION = "4"
+ALGORITHM_VERSION = "5"
 
 
 @dataclass(frozen=True)
@@ -69,11 +69,27 @@ def classify_trend(
     values, duplicates, conflicts, expected_by_date, missing_values = _normalize(
         observations, profile, analysis_date
     )
+    latest_value = values.get(analysis_date)
+    hot, cohort_count, popularity_percentile = _popularity(
+        keyword, latest_value, cohort_observations, profile, analysis_date,
+        geography_population_size,
+    ) if latest_value is not None else (None, 0, None)
+    hot_score = (round(popularity_percentile * 100, 2)
+                 if popularity_percentile is not None else None)
+    hot_fields = {
+        "computed_hot_score": hot_score,
+        "hot_score_metric": "source_cohort_percentile_0_100",
+        "hot_score_method": "same_source_metric_censored_cohort_percentile_v1",
+        "hot_status": ("HOT" if hot is True else "NOT_HOT" if hot is False
+                       else "INSUFFICIENT_COHORT"),
+        "cohort_size": cohort_count,
+        "popularity_percentile": popularity_percentile,
+    }
     expected_dates = [analysis_date - timedelta(days=profile.cadence_days * offset)
                       for offset in range(profile.minimum_history - 1, -1, -1)]
     recent = [values.get(day) for day in expected_dates]
     if any(value is None for value in recent):
-        return _insufficient(
+        result = _insufficient(
             "INSUFFICIENT_BASELINE", source_id, metric, unit,
             observation_count=sum(value is not None for value in values.values()),
             duplicate_count=duplicates,
@@ -81,6 +97,15 @@ def classify_trend(
             missing_value_count=missing_values,
             quality_flags=_coverage_flags(top_list_censored, conflicts),
         )
+        result.update(hot_fields)
+        result["current_value"] = latest_value
+        if hot is True:
+            result["labels"] = ("INSUFFICIENT_BASELINE", "HOT")
+        result["explanation"] = _hot_explanation(
+            hot, hot_score, cohort_count, top_list_censored,
+            "Trend state remains unavailable because the weekly baseline is incomplete.",
+        )
+        return result
 
     baseline_values = [float(value) for value in recent[:4]]
     recent_values = [float(value) for value in recent[4:]]
@@ -94,13 +119,16 @@ def classify_trend(
         spike_threshold = max(10.0, 3 * _mad(baseline_values))
     else:
         if baseline <= 0:
-            return _insufficient(
+            result = _insufficient(
                 "ZERO_OR_MISSING_BASELINE", source_id, metric, unit,
                 observation_count=len(values),
                 duplicate_count=duplicates,
                 conflict_count=conflicts,
                 missing_value_count=missing_values,
             )
+            result.update(hot_fields)
+            result["current_value"] = latest_value
+            return result
         change = delta / baseline
         change_metric = "relative_change_ratio"
         rising_threshold = 0.2
@@ -124,10 +152,6 @@ def classify_trend(
     )
     if seasonal_now:
         state = "SEASONAL"
-    hot, cohort_count, popularity_percentile = _popularity(
-        keyword, latest_value, cohort_observations, profile, analysis_date,
-        geography_population_size,
-    )
     historical_spikes = _reverted_spikes(values, profile, analysis_date)
     labels = [state]
     if seasonal_peak is not None:
@@ -146,7 +170,7 @@ def classify_trend(
     ]
     median_coverage = median(coverage_ratios) if coverage_ratios else None
     if median_coverage is not None and median_coverage < 0.5:
-        return _insufficient(
+        result = _insufficient(
             "INSUFFICIENT_GEOGRAPHIC_COVERAGE", source_id, metric, unit,
             observation_count=len(values),
             duplicate_count=duplicates,
@@ -158,6 +182,15 @@ def classify_trend(
                 flags + ["LOW_GEOGRAPHIC_COVERAGE"]
             )),
         )
+        result.update(hot_fields)
+        result["current_value"] = latest_value
+        if hot is True:
+            result["labels"] = ("INSUFFICIENT_GEOGRAPHIC_COVERAGE", "HOT")
+        result["explanation"] = _hot_explanation(
+            hot, hot_score, cohort_count, top_list_censored,
+            "Trend state remains unavailable because the historical geography coverage is low.",
+        )
+        return result
     return {
         "status": "COMPLETED",
         "source_id": source_id,
@@ -173,6 +206,7 @@ def classify_trend(
         "trend_score": _momentum_score(change, profile),
         "trend_score_metric": "source_scoped_momentum_0_100",
         "trend_score_method": "source_metric_change_normalization_v1",
+        **hot_fields,
         "product_opportunity_score": None,
         "change_metric": change_metric,
         "change_value": change,
@@ -203,8 +237,10 @@ def classify_trend(
         "quality_flags": tuple(dict.fromkeys(flags)),
         "algorithm_id": ALGORITHM_ID,
         "algorithm_version": ALGORITHM_VERSION,
-        "explanation": _explanation(state, metric, unit, change, hot, seasonal_peak,
-                                     historical_spikes),
+        "explanation": _explanation(
+            state, metric, unit, change, hot, seasonal_peak, historical_spikes,
+            hot_score, cohort_count, top_list_censored,
+        ),
     }
 
 
@@ -254,6 +290,32 @@ def classify_google_bulk_records(records, *, observation_week, dma_population):
                     "value": item.get("mean_relative_interest"),
                     "keyword": record.get("canonical_keyword"),
                 })
+            current_week = observation_week.isoformat()
+            provider_row = next((item for item in reversed(history)
+                                 if isinstance(item, dict)
+                                 and item.get("week") == current_week), None)
+            if provider_row is not None:
+                quality.setdefault(keyword_key, {
+                    "duplicate_rows": 0, "conflicting_dma_observations": 0,
+                })["provider_evidence"] = {
+                    "dataset": source,
+                    "provider_label": (
+                        "PROVIDER_REPORTED_RISING"
+                        if source == "google_trends_top_rising_terms"
+                        else "PROVIDER_REPORTED_TOP"
+                    ),
+                    "provider_rank_min": provider_row.get("best_provider_rank"),
+                    "provider_rank_max": provider_row.get("worst_provider_rank"),
+                    "provider_percent_gain_min": provider_row.get(
+                        "min_provider_percent_gain"),
+                    "provider_percent_gain_max": provider_row.get(
+                        "max_provider_percent_gain"),
+                    "provider_ranked_dma_count": provider_row.get("ranked_dma_count"),
+                    "provider_percent_gain_dma_count": provider_row.get(
+                        "percent_gain_dma_count"),
+                    "refresh_date": signal.get("refresh_date"),
+                    "observation_week": current_week,
+                }
     output = {}
     for source, rows in series_by_source.items():
         cohorts = [row for row in rows if row.get("date") == observation_week.isoformat()]
@@ -287,6 +349,18 @@ def classify_google_bulk_records(records, *, observation_week, dma_population):
             if conflicting_dma_observations:
                 flags.append("CONFLICTING_DMA_METRICS_EXCLUDED")
             result["quality_flags"] = tuple(dict.fromkeys(flags))
+            result["provider_evidence"] = keyword_quality.get("provider_evidence")
+            evidence = result.get("provider_evidence")
+            if isinstance(evidence, dict):
+                rank = evidence.get("provider_rank_min")
+                gain = evidence.get("provider_percent_gain_min")
+                label = evidence.get("provider_label")
+                detail = f" Provider evidence: {label}"
+                if rank is not None:
+                    detail += f", best DMA rank {rank}"
+                if gain is not None:
+                    detail += f", min DMA percent gain {gain}%"
+                result["explanation"] = result.get("explanation", "") + detail + "."
             if result.get("status") == "COMPLETED" and (
                 duplicate_rows or conflicting_dma_observations
             ):
@@ -479,17 +553,35 @@ def _coverage_flags(top_list_censored, conflicts):
     return tuple(flags)
 
 
-def _explanation(state, metric, unit, change, hot, seasonal_peak, spikes):
+def _explanation(state, metric, unit, change, hot, seasonal_peak, spikes,
+                 hot_score, cohort_size, top_list_censored):
     text = (f"{state} theo {metric} ({unit}); trung vị 4 kỳ gần nhất so với "
             f"4 kỳ baseline cùng nguồn thay đổi {change:.3g}.")
-    if hot is True:
-        text += " Mức popularity thuộc nhóm cao của cohort tương thích."
+    text += " " + _hot_explanation(
+        hot, hot_score, cohort_size, top_list_censored,
+        "Trend Score chỉ đo momentum theo cùng metric/source.",
+    )
     if seasonal_peak is not None:
         text += f" Có đỉnh lặp theo mùa ở tuần ISO {seasonal_peak}."
     if spikes:
         text += f" Có spike đã giảm tại {', '.join(spikes)}."
     text += " Không phải search volume hay product opportunity score."
     return text
+
+
+def _hot_explanation(hot, score, cohort_size, top_list_censored, trend_note):
+    if score is None:
+        hot_note = "Hot không đủ cohort có metric hiện tại và geographic coverage phù hợp."
+    else:
+        hot_note = (f"Computed Hot Score {score:.2f}/100 là percentile trong cohort "
+                    f"cùng nguồn gồm {cohort_size} keyword; đây không phải search volume.")
+    if top_list_censored:
+        hot_note += " Cohort bị kiểm duyệt bởi top-list membership của provider."
+    if hot is True:
+        hot_note += " Keyword thuộc ít nhất bách phân vị 80 của cohort."
+    elif hot is False:
+        hot_note += " Keyword chưa đạt bách phân vị 80 của cohort."
+    return f"{hot_note} {trend_note}"
 
 
 def _insufficient(reason, source_id, metric, unit, **details):

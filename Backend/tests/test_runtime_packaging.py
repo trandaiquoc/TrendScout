@@ -1,4 +1,4 @@
-"""Vercel dependencies remain compatible with its active Firestore runtime."""
+"""Production packaging keeps PostgreSQL separate from migration tooling."""
 
 import json
 import re
@@ -39,23 +39,10 @@ class RuntimePackagingTests(unittest.TestCase):
         self.assertTrue(all(re.fullmatch(r'[^=<>!~]+==[^=]+', item) for item in local_runtime))
         self.assertIn('fastapi==0.162.2', dependencies)
         self.assertIn('psycopg[binary]==3.3.9', dependencies)
-        self.assertIn('google-cloud-firestore==2.34.1', dependencies)
+        self.assertNotIn('google-cloud-firestore==2.34.1', dependencies)
         self.assertIn('protobuf==7.36.2', dependencies)
         self.assertEqual(set(local_runtime), {'click==8.5.1', 'uvicorn==0.54.0'})
-        for item in (
-            'CacheControl==0.14.4',
-            'firebase_admin==7.7.0',
-            'google-cloud-storage==3.17.1',
-            'google-crc32c==1.9.0',
-            'google-resumable-media==2.11.0',
-            'h2==4.4.1',
-            'hpack==4.2.0',
-            'hyperframe==6.1.0',
-            'msgpack==1.2.4',
-        ):
-            with self.subTest(optional_dependency=item):
-                self.assertIn(item, local_firestore)
-                self.assertNotIn(item, dependencies)
+        self.assertEqual(local_firestore, ['google-cloud-firestore==2.34.1'])
 
     def test_postgres_runtime_import_does_not_require_legacy_cloud_packages(self):
         code = """

@@ -1,37 +1,15 @@
-"""Firestore storage with injected clients and an optional Firebase Admin constructor."""
+"""Legacy Firestore storage adapter for explicit migration-only client injection."""
 
 import asyncio
 from typing import Any, Mapping
-from uuid import uuid4
 
 from app.ports.storage import Record, RecordAlreadyExists, RecordKind, RecordNotFound, StorageError
-from app.settings import Settings
 from app.storage.common import validate_fields, validate_id, validate_kind
 
 
 class FirestoreStorage:
     def __init__(self, client: Any):
         self._client = client
-
-    @classmethod
-    def from_environment(cls) -> "FirestoreStorage":
-        project_id = Settings.from_environment().google_cloud_project or ""
-        return cls.from_project(project_id)
-
-    @classmethod
-    def from_project(cls, project_id: str) -> "FirestoreStorage":
-        if not project_id or not project_id.strip():
-            raise ValueError("GOOGLE_CLOUD_PROJECT must be set")
-        import firebase_admin
-        from firebase_admin import firestore as admin_firestore
-
-        # A distinct named Firebase app avoids silently reusing another project's client.
-        app = firebase_admin.initialize_app(options={"projectId": project_id}, name=f"trendscout-{uuid4().hex}")
-        try:
-            return cls(admin_firestore.client(app=app, database_id="(default)"))
-        except Exception:
-            firebase_admin.delete_app(app)
-            raise
 
     def _run(self, run_id: str) -> Any:
         validate_id(run_id)

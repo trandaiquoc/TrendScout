@@ -2653,11 +2653,23 @@ class AIService:
                         or not isinstance(observation.get("unit"), str)):
                     continue
                 value = observation.get("value")
-                if type(value) not in (int, float) or not math.isfinite(value):
+                if (value is not None
+                        and (type(value) not in (int, float) or not math.isfinite(value))):
                     continue
                 item = {"metric": _clean_text(observation["metric"], 100),
                         "unit": _clean_text(observation["unit"], 100),
                         "value": value}
+                for field in ("observation_week", "dataset_id"):
+                    candidate = observation.get(field)
+                    if isinstance(candidate, str):
+                        item[field] = _clean_text(candidate, 100)
+                coverage = observation.get("coverage")
+                if isinstance(coverage, dict):
+                    item["coverage"] = {
+                        key: candidate for key, candidate in coverage.items()
+                        if key in {"scored_dma_count", "dma_count"}
+                        and type(candidate) is int and candidate >= 0
+                    }
                 metric_values[_digest(item)] = item
             contracts = []
             for contract in source.get("metric_contracts", []):

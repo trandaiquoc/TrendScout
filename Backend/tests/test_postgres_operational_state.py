@@ -17,13 +17,10 @@ from app.jobs.public_admission import (
     PoolLimit,
     PublicAdmission,
 )
-from app.normal_wikimedia_live_policy import legacy_google_serp_policy, normal_google_live_policy
+from app.normal_wikimedia_live_policy import normal_google_live_policy
 from app.sources.catalog import (
-    BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
-    LEGACY_GOOGLE_SERP_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SOURCE_ID,
 )
 from app.storage.postgres_atomic_state import PostgresAtomicStateStore
 from app.storage.postgres_connection import postgres_connection
@@ -99,58 +96,6 @@ def test_operational_initialization_is_idempotent_and_does_not_seed_zero_quota()
     after = admission.initialize_operational_state(now=NOW)
     assert after["quota"] == before["quota"]
     assert after["quota_verification"] == before["quota_verification"]
-
-
-def test_unknown_youtube_other_bucket_does_not_block_verified_wikimedia():
-    store = MemoryAtomicStateStore()
-    policy = legacy_google_serp_policy(bing_enabled=True, youtube_enabled=True)
-    admission = PublicAdmission(
-        store, policy, state_key="google-live", require_quota_evidence=True
-    )
-    admission.initialize_operational_state(now=NOW)
-    _verify_pool(admission, "wikimedia")
-    _verify_pool(admission, "youtube")
-
-    result = admission.admit(
-        "db03b-wikimedia-independent-request",
-        now=NOW,
-        request_metadata={"sources": [WIKIMEDIA_SOURCE_ID]},
-    )
-    assert result["result"] == "CREATED"
-    assert admission.quota_unknown_pools(
-        source_ids=[YOUTUBE_SOURCE_ID], now=NOW
-    ) == ("youtube_other",)
-    with pytest.raises(AdmissionDenied, match="QUOTA_UNKNOWN"):
-        admission.admit(
-            "db03b-youtube-other-unknown-request",
-            now=NOW,
-            request_metadata={"sources": [YOUTUBE_SOURCE_ID]},
-        )
-
-
-def test_serpapi_account_total_is_shared_and_unattributed_until_source_evidence():
-    store = MemoryAtomicStateStore()
-    policy = legacy_google_serp_policy(bing_enabled=True, youtube_enabled=True)
-    admission = PublicAdmission(
-        store, policy, state_key="google-live", require_quota_evidence=True
-    )
-    admission.initialize_operational_state(now=NOW)
-    assert admission.serpapi_account_evidence_needed(now=NOW)
-
-    admission.set_serpapi_billing_cycle("2026-12-11", now=NOW)
-    admission.reconcile_serpapi_account_usage("2026-12-11", 42, now=NOW)
-
-    state = store.state
-    assert state["quota"]["serpapi:cycle:2026-12-11"] == {
-        "requests": 42, "cost": 42,
-    }
-    assert state["serpapi_account_usage_unattributed"] == {
-        "cycle_ends_at": "2026-12-11", "requests": 42, "cost": 42,
-    }
-    assert state["quota_verification"]["serpapi"]["monthly"]["status"] == "VERIFIED"
-    assert state["quota_verification"]["serpapi_google"]["monthly"]["status"] == "UNKNOWN"
-    assert state["quota_verification"]["serpapi_bing"]["monthly"]["status"] == "UNKNOWN"
-    assert not admission.serpapi_account_evidence_needed(now=NOW)
 
 
 def test_postgres_cutover_rollover_creates_only_new_window_evidence_and_preserves_cooldown():
@@ -353,13 +298,6 @@ def _isolated_postgres_admission(admission_factory=_admission):
                 )
 
 
-def _postgres_all_source_admission(store):
-    policy = legacy_google_serp_policy(bing_enabled=True, youtube_enabled=True)
-    return PublicAdmission(
-        store, policy, state_key="google-live", require_quota_evidence=True
-    )
-
-
 def test_operational_state_postgres_round_trip_and_concurrent_admission():
     with _isolated_postgres_admission() as (store, admission):
         first = admission.initialize_operational_state(now=NOW)
@@ -434,44 +372,6 @@ def test_operational_state_postgres_round_trip_and_concurrent_admission():
         }
 
 
-def test_postgres_serpapi_account_total_stays_unattributed_across_google_and_bing():
-    with _isolated_postgres_admission(_postgres_all_source_admission) as (store, admission):
-        admission.initialize_operational_state(now=NOW)
-        admission.set_serpapi_billing_cycle("2026-12-11", now=NOW)
-        admission.reconcile_serpapi_account_usage("2026-12-11", 42, now=NOW)
-
-        state = store.read_many(["google-live"])["google-live"]
-        assert state["quota"]["serpapi:cycle:2026-12-11"] == {
-            "requests": 42, "cost": 42,
-        }
-        assert state["serpapi_account_usage_unattributed"] == {
-            "cycle_ends_at": "2026-12-11", "requests": 42, "cost": 42,
-        }
-        assert state["quota_verification"]["serpapi"]["monthly"]["status"] == "VERIFIED"
-        assert state["quota_verification"]["serpapi_google"]["monthly"]["status"] == "UNKNOWN"
-        assert state["quota_verification"]["serpapi_bing"]["monthly"]["status"] == "UNKNOWN"
-        assert "serpapi_google" in admission.quota_unknown_pools(
-            source_ids=[LEGACY_GOOGLE_SERP_SOURCE_ID], now=NOW
-        )
-        assert "serpapi_bing" in admission.quota_unknown_pools(
-            source_ids=[BING_SOURCE_ID], now=NOW
-        )
-
-        admission.record_quota_window_evidence(
-            "wikimedia", "daily", requests=0, cost=0,
-            evidence_source="isolated_test_evidence", now=NOW,
-        )
-        admission.record_quota_window_evidence(
-            "wikimedia", "monthly", requests=0, cost=0,
-            evidence_source="isolated_test_evidence", now=NOW,
-        )
-        assert admission.admit(
-            "db03b-postgres-wikimedia-independent",
-            now=NOW,
-            request_metadata={"sources": [WIKIMEDIA_SOURCE_ID]},
-        )["result"] == "CREATED"
-
-
 def test_postgres_internal_quota_windows_roll_over_after_cutover():
     with _isolated_postgres_admission() as (store, admission):
         admission.initialize_operational_state(now=NOW)
@@ -498,47 +398,4 @@ def test_postgres_internal_quota_windows_roll_over_after_cutover():
             "db03b-postgres-wikimedia-after-rollover",
             now=after_month_boundary,
             request_metadata={"sources": [WIKIMEDIA_SOURCE_ID]},
-        )["result"] == "CREATED"
-
-
-def test_postgres_youtube_requires_both_quota_buckets_then_rolls_over_at_pacific_midnight():
-    with _isolated_postgres_admission(_postgres_all_source_admission) as (store, admission):
-        console_observed_at = datetime(2026, 11, 26, 8, 5, tzinfo=timezone.utc)
-        admission.initialize_operational_state(now=console_observed_at)
-        for pool in ("youtube", "youtube_other"):
-            admission.record_quota_window_evidence(
-                pool, "daily", requests=0, cost=0,
-                evidence_source="google_cloud_console_trendscout_demo_youtube",
-                now=console_observed_at,
-            )
-
-        assert admission.quota_unknown_pools(
-            source_ids=[YOUTUBE_SOURCE_ID], now=console_observed_at
-        ) == ("youtube", "youtube_other")
-        with pytest.raises(AdmissionDenied, match="QUOTA_UNKNOWN"):
-            admission.admit(
-                "db03b-youtube-month-unknown",
-                now=console_observed_at,
-                request_metadata={"sources": [YOUTUBE_SOURCE_ID]},
-            )
-
-        after_daily_and_monthly_rollover = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
-        admission.initialize_operational_state(now=after_daily_and_monthly_rollover)
-        state = store.read_many(["google-live"])["google-live"]
-        for pool in ("youtube", "youtube_other"):
-            assert state["quota_verification"][pool]["daily"]["status"] == "VERIFIED"
-            assert state["quota_verification"][pool]["monthly"]["status"] == "VERIFIED"
-            assert state["quota"][f"{pool}:day:2026-12-01"] == {
-                "requests": 0, "cost": 0,
-            }
-            assert state["quota"][f"{pool}:month:2026-12"] == {
-                "requests": 0, "cost": 0,
-            }
-        assert admission.quota_unknown_pools(
-            source_ids=[YOUTUBE_SOURCE_ID], now=after_daily_and_monthly_rollover
-        ) == ()
-        assert admission.admit(
-            "db03b-youtube-after-rollover",
-            now=after_daily_and_monthly_rollover,
-            request_metadata={"sources": [YOUTUBE_SOURCE_ID]},
         )["result"] == "CREATED"
