@@ -30,6 +30,12 @@ GROUP BY table_name
 class BigQueryError(RuntimeError):
     """A safe, non-secret BigQuery access or response error."""
 
+    def __init__(self, code: str):
+        if not isinstance(code, str) or not re.fullmatch(r"BIGQUERY_[A-Z0-9_]{1,72}", code):
+            code = "BIGQUERY_PROVIDER_ERROR"
+        self.safe_diagnostic_code = code
+        super().__init__(code)
+
 
 @dataclass(frozen=True)
 class BigQuerySnapshot:

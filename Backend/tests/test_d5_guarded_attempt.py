@@ -93,6 +93,22 @@ class GuardedAttemptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.runner.run(**self.args())).status, "ALREADY_RESERVED")
         self.assertEqual(self.calls, 0)
 
+    async def test_provider_exception_keeps_only_whitelisted_diagnostic_code(self):
+        class SafeProviderError(Exception):
+            safe_diagnostic_code = "BIGQUERY_HTTP_403"
+
+        async def fail_safely():
+            raise SafeProviderError("response body and credentials are never returned")
+
+        outcome = await self.runner.run(**{
+            **self.args(), "request": fail_safely,
+        })
+
+        self.assertEqual(outcome.failure_reason, "REQUEST_EXCEPTION")
+        self.assertEqual(outcome.exception_class, "SafeProviderError")
+        self.assertEqual(outcome.diagnostic_code, "BIGQUERY_HTTP_403")
+        self.assertNotIn("response body", repr(outcome))
+
     async def test_dispatch_interruption_keeps_attempt_and_quota_reserved(self):
         clock = [NOW]
         self.runner = GuardedAttemptRunner(self.control, clock=lambda: clock[0])

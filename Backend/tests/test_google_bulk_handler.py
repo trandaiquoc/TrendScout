@@ -72,6 +72,15 @@ class _Runner:
         return SimpleNamespace(status="COMPLETED", value=value)
 
 
+class _FailedBigQueryRunner:
+    async def run(self, **_kwargs):
+        return SimpleNamespace(
+            status="UPSTREAM_ERROR", value=None,
+            failure_phase="PROVIDER_REQUEST", failure_reason="REQUEST_EXCEPTION",
+            exception_class="BigQueryError", diagnostic_code="BIGQUERY_HTTP_403",
+        )
+
+
 def create_handler(**kwargs):
     kwargs.setdefault("runner", _Runner())
     return GoogleTrendsBulkHandler(**kwargs)
@@ -109,6 +118,18 @@ class _DiagnosticRSS:
 
 
 class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_bigquery_failure_preserves_safe_provider_diagnostic(self):
+        handler = create_handler(
+            bigquery_adapter=_BigQuery(), rss_gateway=_RSS(),
+            runner=_FailedBigQueryRunner(),
+        )
+
+        failure = await handler._fetch_bigquery(_Context())
+
+        self.assertEqual(failure["error_code"], "BIGQUERY_HTTP_403")
+        self.assertEqual(failure["failure_reason"], "REQUEST_EXCEPTION")
+        self.assertEqual(failure["exception_class"], "BigQueryError")
+
     async def test_rss_failure_retains_safe_transport_diagnostics(self):
         result = await create_handler(
             bigquery_adapter=_BigQuery(), rss_gateway=_DiagnosticRSS(),

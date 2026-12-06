@@ -236,6 +236,8 @@ class GoogleTrendsBulkHandler:
                 failure["failure_reason"] = outcome.failure_reason
             if outcome.exception_class:
                 failure["exception_class"] = outcome.exception_class
+            if outcome.diagnostic_code:
+                failure["error_code"] = outcome.diagnostic_code
             return failure
         snapshot = outcome.value
         return {"status": "SUCCESS", "provider_request_count": snapshot.provider_request_count,

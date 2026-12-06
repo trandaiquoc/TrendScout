@@ -26,6 +26,7 @@ class AttemptOutcome:
     failure_phase: str | None = None
     failure_reason: str | None = None
     exception_class: str | None = None
+    diagnostic_code: str | None = None
 
 
 def _safe_exception_class(error: Exception) -> str:
@@ -86,11 +87,16 @@ class GuardedAttemptRunner:
             return AttemptOutcome("UPSTREAM_TIMEOUT", settlement_pending=True)
         except Exception as error:
             # Do not propagate provider exception text, URLs or credentials.
+            diagnostic_code = getattr(error, "safe_diagnostic_code", None)
+            if (not isinstance(diagnostic_code, str)
+                    or not re.fullmatch(r"BIGQUERY_[A-Z0-9_]{1,72}", diagnostic_code)):
+                diagnostic_code = None
             return AttemptOutcome(
                 "UPSTREAM_ERROR", settlement_pending=True,
                 failure_phase="PROVIDER_REQUEST",
                 failure_reason="REQUEST_EXCEPTION",
                 exception_class=_safe_exception_class(error),
+                diagnostic_code=diagnostic_code,
             )
         if before_settle is not None:
             try:
