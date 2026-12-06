@@ -4,7 +4,7 @@ Browser-native HTML, CSS and JavaScript served by FastAPI at `/dashboard/`. The 
 
 Main views: Overview, Keywords, Collections, Product Recommendations and Sources. Fetch is user-triggered and the server controls which sources are available. The UI shows source status and evidence; it must preserve source metric, observation window, freshness, coverage and limitations. Hot popularity, Trend momentum and Product Opportunity remain separate. Fetch readiness does not imply a positive product recommendation.
 
-Current blocker: Local dashboard renders, but Fetch is disabled while PostgreSQL reports `POSTGRES_OPERATIONAL_STATE_POLICY_MISMATCH`. No browser credential input or source API key is required. The current gate evidence and remaining work are in [Demo Acceptance](../Documents/DEMO_ACCEPTANCE.md).
+Fetch readiness comes from the backend's PostgreSQL operational state. No browser credential input or source API key is required. Gate evidence and current limitations are in [Demo Acceptance](../Documents/DEMO_ACCEPTANCE.md).
 
 ## Structure
 

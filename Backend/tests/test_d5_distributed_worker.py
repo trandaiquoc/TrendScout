@@ -47,6 +47,8 @@ def run_worker_process(args):
     config = policy(
         enabled_sources=frozenset(SOURCES),
         pools={"wikimedia": PoolLimit(2, 5, 2, 5, 1),
+               "google_bigquery": PoolLimit(2, 5, 2, 5, 1),
+               "google_rss": PoolLimit(2, 5, 2, 5, 1),
                "serpapi": PoolLimit(2, 5, 2, 5, 1),
                "youtube": PoolLimit(1, 3, 1, 3, 1)},
         lease_seconds=10, cooldown_seconds=0, plan_fingerprint="a" * 64,
@@ -96,6 +98,8 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.config = policy(
             enabled_sources=frozenset(SOURCES),
             pools={"wikimedia": PoolLimit(2, 5, 2, 5, 1),
+                   "google_bigquery": PoolLimit(2, 5, 2, 5, 1),
+                   "google_rss": PoolLimit(2, 5, 2, 5, 1),
                    "serpapi": PoolLimit(2, 5, 2, 5, 1),
                    "youtube": PoolLimit(1, 3, 1, 3, 1)},
             lease_seconds=10, cooldown_seconds=0, plan_fingerprint="a" * 64,
@@ -688,6 +692,8 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(receipt["discovery"])
 
     def test_terminal_discovery_receipt_bounds_evidence_without_losing_counts(self):
+        import json
+
         from app.orchestration.distributed_public_fetch import _compact_terminal_discovery
 
         discovery = {
@@ -722,6 +728,43 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidate["evidence"][0]["source_metrics"], {
             "region": "US", "trend_cluster_count": 500,
         })
+
+        history = [{"week": f"week-{index}", "mean_relative_interest": index}
+                   for index in range(100)]
+        analysis = [{"state": "RISING", "trend_score": 75,
+                     "explanation": "x" * 500} for _ in range(100)]
+        bulk_discovery = {
+            **discovery,
+            "candidate_count": 100,
+            "shown_count": 100,
+            "candidates": [{
+                "keyword_id": str(index).zfill(64),
+                "keyword": f"bulk keyword {index}",
+                "categories": ["home_living"],
+                "assessments": [],
+                "evidence": [{
+                    "source_id": GOOGLE_SOURCE_ID,
+                    "source_metrics": {
+                        "region": "US",
+                        "google_trends_datasets": {
+                            "google_trends_top_terms": {
+                                "historical_weekly_scores": history,
+                            },
+                        },
+                        "trend_analyses": analysis,
+                    },
+                } for _ in range(5)],
+            } for index in range(100)],
+        }
+        compact_bulk = _compact_terminal_discovery(bulk_discovery)
+        encoded = json.dumps(compact_bulk, ensure_ascii=False).encode("utf-8")
+        self.assertLess(len(encoded), 1_000_000)
+        compact_signal = compact_bulk["candidates"][0]["evidence"][0]["source_metrics"]
+        self.assertEqual(
+            compact_signal["google_trends_datasets"]["google_trends_top_terms"],
+            {"historical_week_count": 100},
+        )
+        self.assertEqual(len(compact_signal["trend_analyses"]), 5)
 
     def test_compact_external_stale_receipt_reuses_without_losing_provenance(self):
 
@@ -1662,6 +1705,8 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         config = policy(
             enabled_sources=frozenset(SOURCES),
             pools={"wikimedia": PoolLimit(2, 5, 2, 5, 1),
+                   "google_bigquery": PoolLimit(2, 5, 2, 5, 1),
+                   "google_rss": PoolLimit(2, 5, 2, 5, 1),
                    "serpapi": PoolLimit(2, 5, 2, 5, 1),
                    "youtube": PoolLimit(1, 3, 1, 3, 1)},
             lease_seconds=10, cooldown_seconds=0,

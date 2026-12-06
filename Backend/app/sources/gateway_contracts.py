@@ -13,6 +13,7 @@ from app.sources.catalog import (
 )
 from app.workers.guarded_attempt import GuardedAttemptRunner
 
+
 class GatewayError(Exception):
     """Stable error code without upstream URL, response body or credential."""
 
@@ -28,6 +29,20 @@ def _matches_bounded_google_local_policy(
     """Accept only the reviewed Google policy shape with bounded quota values."""
     try:
         from dataclasses import replace
+
+        if (GOOGLE_SOURCE_ID in policy.enabled_sources
+                and "google_bigquery" in policy.pools):
+            expected = builder(
+                bigquery_daily_fetches=policy.pools["google_bigquery"].daily_requests,
+                bigquery_monthly_fetches=policy.pools["google_bigquery"].monthly_requests,
+                rss_daily_requests=policy.pools["google_rss"].daily_requests,
+                rss_monthly_requests=policy.pools["google_rss"].monthly_requests,
+                fetch_starts_per_hour=policy.max_starts_per_window,
+            )
+            if ((os.environ.get("VERCEL") == "1" or allow_extended_job_lifetime)
+                    and policy.max_job_seconds == 600):
+                expected = replace(expected, max_job_seconds=600)
+            return policy == expected
 
         bing_enabled = BING_SOURCE_ID in policy.enabled_sources
         google_allocation = (policy.pools.get("serpapi_google")
@@ -254,5 +269,3 @@ class GatewayPage:
     data_mode: str
     page: object = field(repr=False)
     request_started_at: datetime | None = None
-
-\r\n

@@ -21,19 +21,24 @@ from app.ports.atomic_state import AtomicStateStore
 from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
+    LEGACY_GOOGLE_SERP_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
 
 SOURCE_POOLS = {
     WIKIMEDIA_SOURCE_ID: "wikimedia",
-    GOOGLE_SOURCE_ID: "serpapi",
+    GOOGLE_SOURCE_ID: "google_bigquery",
     BING_SOURCE_ID: "serpapi",
     YOUTUBE_SOURCE_ID: "youtube",
 }
+_POLICY_SOURCE_POOLS = {**SOURCE_POOLS, LEGACY_GOOGLE_SERP_SOURCE_ID: "serpapi"}
 SOURCE_ALLOCATION_POOLS = {
-    GOOGLE_SOURCE_ID: "serpapi_google",
     BING_SOURCE_ID: "serpapi_bing",
+}
+_POLICY_ALLOCATION_POOLS = {
+    **SOURCE_ALLOCATION_POOLS,
+    LEGACY_GOOGLE_SERP_SOURCE_ID: "serpapi_google",
 }
 YOUTUBE_OTHER_POOL = "youtube_other"
 YOUTUBE_PROVIDER_TIMEZONE = ZoneInfo("America/Los_Angeles")
@@ -91,8 +96,8 @@ class AdmissionPolicy:
     enabled: bool = False
 
     def __post_init__(self):
-        required_pools = ({SOURCE_POOLS[source] for source in self.enabled_sources
-                           if source in SOURCE_POOLS}
+        required_pools = ({_POLICY_SOURCE_POOLS[source] for source in self.enabled_sources
+                           if source in _POLICY_SOURCE_POOLS}
                           if isinstance(self.enabled_sources, frozenset) else set())
         allocations = self.source_allocations
         if not isinstance(allocations, Mapping):
@@ -100,14 +105,15 @@ class AdmissionPolicy:
         allocation_pools = set(allocations.values())
         extra_pools = set(self.pools) - required_pools - allocation_pools
         if (type(self.enabled) is not bool or not isinstance(self.enabled_sources, frozenset)
-                or not self.enabled_sources or not self.enabled_sources <= SOURCE_POOLS.keys()
+                or not self.enabled_sources
+                or not self.enabled_sources <= _POLICY_SOURCE_POOLS.keys()
                 or not re.fullmatch(r"[a-f0-9]{64}", self.plan_fingerprint)
                 or not required_pools <= set(self.pools)
                 or extra_pools and any(
-                    pool not in {
-                        "google_rss": GOOGLE_SOURCE_ID,
-                        YOUTUBE_OTHER_POOL: YOUTUBE_SOURCE_ID,
-                    } or owner not in self.enabled_sources
+                    owner not in self.enabled_sources and not (
+                        pool == "google_rss"
+                        and LEGACY_GOOGLE_SERP_SOURCE_ID in self.enabled_sources
+                    )
                     for pool, owner in {
                         "google_rss": GOOGLE_SOURCE_ID,
                         YOUTUBE_OTHER_POOL: YOUTUBE_SOURCE_ID,
@@ -115,8 +121,8 @@ class AdmissionPolicy:
                 )
                 or extra_pools - {"google_rss", YOUTUBE_OTHER_POOL}
                 or any(source not in self.enabled_sources
-                       or SOURCE_ALLOCATION_POOLS.get(source) != pool
-                       or pool not in self.pools or pool == SOURCE_POOLS[source]
+                       or _POLICY_ALLOCATION_POOLS.get(source) != pool
+                       or pool not in self.pools or pool == _POLICY_SOURCE_POOLS[source]
                        for source, pool in allocations.items())
                 or len(allocation_pools) != len(allocations)
                 or any(not isinstance(value, PoolLimit) for value in self.pools.values())):
@@ -181,7 +187,9 @@ class PublicAdmission:
                                      authorization_note: str, now: datetime,
                                      allow_fetch_capacity_increase: bool = False,
                                      allow_job_lifetime_increase: bool = False,
-                                     allow_source_retirement: bool = False) -> dict:
+                                     allow_source_retirement: bool = False,
+                                     allow_google_bulk_budget_increase: bool = False,
+                                     allow_historical_pool_retention: bool = False) -> dict:
         """Apply a narrow quota or Fetch-capacity increase without resetting state.
 
         This owner-invoked migration is deliberately narrow: all workflow,
@@ -196,7 +204,9 @@ class PublicAdmission:
                 or "\x00" in authorization_note
                 or type(allow_fetch_capacity_increase) is not bool
                 or type(allow_job_lifetime_increase) is not bool
-                or type(allow_source_retirement) is not bool):
+                or type(allow_source_retirement) is not bool
+                or type(allow_google_bulk_budget_increase) is not bool
+                or type(allow_historical_pool_retention) is not bool):
             raise ValueError("previous policy and auditable owner authorization are required")
         previous_digest = self._policy_digest(previous_policy)
         previous_base, current_base = asdict(previous_policy), asdict(self.policy)
@@ -304,7 +314,8 @@ class PublicAdmission:
                 changed_pools.append(f"retired:{name}")
                 continue
             new_values = current_pools[name]
-            if name != "serpapi":
+            if name != "serpapi" and not (
+                    name == "google_bigquery" and allow_google_bulk_budget_increase):
                 if old_values != new_values:
                     raise AdmissionDenied("POLICY_MIGRATION_SCOPE_INVALID")
                 continue
@@ -373,6 +384,12 @@ class PublicAdmission:
                     raise AdmissionDenied("STATE_INVALID")
                 parts = key.split(":")
                 allowed_pools = set(self._pools)
+                historical_pools = {
+                    "serpapi", "serpapi_google", "serpapi_bing", "youtube",
+                    YOUTUBE_OTHER_POOL,
+                }
+                if allow_historical_pool_retention:
+                    allowed_pools.update(historical_pools)
                 if retired_source_policy:
                     allowed_pools.update(expected_retired_pools)
                 if (len(parts) != 3 or parts[0] not in allowed_pools
@@ -399,10 +416,19 @@ class PublicAdmission:
                 limit = (self._pools.get(parts[0])
                          or previous_policy.pools.get(parts[0]))
                 if limit is None:
+                    if allow_historical_pool_retention and parts[0] in historical_pools:
+                        continue
                     raise AdmissionDenied("STATE_INVALID")
                 request_limit = limit.daily_requests if parts[1] == "day" else limit.monthly_requests
                 cost_limit = limit.daily_cost_units if parts[1] == "day" else limit.monthly_cost_units
-                if requests > request_limit or cost > cost_limit:
+                period, window = parts[1], parts[2]
+                window_is_current = (
+                    period == "day" and window == now.date().isoformat()
+                    or period == "month" and window == now.strftime("%Y-%m")
+                    or period == "cycle" and window >= now.date().isoformat()
+                )
+                if (window_is_current
+                        and (requests > request_limit or cost > cost_limit)):
                     raise AdmissionDenied("POLICY_MIGRATION_QUOTA_INCOMPATIBLE")
             audit = state.get("policy_migration_audit", [])
             if not isinstance(audit, list) or len(audit) >= 32:
@@ -429,6 +455,204 @@ class PublicAdmission:
             state["policy_digest"] = self.policy_digest
             state["quota"] = migrated_quota
             state["policy_migration_audit"] = audit
+            return state, record
+
+        return self.store.transact(self.state_key, operation)
+
+    def migrate_legacy_google_bulk_cutover(self, previous_policy: AdmissionPolicy, *,
+                                           authorization_note: str,
+                                           now: datetime,
+                                           allow_fetch_capacity_increase: bool = False) -> dict:
+        """Retire the known four-source SERP ledger for the bulk Trends contract.
+
+        Historical SerpApi/Bing/YouTube counters and completed job evidence stay
+        in place. BigQuery receives a new UNKNOWN quota baseline; old SERP usage
+        is never relabeled as BigQuery usage.
+        """
+        now = _utc(now)
+        if (not isinstance(previous_policy, AdmissionPolicy)
+                or not isinstance(authorization_note, str)
+                or not 12 <= len(authorization_note) <= 256
+                or "\x00" in authorization_note
+                or type(allow_fetch_capacity_increase) is not bool):
+            raise ValueError("previous policy and auditable owner authorization are required")
+
+        previous_sources = previous_policy.enabled_sources
+        retired_sources = previous_sources - {WIKIMEDIA_SOURCE_ID,
+                                               LEGACY_GOOGLE_SERP_SOURCE_ID}
+        expected_sources = {WIKIMEDIA_SOURCE_ID, LEGACY_GOOGLE_SERP_SOURCE_ID}
+        if BING_SOURCE_ID in retired_sources:
+            expected_sources.add(BING_SOURCE_ID)
+        if YOUTUBE_SOURCE_ID in retired_sources:
+            expected_sources.add(YOUTUBE_SOURCE_ID)
+        expected_pools = {"wikimedia", "serpapi", "google_rss"}
+        expected_allocations = {}
+        retired_pools = {"serpapi"}
+        if BING_SOURCE_ID in retired_sources:
+            expected_pools.update({"serpapi_google", "serpapi_bing"})
+            expected_allocations = {
+                LEGACY_GOOGLE_SERP_SOURCE_ID: "serpapi_google",
+                BING_SOURCE_ID: "serpapi_bing",
+            }
+            retired_pools.update({"serpapi_google", "serpapi_bing"})
+        if YOUTUBE_SOURCE_ID in retired_sources:
+            expected_pools.update({"youtube", YOUTUBE_OTHER_POOL})
+            retired_pools.update({"youtube", YOUTUBE_OTHER_POOL})
+        legacy_predecessor = (
+            previous_sources == frozenset(expected_sources)
+            and retired_sources <= {BING_SOURCE_ID, YOUTUBE_SOURCE_ID}
+            and previous_policy.source_allocations == expected_allocations
+            and set(previous_policy.pools) == expected_pools
+        )
+        if (not legacy_predecessor
+                or self.policy.enabled_sources
+                != frozenset({WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID})
+                or self.policy.source_allocations
+                or set(self.policy.pools) != {
+                    "wikimedia", "google_bigquery", "google_rss",
+                }
+                or previous_policy.plan_fingerprint
+                != "57f80bbd40ba13bed596f8f7e5fb30787f9cf5ea854cef32d9a4d5cf5713f5ac"
+                or self.policy.plan_fingerprint
+                == previous_policy.plan_fingerprint):
+            raise AdmissionDenied("POLICY_MIGRATION_SCOPE_INVALID")
+
+        previous_base, current_base = asdict(previous_policy), asdict(self.policy)
+        for base in (previous_base, current_base):
+            base["enabled_sources"] = sorted(base["enabled_sources"])
+        previous_capacity = previous_base.pop("max_starts_per_window")
+        current_capacity = current_base.pop("max_starts_per_window")
+        capacity_change_allowed = (
+            previous_capacity == current_capacity
+            or allow_fetch_capacity_increase
+            and type(previous_capacity) is int and type(current_capacity) is int
+            and current_capacity > previous_capacity
+        )
+        if not capacity_change_allowed:
+            raise AdmissionDenied("POLICY_MIGRATION_SCOPE_INVALID")
+        for base in (previous_base, current_base):
+            for field_name in ("enabled", "enabled_sources", "pools",
+                               "source_allocations", "plan_fingerprint"):
+                base.pop(field_name, None)
+        if previous_base != current_base:
+            raise AdmissionDenied("POLICY_MIGRATION_SCOPE_INVALID")
+        for pool_name in ("wikimedia", "google_rss"):
+            if previous_policy.pools[pool_name] != self.policy.pools[pool_name]:
+                raise AdmissionDenied("POLICY_MIGRATION_SCOPE_INVALID")
+
+        previous_digest = self._policy_digest(previous_policy)
+        supported_pools = retired_pools | set(self.policy.pools)
+
+        def operation(state):
+            if (not state or state.get("schema") != 1
+                    or state.get("policy_digest") != previous_digest):
+                raise AdmissionDenied("POLICY_MISMATCH")
+            if state.get("operational_enabled") is not True:
+                raise AdmissionDenied("FEATURE_DISABLED")
+            jobs, inflight, quota = (
+                state.get("jobs"), state.get("inflight"), state.get("quota")
+            )
+            if (not isinstance(jobs, dict) or not isinstance(inflight, dict)
+                    or not isinstance(quota, dict)):
+                raise AdmissionDenied("STATE_INVALID")
+            for job in jobs.values():
+                if (isinstance(job, dict) and job.get("state") in {"QUEUED", "RUNNING"}
+                        and _parse(job.get("expires_at", "1970-01-01T00:00:00+00:00")) > now):
+                    raise AdmissionDenied("POLICY_MIGRATION_BUSY")
+            for slot in inflight.values():
+                if (isinstance(slot, dict)
+                        and _parse(slot.get("expires_at", "1970-01-01T00:00:00+00:00")) > now):
+                    raise AdmissionDenied("POLICY_MIGRATION_BUSY")
+
+            for key, usage in quota.items():
+                if not isinstance(key, str) or not isinstance(usage, dict):
+                    raise AdmissionDenied("STATE_INVALID")
+                parts = key.split(":")
+                if (len(parts) != 3 or parts[0] not in supported_pools
+                        or parts[1] not in {"day", "month", "cycle"}):
+                    raise AdmissionDenied("STATE_INVALID")
+                pool_name, period, window = parts
+                if period == "cycle":
+                    try:
+                        valid_window = date.fromisoformat(window).isoformat() == window
+                    except ValueError:
+                        valid_window = False
+                    if not valid_window or pool_name not in retired_pools:
+                        raise AdmissionDenied("STATE_INVALID")
+                elif period == "month":
+                    try:
+                        valid_window = date.fromisoformat(f"{window}-01").strftime("%Y-%m") == window
+                    except ValueError:
+                        valid_window = False
+                    if not valid_window:
+                        raise AdmissionDenied("STATE_INVALID")
+                else:
+                    try:
+                        valid_window = date.fromisoformat(window).isoformat() == window
+                    except ValueError:
+                        valid_window = False
+                    if not valid_window:
+                        raise AdmissionDenied("STATE_INVALID")
+                requests, cost = usage.get("requests"), usage.get("cost")
+                if (type(requests) is not int or type(cost) is not int
+                        or requests < 0 or cost < 0):
+                    raise AdmissionDenied("STATE_INVALID")
+                limit = (previous_policy.pools.get(pool_name)
+                         or self.policy.pools.get(pool_name))
+                if limit is None:
+                    raise AdmissionDenied("STATE_INVALID")
+                request_limit = (
+                    limit.monthly_requests if period in {"month", "cycle"}
+                    else limit.daily_requests
+                )
+                cost_limit = (
+                    limit.monthly_cost_units if period in {"month", "cycle"}
+                    else limit.daily_cost_units
+                )
+                window_is_current = (
+                    period == "day" and window == now.date().isoformat()
+                    or period == "month" and window == now.strftime("%Y-%m")
+                    or period == "cycle" and window >= now.date().isoformat()
+                )
+                if (window_is_current
+                        and (requests > request_limit or cost > cost_limit)):
+                    raise AdmissionDenied("POLICY_MIGRATION_QUOTA_INCOMPATIBLE")
+                if pool_name == "google_bigquery" and (requests or cost):
+                    raise AdmissionDenied("POLICY_MIGRATION_QUOTA_INCOMPATIBLE")
+
+            audit = state.get("policy_migration_audit", [])
+            verifications = state.get("quota_verification")
+            if (not isinstance(audit, list) or len(audit) >= 32
+                    or not isinstance(verifications, dict)):
+                raise AdmissionDenied("POLICY_MIGRATION_AUDIT_UNAVAILABLE")
+            if "google_bigquery" in verifications:
+                raise AdmissionDenied("POLICY_MIGRATION_SCOPE_INVALID")
+            record = {
+                "schema": 1,
+                "at": now.isoformat(),
+                "from_policy_digest": previous_digest,
+                "to_policy_digest": self.policy_digest,
+                "migration_kind": "GOOGLE_TRENDS_BULK_SOURCE_CUTOVER_V1",
+                "authorization_note": authorization_note,
+                "retired_sources": sorted(previous_policy.enabled_sources
+                                           - self.policy.enabled_sources),
+                "retired_quota_pools": sorted(retired_pools),
+                "historical_quota_preserved": True,
+                "previous_fetch_capacity": previous_capacity,
+                "current_fetch_capacity": current_capacity,
+                "fetch_capacity_increased": current_capacity > previous_capacity,
+                "jobs_preserved": True,
+                "reservations_preserved": True,
+                "bigquery_quota_baseline": "UNKNOWN",
+            }
+            verifications["google_bigquery"] = {
+                "daily": {"window": f"google_bigquery:day:{now.date().isoformat()}",
+                          "status": "UNKNOWN"},
+                "monthly": {"window": f"google_bigquery:month:{now:%Y-%m}",
+                            "status": "UNKNOWN"},
+            }
+            state["policy_digest"] = self.policy_digest
+            state["policy_migration_audit"] = [*audit, record]
             return state, record
 
         return self.store.transact(self.state_key, operation)
@@ -1396,10 +1620,10 @@ class PublicAdmission:
             self._transaction(reconcile_unallocated)
             return
 
-        google_pool = allocations.get(GOOGLE_SOURCE_ID)
+        google_pool = allocations.get(LEGACY_GOOGLE_SERP_SOURCE_ID)
         if (google_pool != "serpapi_google"
                 or allocations.get(BING_SOURCE_ID) != "serpapi_bing"
-                or set(allocations) != {GOOGLE_SOURCE_ID, BING_SOURCE_ID}):
+                or set(allocations) != {LEGACY_GOOGLE_SERP_SOURCE_ID, BING_SOURCE_ID}):
             raise AdmissionDenied("QUOTA_SOURCE_ALLOCATION_INVALID")
 
         def op(state):
@@ -1637,6 +1861,22 @@ class PublicAdmission:
             raise AdmissionDenied("JOB_STATE_INVALID") from None
 
         if expires_at <= now:
+            try:
+                self._selected_job_sources(job)
+            except AdmissionDenied:
+                metadata = job.get("request_metadata", {})
+                source_ids = metadata.get("sources") if isinstance(metadata, dict) else None
+                retired_sources = {
+                    LEGACY_GOOGLE_SERP_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
+                }
+                if (isinstance(source_ids, list) and source_ids
+                        and set(source_ids) <= retired_sources):
+                    self._finish_recovered_job(
+                        job, "EXPIRED", now,
+                        terminal_reason="SOURCE_RETIRED_BY_BULK_CUTOVER",
+                    )
+                    return True
+                raise
             self._recover_terminal_job(
                 job, "EXPIRED", "JOB_DEADLINE_EXPIRED", now
             )

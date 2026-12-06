@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import zlib
 
-_MAX_UNCOMPRESSED_BYTES = 9_000_000
-_MAX_STORED_BYTES = 5_700_000
+_MAX_UNCOMPRESSED_BYTES = 30_000_000
+_MAX_STORED_BYTES = 20_000_000
 
 
 def encode_payload(raw: bytes) -> tuple[bytes, str | None]:

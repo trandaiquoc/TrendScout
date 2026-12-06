@@ -156,7 +156,7 @@ def test_atomic_quota_and_incremental_checkpoints_in_isolated_schema():
 
             now = datetime(2026, 11, 25, tzinfo=timezone.utc)
             policy = AdmissionPolicy(enabled_sources=frozenset({GOOGLE_SOURCE_ID}),
-                pools={"serpapi": PoolLimit(2, 5, 2, 5, 1, max_inflight=2)},
+                pools={"google_bigquery": PoolLimit(2, 5, 2, 5, 1, max_inflight=2)},
                 plan_fingerprint="a" * 64, enabled=True)
             admission = PublicAdmission(store, policy, state_key="public")
             job = admission.admit("synthetic-idempotency-key", now=now)["job_id"]
@@ -173,7 +173,7 @@ def test_atomic_quota_and_incremental_checkpoints_in_isolated_schema():
                 outcomes = list(executor.map(reserve, range(4)))
             assert outcomes.count("NEW") == 2
             assert outcomes.count("QUOTA_EXHAUSTED") == 2
-            assert admission.quota_snapshot("serpapi", now=now)["daily"]["used"] == 2
+            assert admission.quota_snapshot("google_bigquery", now=now)["daily"]["used"] == 2
 
             claim_admission = PublicAdmission(store, policy, state_key="claim-test")
             other_job = claim_admission.admit("another-idempotency-key", now=now)["job_id"]
@@ -223,7 +223,7 @@ def test_postgres_attempt_receipt_prevents_resend_after_dispatch_interruption():
             store = PostgresAtomicStateStore(environment, schema=schema)
             policy = AdmissionPolicy(
                 enabled_sources=frozenset({GOOGLE_SOURCE_ID}),
-                pools={"serpapi": PoolLimit(5, 10, 5, 10, 1,
+                pools={"google_bigquery": PoolLimit(5, 10, 5, 10, 1,
                                             max_inflight=2, attempt_timeout_seconds=30)},
                 plan_fingerprint="b" * 64,
                 lease_seconds=10,
@@ -261,7 +261,7 @@ def test_postgres_attempt_receipt_prevents_resend_after_dispatch_interruption():
 
             after_interruption = admission.read_job_unmetered(job)
             assert len(after_interruption["receipts"]) == 1
-            assert admission.quota_snapshot("serpapi", now=clock[0])["daily"]["used"] == 1
+            assert admission.quota_snapshot("google_bigquery", now=clock[0])["daily"]["used"] == 1
             state = store.read_many(["attempt-recovery"])["attempt-recovery"]
             assert state["last_provider_request_at"][GOOGLE_SOURCE_ID] == now.isoformat()
             assert len(state["inflight"]) == 1
@@ -281,7 +281,7 @@ def test_postgres_attempt_receipt_prevents_resend_after_dispatch_interruption():
             ))
             assert replay.status == "ALREADY_RESERVED"
             assert dispatches == [attempt_id]
-            assert admission.quota_snapshot("serpapi", now=clock[0])["daily"]["used"] == 1
+            assert admission.quota_snapshot("google_bigquery", now=clock[0])["daily"]["used"] == 1
             assert len(admission.read_job_unmetered(job)["receipts"]) == 1
         finally:
             if created:

@@ -46,7 +46,7 @@ def distributed_fixture_service(state_path):
     config = policy(
         enabled_sources=frozenset(_DISTRIBUTED_SOURCES),
         pools={"wikimedia": PoolLimit(2, 5, 2, 5, 1),
-               "serpapi": PoolLimit(2, 5, 2, 5, 1)},
+               "google_bigquery": PoolLimit(2, 5, 2, 5, 1)},
         plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
         cooldown_seconds=0, max_status_polls=20,
     )

@@ -22,10 +22,8 @@ async def vercel_postgres_read_composition(
     from app.collections.postgres_store import PostgresCollectionStore
     from app.collections.service import CollectionService
     from app.sources.catalog import (
-        BING_SOURCE_ID,
         GOOGLE_SOURCE_ID,
         WIKIMEDIA_SOURCE_ID,
-        YOUTUBE_SOURCE_ID,
     )
 
     collection_store = PostgresCollectionStore(
@@ -49,9 +47,7 @@ async def vercel_postgres_read_composition(
         ai_collection_service=None,
         analysis_storage=None,
         scheduler_store=None,
-        available_sources=frozenset({
-            BING_SOURCE_ID, GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID,
-        }),
+        available_sources=frozenset({GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID}),
         data_mode="LIVE",
         vercel_postgres_live=True,
     )

@@ -66,24 +66,12 @@ def _seed_cutover_readiness(connection, environment, schema, *, now):
     )
 
     google = GoogleLiveSettings()
-    policy = normal_google_live_policy(
-        serpapi_daily_budget=google.serpapi_daily_budget,
-        serpapi_monthly_budget=google.serpapi_monthly_budget,
-        rss_daily_budget=google.rss_daily_budget,
-        rss_monthly_budget=google.rss_monthly_budget,
-        fetch_starts_per_hour=google.fetch_starts_per_hour,
-        bing_enabled=False,
-        bing_daily_budget=google.bing_daily_budget,
-        youtube_enabled=False,
-    )
+    policy = normal_google_live_policy(fetch_starts_per_hour=google.fetch_starts_per_hour)
     store = PostgresAtomicStateStore(environment, schema=schema)
     admission = PublicAdmission(
         store, policy, state_key=GOOGLE_STATE_KEY, require_quota_evidence=True
     )
     admission.initialize_operational_state(now=now)
-    admission.set_serpapi_billing_cycle(
-        (now.date() + timedelta(days=15)).isoformat(), now=now
-    )
     for pool_name in policy.pools:
         for period in ("daily", "monthly"):
             admission.record_quota_window_evidence(
@@ -118,17 +106,7 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                 state, result = operation(state)
                 return result
 
-        settings = GoogleLiveSettings()
-        policy = normal_google_live_policy(
-            serpapi_daily_budget=settings.serpapi_daily_budget,
-            serpapi_monthly_budget=settings.serpapi_monthly_budget,
-            rss_daily_budget=settings.rss_daily_budget,
-            rss_monthly_budget=settings.rss_monthly_budget,
-            fetch_starts_per_hour=settings.fetch_starts_per_hour,
-            bing_enabled=False,
-            bing_daily_budget=settings.bing_daily_budget,
-            youtube_enabled=False,
-        )
+        policy = normal_google_live_policy()
         admission = PublicAdmission(
             MemoryAtomicStore(), policy, state_key=GOOGLE_STATE_KEY,
             require_quota_evidence=True,
@@ -141,7 +119,7 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["starts"], [])
         self.assertTrue(state["policy_migration_audit"][-1]["unknown_quota_status_preserved"])
         admission.initialize_operational_state(now=now)
-        expected_unknown_pools = {"serpapi", "wikimedia"}
+        expected_unknown_pools = {"google_bigquery", "wikimedia"}
         self.assertEqual(
             admission.quota_unknown_pools(
                 source_ids=tuple(sorted(policy.enabled_sources)), now=now,
@@ -149,7 +127,7 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
             tuple(sorted(expected_unknown_pools)),
         )
 
-        state["quota"]["serpapi:day:2026-12-03"] = {"requests": 1, "cost": 1}
+        state["quota"]["google_bigquery:day:2026-12-03"] = {"requests": 1, "cost": 1}
         state["policy_digest"] = "b" * 64
         with self.assertRaises(AdmissionDenied) as denied:
             admission.migrate_unobserved_policy_state(
@@ -217,6 +195,9 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(facade.collection_service.fetch_model_inference_enabled)
                 self.assertIsNone(facade.collection_service.ai_engine)
                 self.assertIsNone(facade.ai_service)
+                self.assertEqual(facade.available_sources, frozenset({
+                    "google_trends_bulk", "wikimedia_pageviews_top_per_country",
+                }))
                 self.assertEqual(facade.data_mode, "LIVE")
             create_store.assert_called_once_with(
                 {"DATABASE_URL": "masked"}, schema="trendscout", data_mode_scope="LIVE",
@@ -956,14 +937,7 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
 
                 google = GoogleLiveSettings()
                 policy = normal_google_live_policy(
-                    serpapi_daily_budget=google.serpapi_daily_budget,
-                    serpapi_monthly_budget=google.serpapi_monthly_budget,
-                    rss_daily_budget=google.rss_daily_budget,
-                    rss_monthly_budget=google.rss_monthly_budget,
-                    fetch_starts_per_hour=google.fetch_starts_per_hour,
-                    bing_enabled=False,
-                    bing_daily_budget=google.bing_daily_budget,
-                    youtube_enabled=False,
+                    fetch_starts_per_hour=google.fetch_starts_per_hour
                 )
                 # Vercel PostgreSQL composition migrates the durable policy to
                 # the configured 600-second job lifetime during this test.

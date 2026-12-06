@@ -21,7 +21,7 @@ Dùng Python 3.12 trên Windows. Script sau tạo môi trường backend theo de
 .\setup.ps1
 ```
 
-Local LIVE runner chỉ bind `127.0.0.1` với một worker. Dashboard mặc định tại `http://127.0.0.1:8000/dashboard/`; đặt `TREND_SCOUT_DEMO_PORT` để chọn cổng khác. Nút Fetch chỉ bật khi chính sách vận hành PostgreSQL vượt qua kiểm tra sẵn sàng fail-closed. Checkpoint nghiệm thu hiện có policy mismatch cần được xử lý an toàn trước khi Fetch nguồn.
+Local LIVE runner chỉ bind `127.0.0.1` với một worker. Dashboard mặc định tại `http://127.0.0.1:8000/dashboard/`; đặt `TREND_SCOUT_DEMO_PORT` để chọn cổng khác. Nút Fetch chỉ bật khi PostgreSQL, quota evidence và nguồn được bật vượt qua kiểm tra fail-closed.
 
 Credentials chỉ được đặt trong `.env` gốc không theo dõi bởi Git hoặc secret store của môi trường triển khai. Dùng `.env.example` để xem tên biến. Không dán hoặc ghi giá trị secret vào log.
 
@@ -35,8 +35,8 @@ Từ thư mục `Backend`:
 node --check ..\Frontend\public\app.js
 ```
 
-Full suite được để dành cho lần regression cuối trong môi trường cách ly. Không gọi API nguồn chỉ để replay dữ liệu đã lưu hoặc tinh chỉnh thuật toán.
+Full suite chạy một lần ở nghiệm thu cuối trong môi trường cách ly. Không gọi API nguồn chỉ để replay dữ liệu đã lưu hoặc tinh chỉnh thuật toán.
 
 ## Triển khai và nghiệm thu
 
-Nghiệm thu Production cần Fetch thật, lưu PostgreSQL, chạy lại thuật toán, Collections, Top Hot, đề xuất sản phẩm và Dashboard. Trạng thái deployment hay HTTP 200 riêng lẻ không đủ. Không đổi Vercel secrets hoặc redeploy trước khi luồng nguồn thay thế vượt qua local. Xem [checkpoint nghiệm thu](Documents/DEMO_ACCEPTANCE.md) để biết evidence, giới hạn và blocker.
+Nghiệm thu Production cần Fetch thật, lưu PostgreSQL, chạy lại thuật toán, Collections, Top Hot, đề xuất sản phẩm và Dashboard. Trạng thái deployment hay HTTP 200 riêng lẻ không đủ. Xem [nghiệm thu demo](Documents/DEMO_ACCEPTANCE.md) để biết evidence, giới hạn và blocker.

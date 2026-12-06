@@ -4,7 +4,7 @@
 
 ## Chạy local
 
-Tạo môi trường đã khóa từ thư mục gốc bằng `setup.ps1`, sau đó chạy `start.ps1`. Google Trends bulk runner chỉ bind loopback và dùng một worker. Nút Fetch bị khóa cho đến khi operational policy PostgreSQL vượt kiểm tra fail-closed. Checkpoint hiện tại ghi nhận policy digest chưa khớp migration path được hỗ trợ; không chỉnh quota state hoặc reset để vượt guard.
+Tạo môi trường đã khóa từ thư mục gốc bằng `setup.ps1`, sau đó chạy `start.ps1`. Google Trends bulk runner chỉ bind loopback và dùng một worker. Nút Fetch chỉ bật khi PostgreSQL, quota evidence và nguồn được bật vượt kiểm tra fail-closed.
 
 Ứng dụng không gọi provider khi khởi động. Một lần Fetch nhận snapshot nguồn đã chọn và chuẩn hóa kết quả đã lưu. Thuật toán, Collections, Top Hot và AI phải replay bằng chứng đã lưu, không gọi provider lần nữa. Credentials ở server.
 

@@ -17,10 +17,11 @@ from app.jobs.public_admission import (
     PoolLimit,
     PublicAdmission,
 )
-from app.normal_wikimedia_live_policy import normal_google_live_policy
+from app.normal_wikimedia_live_policy import legacy_google_serp_policy, normal_google_live_policy
 from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
+    LEGACY_GOOGLE_SERP_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
@@ -49,7 +50,7 @@ def _policy():
     return AdmissionPolicy(
         enabled_sources=frozenset({GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID}),
         pools={
-            "serpapi": PoolLimit(5, 20, 5, 20, 1),
+            "google_bigquery": PoolLimit(5, 20, 5, 20, 1),
             "wikimedia": PoolLimit(5, 20, 5, 20, 1),
         },
         plan_fingerprint="a" * 64,
@@ -65,7 +66,7 @@ def _admission(store):
 
 
 def _verify_google(admission, *, requests=0, cost=0):
-    _verify_pool(admission, "serpapi", requests=requests, cost=cost)
+    _verify_pool(admission, "google_bigquery", requests=requests, cost=cost)
 
 
 def _verify_pool(admission, pool, *, requests=0, cost=0):
@@ -90,8 +91,8 @@ def test_operational_initialization_is_idempotent_and_does_not_seed_zero_quota()
 
     assert first == second
     assert second["quota"] == {}
-    assert second["quota_verification"]["serpapi"]["daily"]["status"] == "UNKNOWN"
-    assert second["quota_verification"]["serpapi"]["monthly"]["status"] == "UNKNOWN"
+    assert second["quota_verification"]["google_bigquery"]["daily"]["status"] == "UNKNOWN"
+    assert second["quota_verification"]["google_bigquery"]["monthly"]["status"] == "UNKNOWN"
 
     _verify_google(admission, requests=2, cost=2)
     before = copy.deepcopy(store.state)
@@ -102,7 +103,7 @@ def test_operational_initialization_is_idempotent_and_does_not_seed_zero_quota()
 
 def test_unknown_youtube_other_bucket_does_not_block_verified_wikimedia():
     store = MemoryAtomicStateStore()
-    policy = normal_google_live_policy(bing_enabled=True, youtube_enabled=True)
+    policy = legacy_google_serp_policy(bing_enabled=True, youtube_enabled=True)
     admission = PublicAdmission(
         store, policy, state_key="google-live", require_quota_evidence=True
     )
@@ -129,7 +130,7 @@ def test_unknown_youtube_other_bucket_does_not_block_verified_wikimedia():
 
 def test_serpapi_account_total_is_shared_and_unattributed_until_source_evidence():
     store = MemoryAtomicStateStore()
-    policy = normal_google_live_policy(bing_enabled=True, youtube_enabled=True)
+    policy = legacy_google_serp_policy(bing_enabled=True, youtube_enabled=True)
     admission = PublicAdmission(
         store, policy, state_key="google-live", require_quota_evidence=True
     )
@@ -353,7 +354,7 @@ def _isolated_postgres_admission(admission_factory=_admission):
 
 
 def _postgres_all_source_admission(store):
-    policy = normal_google_live_policy(bing_enabled=True, youtube_enabled=True)
+    policy = legacy_google_serp_policy(bing_enabled=True, youtube_enabled=True)
     return PublicAdmission(
         store, policy, state_key="google-live", require_quota_evidence=True
     )
@@ -427,8 +428,8 @@ def test_operational_state_postgres_round_trip_and_concurrent_admission():
         assert after["jobs"][job_id]["fence"] == claim_result["fence"]
         state = store.read_many(["google-live"])["google-live"]
         assert len(state["jobs"]) == 1
-        assert state["quota"]["serpapi:day:2026-11-26"] == {"requests": 1, "cost": 1}
-        assert state["quota"]["serpapi:cycle:2026-12-11"] == {
+        assert state["quota"]["google_bigquery:day:2026-11-26"] == {"requests": 1, "cost": 1}
+        assert state["quota"]["google_bigquery:month:2026-11"] == {
             "requests": 1, "cost": 1,
         }
 
@@ -449,10 +450,10 @@ def test_postgres_serpapi_account_total_stays_unattributed_across_google_and_bin
         assert state["quota_verification"]["serpapi"]["monthly"]["status"] == "VERIFIED"
         assert state["quota_verification"]["serpapi_google"]["monthly"]["status"] == "UNKNOWN"
         assert state["quota_verification"]["serpapi_bing"]["monthly"]["status"] == "UNKNOWN"
-        assert "serpapi" in admission.quota_unknown_pools(
-            source_ids=[GOOGLE_SOURCE_ID], now=NOW
+        assert "serpapi_google" in admission.quota_unknown_pools(
+            source_ids=[LEGACY_GOOGLE_SERP_SOURCE_ID], now=NOW
         )
-        assert "serpapi" in admission.quota_unknown_pools(
+        assert "serpapi_bing" in admission.quota_unknown_pools(
             source_ids=[BING_SOURCE_ID], now=NOW
         )
 
@@ -489,9 +490,10 @@ def test_postgres_internal_quota_windows_roll_over_after_cutover():
         assert state["quota"]["wikimedia:month:2026-12"] == {
             "requests": 0, "cost": 0,
         }
-        # Provider billing cycles are never inferred from the calendar.
-        assert state["quota_verification"]["serpapi"]["monthly"]["window"] is None
-        assert state["quota_verification"]["serpapi"]["monthly"]["status"] == "UNKNOWN"
+        assert state["quota_verification"]["google_bigquery"]["monthly"]["window"] == (
+            "google_bigquery:month:2026-12"
+        )
+        assert state["quota_verification"]["google_bigquery"]["monthly"]["status"] == "VERIFIED"
         assert admission.admit(
             "db03b-postgres-wikimedia-after-rollover",
             now=after_month_boundary,

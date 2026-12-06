@@ -20,11 +20,13 @@ from app.jobs.source_checkpoints import CheckpointGrant
 from app.normal_wikimedia_live_policy import (
     GOOGLE_POLICY_VERSION,
     GOOGLE_STATE_KEY,
+    legacy_google_serp_policy,
     normal_google_live_policy,
 )
 from app.orchestration.distributed_public_fetch import DistributedPublicFetch
 from app.sources.catalog import (
     GOOGLE_SOURCE_ID,
+    LEGACY_GOOGLE_SERP_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
@@ -234,16 +236,7 @@ async def normal_google_live_composition(*, user_agent,
         )
         if not preserve_expired_data:
             snapshot_blobs.purge_expired(now=utcnow())
-    policy = normal_google_live_policy(
-        serpapi_daily_budget=config.serpapi_daily_budget,
-        serpapi_monthly_budget=config.serpapi_monthly_budget,
-        rss_daily_budget=config.rss_daily_budget,
-        rss_monthly_budget=config.rss_monthly_budget,
-        fetch_starts_per_hour=config.fetch_starts_per_hour,
-        bing_enabled=False,
-        bing_daily_budget=config.bing_daily_budget,
-        youtube_enabled=False,
-    )
+    policy = normal_google_live_policy(fetch_starts_per_hour=config.fetch_starts_per_hour)
     if uses_postgres:
         # Four bounded source slices may need several continuations on Vercel.
         # Keep the local policy/digest stable while giving deployed jobs room.
@@ -279,12 +272,40 @@ async def normal_google_live_composition(*, user_agent,
         )
     else:
         existing_state = store.transact(GOOGLE_STATE_KEY, lambda state: (state, state))
+
+    def rebind_unobserved_state():
+        try:
+            result = admission.migrate_unobserved_policy_state(
+                authorization_note="GOAL_AUTHORIZED_UNKNOWN_QUOTA_REBIND_V1",
+                now=utcnow(),
+            )
+        except AdmissionDenied:
+            return False
+        if result.get("migrated") is not True:
+            return False
+        admission.initialize_operational_state(now=utcnow())
+        return True
+
     if (uses_postgres and existing_state
             and existing_state.get("policy_digest") != admission.policy_digest):
         # Reconcile only known predecessor policies, preserving quota and job state.
         previous_candidates = [
-            replace(policy, max_job_seconds=300),
-            normal_google_live_policy(
+            replace(normal_google_live_policy(
+                bigquery_daily_fetches=2,
+                bigquery_monthly_fetches=60,
+                fetch_starts_per_hour=config.fetch_starts_per_hour,
+            ), max_job_seconds=600),
+            replace(legacy_google_serp_policy(
+                serpapi_daily_budget=config.serpapi_daily_budget,
+                serpapi_monthly_budget=config.serpapi_monthly_budget,
+                rss_daily_budget=config.rss_daily_budget,
+                rss_monthly_budget=config.rss_monthly_budget,
+                fetch_starts_per_hour=config.fetch_starts_per_hour,
+                bing_enabled=True,
+                bing_daily_budget=config.bing_daily_budget,
+                youtube_enabled=True,
+            ), max_job_seconds=600),
+            legacy_google_serp_policy(
                 serpapi_daily_budget=config.serpapi_daily_budget,
                 serpapi_monthly_budget=config.serpapi_monthly_budget,
                 rss_daily_budget=config.rss_daily_budget,
@@ -294,7 +315,7 @@ async def normal_google_live_composition(*, user_agent,
                 bing_daily_budget=config.bing_daily_budget,
                 youtube_enabled=False,
             ),
-            normal_google_live_policy(
+            legacy_google_serp_policy(
                 serpapi_daily_budget=config.serpapi_daily_budget,
                 serpapi_monthly_budget=config.serpapi_monthly_budget,
                 rss_daily_budget=config.rss_daily_budget,
@@ -304,7 +325,7 @@ async def normal_google_live_composition(*, user_agent,
                 bing_daily_budget=config.bing_daily_budget,
                 youtube_enabled=True,
             ),
-            normal_google_live_policy(
+            legacy_google_serp_policy(
                 serpapi_daily_budget=config.serpapi_daily_budget,
                 serpapi_monthly_budget=config.serpapi_monthly_budget,
                 rss_daily_budget=config.rss_daily_budget,
@@ -314,7 +335,7 @@ async def normal_google_live_composition(*, user_agent,
                 bing_daily_budget=config.bing_daily_budget,
                 youtube_enabled=True,
             ),
-            normal_google_live_policy(
+            legacy_google_serp_policy(
                 serpapi_daily_budget=config.serpapi_daily_budget,
                 serpapi_monthly_budget=config.serpapi_monthly_budget,
                 rss_daily_budget=config.rss_daily_budget,
@@ -329,7 +350,7 @@ async def normal_google_live_composition(*, user_agent,
             if _matches_postgres_previous_policy(
                 store, candidate, existing_state.get("policy_digest"),
             )), None)
-        legacy_policy = normal_google_live_policy(
+        legacy_policy = legacy_google_serp_policy(
             serpapi_daily_budget=10, serpapi_monthly_budget=10,
             rss_daily_budget=1, rss_monthly_budget=1,
             fetch_starts_per_hour=2, bing_enabled=False,
@@ -340,30 +361,60 @@ async def normal_google_live_composition(*, user_agent,
             require_quota_evidence=True,
         ).policy_digest
 
-        def rebind_unobserved_state():
-            try:
-                result = admission.migrate_unobserved_policy_state(
-                    authorization_note="GOAL_AUTHORIZED_UNKNOWN_QUOTA_REBIND_V1",
-                    now=utcnow(),
-                )
-            except AdmissionDenied:
-                return False
-            if result.get("migrated") is not True:
-                return False
-            admission.initialize_operational_state(now=utcnow())
-            return True
-
         if previous_lifetime_policy is not None:
             try:
-                admission.migrate_bounded_quota_policy(
-                    previous_lifetime_policy,
-                    authorization_note="GOAL_AUTHORIZED_POSTGRES_SOURCE_AND_JOB_MIGRATION_V1",
-                    now=utcnow(), allow_job_lifetime_increase=True,
-                    allow_source_retirement=bool(
-                        previous_lifetime_policy.enabled_sources
-                        - admission.policy.enabled_sources
-                    ),
-                )
+                if LEGACY_GOOGLE_SERP_SOURCE_ID in previous_lifetime_policy.enabled_sources:
+                    admission.migrate_legacy_google_bulk_cutover(
+                        previous_lifetime_policy,
+                        authorization_note="GOAL_AUTHORIZED_GOOGLE_BULK_CUTOVER_V1",
+                        now=utcnow(),
+                    )
+                    admission.initialize_operational_state(now=utcnow())
+                    # These exact windows account only for TrendScout's guarded
+                    # BigQuery attempts; project-wide billing remains external.
+                    admission.record_quota_window_evidence(
+                        "google_bigquery", "daily", requests=0, cost=0,
+                        evidence_source="trendscout_guarded_ledger_v1", now=utcnow(),
+                    )
+                    migration_time = utcnow()
+                    old_quota = existing_state.get("quota", {})
+                    for period, window in (
+                        ("daily", migration_time.date().isoformat()),
+                        ("monthly", migration_time.strftime("%Y-%m")),
+                    ):
+                        key = (f"wikimedia:day:{window}" if period == "daily"
+                               else f"wikimedia:month:{window}")
+                        usage = old_quota.get(key, {"requests": 0, "cost": 0})
+                        admission.record_quota_window_evidence(
+                            "wikimedia", period,
+                            requests=usage.get("requests"), cost=usage.get("cost"),
+                            evidence_source="trendscout_guarded_ledger_v1",
+                            now=migration_time,
+                        )
+                    admission.record_quota_window_evidence(
+                        "google_bigquery", "monthly", requests=0, cost=0,
+                        evidence_source="trendscout_guarded_ledger_v1", now=utcnow(),
+                    )
+                else:
+                    admission.migrate_bounded_quota_policy(
+                        previous_lifetime_policy,
+                        authorization_note="GOAL_AUTHORIZED_POSTGRES_SOURCE_AND_JOB_MIGRATION_V1",
+                        now=utcnow(), allow_job_lifetime_increase=True,
+                        allow_google_bulk_budget_increase=(
+                            "google_bigquery" in previous_lifetime_policy.pools
+                            and previous_lifetime_policy.pools["google_bigquery"]
+                            != admission.policy.pools.get("google_bigquery")
+                        ),
+                        allow_historical_pool_retention=(
+                            "google_bigquery" in previous_lifetime_policy.pools
+                            and previous_lifetime_policy.pools["google_bigquery"]
+                            != admission.policy.pools.get("google_bigquery")
+                        ),
+                        allow_source_retirement=bool(
+                            previous_lifetime_policy.enabled_sources
+                            - admission.policy.enabled_sources
+                        ),
+                    )
             except AdmissionDenied as error:
                 if error.code != "POLICY_MIGRATION_BUSY":
                     raise
@@ -411,7 +462,7 @@ async def normal_google_live_composition(*, user_agent,
     if (not uses_firestore and not uses_postgres and existing_state
             and existing_state.get("policy_digest") != admission.policy_digest):
         def make_policy(*, bing_enabled, youtube_enabled, fetch_starts_per_hour=None):
-            return normal_google_live_policy(
+            return legacy_google_serp_policy(
                     serpapi_daily_budget=config.serpapi_daily_budget,
                     serpapi_monthly_budget=config.serpapi_monthly_budget,
                     rss_daily_budget=config.rss_daily_budget,
@@ -438,7 +489,7 @@ async def normal_google_live_composition(*, user_agent,
                 ),
             )
 
-        legacy_google_policy = normal_google_live_policy(
+        legacy_google_policy = legacy_google_serp_policy(
             serpapi_daily_budget=10,
             serpapi_monthly_budget=10,
             rss_daily_budget=1,
@@ -473,14 +524,22 @@ async def normal_google_live_composition(*, user_agent,
                 if PublicAdmission._policy_digest(candidate)
                 == existing_state.get("policy_digest")), None)
             if previous_policy is not None:
-                migration_target(
-                    previous_policy, policy,
-                    "GOAL_AUTHORIZED_SOURCE_POLICY_CLEANUP_V1",
-                    allow_capacity=(
-                        previous_policy.max_starts_per_window
-                        < policy.max_starts_per_window
-                    ),
-                )
+                if LEGACY_GOOGLE_SERP_SOURCE_ID in previous_policy.enabled_sources:
+                    admission.migrate_legacy_google_bulk_cutover(
+                        previous_policy,
+                        authorization_note="GOAL_AUTHORIZED_GOOGLE_BULK_CUTOVER_V1",
+                        now=utcnow(),
+                    )
+                    admission.initialize_operational_state(now=utcnow())
+                else:
+                    migration_target(
+                        previous_policy, policy,
+                        "GOAL_AUTHORIZED_SOURCE_POLICY_CLEANUP_V1",
+                        allow_capacity=(
+                            previous_policy.max_starts_per_window
+                            < policy.max_starts_per_window
+                        ),
+                    )
             else:
                 if not rebind_unobserved_state():
                     raise ValueError("stored Google LIVE policy does not match a supported local migration")
@@ -666,6 +725,7 @@ async def normal_google_live_composition(*, user_agent,
         google_handler = GoogleTrendsBulkHandler(
             bigquery_adapter=bigquery_adapter,
             rss_gateway=rss_gateway,
+            runner=runner,
             cache=cache,
             resolve_cache_grant=resolve_cache_grant,
             policy_fingerprint=policy.plan_fingerprint,

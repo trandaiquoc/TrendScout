@@ -166,9 +166,9 @@ def _payload_references(state):
                         and isinstance(child.get("digest"), str)
                         and _REFERENCE_DIGEST.fullmatch(child["digest"]) is not None
                         and type(child.get("raw_bytes")) is int
-                        and 0 <= child["raw_bytes"] <= 5_700_000
+                        and 0 <= child["raw_bytes"] <= 20_000_000
                         and type(child.get("item_count")) is int
-                        and 0 <= child["item_count"] <= 5000):
+                        and 0 <= child["item_count"] <= 100_000):
                     expiry = _timestamp(value.get("retain_until"))
                     if job_expiry is not None:
                         expiry = min(expiry, job_expiry) if expiry is not None else job_expiry

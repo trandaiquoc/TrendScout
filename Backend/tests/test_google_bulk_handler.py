@@ -7,13 +7,14 @@ from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.algorithms.trend_state import ALGORITHM_VERSION as TREND_ALGORITHM_VERSION
-from app.jobs.shared_cache import CacheGrant, SharedCache
+from app.jobs.shared_cache import CacheGrant, SharedCache, _safe_payload
 from app.sources.catalog import GOOGLE_SOURCE_ID
 from app.sources.google_trends.bigquery import BigQuerySnapshot
 from app.sources.google_trends.bulk_handler import (
     LEGACY_PARSER_VERSIONS,
     PARSER_VERSION,
     GoogleTrendsBulkHandler,
+    _checkpoint_safe_result,
     _combine,
 )
 
@@ -62,6 +63,18 @@ class _BigQuery:
         )
 
 
+class _Runner:
+    async def run(self, *, request, before_settle, **_kwargs):
+        value = await request()
+        before_settle(value)
+        return SimpleNamespace(status="COMPLETED", value=value)
+
+
+def create_handler(**kwargs):
+    kwargs.setdefault("runner", _Runner())
+    return GoogleTrendsBulkHandler(**kwargs)
+
+
 class _Page:
     provider_record_count = 0
     rejected_record_count = 0
@@ -80,9 +93,42 @@ class _RSS:
 
 
 class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def test_checkpoint_receipt_is_json_safe_for_tuple_aggregates(self):
+        snapshot = _BigQuery().fetch()
+        result = _checkpoint_safe_result({
+            "status": "SUCCESS", "provider_request_count": 2, "snapshot": snapshot,
+        })
+
+        self.assertIsInstance(result["snapshot"]["provider_rows_by_source"], list)
+        self.assertTrue(all(isinstance(row, list)
+                            for row in result["snapshot"]["provider_rows_by_source"]))
+
+    def test_checkpoint_accepts_complete_history_above_legacy_five_thousand_cap(self):
+        snapshot = _BigQuery().fetch()
+        week = date(2026, 11, 29)
+        row = {
+            "source_id": "google_trends_top_terms", "term": "bulk term",
+            "week": week, "latest_week": week, "refresh_date": date(2026, 12, 4),
+            "dma_count": 1, "provider_row_count": 1, "scored_dma_count": 1,
+            "ranked_dma_count": 1, "mean_relative_interest": 20,
+            "min_relative_interest": 20, "max_relative_interest": 20,
+            "mean_provider_rank": 1, "best_provider_rank": 1,
+            "worst_provider_rank": 1, "percent_gain_dma_count": 0,
+            "min_provider_percent_gain": None, "max_provider_percent_gain": None,
+            "duplicate_rows": 0, "conflicting_dma_observations": 0,
+            "current_dma_rows": (),
+        }
+        snapshot = SimpleNamespace(**{**vars(snapshot), "rows": tuple(row.copy() for _ in range(6001))})
+        payload = _checkpoint_safe_result({
+            "status": "SUCCESS", "provider_request_count": 2, "snapshot": snapshot,
+        })
+
+        _safe_payload(payload, max_items=100_000)
+        self.assertEqual(len(payload["snapshot"]["rows"]), 6001)
+
     def test_cache_scope_versions_provider_payload_independently_of_algorithm(self):
         now = datetime(2026, 12, 5, tzinfo=timezone.utc)
-        handler = GoogleTrendsBulkHandler(
+        handler = create_handler(
             cache=SharedCache(_Atomic()),
             resolve_cache_grant=lambda source_id, _now: CacheGrant(
                 source_id, "google-cache-v1", now + timedelta(days=7),
@@ -97,6 +143,36 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(scope.parser_version, PARSER_VERSION)
         self.assertNotIn(str(TREND_ALGORITHM_VERSION), scope.parser_version)
+
+    def test_partial_live_bigquery_receipt_is_reusable_without_a_second_provider_call(self):
+        now = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+        cache = SharedCache(_Atomic())
+        def grant(source_id, _now):
+            return CacheGrant(
+                source_id, "google-cache-v1", now + timedelta(days=7),
+                max_fresh_seconds=3600, max_stale_seconds=7 * 86400,
+                max_retention_seconds=7 * 86400, allowed=True,
+            )
+        handler = create_handler(
+            cache=cache, resolve_cache_grant=grant,
+            policy_fingerprint="a" * 64, utcnow=lambda: now,
+        )
+        result = _combine(
+            {"status": "SUCCESS", "provider_request_count": 2,
+             "snapshot": _BigQuery().fetch()},
+            {"status": "FAILED", "provider_request_count": 1, "records": []},
+            fetched_at=now,
+        )
+        self.assertEqual(result["status"], "PARTIAL")
+
+        handler._cache_result(result)
+        replay = handler._cached_result()
+
+        self.assertEqual(replay["shared_cache_state"], "CACHED")
+        self.assertEqual(replay["coverage"]["providers"]["google_bigquery"][
+            "cached_provider_request_count"], 2)
+        self.assertEqual(replay["coverage"]["providers"]["google_bigquery"][
+            "provider_request_count"], 0)
 
     async def test_legacy_algorithm_cache_replays_saved_history_without_provider_calls(self):
         now = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
@@ -141,11 +217,13 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
             dmas_by_source=(("google_trends_top_terms", 1),),
             bytes_processed=100, provider_request_count=2, cache_hit=False,
         )
-        saved_result = json.loads(json.dumps(_combine(
+        combined_result = _combine(
             {"status": "SUCCESS", "provider_request_count": 2, "snapshot": snapshot},
             {"status": "SUCCESS", "provider_request_count": 1, "records": []},
             fetched_at=now,
-        )))
+        )
+        _safe_payload(combined_result, max_items=100_000)
+        saved_result = json.loads(json.dumps(combined_result))
         old_analysis = saved_result["records"][0]["trend_analyses"][0]
         old_analysis["algorithm_version"] = "2"
         old_analysis["state"] = "STABLE"
@@ -158,7 +236,7 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
                 max_retention_seconds=7 * 86400, allowed=True,
             )
 
-        seed_handler = GoogleTrendsBulkHandler(
+        seed_handler = create_handler(
             cache=cache, resolve_cache_grant=grant, policy_fingerprint="a" * 64,
             utcnow=lambda: now,
         )
@@ -170,7 +248,7 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
             payload={"result": saved_result}, fetched_at=now, now=now,
         )
         bigquery, rss = _BigQuery(), _RSS()
-        handler = GoogleTrendsBulkHandler(
+        handler = create_handler(
             bigquery_adapter=bigquery, rss_gateway=rss, cache=cache,
             resolve_cache_grant=grant, policy_fingerprint="a" * 64,
             utcnow=lambda: now,
@@ -262,7 +340,7 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
         }}})
         bigquery.calls = 0
 
-        result = await GoogleTrendsBulkHandler(
+        result = await create_handler(
             bigquery_adapter=bigquery, rss_gateway=rss,
             utcnow=lambda: datetime(2026, 12, 5, tzinfo=timezone.utc),
         )(context)
@@ -274,7 +352,7 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
         serialized_receipts = json.loads(json.dumps(context.checkpoints))
         replay_context = _Context({"progress": serialized_receipts[-1]})
         replay_bigquery, replay_rss = _BigQuery(), _RSS()
-        replay = await GoogleTrendsBulkHandler(
+        replay = await create_handler(
             bigquery_adapter=replay_bigquery, rss_gateway=replay_rss,
         )(replay_context)
         self.assertEqual(replay["status"], "SUCCESS")
@@ -291,7 +369,7 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
                     "rejected_record_count": 0},
         }}}
         bigquery, rss = _BigQuery(), _RSS()
-        result = await GoogleTrendsBulkHandler(
+        result = await create_handler(
             bigquery_adapter=bigquery, rss_gateway=rss,
         )(_Context(saved))
 
@@ -301,7 +379,7 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cache_only_miss_makes_no_provider_calls(self):
         bigquery, rss = _BigQuery(), _RSS()
-        result = await GoogleTrendsBulkHandler(
+        result = await create_handler(
             bigquery_adapter=bigquery, rss_gateway=rss,
         )(_Context(request_metadata={"cache_only": True}))
 
@@ -321,7 +399,7 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
                 max_retention_seconds=7 * 86400, allowed=True,
             )
 
-        handler = GoogleTrendsBulkHandler(
+        handler = create_handler(
             bigquery_adapter=bigquery, rss_gateway=rss, cache=cache,
             resolve_cache_grant=grant, policy_fingerprint="a" * 64,
             utcnow=lambda: now,

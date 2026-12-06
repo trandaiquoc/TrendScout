@@ -12,7 +12,8 @@ from app.jobs.shared_cache import _safe_payload
 from app.ports.atomic_state import CommitOutcomeUnknown
 
 _MAX_INLINE_CHECKPOINT_BYTES = 150_000
-_MAX_RESOLVED_CHECKPOINT_BYTES = 9_000_000
+_MAX_RESOLVED_CHECKPOINT_BYTES = 30_000_000
+_MAX_CHECKPOINT_ITEMS = 100_000
 _MAX_CHECKPOINT_COMMIT_RETRIES = 3
 _RECORD_PATHS = (
     ("progress", "wikimedia_receipt", "result", "records"),
@@ -23,6 +24,26 @@ _RECORD_PATHS = (
     ("progress", "collector", "records"),
     ("result", "records"),
 )
+
+
+class CheckpointUnsafePayload(ValueError):
+    """A source checkpoint failed the bounded JSON safety contract."""
+
+
+class CheckpointPayloadTooLarge(ValueError):
+    """A source checkpoint exceeded the configured byte budget."""
+
+
+class CheckpointRecordListMissing(ValueError):
+    """A large checkpoint has no supported external record list."""
+
+
+class CheckpointMetadataTooLarge(ValueError):
+    """A checkpoint envelope remained too large after externalizing records."""
+
+
+class CheckpointBlobRejected(ValueError):
+    """The bounded source payload store rejected checkpoint records."""
 
 
 def _utc(value):
@@ -103,7 +124,7 @@ class SourceCheckpointJournal:
                 or snapshot.get("data_mode") != data_mode
                 or snapshot.get("plan_fingerprint") != self.admission.policy.plan_fingerprint):
             raise ValueError("invalid checkpoint scope")
-        _safe_payload(snapshot)
+        _safe_payload(snapshot, max_items=_MAX_CHECKPOINT_ITEMS)
         encoded = json.dumps(snapshot, sort_keys=True, ensure_ascii=False,
                              allow_nan=False, separators=(",", ":")).encode("utf-8")
         if (len(encoded) > _MAX_RESOLVED_CHECKPOINT_BYTES
@@ -136,7 +157,7 @@ class SourceCheckpointJournal:
             return
         if storage != "INLINE" or entry.get("snapshot_ref") is not None:
             raise ValueError("invalid inline checkpoint reference")
-        _safe_payload(snapshot)
+        _safe_payload(snapshot, max_items=_MAX_CHECKPOINT_ITEMS)
         encoded = json.dumps(snapshot, sort_keys=True, ensure_ascii=False,
                              allow_nan=False, separators=(",", ":")).encode("utf-8")
         if (len(encoded) > _MAX_INLINE_CHECKPOINT_BYTES
@@ -315,14 +336,17 @@ class SourceCheckpointJournal:
                     or snapshot.get("data_mode") != grant.data_mode
                     or snapshot.get("plan_fingerprint") != self.admission.policy.plan_fingerprint):
                 raise ValueError("invalid checkpoint scope")
-            _safe_payload(snapshot)
+            try:
+                _safe_payload(snapshot, max_items=_MAX_CHECKPOINT_ITEMS)
+            except ValueError:
+                raise CheckpointUnsafePayload("checkpoint payload rejected") from None
             try:
                 serialized = json.dumps(snapshot, sort_keys=True, ensure_ascii=False,
                                         allow_nan=False, separators=(",", ":")).encode("utf-8")
             except (TypeError, ValueError, UnicodeError):
                 raise ValueError("checkpoint must be finite JSON") from None
             if len(serialized) > _MAX_RESOLVED_CHECKPOINT_BYTES:
-                raise ValueError("checkpoint exceeds bounded resolved storage budget")
+                raise CheckpointPayloadTooLarge("checkpoint exceeds byte budget")
             digest = hashlib.sha256(serialized).hexdigest()
             snapshot_copy = json.loads(serialized)
             snapshot_storage = "INLINE"
@@ -332,7 +356,7 @@ class SourceCheckpointJournal:
                 record_path = next((path for path in _RECORD_PATHS
                                     if isinstance(self._at_path(snapshot_copy, path), list)), None)
                 if record_path is None:
-                    raise ValueError("large checkpoint has no supported source record list")
+                    raise CheckpointRecordListMissing("checkpoint has no external record list")
                 records = self._at_path(snapshot_copy, record_path)
                 self._set_path(snapshot_copy, record_path, [])
                 pending_blob_uploads.append({
@@ -349,7 +373,7 @@ class SourceCheckpointJournal:
                 shell = json.dumps(snapshot_copy, sort_keys=True, ensure_ascii=False,
                                    allow_nan=False, separators=(",", ":")).encode("utf-8")
                 if len(shell) > _MAX_INLINE_CHECKPOINT_BYTES:
-                    raise ValueError("checkpoint metadata exceeds inline storage budget")
+                    raise CheckpointMetadataTooLarge("checkpoint metadata exceeds byte budget")
             prepared.append({
                 "source_id": source_id,
                 "grant": grant,
@@ -361,9 +385,12 @@ class SourceCheckpointJournal:
             })
 
         def upload_checkpoint_blob(item):
-            reference = self.snapshot_blobs.put(
-                item["records"], now=item["now"], retain_until=item["retain_until"],
-            )
+            try:
+                reference = self.snapshot_blobs.put(
+                    item["records"], now=item["now"], retain_until=item["retain_until"],
+                )
+            except ValueError:
+                raise CheckpointBlobRejected("checkpoint record blob rejected") from None
             return {**reference, "path": item["record_path"]}
 
         if pending_blob_uploads:

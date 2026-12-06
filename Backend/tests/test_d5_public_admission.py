@@ -11,6 +11,7 @@ from pathlib import Path
 from app.jobs.public_admission import (
     MANUAL_SOURCE_REFRESH_MARKER,
     OWNER_FRESH_ACCEPTANCE_MARKER,
+    SOURCE_POOLS,
     YOUTUBE_OTHER_POOL,
     AdmissionDenied,
     AdmissionPolicy,
@@ -41,10 +42,25 @@ class SqliteTestStore:
 
 def policy(**changes):
     params = {"enabled_sources": frozenset({GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID}),
-              "pools": {"serpapi": PoolLimit(2, 5, 2, 5, 1),
+              "pools": {"google_bigquery": PoolLimit(2, 5, 2, 5, 1),
+                        "google_rss": PoolLimit(2, 5, 2, 5, 1),
+                        "serpapi": PoolLimit(2, 5, 2, 5, 1),
                         "youtube": PoolLimit(1, 3, 1, 3, 1)},
               "plan_fingerprint": "a" * 64, "cooldown_seconds": 30, "lease_seconds": 10,
               "enabled": True}
+    if "pools" in changes:
+        enabled_sources = changes.get("enabled_sources", params["enabled_sources"])
+        applicable = {
+            pool: limit for source, pool in SOURCE_POOLS.items()
+            if source in enabled_sources
+            for limit in (params["pools"].get(pool),)
+            if limit is not None
+        }
+        if GOOGLE_SOURCE_ID in enabled_sources:
+            applicable["google_rss"] = params["pools"]["google_rss"]
+        if YOUTUBE_SOURCE_ID in enabled_sources:
+            applicable[YOUTUBE_OTHER_POOL] = params["pools"]["youtube"]
+        params["pools"] = {**applicable, **changes.pop("pools")}
     params.update(changes)
     return AdmissionPolicy(**params)
 
@@ -70,7 +86,8 @@ def reserve_worker(args):
 
 def reserve_concurrency_worker(args):
     path, job_id, fence, index = args
-    config = policy(pools={"serpapi": PoolLimit(100, 100, 100, 100, 1, 2, 30),
+    config = policy(pools={"google_bigquery": PoolLimit(100, 100, 100, 100, 1, 2, 30),
+                           "serpapi": PoolLimit(100, 100, 100, 100, 1, 2, 30),
                            "youtube": PoolLimit(100, 100, 100, 100, 1, 2, 30)})
     try:
         return coordinator(path, config).reserve_attempt(
@@ -121,7 +138,7 @@ class PublicAdmissionTests(unittest.TestCase):
                 attempt_id=f"provider-managed-attempt-{index}", now=NOW,
             )
             admission.finish(job_id, f"worker-{index}", fence, now=NOW)
-        usage = admission.quota_snapshot("serpapi", now=NOW)
+        usage = admission.quota_snapshot("google_bigquery", now=NOW)
         self.assertEqual(usage["daily"]["used"], 2)
         self.assertIsNone(usage["daily"]["limit"])
         self.assertEqual(usage["daily"]["status"], "USAGE_TRACKED")
@@ -369,7 +386,7 @@ class PublicAdmissionTests(unittest.TestCase):
         config = policy(
             enabled_sources=all_sources,
             pools={
-                "serpapi": PoolLimit(1, 2, 1, 2, 1),
+                "google_bigquery": PoolLimit(1, 2, 1, 2, 1),
                 "youtube": PoolLimit(1, 3, 1, 3, 1),
                 "wikimedia": PoolLimit(1, 3, 1, 3, 1),
             },
@@ -420,11 +437,11 @@ class PublicAdmissionTests(unittest.TestCase):
                 attempt_id=attempt_id, now=accepted_at,
             )
 
-        serpapi = admission.quota_snapshot("serpapi", now=accepted_at)
+        bigquery = admission.quota_snapshot("google_bigquery", now=accepted_at)
         youtube = admission.quota_snapshot("youtube", now=accepted_at)
-        self.assertEqual(serpapi["daily"]["used"], 2)
+        self.assertEqual(bigquery["daily"]["used"], 2)
         self.assertEqual(youtube["daily"]["used"], 2)
-        self.assertEqual(serpapi["monthly"]["used"], 2)
+        self.assertEqual(bigquery["monthly"]["used"], 2)
         with self.assertRaisesRegex(AdmissionDenied, "QUOTA_EXHAUSTED"):
             admission.reserve_attempt(
                 fresh["job_id"], "fresh-worker", claim["fence"],
@@ -443,8 +460,8 @@ class PublicAdmissionTests(unittest.TestCase):
         with ProcessPoolExecutor(max_workers=8, mp_context=context) as processes:
             results = list(processes.map(reserve_worker,
                            [(self.path, job_id, fence, i) for i in range(20)]))
-        self.assertEqual(results.count("NEW"), 2)
-        self.assertEqual(results.count("QUOTA_EXHAUSTED"), 18)
+        self.assertEqual(results.count("NEW"), 4)
+        self.assertEqual(results.count("QUOTA_EXHAUSTED"), 16)
 
     def test_reopened_store_keeps_committed_state_and_rolls_back_failed_transform(self):
         self.control.store.transact("durable-check", lambda _state: ({"count": 1}, None))
@@ -475,7 +492,8 @@ class PublicAdmissionTests(unittest.TestCase):
             self.assertEqual(self.control.store.store.path.stat().st_mode & 0o077, 0)
 
     def test_independent_processes_share_inflight_limit(self):
-        config = policy(pools={"serpapi": PoolLimit(100, 100, 100, 100, 1, 2, 30),
+        config = policy(pools={"google_bigquery": PoolLimit(100, 100, 100, 100, 1, 2, 30),
+                               "serpapi": PoolLimit(100, 100, 100, 100, 1, 2, 30),
                                "youtube": PoolLimit(100, 100, 100, 100, 1, 2, 30)})
         control = coordinator(self.path, config)
         job = control.admit("one-request-idempotency", now=NOW)["job_id"]
@@ -484,8 +502,8 @@ class PublicAdmissionTests(unittest.TestCase):
         with ProcessPoolExecutor(max_workers=8, mp_context=context) as processes:
             results = list(processes.map(reserve_concurrency_worker,
                            [(self.path, job, fence, i) for i in range(20)]))
-        self.assertEqual(results.count("NEW"), 2)
-        self.assertEqual(results.count("PROVIDER_CONCURRENCY_LIMIT"), 18)
+        self.assertEqual(results.count("NEW"), 4)
+        self.assertEqual(results.count("PROVIDER_CONCURRENCY_LIMIT"), 16)
 
     def test_duplicate_reservation_is_not_permission_to_send_again(self):
         job = self.control.admit("one-request-idempotency", now=NOW)["job_id"]
@@ -647,16 +665,17 @@ class PublicAdmissionTests(unittest.TestCase):
         control = coordinator(self.path, config)
         job = control.admit("one-request-idempotency", now=NOW)["job_id"]
         fence = control.claim(job, "worker", now=NOW)["fence"]
-        config.pools["serpapi"] = PoolLimit(100, 100, 100, 100, 1)
+        config.pools["google_bigquery"] = PoolLimit(100, 100, 100, 100, 1)
         for suffix in ("first", "second"):
             self.assertEqual(control.reserve_attempt(job, "worker", fence,
                 source_id=GOOGLE_SOURCE_ID, attempt_id="physical-attempt-" + suffix, now=NOW), "NEW")
         with self.assertRaisesRegex(AdmissionDenied, "QUOTA_EXHAUSTED"):
-            control.reserve_attempt(job, "worker", fence, source_id=BING_SOURCE_ID,
+            control.reserve_attempt(job, "worker", fence, source_id=GOOGLE_SOURCE_ID,
                                     attempt_id="physical-attempt-third", now=NOW)
 
     def test_provider_concurrency_survives_worker_lease_expiry(self):
-        config = policy(pools={"serpapi": PoolLimit(10, 10, 10, 10, 1, 1, 30),
+        config = policy(pools={"google_bigquery": PoolLimit(10, 10, 10, 10, 1, 1, 30),
+                               "serpapi": PoolLimit(10, 10, 10, 10, 1, 1, 30),
                                "youtube": PoolLimit(10, 10, 10, 10, 1, 1, 30)})
         control = coordinator(self.path, config)
         job = control.admit("one-request-idempotency", now=NOW)["job_id"]
@@ -666,13 +685,14 @@ class PublicAdmissionTests(unittest.TestCase):
         later = NOW + timedelta(seconds=11)
         new = control.claim(job, "worker2", now=later)["fence"]
         with self.assertRaisesRegex(AdmissionDenied, "PROVIDER_CONCURRENCY_LIMIT"):
-            control.reserve_attempt(job, "worker2", new, source_id=BING_SOURCE_ID,
+            control.reserve_attempt(job, "worker2", new, source_id=GOOGLE_SOURCE_ID,
                                     attempt_id="physical-attempt-second", now=later)
         self.assertEqual(control.reserve_attempt(job, "worker2", new, source_id=YOUTUBE_SOURCE_ID,
                          attempt_id="youtube-physical-attempt", now=later), "NEW")
 
     def test_settle_frees_slot_without_refunding_quota_and_heartbeat_is_fenced(self):
-        config = policy(pools={"serpapi": PoolLimit(2, 5, 2, 5, 1, 1, 30),
+        config = policy(pools={"google_bigquery": PoolLimit(2, 5, 2, 5, 1, 1, 30),
+                               "serpapi": PoolLimit(2, 5, 2, 5, 1, 1, 30),
                                "youtube": PoolLimit(1, 3, 1, 3, 1)})
         control = coordinator(self.path, config)
         job = control.admit("one-request-idempotency", now=NOW)["job_id"]
@@ -683,10 +703,10 @@ class PublicAdmissionTests(unittest.TestCase):
                         attempt_id="physical-attempt-first", now=NOW))
         self.assertFalse(control.settle_attempt(job, "worker", fence,
                          attempt_id="physical-attempt-first", now=NOW))
-        control.reserve_attempt(job, "worker", fence, source_id=BING_SOURCE_ID,
+        control.reserve_attempt(job, "worker", fence, source_id=GOOGLE_SOURCE_ID,
                                 attempt_id="physical-attempt-second", now=NOW)
         with self.assertRaisesRegex(AdmissionDenied, "QUOTA_EXHAUSTED"):
-            control.reserve_attempt(job, "worker", fence, source_id=BING_SOURCE_ID,
+            control.reserve_attempt(job, "worker", fence, source_id=GOOGLE_SOURCE_ID,
                                     attempt_id="physical-attempt-third", now=NOW)
         self.assertEqual(control.heartbeat(job, "worker", fence, now=NOW + timedelta(seconds=9)),
                          (NOW + timedelta(seconds=19)).isoformat())
@@ -694,7 +714,7 @@ class PublicAdmissionTests(unittest.TestCase):
             control.heartbeat(job, "worker", fence + 1, now=NOW + timedelta(seconds=9))
 
     def test_daily_and_monthly_budget_windows_are_independent(self):
-        config = policy(pools={"serpapi": PoolLimit(1, 2, 1, 2, 1),
+        config = policy(pools={"google_bigquery": PoolLimit(1, 2, 1, 2, 1),
                                "youtube": PoolLimit(1, 3, 1, 3, 1)})
         control = coordinator(self.path, config)
         def run_at(when, index):
@@ -707,7 +727,7 @@ class PublicAdmissionTests(unittest.TestCase):
         control.finish(job, "worker", fence, now=NOW)
         day2 = NOW + timedelta(days=1)
         job, fence = run_at(day2, 2)
-        control.reserve_attempt(job, "worker", fence, source_id=BING_SOURCE_ID,
+        control.reserve_attempt(job, "worker", fence, source_id=GOOGLE_SOURCE_ID,
                                 attempt_id="window-attempt-0002", now=day2)
         control.finish(job, "worker", fence, now=day2)
         day3 = NOW + timedelta(days=2)
@@ -721,7 +741,7 @@ class PublicAdmissionTests(unittest.TestCase):
                          attempt_id="window-attempt-0004", now=december), "NEW")
 
     def test_old_quota_windows_are_pruned_without_erasing_unknown_or_future_buckets(self):
-        config = policy(pools={"serpapi": PoolLimit(20, 40, 20, 40, 1),
+        config = policy(pools={"google_bigquery": PoolLimit(20, 40, 20, 40, 1),
                                "youtube": PoolLimit(20, 40, 20, 40, 1)})
         control = coordinator(self.path, config)
 
@@ -736,21 +756,21 @@ class PublicAdmissionTests(unittest.TestCase):
 
         def add_untrusted_entries(state):
             state["quota"]["unknown:day:2020-01-01"] = {"requests": 7, "cost": 7}
-            state["quota"]["serpapi:month:bad-month"] = {"requests": 8, "cost": 8}
-            state["quota"]["serpapi:day:2028-01-01"] = {"requests": 9, "cost": 9}
+            state["quota"]["google_bigquery:month:bad-month"] = {"requests": 8, "cost": 8}
+            state["quota"]["google_bigquery:day:2028-01-01"] = {"requests": 9, "cost": 9}
             return state, None
 
         control.store.transact("public", add_untrusted_entries)
         january = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
         reserve_at(january, 2)
         quota = control.store.transact("public", lambda state: (state, state["quota"]))
-        self.assertNotIn("serpapi:day:2026-11-12", quota)
-        self.assertNotIn("serpapi:month:2026-11", quota)
-        self.assertEqual(quota["serpapi:day:2027-01-02"]["requests"], 1)
-        self.assertEqual(quota["serpapi:month:2027-01"]["requests"], 1)
+        self.assertNotIn("google_bigquery:day:2026-11-12", quota)
+        self.assertNotIn("google_bigquery:month:2026-11", quota)
+        self.assertEqual(quota["google_bigquery:day:2027-01-02"]["requests"], 1)
+        self.assertEqual(quota["google_bigquery:month:2027-01"]["requests"], 1)
         self.assertIn("unknown:day:2020-01-01", quota)
-        self.assertIn("serpapi:month:bad-month", quota)
-        self.assertIn("serpapi:day:2028-01-01", quota)
+        self.assertIn("google_bigquery:month:bad-month", quota)
+        self.assertIn("google_bigquery:day:2028-01-01", quota)
 
     def test_youtube_quota_pools_are_separate_and_month_ceiling_is_enforced(self):
         pools = {

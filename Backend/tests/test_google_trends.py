@@ -17,7 +17,11 @@ from app.jobs.public_admission import (
     AdmissionDenied,
     PublicAdmission,
 )
-from app.normal_wikimedia_live_policy import GOOGLE_STATE_KEY, normal_google_live_policy
+from app.normal_wikimedia_live_policy import (
+    GOOGLE_STATE_KEY,
+    legacy_google_serp_policy,
+    normal_google_live_policy,
+)
 from app.orchestration.normal_google_live_composition import (
     _GoogleLocalApproval,
     normal_google_live_composition,
@@ -188,32 +192,27 @@ class GoogleRuntimeAndStorageTests(unittest.IsolatedAsyncioTestCase):
             def resolve(self, _reference):
                 raise AssertionError("credential lookup is forbidden without paid-path approval")
 
-        config = GoogleLiveSettings(
-            serpapi_daily_budget=3,
-            serpapi_monthly_budget=3,
-            rss_daily_budget=1,
-            rss_monthly_budget=1,
-            fetch_starts_per_hour=2,
-        )
+        config = GoogleLiveSettings()
         state_dir = root / "google-state"
         state_dir.mkdir(mode=0o700)
         atomic_state = LocalSQLiteAtomicStateStore.for_local_live(
             state_dir / "state.sqlite"
         )
-        old_policy = normal_google_live_policy(
-            serpapi_daily_budget=3, serpapi_monthly_budget=3,
-            rss_daily_budget=1, rss_monthly_budget=1,
-            fetch_starts_per_hour=1,
+        old_policy = legacy_google_serp_policy(
+            serpapi_daily_budget=config.serpapi_daily_budget,
+            serpapi_monthly_budget=config.serpapi_monthly_budget,
+            rss_daily_budget=config.rss_daily_budget,
+            rss_monthly_budget=config.rss_monthly_budget,
+            fetch_starts_per_hour=config.fetch_starts_per_hour,
+            bing_enabled=False, youtube_enabled=False,
         )
         old_admission = PublicAdmission(
             atomic_state, old_policy, state_key=GOOGLE_STATE_KEY
         )
-        old_state = {
-            "schema": 1, "policy_digest": old_admission.policy_digest,
-            "operational_enabled": True, "jobs": {}, "keys": {},
-            "starts": [NOW.isoformat()], "quota": {}, "inflight": {},
-        }
-        atomic_state.transact(GOOGLE_STATE_KEY, lambda _state: (old_state, None))
+        old_admission.initialize_operational_state(now=NOW)
+        atomic_state.transact(GOOGLE_STATE_KEY, lambda state: (
+            {**state, "starts": [NOW.isoformat()]}, None,
+        ))
         try:
             async with normal_google_live_composition(
                 user_agent="TrendScoutTest/1.0 (https://example.invalid)",
@@ -233,14 +232,14 @@ class GoogleRuntimeAndStorageTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("bing_serp_verification", facade.google_capabilities)
                 self.assertNotIn("local_serpapi_daily_budget", facade.google_capabilities)
                 self.assertNotIn("provider_account", facade.capability_runtime_metadata())
-                self.assertEqual(facade.admission.policy.pools["serpapi"].daily_requests, 3)
-                self.assertEqual(facade.admission.policy.pools["google_rss"].daily_requests, 1)
-                self.assertEqual(facade.admission.policy.max_starts_per_window, 2)
+                self.assertEqual(facade.admission.policy.pools["google_bigquery"].daily_requests, 10)
+                self.assertEqual(facade.admission.policy.pools["google_rss"].daily_requests, 30)
+                self.assertEqual(facade.admission.policy.max_starts_per_window, 60)
                 self.assertNotIn(YOUTUBE_SOURCE_ID, facade.admission.policy.enabled_sources)
             migrated = atomic_state.transact(GOOGLE_STATE_KEY, lambda value: (value, value))
-            self.assertEqual(migrated["starts"], old_state["starts"])
-            self.assertEqual(migrated["policy_migration_audit"][0]["changed_admission_limits"],
-                             ["max_starts_per_window"])
+            self.assertEqual(migrated["starts"], [NOW.isoformat()])
+            self.assertEqual(migrated["policy_migration_audit"][0]["migration_kind"],
+                             "GOOGLE_TRENDS_BULK_SOURCE_CUTOVER_V1")
         finally:
             directory.cleanup()
 
@@ -376,6 +375,7 @@ class GoogleRuntimeAndStorageTests(unittest.IsolatedAsyncioTestCase):
             audit = new.migrate_bounded_quota_policy(
                 previous, authorization_note="GOAL_AUTHORIZED_JOB_LIFETIME_TEST",
                 now=NOW, allow_job_lifetime_increase=True,
+                allow_historical_pool_retention=True,
             )
             state = store.transact(GOOGLE_STATE_KEY, lambda value: (value, value))
             self.assertEqual(state["quota"], original["quota"])

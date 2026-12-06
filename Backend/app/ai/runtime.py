@@ -163,45 +163,10 @@ class AIConfig:
                     or not re.fullmatch(r"ts_test_ai_demo_[a-f0-9]{8,32}", synthetic_schema)
                     or synthetic_schema == primary_schema):
                 config_error = "AI_POLICY_DENIED"
-        sources = frozenset(
-            item.strip() for item in str(environ.get("TRENDSCOUT_AI_ALLOWED_SOURCES", "")).split(",")
-            if item.strip()
+        sources = eligible_source_ids(data_profile)
+        recommendation_sources = eligible_source_ids(
+            data_profile, task="recommendation",
         )
-        transfer_sources = frozenset(
-            item.strip() for item in str(
-                environ.get("TRENDSCOUT_AI_TRANSFER_APPROVED_SOURCES", "")
-            ).split(",") if item.strip()
-        )
-        recommendation_sources = (
-            frozenset(item.strip() for item in str(
-                environ.get("TRENDSCOUT_AI_RECOMMENDATION_ALLOWED_SOURCES", "")
-            ).split(",") if item.strip())
-            if "TRENDSCOUT_AI_RECOMMENDATION_ALLOWED_SOURCES" in environ else None
-        )
-        recommendation_transfer_sources = (
-            frozenset(item.strip() for item in str(
-                environ.get("TRENDSCOUT_AI_RECOMMENDATION_TRANSFER_APPROVED_SOURCES", "")
-            ).split(",") if item.strip())
-            if "TRENDSCOUT_AI_RECOMMENDATION_TRANSFER_APPROVED_SOURCES" in environ else None
-        )
-        if any(len(source) > 100 or any(ord(char) < 33 for char in source)
-               or source not in _SUPPORTED_AI_SOURCES for source in sources):
-            sources = frozenset()
-            config_error = "AI_POLICY_DENIED"
-        if any(len(source) > 100 or any(ord(char) < 33 for char in source)
-               or source not in _SUPPORTED_AI_SOURCES for source in transfer_sources):
-            transfer_sources = frozenset()
-            config_error = "AI_POLICY_DENIED"
-        if recommendation_sources is not None and any(
-               len(source) > 100 or any(ord(char) < 33 for char in source)
-               or source not in _SUPPORTED_AI_SOURCES for source in recommendation_sources):
-            recommendation_sources = frozenset()
-            config_error = "AI_POLICY_DENIED"
-        if recommendation_transfer_sources is not None and any(
-               len(source) > 100 or any(ord(char) < 33 for char in source)
-               or source not in _SUPPORTED_AI_SOURCES for source in recommendation_transfer_sources):
-            recommendation_transfer_sources = frozenset()
-            config_error = "AI_POLICY_DENIED"
         public_context_ids = frozenset(
             item.strip() for item in str(
                 environ.get("TRENDSCOUT_AI_PUBLIC_DATA_COLLECTION_IDS", "")
@@ -226,9 +191,9 @@ class AIConfig:
             fallback_collection_model=FALLBACK_MODEL_ID,
             fallback_recommendation_model=FALLBACK_MODEL_ID,
             allowed_sources=sources,
-            transfer_approved_sources=transfer_sources,
+            transfer_approved_sources=sources,
             recommendation_allowed_sources=recommendation_sources,
-            recommendation_transfer_approved_sources=recommendation_transfer_sources,
+            recommendation_transfer_approved_sources=recommendation_sources,
             api_key_present=bool(key_present),
             config_error=config_error,
             data_profile=data_profile,

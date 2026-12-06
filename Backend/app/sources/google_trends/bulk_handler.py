@@ -9,9 +9,11 @@ from datetime import date, datetime, timezone
 from app.algorithms.trend_state import ALGORITHM_VERSION as TREND_ALGORITHM_VERSION
 from app.algorithms.trend_state import classify_google_bulk_records
 from app.analysis.keyword_identity import normalize_keyword_text
+from app.jobs.public_admission import AdmissionDenied
 from app.jobs.shared_cache import CacheGrant, CacheScope, SharedCache
 from app.sources.catalog import GOOGLE_SOURCE_ID, source_capability
 from app.sources.google_trends.rss_normalization import normalize_rss_candidates
+from app.workers.guarded_attempt import GuardedAttemptRunner
 
 BIGQUERY_TOP_SOURCE = "google_trends_top_terms"
 BIGQUERY_RISING_SOURCE = "google_trends_top_rising_terms"
@@ -36,6 +38,7 @@ _DMA_FIELDS = (
 
 class GoogleTrendsBulkHandler:
     def __init__(self, *, bigquery_adapter=None, rss_gateway=None,
+                 runner: GuardedAttemptRunner | None = None,
                  cache: SharedCache | None = None, resolve_cache_grant=None,
                  policy_fingerprint: str | None = None,
                  utcnow=lambda: datetime.now(timezone.utc)):
@@ -51,6 +54,7 @@ class GoogleTrendsBulkHandler:
             raise ValueError("a validated shared cache scope is required")
         self.bigquery_adapter = bigquery_adapter
         self.rss_gateway = rss_gateway
+        self.runner = runner
         self.cache = cache
         self.resolve_cache_grant = resolve_cache_grant
         self.policy_fingerprint = policy_fingerprint
@@ -133,6 +137,8 @@ class GoogleTrendsBulkHandler:
         if (not isinstance(cached, dict)
                 or cached.get("status") != "CACHED" or cached.get("origin") != "LIVE"
                 or not isinstance(result, dict) or result.get("data_mode") != "LIVE"
+                or result.get("status") not in {"SUCCESS", "PARTIAL"}
+                or not _has_successful_bigquery(result)
                 or not isinstance(records, list)
                 or result.get("record_count") != len(records)):
             return None
@@ -165,7 +171,8 @@ class GoogleTrendsBulkHandler:
         try:
             scope, grant = self._cache_scope(now)
             if (scope is not None and result.get("data_mode") == "LIVE"
-                    and result.get("status") == "SUCCESS"):
+                    and result.get("status") in {"SUCCESS", "PARTIAL"}
+                    and _has_successful_bigquery(result)):
                 self.cache.put(
                     scope, grant=grant, origin="LIVE", payload={"result": result},
                     fetched_at=now, now=now,
@@ -174,21 +181,51 @@ class GoogleTrendsBulkHandler:
             result.setdefault("quality_flags", []).append("SHARED_CACHE_WRITE_FAILED")
 
     async def _fetch_bigquery(self, context):
-        if self.bigquery_adapter is None:
+        if self.bigquery_adapter is None or self.runner is None:
             return {"status": "FAILED", "error_code": "BIGQUERY_CREDENTIALS_MISSING",
                     "provider_request_count": 0, "snapshot": None}
+        attempt_id = hashlib.sha256(
+            f"{context.job_id}:google-trends-bigquery-us".encode()
+        ).hexdigest()
+
+        def save_receipt(snapshot):
+            context.checkpoint({"google_bulk_receipt": {
+                "bigquery": _checkpoint_safe_result({
+                    "status": "SUCCESS",
+                    "provider_request_count": snapshot.provider_request_count,
+                    "snapshot": snapshot,
+                }),
+            }})
+
         try:
-            snapshot = await asyncio.to_thread(self.bigquery_adapter.fetch)
-            return {"status": "SUCCESS", "provider_request_count": snapshot.provider_request_count,
-                    "snapshot": snapshot}
-        except Exception as error:
-            code = str(error) if str(error).startswith("BIGQUERY_") else "BIGQUERY_REQUEST_FAILED"
-            request_count = getattr(self.bigquery_adapter, "last_request_count", 0)
-            return {"status": "FAILED", "error_code": code,
-                    "provider_request_count": (
-                        request_count if type(request_count) is int and request_count >= 0
-                        else None
-                    ), "snapshot": None}
+            outcome = await self.runner.run(
+                job_id=context.job_id, owner=context.owner, fence=context.fence,
+                source_id=GOOGLE_SOURCE_ID, pool_name="google_bigquery",
+                attempt_id=attempt_id, timeout_seconds=120,
+                request=lambda: asyncio.to_thread(self.bigquery_adapter.fetch),
+                before_settle=save_receipt,
+            )
+        except AdmissionDenied as error:
+            return {"status": "FAILED", "error_code": f"BIGQUERY_{error.code}",
+                    "provider_request_count": 0, "snapshot": None}
+        except Exception:
+            return {"status": "FAILED", "error_code": "BIGQUERY_ADMISSION_FAILED",
+                    "provider_request_count": 0, "snapshot": None}
+        if outcome.status != "COMPLETED" or outcome.value is None:
+            failure = {"status": "FAILED", "error_code": f"BIGQUERY_{outcome.status}",
+                       "provider_request_count": getattr(
+                           self.bigquery_adapter, "last_request_count", None
+                       ), "snapshot": None}
+            if outcome.failure_phase:
+                failure["failure_phase"] = outcome.failure_phase
+            if outcome.failure_reason:
+                failure["failure_reason"] = outcome.failure_reason
+            if outcome.exception_class:
+                failure["exception_class"] = outcome.exception_class
+            return failure
+        snapshot = outcome.value
+        return {"status": "SUCCESS", "provider_request_count": snapshot.provider_request_count,
+                "snapshot": snapshot}
 
     async def _fetch_rss(self, context):
         if self.rss_gateway is None:
@@ -283,10 +320,12 @@ def _snapshot_to_payload(snapshot):
             for field in _WEEK_FIELDS
         ] for row in snapshot.rows],
         "query_rows_received": snapshot.query_rows_received,
-        "provider_rows_by_source": list(snapshot.provider_rows_by_source),
-        "current_dma_records_by_source": list(snapshot.current_dma_records_by_source),
-        "unique_keywords_by_source": list(snapshot.unique_keywords_by_source),
-        "dmas_by_source": list(snapshot.dmas_by_source),
+        "provider_rows_by_source": [list(row) for row in snapshot.provider_rows_by_source],
+        "current_dma_records_by_source": [
+            list(row) for row in snapshot.current_dma_records_by_source
+        ],
+        "unique_keywords_by_source": [list(row) for row in snapshot.unique_keywords_by_source],
+        "dmas_by_source": [list(row) for row in snapshot.dmas_by_source],
         "bytes_processed": snapshot.bytes_processed,
         "provider_request_count": snapshot.provider_request_count,
         "cache_hit": snapshot.cache_hit,
@@ -436,7 +475,8 @@ def _combine(bigquery_result, rss_result, *, fetched_at):
             for record in normalized_records:
                 keyword = record["canonical_keyword"].casefold()
                 record["trend_analyses"] = [
-                    analysis for (source, candidate), analysis in analyses.items()
+                    _json_safe_analysis(analysis)
+                    for (source, candidate), analysis in analyses.items()
                     if candidate == keyword
                 ]
     result = {
@@ -500,10 +540,14 @@ def _normalize_keyword(value):
 def _bigquery_coverage(result, snapshot):
     count = result.get("provider_request_count", 0)
     if result.get("status") != "SUCCESS" or snapshot is None:
-        return {"status": result.get("status", "FAILED"),
-                "error_code": result.get("error_code", "BIGQUERY_UNAVAILABLE"),
-                "provider_request_count": count,
-                "quality_flags": ["BIGQUERY_DATA_UNAVAILABLE"]}
+        failed = {"status": result.get("status", "FAILED"),
+                  "error_code": result.get("error_code", "BIGQUERY_UNAVAILABLE"),
+                  "provider_request_count": count,
+                  "quality_flags": ["BIGQUERY_DATA_UNAVAILABLE"]}
+        for field in ("failure_phase", "failure_reason", "exception_class"):
+            if isinstance(result.get(field), str):
+                failed[field] = result[field]
+        return failed
     return {
         "status": "SUCCESS",
         "refresh_date": snapshot.refresh_date.isoformat(),
@@ -519,6 +563,13 @@ def _bigquery_coverage(result, snapshot):
         "quality_flags": ["HISTORICAL_SCORE_NULLS_PRESERVED",
                            "HISTORY_AGGREGATED_BY_WEEK_AND_DMA_COVERAGE"],
     }
+
+
+def _has_successful_bigquery(result):
+    coverage = result.get("coverage") if isinstance(result, dict) else None
+    providers = coverage.get("providers") if isinstance(coverage, dict) else None
+    bigquery = providers.get("google_bigquery") if isinstance(providers, dict) else None
+    return isinstance(bigquery, dict) and bigquery.get("status") == "SUCCESS"
 
 
 def _reanalyze_cached_result(result):
@@ -569,7 +620,8 @@ def _reanalyze_cached_result(result):
         updated_records.append({
             **record,
             "trend_analyses": [
-                analysis for (_source, candidate), analysis in analyses.items()
+                _json_safe_analysis(analysis)
+                for (_source, candidate), analysis in analyses.items()
                 if candidate == canonical
             ],
         })
@@ -578,6 +630,16 @@ def _reanalyze_cached_result(result):
         "records": updated_records,
         "analysis_replayed_from_bulk_history": True,
         "analysis_algorithm_version": TREND_ALGORITHM_VERSION,
+    }
+
+
+def _json_safe_analysis(analysis):
+    """Keep immutable tuple outputs JSON-safe in source checkpoint receipts."""
+    if not isinstance(analysis, dict):
+        return analysis
+    return {
+        key: list(value) if isinstance(value, tuple) else value
+        for key, value in analysis.items()
     }
 
 

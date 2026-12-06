@@ -63,16 +63,7 @@ async def vercel_fetch_read_composition(
     _client_project_id(client)
 
     google = GoogleLiveSettings.from_environment()
-    policy = normal_google_live_policy(
-        serpapi_daily_budget=google.serpapi_daily_budget,
-        serpapi_monthly_budget=google.serpapi_monthly_budget,
-        rss_daily_budget=google.rss_daily_budget,
-        rss_monthly_budget=google.rss_monthly_budget,
-        fetch_starts_per_hour=google.fetch_starts_per_hour,
-        bing_enabled=False,
-        bing_daily_budget=google.bing_daily_budget,
-        youtube_enabled=False,
-    )
+    policy = normal_google_live_policy(fetch_starts_per_hour=google.fetch_starts_per_hour)
     state_store = FirestoreAtomicStateStore(client)
     admission = PublicAdmission(state_store, policy, state_key=GOOGLE_STATE_KEY)
     snapshot_blobs = FirestoreSnapshotBlobs(

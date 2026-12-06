@@ -1692,7 +1692,7 @@ class AIServiceTests(unittest.TestCase):
             "source": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
         }, task="recommendation"))
 
-    def test_recommendation_environment_grants_are_separate_and_fail_closed(self):
+    def test_environment_cannot_expand_central_ai_source_policy(self):
         configured = AIConfig.from_environment({
             "TRENDSCOUT_AI_ENABLED": "true",
             "TRENDSCOUT_AI_DATA_PROFILE": PUBLIC_DATA,
@@ -1727,7 +1727,12 @@ class AIServiceTests(unittest.TestCase):
         })
         denied = AIService(MemoryAtomicState(), config=denied_config,
                            provider=FakeProvider(), utcnow=lambda: NOW)
-        self.assertEqual(denied._allowed_recommendation_sources, frozenset())
+        self.assertEqual(denied._allowed_recommendation_sources, frozenset({
+            WIKIMEDIA_SOURCE_ID,
+        }))
+        self.assertFalse(denied._source_allowed_for_item({
+            "source": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
+        }, task="recommendation"))
 
     def test_unknown_provider_quota_allows_authorized_inference_without_fake_limits(self):
         state = MemoryAtomicState()
@@ -1858,21 +1863,18 @@ class AIServiceTests(unittest.TestCase):
                          ["wiki-mercury-element"])
         self.assertEqual(groups_by_entity[()]["entity_identity"]["status"], "UNRESOLVED")
 
-    def test_transfer_approval_is_independent_of_ai_source_allowlist(self):
+    def test_transfer_approval_comes_from_central_policy_not_environment(self):
         configured = AIConfig.from_environment({
             "TRENDSCOUT_AI_ENABLED": "true",
             "TRENDSCOUT_AI_ALLOWED_SOURCES": WIKIMEDIA_SOURCE_ID,
             "GROQ_API_KEY": "present",
         })
-        self.assertEqual(configured.transfer_approved_sources, frozenset())
-        provider = FakeProvider()
+        self.assertEqual(configured.transfer_approved_sources,
+                         frozenset({WIKIMEDIA_SOURCE_ID}))
+        self.assertEqual(configured.allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
         service = AIService(MemoryAtomicState(), config=configured,
-                            provider=provider, utcnow=lambda: NOW)
-        denied_by_default = service.classify_keyword_ids(
-            FakeCollectionStore(), ["keyword-1"], idempotency_key="transfer-not-approved-env",
-        )
-        self.assertEqual(denied_by_default["error_code"], "AI_POLICY_DENIED")
-        self.assertEqual(provider.calls, [])
+                            provider=FakeProvider(), utcnow=lambda: NOW)
+        self.assertEqual(service._allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
         approved = AIConfig.from_environment({
             "TRENDSCOUT_AI_ENABLED": "true",
             "TRENDSCOUT_AI_ALLOWED_SOURCES": WIKIMEDIA_SOURCE_ID,
@@ -2278,7 +2280,7 @@ class AIServiceTests(unittest.TestCase):
             "GROQ_API_KEY": "present",
         })
         self.assertIsNone(configured.config_error)
-        self.assertIn(YOUTUBE_SOURCE_ID, configured.allowed_sources)
+        self.assertNotIn(YOUTUBE_SOURCE_ID, configured.allowed_sources)
         self.assertEqual(AIService(
             MemoryAtomicState(), config=configured, provider=FakeProvider(),
             utcnow=lambda: NOW,

@@ -669,7 +669,8 @@ class FirestoreSharedCacheTests(unittest.TestCase):
     def test_public_admission_quota_ledger_is_shared_between_adapter_instances(self):
         policy = AdmissionPolicy(
             enabled_sources=frozenset({GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID}),
-            pools={"serpapi": PoolLimit(2, 4, 2, 4, 1),
+            pools={"google_bigquery": PoolLimit(1, 4, 1, 4, 1),
+                   "serpapi": PoolLimit(2, 4, 2, 4, 1),
                    "youtube": PoolLimit(1, 3, 1, 3, 1)},
             plan_fingerprint="a" * 64, cooldown_seconds=0, lease_seconds=10, enabled=True,
         )
@@ -869,7 +870,7 @@ class FirestoreSharedFetchIntegrationTests(unittest.IsolatedAsyncioTestCase):
         state_key = "firestore-fetch-integration"
         policy = AdmissionPolicy(
             enabled_sources=frozenset({GOOGLE_SOURCE_ID}),
-            pools={"serpapi": PoolLimit(1, 1, 1, 1, 1,
+            pools={"google_bigquery": PoolLimit(1, 1, 1, 1, 1,
                                         max_inflight=1, attempt_timeout_seconds=10)},
             plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
             max_starts_per_window=10,
@@ -1031,7 +1032,7 @@ class FirestoreSharedFetchIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(provider_calls), 1)
         self.assertEqual(
-            compositions[-1].admission.quota_snapshot("serpapi", now=NOW)["daily"]["used"],
+            compositions[-1].admission.quota_snapshot("google_bigquery", now=NOW)["daily"]["used"],
             1,
         )
         self.assertTrue(compositions[-1].public_fetch.firestore_shared_live)

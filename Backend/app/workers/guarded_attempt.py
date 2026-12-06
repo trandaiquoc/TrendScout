@@ -84,9 +84,14 @@ class GuardedAttemptRunner:
         except TimeoutError:
             # An upstream timeout has an uncertain outcome; the slot expires later.
             return AttemptOutcome("UPSTREAM_TIMEOUT", settlement_pending=True)
-        except Exception:
+        except Exception as error:
             # Do not propagate provider exception text, URLs or credentials.
-            return AttemptOutcome("UPSTREAM_ERROR", settlement_pending=True)
+            return AttemptOutcome(
+                "UPSTREAM_ERROR", settlement_pending=True,
+                failure_phase="PROVIDER_REQUEST",
+                failure_reason="REQUEST_EXCEPTION",
+                exception_class=_safe_exception_class(error),
+            )
         if before_settle is not None:
             try:
                 persist_remaining = (deadline - self.clock()).total_seconds()

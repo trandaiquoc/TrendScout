@@ -123,7 +123,7 @@ def _quota_policy():
     return AdmissionPolicy(
         enabled_sources=frozenset({GOOGLE_SOURCE_ID}),
         pools={
-            "serpapi": PoolLimit(1, 1, 1, 1, 1, max_inflight=2),
+            "google_bigquery": PoolLimit(1, 1, 1, 1, 1, max_inflight=2),
             "google_rss": PoolLimit(1, 1, 1, 1, 1, max_inflight=2),
         },
         plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,

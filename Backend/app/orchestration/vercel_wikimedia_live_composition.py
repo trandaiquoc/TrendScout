@@ -20,11 +20,12 @@ from app.jobs.source_checkpoints import CheckpointGrant
 from app.normal_wikimedia_live_policy import (
     GOOGLE_POLICY_VERSION,
     GOOGLE_STATE_KEY,
+    legacy_google_serp_policy,
     normal_google_live_policy,
 )
 from app.orchestration.distributed_public_fetch import DistributedPublicFetch
 from app.orchestration.firestore_shared_live_composition import _client_project_id
-from app.sources.catalog import WIKIMEDIA_SOURCE_ID
+from app.sources.catalog import LEGACY_GOOGLE_SERP_SOURCE_ID, WIKIMEDIA_SOURCE_ID
 from app.sources.gateway_contracts import SourceApproval
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.wikimedia.live_gateway import WikimediaTopPageGateway
@@ -124,11 +125,13 @@ class _VercelWikimediaPolicySync:
             raise AdmissionDenied("POLICY_MISMATCH")
         label = matches[0]
         previous = self.previous_policies[label]
-        if label == "legacy_low_budget_without_bing_or_youtube":
-            self.target.migrate_legacy_google_live_policy(
-                previous,
-                authorization_note=_POLICY_SYNC_AUTHORIZATION,
+        if LEGACY_GOOGLE_SERP_SOURCE_ID in previous.enabled_sources:
+            self.target.migrate_legacy_google_bulk_cutover(
+                previous, authorization_note=_POLICY_SYNC_AUTHORIZATION,
                 now=self.utcnow(),
+                allow_fetch_capacity_increase=(
+                    label == "previous_capacity_one_without_bing_or_youtube"
+                ),
             )
         else:
             self.target.migrate_bounded_quota_policy(
@@ -160,22 +163,22 @@ def _vercel_previous_policy_candidates(google):
         "bing_daily_budget": google.bing_daily_budget,
     }
     return {
-        "previous_bing_and_youtube": normal_google_live_policy(
+        "previous_bing_and_youtube": legacy_google_serp_policy(
             **common, bing_enabled=True, youtube_enabled=True
         ),
-        "previous_without_bing": normal_google_live_policy(
+        "previous_without_bing": legacy_google_serp_policy(
             **common, bing_enabled=False, youtube_enabled=True
         ),
-        "previous_without_youtube": normal_google_live_policy(
+        "previous_without_youtube": legacy_google_serp_policy(
             **common, bing_enabled=True, youtube_enabled=False
         ),
-        "previous_capacity_one_without_bing_or_youtube": normal_google_live_policy(
+        "previous_capacity_one_without_bing_or_youtube": legacy_google_serp_policy(
             **{**common, "fetch_starts_per_hour": 1},
             bing_enabled=False,
             youtube_enabled=False,
         ),
         # This is the exact pre-D6 ledger policy used by the existing local migration.
-        "legacy_low_budget_without_bing_or_youtube": normal_google_live_policy(
+        "legacy_low_budget_without_bing_or_youtube": legacy_google_serp_policy(
             serpapi_daily_budget=10,
             serpapi_monthly_budget=10,
             rss_daily_budget=1,
@@ -218,18 +221,7 @@ async def vercel_wikimedia_live_composition(
     _client_project_id(client)
 
     google = GoogleLiveSettings.from_environment()
-    policy = normal_google_live_policy(
-        serpapi_daily_budget=google.serpapi_daily_budget,
-        serpapi_monthly_budget=google.serpapi_monthly_budget,
-        rss_daily_budget=google.rss_daily_budget,
-        rss_monthly_budget=google.rss_monthly_budget,
-        fetch_starts_per_hour=google.fetch_starts_per_hour,
-        # Only the active Google bulk/RSS and Wikimedia sources participate
-        # in this runtime's admission policy.
-        bing_enabled=False,
-        bing_daily_budget=google.bing_daily_budget,
-        youtube_enabled=False,
-    )
+    policy = normal_google_live_policy(fetch_starts_per_hour=google.fetch_starts_per_hour)
     state_store = FirestoreAtomicStateStore(client)
     snapshot_blobs = FirestoreSnapshotBlobs(client)
     admission = PublicAdmission(state_store, policy, state_key=GOOGLE_STATE_KEY)
@@ -396,16 +388,7 @@ async def vercel_shared_live_composition(
     from app.storage.firestore_atomic_state import FirestoreAtomicStateStore
 
     google = GoogleLiveSettings.from_environment()
-    policy = normal_google_live_policy(
-        serpapi_daily_budget=google.serpapi_daily_budget,
-        serpapi_monthly_budget=google.serpapi_monthly_budget,
-        rss_daily_budget=google.rss_daily_budget,
-        rss_monthly_budget=google.rss_monthly_budget,
-        fetch_starts_per_hour=google.fetch_starts_per_hour,
-        bing_enabled=False,
-        bing_daily_budget=google.bing_daily_budget,
-        youtube_enabled=False,
-    )
+    policy = normal_google_live_policy(fetch_starts_per_hour=google.fetch_starts_per_hour)
     state_store = FirestoreAtomicStateStore(client)
     policy_sync = _VercelWikimediaPolicySync(
         state_store,

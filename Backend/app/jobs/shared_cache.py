@@ -35,7 +35,7 @@ def _utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-def _safe_payload(value: Any, depth: int = 0) -> None:
+def _safe_payload(value: Any, depth: int = 0, *, max_items: int = 5000) -> None:
     if depth > 12:
         raise ValueError("cache payload nesting limit exceeded")
     if isinstance(value, dict):
@@ -46,12 +46,12 @@ def _safe_payload(value: Any, depth: int = 0) -> None:
             if (not normalized or normalized in _FORBIDDEN
                     or normalized.endswith(("_api_key", "_access_token", "_password", "_secret"))):
                 raise ValueError("invalid or sensitive cache field")
-            _safe_payload(child, depth + 1)
+            _safe_payload(child, depth + 1, max_items=max_items)
     elif isinstance(value, list):
-        if len(value) > 5000:
+        if len(value) > max_items:
             raise ValueError("cache payload list too large")
         for child in value:
-            _safe_payload(child, depth + 1)
+            _safe_payload(child, depth + 1, max_items=max_items)
     elif isinstance(value, str) and _SECRET_IN_TEXT.search(value):
         raise ValueError("sensitive value is not cacheable")
     elif isinstance(value, str) and value.startswith(("https://", "http://")):

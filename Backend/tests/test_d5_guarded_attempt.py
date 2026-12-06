@@ -125,7 +125,7 @@ class GuardedAttemptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome.status, "ALREADY_RESERVED")
         self.assertEqual(dispatches, 1)
         self.assertEqual(self.calls, 0)
-        quota = self.control.quota_snapshot("serpapi", now=clock[0])
+        quota = self.control.quota_snapshot("google_bigquery", now=clock[0])
         self.assertEqual(quota["daily"]["used"], 1)
         self.assertEqual(
             self.control.last_provider_request_at(GOOGLE_SOURCE_ID),

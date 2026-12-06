@@ -88,7 +88,7 @@ def build_synthetic_app(directory: str):
         enabled_sources=SOURCE_IDS,
         pools={
             "wikimedia": PoolLimit(10, 100, 10, 100, 1, max_inflight=1),
-            "serpapi": PoolLimit(10, 100, 10, 100, 1, max_inflight=1),
+            "google_bigquery": PoolLimit(10, 100, 10, 100, 1, max_inflight=1),
         },
         plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
         max_starts_per_window=10,

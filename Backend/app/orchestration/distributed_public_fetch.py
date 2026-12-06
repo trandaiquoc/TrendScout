@@ -63,7 +63,7 @@ def _terminal_missing_source_result(job_state, source_id, terminal_reason=None):
 
 
 def _compact_terminal_discovery(discovery: dict) -> dict:
-    """Keep poll-time discovery useful without duplicating large source metrics."""
+    """Keep poll-time keywords useful without duplicating persisted evidence."""
     candidates = discovery.get("candidates")
     if not isinstance(candidates, list):
         return discovery
@@ -71,22 +71,74 @@ def _compact_terminal_discovery(discovery: dict) -> dict:
     for candidate in candidates[:100]:
         if not isinstance(candidate, dict):
             continue
-        compact_candidate = {key: value for key, value in candidate.items()
-                             if key != "evidence"}
+        compact_candidate = {
+            key: candidate[key] for key in (
+                "keyword_id", "canonical_keyword_identity", "keyword", "categories",
+                "taxonomy_version", "extraction_version", "classification_version",
+                "status", "score", "data_mode", "quality_flags",
+            ) if key in candidate
+        }
+        assessments = candidate.get("assessments")
+        if isinstance(assessments, list):
+            compact_candidate["assessments"] = [{
+                key: item[key] for key in (
+                    "algorithm_id", "source_id", "classification", "result_status",
+                    "reason", "algorithm_version", "available_observation_days",
+                    "required_observation_days", "retention_limitation",
+                ) if key in item
+            } for item in assessments[:5] if isinstance(item, dict)]
         evidence = candidate.get("evidence")
         evidence = evidence if isinstance(evidence, list) else []
         compact_evidence = []
         for item in evidence[:5]:
             if not isinstance(item, dict):
                 continue
-            compact_item = dict(item)
-            metrics = compact_item.get("source_metrics")
-            if isinstance(metrics, dict):
-                clusters = metrics.get("trend_clusters")
+            compact_item = {
+                key: item[key] for key in (
+                    "source_id", "provider_id", "parser_version", "document_id",
+                    "observed_at", "fetched_at", "scope", "market_evidence",
+                    "data_mode", "delivery_mode", "source_url", "provider_rank",
+                    "approximate_views", "source_metric_name", "source_metric_unit",
+                    "source_metric_value", "raw_source_keyword",
+                ) if key in item
+            }
+            source_metrics = item.get("source_metrics")
+            if isinstance(source_metrics, dict):
                 compact_metrics = {
-                    key: value for key, value in metrics.items()
-                    if key not in {"trend_clusters", "serp_verification"}
+                    key: value for key, value in source_metrics.items()
+                    if key not in {
+                        "google_trends_datasets", "google_trends_rss", "trend_analyses",
+                        "trend_clusters", "serp_verification",
+                    }
                 }
+                datasets = source_metrics.get("google_trends_datasets")
+                if isinstance(datasets, dict):
+                    compact_metrics["google_trends_datasets"] = {
+                        name: {
+                            "historical_week_count": len(signal.get(
+                                "historical_weekly_scores", []
+                            )) if isinstance(signal, dict) and isinstance(
+                                signal.get("historical_weekly_scores"), list
+                            ) else 0,
+                        } for name, signal in sorted(datasets.items())
+                        if isinstance(name, str) and isinstance(signal, dict)
+                    }
+                analyses = source_metrics.get("trend_analyses")
+                if isinstance(analyses, list):
+                    compact_metrics["trend_analyses"] = [{
+                        key: analysis[key] for key in (
+                            "source_id", "metric", "unit", "state", "trend_direction",
+                            "trend_score", "algorithm_id", "algorithm_version",
+                        ) if key in analysis
+                    } for analysis in analyses[:5] if isinstance(analysis, dict)]
+                rss = source_metrics.get("google_trends_rss")
+                if isinstance(rss, dict):
+                    compact_metrics["google_trends_rss"] = {
+                        key: rss[key] for key in (
+                            "status", "provider_data_at", "fetched_at", "unique_keywords",
+                        ) if key in rss
+                    }
+                clusters = source_metrics.get("trend_clusters")
                 if isinstance(clusters, list):
                     compact_metrics["trend_cluster_count"] = len(clusters)
                 compact_item["source_metrics"] = compact_metrics
@@ -212,13 +264,11 @@ class DistributedPublicFetch:
             pools = admission.policy.pools
             try:
                 expected = normal_google_live_policy(
-                    serpapi_daily_budget=pools["serpapi"].daily_requests,
-                    serpapi_monthly_budget=pools["serpapi"].monthly_requests,
-                    rss_daily_budget=pools["google_rss"].daily_requests,
-                    rss_monthly_budget=pools["google_rss"].monthly_requests,
+                    bigquery_daily_fetches=pools["google_bigquery"].daily_requests,
+                    bigquery_monthly_fetches=pools["google_bigquery"].monthly_requests,
+                    rss_daily_requests=pools["google_rss"].daily_requests,
+                    rss_monthly_requests=pools["google_rss"].monthly_requests,
                     fetch_starts_per_hour=admission.policy.max_starts_per_window,
-                    bing_enabled=False,
-                    youtube_enabled=False,
                 )
                 # PostgreSQL LIVE composition extends the durable lease
                 # window to cover sequential source slices. Validate against

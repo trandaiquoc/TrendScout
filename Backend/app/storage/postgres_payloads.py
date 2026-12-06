@@ -19,9 +19,9 @@ from app.storage.postgres_connection import postgres_connection
 from app.storage.postgres_migrations import _SCHEMA_NAME
 
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
-_MAX_BYTES = 5_700_000
-_MAX_UNCOMPRESSED_BYTES = 9_000_000
-_MAX_ITEMS = 5000
+_MAX_BYTES = 20_000_000
+_MAX_UNCOMPRESSED_BYTES = 30_000_000
+_MAX_ITEMS = 100_000
 
 
 def _utc(value):

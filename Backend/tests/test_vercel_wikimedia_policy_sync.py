@@ -42,16 +42,7 @@ class _MemoryAtomicStateStore:
 class VercelWikimediaPolicySyncTests(unittest.TestCase):
     def setUp(self):
         self.settings = GoogleLiveSettings()
-        self.target_policy = normal_google_live_policy(
-            serpapi_daily_budget=self.settings.serpapi_daily_budget,
-            serpapi_monthly_budget=self.settings.serpapi_monthly_budget,
-            rss_daily_budget=self.settings.rss_daily_budget,
-            rss_monthly_budget=self.settings.rss_monthly_budget,
-            fetch_starts_per_hour=self.settings.fetch_starts_per_hour,
-            bing_daily_budget=self.settings.bing_daily_budget,
-            bing_enabled=False,
-            youtube_enabled=False,
-        )
+        self.target_policy = normal_google_live_policy()
         self.previous = _vercel_previous_policy_candidates(self.settings)
 
     def sync(self, store):
@@ -83,6 +74,7 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
             },
             "inflight": {},
             "policy_migration_audit": [],
+            "quota_verification": {},
         }
 
     def test_known_old_policy_syncs_atomically_and_preserves_existing_ledger(self):
@@ -112,7 +104,9 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
                          initial["quota"]["serpapi:day:2026-11-19"])
         self.assertEqual(store.state["quota"], initial["quota"])
         self.assertEqual(len(store.state["policy_migration_audit"]), 1)
-        self.assertTrue(store.state["policy_migration_audit"][0]["quota_preserved"])
+        self.assertTrue(
+            store.state["policy_migration_audit"][0]["historical_quota_preserved"]
+        )
         self.assertTrue(store.state["policy_migration_audit"][0]["jobs_preserved"])
         self.assertTrue(sync.target.operationally_enabled())
 
@@ -152,7 +146,7 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
         with self.assertRaises(AdmissionDenied) as error:
             sync.prepare_for_fetch()
 
-        self.assertEqual(error.exception.code, "POLICY_MIGRATION_QUOTA_INCOMPATIBLE")
+        self.assertEqual(error.exception.code, "POLICY_MIGRATION_SCOPE_INVALID")
         self.assertEqual(store.state, original)
         self.assertEqual(store.writes, 0)
 
@@ -169,7 +163,9 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
 
         self.assertEqual(store.state["quota"], initial["quota"])
         self.assertEqual(store.state["policy_digest"], self.sync(store).target.policy_digest)
-        self.assertTrue(store.state["policy_migration_audit"][-1]["quota_preserved"])
+        self.assertTrue(
+            store.state["policy_migration_audit"][-1]["historical_quota_preserved"]
+        )
 
     def test_source_retirement_requires_explicit_migration_scope(self):
         previous = self.previous["previous_bing_and_youtube"]
@@ -197,9 +193,9 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
         self.assertEqual(sync.prepare_for_fetch(), "RECONCILED")
         self.assertEqual(store.writes, 1)
         audit = store.state["policy_migration_audit"][0]
-        self.assertEqual(audit["changed_admission_limits"], [
-            "max_starts_per_window",
-        ])
+        self.assertTrue(audit["fetch_capacity_increased"])
+        self.assertEqual(audit["previous_fetch_capacity"], 1)
+        self.assertEqual(audit["current_fetch_capacity"], 60)
         self.assertEqual(store.state["starts"], initial["starts"])
 
 
