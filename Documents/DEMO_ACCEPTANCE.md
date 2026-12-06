@@ -3,7 +3,8 @@
 Cập nhật: 2026-12-06
 Nhánh: `codex/trendscout-bulk-data-rebuild`
 Checkpoint ban đầu: `92a5396079de9c88bfbef28037b84c17938a4a29`
-`origin/main` tại lúc tiếp tục: `52cfae9bb70432bc5ce126e71a0404543ebfd4a4`
+`origin/main` lúc tiếp tục: `52cfae9bb70432bc5ce126e71a0404543ebfd4a4`; đã fast-forward tới `e48b9e43eed1b06dcccfba3a328ae9ad8f90f35d`.
+Production deployment: `dpl_714figCgTVDJgW63zyFjPNHqSssW`, READY, alias `trend-scout-mu.vercel.app`.
 
 ## Phạm vi nghiệp vụ và kiến trúc hiện hành
 
@@ -51,27 +52,27 @@ Product recommendation dương tính hiện có từ **Wikimedia-only** evidence
 | G4 Wikipedia compatibility | 5% | PASS | Adapter không viết lại. LIVE snapshot còn hợp lệ trong retention: 1.000 records, collected 2026-12-04, observation 2026-12-01; không Fetch lặp. |
 | G5 Algorithms + PostgreSQL | 15% | PASS | `source-trend-state` v5 regression và replay LIVE đã lưu như phần Hot/Trend; PostgreSQL persistence/retention kiểm tra. Không gọi nguồn để chạy lại thuật toán. |
 | G6 AI + Product Recommendations | 10% | PASS | Owner-approved BigQuery/RSS minimal-field transfer; Google classification 57 processed/15 requests, 17 collection assignments; Wikimedia-only có 2 product hypotheses `NEEDS_REVIEW`. Không tuyên bố nhu cầu mua hàng. |
-| G7 Code/ENV/dependencies/docs cleanup | 15% | IN PROGRESS | Đã bỏ runtime Vercel Firestore fallback, obsolete Vercel read compositions, WIF identity/smoke/multihost scripts/tests; xóa Firebase Admin constructor và chuyển Firestore client thành optional local migration dependency. Còn Firestore storage/migration compatibility hợp lệ. Vercel Production vẫn còn legacy ENV; Development/Preview chưa có ENV; chưa deploy cutover nên chưa xóa biến Production. |
-| G8 Frontend + Dashboard | 10% | BLOCKED | Frontend regression 113/113; Dashboard routes được test. Production hiện vẫn chạy bản cũ khi kiểm tra trước deploy: source list cũ, trạng thái “verifying backend”, Fetch disabled; chưa nghiệm thu UI trên bản cutover. |
-| G9 Full regression + Production E2E | 10% | BLOCKED | Full Backend suite cuối: 1.317 passed, 27 skipped, 0 failed; 27 skipped không tính là PASS (gồm emulator/optional integration). Frontend `node --test`: 113 passed, 0 failed. Production Fetch → PostgreSQL → Algorithms → AI → Collections → Top Hot → Products → Dashboard → retention chưa chạy trên bản cutover. |
+| G7 Code/ENV/dependencies/docs cleanup | 15% | IN PROGRESS | Đã bỏ runtime Vercel Firestore fallback, obsolete Vercel read compositions, WIF identity/smoke/multihost scripts/tests; xóa Firebase Admin constructor và chuyển Firestore client thành optional local migration dependency. Còn Firestore storage/migration compatibility hợp lệ. Production replacement đã deploy READY; ENV Production vẫn còn biến legacy và alias DB trùng. Development/Preview chưa có ENV. Chưa xóa biến Production vì live source replacement chưa đạt. Full Ruff còn 1.359 findings legacy; changed Python files sạch. |
+| G8 Frontend + Dashboard | 10% | BLOCKED | Frontend regression 113/113. Deployment mới trả HTML giao diện tiếng Việt/mặc định Light, HTTP 200; API dashboard/runtime trả dữ liệu PostgreSQL. Chrome CDP `127.0.0.1:9223` hiện ECONNREFUSED nên chưa kiểm tra tương tác, lỗi JavaScript hoặc responsive trên Production. |
+| G9 Full regression + Production E2E | 10% | FAIL | Full Backend suite cuối: 1.317 passed, 27 skipped, 0 failed; 27 skipped không tính là PASS (gồm emulator/optional integration). Frontend `node --test`: 113 passed, 0 failed. Production Fetch `86acfb3295c503513d2d0af7a9b641b4` kết thúc `PARTIAL`: Google source FAILED, 0 record; BigQuery `BIGQUERY_UPSTREAM_ERROR` (`BigQueryError`, `REQUEST_EXCEPTION`), RSS `QUOTA_UNKNOWN`, 0 RSS request. Lần chạy không tính LIVE PASS; không retry. Production E2E Algorithms → AI → Collections → Top Hot → Products → retention chưa được xác nhận. |
 
-**Tiến độ acceptance: 45%** (G1 + G4 + G5 + G6). G2/G3 tiếp tục BLOCKED EXTERNAL; không đổi trọng số/phạm vi để tăng điểm. Chỉ nâng G7–G9 sau khi ENV/deploy/E2E có bằng chứng thực tế.
+**Tiến độ acceptance: 45%** (G1 + G4 + G5 + G6). G2/G3 tiếp tục BLOCKED EXTERNAL; không đổi trọng số/phạm vi để tăng điểm. G7–G9 chỉ được nâng sau khi ENV, browser và production E2E có bằng chứng đạt.
 
 ## Regression, cleanup và cấu hình
 
 - Focused Backend trước full suite: 102 passed, 3 skipped. Final full Backend: 1.317 passed, 27 skipped, 0 failed, 1 deprecation warning. Skipped không được tính là PASS. Frontend: 113 passed.
-- Ruff trên các file đã sửa: PASS. `git diff --check`: PASS; còn warning Git chuẩn hóa LF/CRLF trên working tree, không phải whitespace error.
-- Trong diff từ checkpoint này có 13 tracked files legacy bị xóa; tổng diff hiện tại sẽ được ghi theo `git diff --numstat` khi commit. `google-cloud-firestore` chỉ còn trong optional `local-firestore` extra cho migration; Firebase Admin runtime dependency đã bỏ. Storage migration, retention, privacy deletion và historical compatibility không bị xóa.
+- Ruff trên toàn Backend: 1.359 findings trong toàn Backend (phần lớn là legacy style) (E701: 575, E702: 591, I001: 110, E402: 32, F401: 30, F841: 8, E731: 7, E401: 4, F811: 2); không chạy auto-fix mù. Các Python files còn tồn tại trong diff đều Ruff PASS. `git diff --check`: PASS.
+- Commit `e48b9e4` có 53 file thay đổi, 1.042 dòng thêm, 6.430 dòng xóa; 13 tracked legacy files bị xóa. `google-cloud-firestore` chỉ còn trong optional `local-firestore` extra cho migration; Firebase Admin runtime dependency đã bỏ. Storage migration, retention, privacy deletion và historical compatibility không bị xóa.
 - ENV Local hiện cần (chỉ tên và mục đích): `GOOGLE_BIGQUERY_PROJECT_ID` (query/billing project), `GOOGLE_BIGQUERY_CREDENTIALS_BASE64` (BigQuery auth), `TREND_SCOUT_OPERATOR_TOKEN` (operator auth), `PRISMA_DATABASE_URL` (direct/migration PostgreSQL), `DATABASE_URL_POOLED` (runtime PostgreSQL), `TREND_SCOUT_POSTGRES_RUNTIME_ENABLED` (bật PostgreSQL runtime), `TREND_SCOUT_POSTGRES_SCHEMA` (schema), `GROQ_API_KEY` (AI primary), `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN` (AI fallback), `TRENDSCOUT_AI_ENABLED` (AI on/off), `TRENDSCOUT_AI_DATA_PROFILE` (transfer profile), `TRENDSCOUT_AI_PUBLIC_DATA_COLLECTION_IDS` (public collections). `.env.example` còn thêm `TREND_SCOUT_RUN_MODE` và `TREND_SCOUT_SOURCE_WIKIMEDIA_ENABLED` làm runtime/source setting.
 - Vercel project `rakoon1/trend-scout`: chỉ Production target có biến; Preview/Development trống. Production đang có legacy Bing/YouTube/SerpApi/OpenRouter/WIF/Firestore smoke/AI model override/approval flags và DB alias trùng; không xóa trước khi bản thay thế deploy và xác minh thành công. Không ghi giá trị secret trong tài liệu.
 - Giữ PostgreSQL pooled/direct distinction, không đổi hoặc xóa dữ liệu nghiệp vụ owner; test schema chỉ dùng `ts_test_*` ngẫu nhiên và tự cleanup. Không thay đổi migration đã áp dụng.
 
 ## Blocker và bước còn lại
 
-1. Commit/push branch đã nghiệm thu; sau đó merge main/deploy Production khi build và readiness an toàn.
-2. Đồng bộ Vercel ENV sau cutover: bỏ aliases/flags/provider secrets không còn consumer; giữ PostgreSQL direct/pooled, Google BigQuery, Groq/Cloudflare, operator và cấu hình runtime cần thiết. Kiểm tra Production/Preview/Development; không dùng chung Production schema cho Preview.
-3. Chạy Production E2E trên bản mới và xác nhận Fetch LIVE, receipt, PostgreSQL persist, algorithm replay, AI, Collections, Top Hot, product review, Dashboard và retention. HTTP 200/READY riêng lẻ không đủ.
-4. G2/G3 cần provider trả dữ liệu đúng hợp đồng; không tạo dữ liệu giả hoặc khôi phục SERP/video-only adapter.
+1. BigQuery Production đang trả `BigQueryError` tổng quát, chưa có runtime log chẩn đoán; tìm nguyên nhân credentials/API/quota/network trước khi Fetch lại. RSS bị quota guard `QUOTA_UNKNOWN`; cần thiết lập/khôi phục quota evidence theo guard hiện hành. Không lặp request cho đến khi có nguyên nhân sửa được.
+2. Khi Google + RSS production replacement có LIVE thành công, mới xóa ENV Vercel chứng minh không còn consumer; giữ pooled/direct PostgreSQL và credential đang dùng. Kiểm tra Production/Preview/Development; Preview/Development không được dùng Production schema.
+3. Khôi phục Chrome CDP 9223 để kiểm tra tương tác, JS, broken routes và responsive; sau đó hoàn tất Production E2E Algorithms → AI → Collections → Top Hot → Products → retention.
+4. Xử lý Ruff theo module, không auto-fix mù; G2/G3 tiếp tục chờ provider trả dữ liệu đúng hợp đồng, không tạo dữ liệu giả hoặc khôi phục SERP/video-only adapter.
 
 ## Tham chiếu
 
