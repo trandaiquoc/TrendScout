@@ -1,24 +1,23 @@
-"""Four fixture gateways through bounded local admission and volatile checkpoints."""
+"""Wikimedia fixture gateway through local admission and volatile checkpoints."""
 
 import tempfile
 import unittest
 from dataclasses import replace
 from datetime import timedelta
-from pathlib import Path
 
 import httpx
-from test_d5_live_gateway import Approvals, Credentials
+from local_security_helpers import private_test_directory
+from source_approval_fixtures import Approvals
 from test_d5_public_admission import NOW
-from test_d5_wikimedia_gateway import USER_AGENT, response as wikimedia_response
+from test_d5_wikimedia_gateway import USER_AGENT
+from test_d5_wikimedia_gateway import response as wikimedia_response
 
 from app.jobs.distributed_worker import DistributedFetchWorker
 from app.jobs.public_admission import PublicAdmission
 from app.jobs.source_checkpoints import CheckpointGrant
 from app.local_smoke_policy import local_smoke_policy
 from app.orchestration.distributed_public_fetch import DistributedPublicFetch
-from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID
-from app.sources.guarded_collector import CollectionLimits, GuardedQueryCollector
-from app.sources.live_gateway import LivePageGateway
+from app.sources.catalog import WIKIMEDIA_SOURCE_ID
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.wikimedia.live_gateway import WikimediaTopPageGateway
 from app.storage.local_smoke_store import LocalSmokeStore
@@ -26,11 +25,10 @@ from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
 from app.storage.local_volatile_checkpoints import LocalVolatileCheckpoints
 from app.workers.d5_source_handlers import D5SourceHandlers
 from app.workers.guarded_attempt import GuardedAttemptRunner
-from local_security_helpers import private_test_directory
 
 
 class OfflineWorkerCompositionTests(unittest.IsolatedAsyncioTestCase):
-    async def test_fixture_sources_share_bounded_ledger_without_persisting_records(self):
+    async def test_wikimedia_fixture_uses_bounded_ledger_without_persisting_records(self):
         with tempfile.TemporaryDirectory() as directory:
             path = private_test_directory(directory) / "ledger.sqlite"
             backing = LocalSQLiteAtomicStateStore.for_local_live(path)
@@ -38,7 +36,7 @@ class OfflineWorkerCompositionTests(unittest.IsolatedAsyncioTestCase):
             admission = PublicAdmission(LocalSmokeStore(volatile),
                 replace(local_smoke_policy(), enabled=True), state_key="fixture")
             runner = GuardedAttemptRunner(admission, clock=lambda: NOW)
-            counts = {source: 0 for source in admission.policy.enabled_sources}
+            counts = {WIKIMEDIA_SOURCE_ID: 0}
             gateways = []
 
             def respond(source):
@@ -46,27 +44,18 @@ class OfflineWorkerCompositionTests(unittest.IsolatedAsyncioTestCase):
                     counts[source] += 1
                     if source == WIKIMEDIA_SOURCE_ID:
                         return httpx.Response(200, json=wikimedia_response(NOW.date()))
-                    if source == YOUTUBE_SOURCE_ID:
-                        return httpx.Response(200, json={"kind": "youtube#searchListResponse", "items": []})
-                    return httpx.Response(200, json={"search_metadata": {"status": "Success"},
-                        "organic_results": [{"position": 1, "link": "https://example.org/fixture",
-                                             "title": "fixture-only-private-marker"}]})
+                    raise AssertionError("only Wikimedia is an active fixture source")
                 return fixture
 
-            collectors = {}
-            for source in (GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID):
-                gateway = LivePageGateway.offline_fixture(source, Credentials(), Approvals(source), runner,
-                    transport=httpx.MockTransport(respond(source)), clock=lambda: NOW)
-                gateways.append(gateway)
-                collectors[source] = GuardedQueryCollector(gateway, utcnow=lambda: NOW)
             wiki = WikimediaTopPageGateway.offline_fixture(Approvals(WIKIMEDIA_SOURCE_ID), runner,
                 user_agent=USER_AGENT, transport=httpx.MockTransport(respond(WIKIMEDIA_SOURCE_ID)),
                 clock=lambda: NOW)
             gateways.append(wiki)
             try:
-                handlers = D5SourceHandlers(query_collectors=collectors, wikimedia=wiki,
-                    plan=DEFAULT_QUERY_PLAN, limits=CollectionLimits(max_results=10),
+                handlers = D5SourceHandlers(wikimedia=wiki,
+                    plan=DEFAULT_QUERY_PLAN,
                     observation_date=lambda: NOW.date(), utcnow=lambda: NOW).build()
+                handlers = {WIKIMEDIA_SOURCE_ID: handlers[WIKIMEDIA_SOURCE_ID]}
                 def grant(source, now):
                     return CheckpointGrant(source, "SYNTHETIC", "fixture-v1",
                         now + timedelta(minutes=5), 120, True)
@@ -81,11 +70,8 @@ class OfflineWorkerCompositionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(result["terminal"])
                 self.assertEqual(result["data_mode"], "SYNTHETIC")
                 self.assertEqual(set(counts.values()), {1})
-                self.assertIn("fixture-only-private-marker", repr(result["sources"]))
-                self.assertEqual(len(result["sources"]), 4)
-                for file in path.parent.iterdir():
-                    if file.is_file() and not file.name.endswith(".process-lock"):
-                        self.assertNotIn(b"fixture-only-private-marker", file.read_bytes())
+                self.assertEqual(len(result["sources"]), 1)
+                self.assertEqual(result["sources"][0]["source_id"], WIKIMEDIA_SOURCE_ID)
             finally:
                 for gateway in gateways:
                     await gateway.aclose()

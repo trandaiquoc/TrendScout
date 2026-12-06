@@ -674,7 +674,7 @@ class DistributedFetchWorker:
 
     @staticmethod
     def _zero_request_coverage(coverage):
-        """Validate numeric counters and the optional boolean verification flag."""
+        """Validate provider request counters for a cache-only delivery."""
         if coverage is None:
             return True
         if not isinstance(coverage, dict):
@@ -684,12 +684,7 @@ class DistributedFetchWorker:
                     and (type(coverage[coverage_field]) is not int
                          or coverage[coverage_field] != 0)):
                 return False
-        verification = coverage.get("serp_verification_attempted")
-        return (
-            verification is None
-            or type(verification) is int and verification == 0
-            or type(verification) is bool and verification is False
-        )
+        return True
 
     @staticmethod
     def _is_cache_only_checkpoint(progress, expected_mode):

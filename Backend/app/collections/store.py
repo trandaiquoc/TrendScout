@@ -627,18 +627,6 @@ class CollectionStore:
                 min(substr(observed_at,1,10)) AS first_seen,max(substr(observed_at,1,10)) AS last_seen
                 FROM keywords k WHERE 1=1""" + keyword_filter
                 + " GROUP BY source ORDER BY keywords DESC,source", parameters).fetchall()
-            verification_rows = db.execute("""SELECT
-                count(CASE WHEN json_extract(CASE WHEN json_valid(k.evidence)
-                    THEN k.evidence ELSE '{}' END,'$.data_source')='GOOGLE_TRENDS' THEN 1 END)
-                    AS google_trends_candidates,
-                count(CASE WHEN json_type(CASE WHEN json_valid(k.evidence)
-                    THEN k.evidence ELSE '{}' END,'$.serp_verification')='object' THEN 1 END)
-                    AS google_search_candidates,
-                count(CASE WHEN json_type(CASE WHEN json_valid(k.evidence)
-                    THEN k.evidence ELSE '{}' END,'$.bing_verification')='object' THEN 1 END)
-                    AS bing_search_candidates
-                FROM keywords k WHERE k.source='google_web_serp'"""
-                + keyword_filter, parameters).fetchone()
             algorithm_rows = []
             observations = []
             top = []
@@ -693,7 +681,6 @@ class CollectionStore:
             "classifications": [dict(row) for row in classifications],
             "industry_distribution": [dict(row) for row in industry_distribution],
             "source_rows": [dict(row) for row in source_rows],
-            "verification_rows": dict(verification_rows) if verification_rows else {},
             "algorithm_rows": [dict(row) for row in algorithm_rows],
             "observations": [dict(row) for row in observations],
             "top": [dict(row) for row in top],
@@ -765,7 +752,8 @@ class CollectionStore:
         if evidence_source == "wikimedia_pageviews_top_per_country":
             clauses.append("k.source='wikimedia_pageviews_top_per_country'")
         elif evidence_source == "google_trends":
-            clauses.append("k.source='google_web_serp' AND json_extract(CASE WHEN json_valid(k.evidence) "
+            clauses.append("k.source IN ('google_web_serp','google_trends_bulk') "
+                           "AND json_extract(CASE WHEN json_valid(k.evidence) "
                            "THEN k.evidence ELSE '{}' END,'$.data_source')='GOOGLE_TRENDS'")
         elif evidence_source == "google_web_serp":
             clauses.append("k.source='google_web_serp' AND json_type(CASE WHEN json_valid(k.evidence) "
@@ -1518,7 +1506,7 @@ class CollectionStore:
         query = "SELECT * FROM keywords"
         clauses, parameters = [], []
         if include_invalid_google:
-            clauses.append("(eligible=1 OR (source='google_web_serp' "
+            clauses.append("(eligible=1 OR (source IN ('google_web_serp','google_trends_bulk') "
                             "AND rejection_reason='INVALID_GOOGLE_TRENDS_RECORD'))")
         if self.data_mode_scope:
             clauses.append("data_mode=?")
@@ -2372,81 +2360,6 @@ class CollectionStore:
             return ""
 
 
-def bing_verification_update(record: dict, data_mode: str) -> dict | None:
-    """Validate Bing SERP evidence for attachment to its saved Google candidate."""
-    from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID, source_capability
-    from app.sources.google_trends.trending_now import normalize_keyword
-    from app.sources.serpapi.normalization import canonical_url
-
-    if (not isinstance(record, dict)
-            or record.get("record_type") != "BING_SAVED_CANDIDATE_VERIFICATION"
-            or data_mode != "LIVE"
-            or record.get("candidate_source_id") != GOOGLE_SOURCE_ID):
-        return None
-    candidate_id = record.get("candidate_keyword_id")
-    identity = record.get("candidate_identity")
-    keyword = record.get("candidate_keyword")
-    if (not isinstance(candidate_id, str) or len(candidate_id) != 64
-            or any(char not in "0123456789abcdef" for char in candidate_id)
-            or not isinstance(identity, str) or len(identity) != 64
-            or any(char not in "0123456789abcdef" for char in identity)):
-        return None
-    try:
-        title, normalized = normalize_keyword(keyword)
-        observed = datetime.fromisoformat(
-            record.get("candidate_observed_at", "").replace("Z", "+00:00")
-        )
-    except (TypeError, ValueError, AttributeError):
-        return None
-    if (hashlib.sha256(normalized.encode("utf-8")).hexdigest() != identity
-            or observed.tzinfo is None or observed.utcoffset() is None):
-        return None
-    verification = record.get("bing_verification")
-    if (not isinstance(verification, dict)
-            or verification.get("status") != "VERIFIED"
-            or verification.get("provider_id") != source_capability(BING_SOURCE_ID).provider_id
-            or verification.get("verification_mode") != "BING_SERP"
-            or verification.get("query") != title
-            or verification.get("market") != "US"
-            or verification.get("language") != "en-US"):
-        return None
-    fetched = verification.get("fetched_at")
-    provider_created = verification.get("provider_created_at")
-    try:
-        fetched_dt = datetime.fromisoformat(fetched.replace("Z", "+00:00"))
-        created_dt = (datetime.fromisoformat(provider_created.replace("Z", "+00:00"))
-                      if provider_created is not None else None)
-    except (TypeError, ValueError, AttributeError):
-        return None
-    if (fetched_dt.tzinfo is None or fetched_dt.utcoffset() is None
-            or created_dt is not None and (created_dt.tzinfo is None or created_dt.utcoffset() is None)
-            or verification.get("delivery_state") not in {"FRESH", "CACHED"}):
-        return None
-    results = verification.get("results")
-    if (not isinstance(results, list) or len(results) > 100
-            or verification.get("result_count") != len(results)
-            or type(verification.get("provider_result_count")) is not int
-            or verification["provider_result_count"] < len(results)):
-        return None
-    clean_results = []
-    for item in results:
-        if not isinstance(item, dict):
-            return None
-        try:
-            url = canonical_url(item.get("canonical_url"))
-        except ValueError:
-            return None
-        rank = item.get("provider_rank")
-        result_fetched = item.get("fetched_at")
-        if (url != item.get("canonical_url") or type(rank) is not int or rank < 1
-                or not isinstance(result_fetched, str)):
-            return None
-        clean_results.append(dict(item))
-    return {"candidate_id": candidate_id, "identity": identity,
-            "keyword": title, "observed_at": observed.astimezone(timezone.utc).isoformat(),
-            "verification": {**verification, "results": clean_results}}
-
-
 def saved_source_record(record: dict) -> dict:
     """Reconstruct source evidence for a cache-only collection reclassification."""
     from app.sources.catalog import GOOGLE_SOURCE_ID
@@ -2475,11 +2388,14 @@ def saved_source_record(record: dict) -> dict:
 
 
 def keyword_record(record: dict, source: str, data_mode: str, *, snapshot_status="SUCCESS") -> dict | None:
-    if source == "google_web_serp" and record.get("data_source") == "GOOGLE_TRENDS":
-        from app.sources.google_trends.trending_now import normalize_keyword
+    from app.sources.catalog import GOOGLE_SOURCE_ID, LEGACY_GOOGLE_SERP_SOURCE_ID
+
+    if (source in {GOOGLE_SOURCE_ID, LEGACY_GOOGLE_SERP_SOURCE_ID}
+            and record.get("data_source") == "GOOGLE_TRENDS"):
+        from app.analysis.keyword_identity import normalize_keyword_text
 
         try:
-            title, identity = normalize_keyword(record.get("canonical_keyword"))
+            title, identity = normalize_keyword_text(record.get("canonical_keyword"))
             fetched = record.get("fetched_at")
             fetched_dt = datetime.fromisoformat(fetched.replace("Z", "+00:00"))
             if fetched_dt.tzinfo is None or fetched_dt.utcoffset() is None:
@@ -2488,14 +2404,22 @@ def keyword_record(record: dict, source: str, data_mode: str, *, snapshot_status
             if record.get("canonical_keyword_identity") != identity_digest:
                 return None
             provider = record.get("provider_id")
-            if provider not in {
+            is_bulk = record.get("transport_id") == "bigquery_rest_and_trends_rss"
+            if is_bulk:
+                datasets = record.get("google_trends_datasets")
+                rss = record.get("google_trends_rss")
+                if (provider != "google_trends_public_bigquery"
+                        or not isinstance(datasets, dict)
+                        or (not datasets and not isinstance(rss, dict))):
+                    return None
+            elif provider not in {
                 "serpapi_google_trends_trending_now", "google_trends_rss",
             }:
                 return None
             if data_mode not in {"LIVE", "SYNTHETIC"}:
                 return None
             clusters = record.get("trend_clusters")
-            if not isinstance(clusters, list) or not clusters:
+            if not isinstance(clusters, list) or (not clusters and not is_bulk):
                 return None
             if any(not isinstance(cluster, dict) for cluster in clusters):
                 return None
@@ -2506,6 +2430,8 @@ def keyword_record(record: dict, source: str, data_mode: str, *, snapshot_status
                 "source_keyword_raw",
                 "delivery_state", "trend_clusters", "serp_verification", "quality_flags",
                 "bing_verification", "bing_verification_history",
+                "google_trends_datasets", "google_trends_rss", "trend_analyses",
+                "refresh_date", "observation_week", "provider_data_at",
             )
             evidence = {key: record[key] for key in evidence_fields if key in record}
             encoded_evidence = json.dumps(evidence, ensure_ascii=False, sort_keys=True,
@@ -2518,7 +2444,13 @@ def keyword_record(record: dict, source: str, data_mode: str, *, snapshot_status
                 return None
             started = [cluster.get("started_at") for cluster in clusters
                        if isinstance(cluster.get("started_at"), str)]
-            observed = min(started) if started else fetched_dt.astimezone(timezone.utc).isoformat()
+            observation_week = record.get("observation_week") if is_bulk else None
+            if isinstance(observation_week, str):
+                observed = datetime.fromisoformat(observation_week).replace(
+                    tzinfo=timezone.utc
+                ).isoformat()
+            else:
+                observed = min(started) if started else fetched_dt.astimezone(timezone.utc).isoformat()
             source_url = record.get("source_url")
             if (not isinstance(source_url, str) or len(source_url) > 2048
                     or not source_url.startswith("https://trends.google.com/")):
@@ -2530,10 +2462,17 @@ def keyword_record(record: dict, source: str, data_mode: str, *, snapshot_status
                 "data_mode": data_mode,
                 "evidence": json.dumps({**json.loads(encoded_evidence),
                     "snapshot_status": snapshot_status,
-                    "metric_definition": "Provider-reported approximate traffic bucket; not an exact search count",
-                    "increase_percentage_definition": "Provider-reported increase; no application baseline"},
+                    "metric_definition": (
+                        "Source-specific Google Trends signals; relative index is not search volume"
+                        if is_bulk else
+                        "Provider-reported approximate traffic bucket; not an exact search count"
+                    ),
+                    "increase_percentage_definition": (
+                        "Provider-reported increase; no application baseline"
+                        if not is_bulk else None
+                    )},
                     ensure_ascii=False, sort_keys=True, allow_nan=False),
-                "context": f"Google Trends discovery, US scope; {record.get('discovery_mode', 'UNKNOWN')} "
+                "context": f"Google Trends discovery, US scope; {record.get('discovery_mode', 'BULK')} "
                            "with no compatible historical baseline",
             }
         except (AttributeError, TypeError, ValueError, UnicodeError, OverflowError):
@@ -2575,14 +2514,17 @@ def keyword_record(record: dict, source: str, data_mode: str, *, snapshot_status
 
 
 def keyword_identity(record: dict, source: str) -> str | None:
+    from app.sources.catalog import GOOGLE_SOURCE_ID, LEGACY_GOOGLE_SERP_SOURCE_ID
+
     title = record.get("article_display") or record.get("canonical_keyword") or record.get("article_original")
     project = record.get("project", "")
     if not isinstance(title, str) or not isinstance(project, str):
         return None
-    if source == "google_web_serp" and record.get("data_source") == "GOOGLE_TRENDS":
+    if (source in {GOOGLE_SOURCE_ID, LEGACY_GOOGLE_SERP_SOURCE_ID}
+            and record.get("data_source") == "GOOGLE_TRENDS"):
         try:
-            from app.sources.google_trends.trending_now import normalize_keyword
-            _, normalized = normalize_keyword(title)
+            from app.analysis.keyword_identity import normalize_keyword_text
+            _, normalized = normalize_keyword_text(title)
         except (TypeError, ValueError):
             return None
     elif source == "wikimedia_pageviews_top_per_country":

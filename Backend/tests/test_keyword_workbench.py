@@ -249,7 +249,7 @@ class KeywordWorkbenchTests(unittest.TestCase):
         response = self._request("GET", "/api/v1/sources/library")
         self.assertEqual(response.status_code, 200)
         catalog = response.json()
-        self.assertEqual(len(catalog["items"]), 81)
+        self.assertEqual(len(catalog["items"]), 79)
         self.assertTrue(all(item["runtime_adapter"] is False for item in catalog["items"]))
 
     def test_run_history_reads_only_persisted_jobs(self):

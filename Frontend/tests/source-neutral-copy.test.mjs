@@ -31,11 +31,15 @@ test('general Fetch and research copy stays source and runtime neutral in both l
   }
 });
 
-test('source quota copy reports provider state without advertising internal allocations', () => {
+test('source copy stays focused on active provider state', () => {
+  assert.equal(vi['fetch.source.google'], 'Google Trends hàng loạt');
   for (const catalog of [en, vi]) {
-    assert.match(catalog['sources.provider-title'], /provider|nhà cung cấp/i);
     assert.match(catalog['sources.fetch-defaults-help'], /provider|nhà cung cấp/i);
     assert.doesNotMatch(catalog['sources.fetch-defaults-help'], /quota limits|giới hạn ngân sách/i);
-    assert.doesNotMatch(catalog['sources.youtube-policy-note'], /NORMAL_DEMO|OWNER_MANUAL_LIVE|internal budgets|ngân sách riêng của ứng dụng|giới hạn nội bộ/i);
+    assert.equal(Object.hasOwn(catalog, 'source.google-serpapi-budget'), false);
+    assert.equal(Object.hasOwn(catalog, 'source.bing-serpapi-budget'), false);
+    assert.equal(typeof catalog['source.google-refresh-date'], 'string');
+    assert.equal(Object.hasOwn(catalog, 'sources.youtube-policy-note'), false);
+    assert.equal(Object.hasOwn(catalog, 'fetch.youtube-consent-required'), false);
   }
 });

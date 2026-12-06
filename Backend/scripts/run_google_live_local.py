@@ -2,9 +2,7 @@
 
 import argparse
 import os
-import socket
 import sys
-from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -72,19 +70,8 @@ def _create_firestore_shared_live_client(*, refresh_credentials=False):
 
 
 def local_live_settings():
-    """Return the normal Windows local LIVE source policy."""
-    host = socket.gethostname().strip()
-    return replace(
-        GoogleLiveSettings.from_environment(),
-        trends_approved=True,
-        serp_approved=True,
-        rss_approved=False,
-        bing_approved=True,
-        policy_migration_approved=True,
-        account_api_approved=True,
-        youtube_live_approved=True,
-        youtube_live_host=host,
-    )
+    """Return bounded local LIVE admission settings."""
+    return GoogleLiveSettings.from_environment()
 
 
 def main(argv=None):
@@ -117,32 +104,12 @@ def main(argv=None):
               "(default) shared Firestore state/cache; omitted means SQLite."),
     )
     parser.add_argument(
-        "--youtube-owner-acceptance", action="store_true",
-        help=("Preserve expired SQLite blobs and limit YouTube to one search query; "
-              "the regular YouTube schedule and approval checks still apply."),
-    )
-    parser.add_argument(
-        "--youtube-owner-manual-live", action="store_true",
-        help=("Enable owner-triggered YouTube LIVE on the designated local host; "
-              "each manual Fetch rotates one curated query and retains at most "
-              "50 video results."),
-    )
-    parser.add_argument(
         "--defer-ai-classification", action="store_true",
         help="Persist Fetch evidence and algorithm results, then stop before AI classification.",
-    )
-    parser.add_argument(
-        "--youtube-owner-force-fresh-test", action="store_true",
-        help=("Bypass YouTube cache once for the next selected Fetch; requires "
-              "--youtube-owner-manual-live."),
     )
     arguments = parser.parse_args(argv)
     if not 1 <= arguments.port <= 65535:
         parser.error("--port must be between 1 and 65535")
-    if arguments.youtube_owner_acceptance and arguments.youtube_owner_manual_live:
-        parser.error("choose either --youtube-owner-acceptance or --youtube-owner-manual-live")
-    if arguments.youtube_owner_force_fresh_test and not arguments.youtube_owner_manual_live:
-        parser.error("--youtube-owner-force-fresh-test requires --youtube-owner-manual-live")
     postgres_runtime_enabled = os.environ.get(
         "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED", ""
     ).strip().lower() in {"1", "true", "yes", "on"}
@@ -163,17 +130,15 @@ def main(argv=None):
             )
     if os.environ.get("VERCEL"):
         parser.error("the LIVE demo launcher is restricted to local development")
-    # Normal mode enables paid discovery and Bing verification through their
-    # existing account preflight. Owner manual YouTube mode suppresses all
-    # SerpApi preflight and configures only the local YouTube runtime boundary.
-    # Neither mode starts provider work until a user submits Fetch.
+    # Only the Google Trends bulk and Wikimedia adapters are enabled in this
+    # runtime. Provider work starts after the user submits Fetch.
     google_settings = local_live_settings()
-    print("YouTube LIVE is enabled for the local user-triggered Fetch flow.")
+    print("Google Trends bulk and Wikimedia LIVE are enabled for Fetch.")
     settings_environment = {
         "TREND_SCOUT_ENVIRONMENT": "local",
         "TREND_SCOUT_RUN_MODE": "live",
         "TREND_SCOUT_READ_ONLY": "false",
-        "TREND_SCOUT_PUBLIC_FETCH_ENABLED": "false",
+        "TREND_SCOUT_PUBLIC_FETCH_ENABLED": "true",
         "TREND_SCOUT_RUN_COOLDOWN_SECONDS": "0",
         "TREND_SCOUT_OPERATOR_TOKEN": os.environ.get("TREND_SCOUT_OPERATOR_TOKEN", ""),
     }
@@ -194,11 +159,7 @@ def main(argv=None):
         "google_settings": google_settings,
         "force_refresh_trends": True,
         "allow_initial_google_acceptance": True,
-        "allow_initial_bing_acceptance": True,
-        "preserve_expired_data": True,
-        "youtube_max_queries": 1,
-        "youtube_manual_live": True,
-        "youtube_force_fresh_test_once": False,
+        "preserve_expired_data": False,
         "shared_firestore_client": firestore_client,
     }
     if settings.postgres_runtime_enabled:

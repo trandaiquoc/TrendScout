@@ -8,8 +8,8 @@ from typing import Mapping
 
 from app.sources.catalog import (
     DEFAULT_WIKIMEDIA_USER_AGENT,
+    GOOGLE_SOURCE_ID,
     SOURCE_CAPABILITIES,
-    YOUTUBE_SOURCE_ID,
 )
 from app.sources.http_policy import HttpPolicy
 from app.sources.query_plan import DEFAULT_QUERY_PLAN, get_query_plan
@@ -17,10 +17,12 @@ from app.sources.query_plan import DEFAULT_QUERY_PLAN, get_query_plan
 _ALLOWED_PROFILES = frozenset({"local", "development", "test", "production", "vercel"})
 _SOURCE_ENV_NAMES = {
     "wikimedia_pageviews_top_per_country": "TREND_SCOUT_SOURCE_WIKIMEDIA_ENABLED",
-    "youtube_video_search": "TREND_SCOUT_SOURCE_YOUTUBE_ENABLED",
-    "google_web_serp": "TREND_SCOUT_SOURCE_GOOGLE_ENABLED",
-    "bing_web_serp": "TREND_SCOUT_SOURCE_BING_ENABLED",
+    GOOGLE_SOURCE_ID: "TREND_SCOUT_SOURCE_GOOGLE_ENABLED",
 }
+_RETIRED_SOURCE_ENV_NAMES = (
+    "TREND_SCOUT_SOURCE_YOUTUBE_ENABLED",
+    "TREND_SCOUT_SOURCE_BING_ENABLED",
+)
 
 
 def _boolean(environment: Mapping[str, str], key: str, default: bool) -> bool:
@@ -131,11 +133,18 @@ class Settings:
             raise ValueError("Vercel shared LIVE setting must be boolean")
         if type(self.postgres_runtime_enabled) is not bool:
             raise ValueError("PostgreSQL runtime setting must be boolean")
+        local_postgres_live_fetch = (
+            self.environment_profile == "local"
+            and self.run_mode == "live"
+            and self.postgres_runtime_enabled
+            and self.public_fetch_enabled
+            and not self.read_only
+        )
         if self.postgres_runtime_enabled and (
             self.environment_profile not in {"local", "vercel"}
             or self.read_only
             or self.run_mode != "live"
-            or self.public_fetch_enabled
+            or self.public_fetch_enabled and not local_postgres_live_fetch
             or self.vercel_shared_live_enabled
         ):
             raise ValueError("PostgreSQL runtime requires a writable LIVE local or Vercel profile")
@@ -157,13 +166,17 @@ class Settings:
             or not 1.0 <= self.public_fetch_deadline_seconds <= 300.0
         ):
             raise ValueError("Public Fetch deadline must be between 1 and 300 seconds")
-        if self.public_fetch_enabled and (
-            self.environment_profile not in {"local", "test"}
-            or self.run_mode != "synthetic"
-            or self.read_only
-            or self.google_cloud_project
+        if self.public_fetch_enabled and not (
+            self.environment_profile in {"local", "test"}
+            and not self.read_only
+            and (
+                self.run_mode == "synthetic" and not self.google_cloud_project
+                or local_postgres_live_fetch
+            )
         ):
-            raise ValueError("Public Fetch is limited to local offline synthetic profiles")
+            raise ValueError(
+                "Public Fetch requires a local synthetic profile or loopback PostgreSQL LIVE runtime"
+            )
         if type(self.scheduler_enabled) is not bool:
             raise ValueError("Scheduler setting must be boolean")
         if self.scheduler_enabled and (
@@ -228,15 +241,13 @@ class Settings:
         if run_mode not in {"live", "synthetic", "replay"}:
             raise ValueError("Unsupported TREND_SCOUT_RUN_MODE")
 
+        if any(_boolean(environment, name, False) for name in _RETIRED_SOURCE_ENV_NAMES):
+            raise ValueError("Retired source selection is not supported")
+
         enabled_source_ids = set()
         for capability in SOURCE_CAPABILITIES:
             env_name = _SOURCE_ENV_NAMES[capability.source_id]
             enabled = _boolean(environment, env_name, capability.default_enabled)
-            if (enabled and capability.source_id == YOUTUBE_SOURCE_ID
-                    and run_mode != "synthetic"):
-                raise ValueError(
-                    "YouTube selection must use the guarded local LIVE composition"
-                )
             if enabled and capability.readiness != "IMPLEMENTED":
                 raise ValueError(f"Source is not approved and implemented: {capability.source_id}")
             if enabled:

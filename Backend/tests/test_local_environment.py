@@ -15,7 +15,7 @@ def test_local_env_loads_all_config_keys_and_keeps_process_precedence(tmp_path):
         "GROQ_API_KEY=dummy-groq-key\n"
         "CLOUDFLARE_ACCOUNT_ID=dummy-cloudflare-account\n"
         "CLOUDFLARE_API_TOKEN=dummy-cloudflare-token\n"
-        "SERPAPI_API_KEY='dummy-serpapi-key' # fixture\n"
+        "GOOGLE_BIGQUERY_PROJECT_ID='dummy-serpapi-key' # fixture\n"
         "export TREND_SCOUT_DEMO_PORT=8123\n"
         "GOOGLE_CLOUD_PROJECT=demo-project\n",
         encoding="utf-8",
@@ -35,12 +35,12 @@ def test_local_env_loads_all_config_keys_and_keeps_process_precedence(tmp_path):
         "GROQ_API_KEY": "",
         "CLOUDFLARE_ACCOUNT_ID": "dummy-cloudflare-account",
         "CLOUDFLARE_API_TOKEN": "dummy-cloudflare-token",
-        "SERPAPI_API_KEY": "dummy-serpapi-key",
+        "GOOGLE_BIGQUERY_PROJECT_ID": "dummy-serpapi-key",
         "TREND_SCOUT_DEMO_PORT": "8123",
         "GOOGLE_CLOUD_PROJECT": "demo-project",
     }
     assert set(loaded) == {
-        "SERPAPI_API_KEY", "TREND_SCOUT_DEMO_PORT", "GOOGLE_CLOUD_PROJECT",
+        "GOOGLE_BIGQUERY_PROJECT_ID", "TREND_SCOUT_DEMO_PORT", "GOOGLE_CLOUD_PROJECT",
     }
     assert "dummy" not in repr(loaded)
 
@@ -64,4 +64,3 @@ def test_invalid_dotenv_fails_without_disclosing_values(tmp_path, contents):
 
 def test_missing_local_env_is_optional(tmp_path):
     assert load_local_environment(tmp_path / "missing.env", {}) == ()
-

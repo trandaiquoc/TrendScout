@@ -80,7 +80,8 @@ class DiscoveryTests(unittest.TestCase):
     def test_canonical_identity_merges_exact_terms_across_sources_only(self):
         base = observation(0, "Cafe\u0301 &amp; Coffee", "wikimedia", extraction_mode="DIRECT_KEYWORD")
         other_source = replace(
-            base, source_id=GOOGLE_SOURCE_ID, provider_id="serpapi_google",
+            base, source_id=GOOGLE_SOURCE_ID,
+            provider_id="google_trends_public_bigquery",
             text="ＣＡＦÉ   & Coffee", market_evidence="US_FILTER_ONLY",
             source_metrics={"provider_metric": None}, source_metric_name="rank",
             source_metric_unit="ordinal position", source_metric_value=None,
@@ -165,7 +166,8 @@ class DiscoveryTests(unittest.TestCase):
                 observation(3, "linen pants baseline delta", "4"),
                 observation(6, "linen pants baseline epsilon", "5"),
                 observation(0, "linen pants delta", "4", source_id=GOOGLE_SOURCE_ID,
-                            provider_id="serpapi_google", market_evidence="US_FILTER_ONLY")]
+                            provider_id="google_trends_public_bigquery",
+                            market_evidence="US_FILTER_ONLY")]
         candidate = keyword(rows, "linen pants")
         baseline_exposure = {
             (NOW - timedelta(days=day)).date(): 20 for day in (3, 4, 5, 6)

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from app.jobs.multihost_probe import register_host
-from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID
+from app.sources.catalog import GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID
 from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
 from scripts import multihost_gate_probe
 from scripts.multihost_gate_probe import (
@@ -173,7 +173,7 @@ class MultiHostProbeTests(unittest.TestCase):
         self.assertEqual(sorted(result["result"] for result in results),
                          ["NEW", "QUOTA_EXHAUSTED"])
         self.assertEqual({result["source_id"] for result in results},
-                         {GOOGLE_SOURCE_ID, BING_SOURCE_ID})
+                         {GOOGLE_SOURCE_ID})
         self.assertTrue(all(result["provider_calls"] == 0 for result in results))
         summary = inspect_quota_probe(self.store, run_id, probe["job_id"])
         self.assertEqual(summary["daily_reservations"], 1)

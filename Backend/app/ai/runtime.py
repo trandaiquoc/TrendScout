@@ -49,6 +49,8 @@ from app.sources.ai_transfer_policy import (
 )
 
 STATE_KEY = "trendscout-ai-engine-v1"
+PRIMARY_MODEL_ID = "openai/gpt-oss-20b"
+FALLBACK_MODEL_ID = "@cf/openai/gpt-oss-20b"
 PROMPT_VERSION = "trendscout-semantic-v11-location-evidence"
 RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v15-two-items"
 RECOMMENDATION_SCHEMA_VERSION = "trendscout-product-schema-v2-two-items"
@@ -124,10 +126,10 @@ class AIExecutionError(RuntimeError):
 @dataclass(frozen=True)
 class AIConfig:
     enabled: bool = False
-    collection_model: str = ""
-    recommendation_model: str = ""
-    fallback_collection_model: str = "@cf/openai/gpt-oss-20b"
-    fallback_recommendation_model: str = "@cf/openai/gpt-oss-20b"
+    collection_model: str = PRIMARY_MODEL_ID
+    recommendation_model: str = PRIMARY_MODEL_ID
+    fallback_collection_model: str = FALLBACK_MODEL_ID
+    fallback_recommendation_model: str = FALLBACK_MODEL_ID
     allowed_sources: frozenset[str] = frozenset()
     transfer_approved_sources: frozenset[str] = frozenset()
     recommendation_allowed_sources: frozenset[str] | None = None
@@ -209,16 +211,6 @@ class AIConfig:
                for identifier in public_context_ids):
             public_context_ids = frozenset()
             config_error = "AI_POLICY_DENIED"
-        collection_model = str(environ.get("TRENDSCOUT_AI_COLLECTION_MODEL", "")).strip()
-        recommendation_model = str(environ.get("TRENDSCOUT_AI_RECOMMENDATION_MODEL", "")).strip()
-        fallback_collection_model = str(
-            environ.get("TRENDSCOUT_AI_CLOUDFLARE_COLLECTION_MODEL",
-                        "@cf/openai/gpt-oss-20b")
-        ).strip()
-        fallback_recommendation_model = str(
-            environ.get("TRENDSCOUT_AI_CLOUDFLARE_RECOMMENDATION_MODEL",
-                        fallback_collection_model)
-        ).strip()
         groq_key = environ.get("GROQ_API_KEY")
         cloudflare_token = environ.get("CLOUDFLARE_API_TOKEN")
         cloudflare_account = environ.get("CLOUDFLARE_ACCOUNT_ID")
@@ -229,10 +221,10 @@ class AIConfig:
         )
         return cls(
             enabled=enabled,
-            collection_model=collection_model,
-            recommendation_model=recommendation_model or collection_model,
-            fallback_collection_model=fallback_collection_model,
-            fallback_recommendation_model=fallback_recommendation_model,
+            collection_model=PRIMARY_MODEL_ID,
+            recommendation_model=PRIMARY_MODEL_ID,
+            fallback_collection_model=FALLBACK_MODEL_ID,
+            fallback_recommendation_model=FALLBACK_MODEL_ID,
             allowed_sources=sources,
             transfer_approved_sources=transfer_sources,
             recommendation_allowed_sources=recommendation_sources,

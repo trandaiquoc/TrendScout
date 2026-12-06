@@ -138,29 +138,51 @@ def _metric_observations(source_row, evidence_row, scope):
           and scope.get("data_source") == "GOOGLE_TRENDS"):
         if (evidence.get("provider_data_at") == scope.get("provider_data_at")
                 and _same_instant(evidence.get("fetched_at"), collected_at)):
-            started_values = scope.get("trend_cluster_started_at", ())
-            if not isinstance(started_values, list):
-                started_values = [started_values]
-            clusters = evidence.get("trend_clusters", ())
-            for cluster in clusters if isinstance(clusters, list) else ():
-                if not isinstance(cluster, dict) or cluster.get("started_at") not in started_values:
-                    continue
-                percentage = cluster.get("increase_percentage")
-                if type(percentage) in {int, float}:
-                    metrics.append({
-                        "metric": "provider_increase_percentage",
-                        "unit": "provider_reported_percentage",
-                        "value": percentage,
-                    })
-                volume = cluster.get("search_volume")
-                if type(volume) is int and volume >= 0:
-                    metrics.append({
-                        "metric": "approximate_search_volume_bucket",
-                        "unit": cluster.get("search_volume_semantics")
-                        or "provider_defined_approximate_bucket",
-                        "value": volume,
-                        "display": cluster.get("search_volume_display"),
-                    })
+            datasets = evidence.get("google_trends_datasets")
+            if isinstance(datasets, dict):
+                for dataset_id, signal in datasets.items():
+                    if (dataset_id not in {
+                            "google_trends_top_terms",
+                            "google_trends_top_rising_terms",
+                    } or not isinstance(signal, dict)):
+                        continue
+                    history = signal.get("historical_weekly_scores")
+                    if not isinstance(history, list):
+                        continue
+                    latest_week = signal.get("latest_observation_week")
+                    latest = next((item for item in history
+                                   if isinstance(item, dict)
+                                   and item.get("week") == latest_week), None)
+                    if latest is None:
+                        continue
+                    coverage = {
+                        "scored_dma_count": latest.get("scored_dma_count"),
+                        "dma_count": latest.get("dma_count"),
+                    }
+                    for metric, unit, value in (
+                        ("relative_search_interest", "index_0_100",
+                         latest.get("mean_relative_interest")),
+                        ("relative_search_interest_min", "index_0_100",
+                         latest.get("min_relative_interest")),
+                        ("relative_search_interest_max", "index_0_100",
+                         latest.get("max_relative_interest")),
+                        ("mean_provider_rank", "ordinal_dma_rank",
+                         latest.get("mean_provider_rank")),
+                        ("best_provider_rank", "ordinal_dma_rank",
+                         latest.get("best_provider_rank")),
+                        ("worst_provider_rank", "ordinal_dma_rank",
+                         latest.get("worst_provider_rank")),
+                        ("provider_percent_gain_min", "provider_reported_percentage",
+                         latest.get("min_provider_percent_gain")),
+                        ("provider_percent_gain_max", "provider_reported_percentage",
+                         latest.get("max_provider_percent_gain")),
+                    ):
+                        if type(value) in {int, float}:
+                            metrics.append({
+                                "metric": metric, "unit": unit, "value": value,
+                                "observation_week": latest_week,
+                                "dataset_id": dataset_id, "coverage": coverage,
+                            })
     return metrics
 
 
@@ -170,16 +192,6 @@ def _trend_outcome(result):
     value = result.get("value")
     if result.get("status") != "COMPLETED":
         return None
-    if algorithm_id == "google-trends-increase-rank":
-        increase = payload.get("provider_reported_increase_percentage")
-        if type(increase) not in {int, float}:
-            return None
-        return {
-            "direction": "INCREASING" if increase > 0
-            else "DECLINING" if increase < 0 else "STABLE",
-            "comparison_contract": ["provider_increase_percentage",
-                                    "provider_reported_percentage", 1],
-        }
     if algorithm_id == "growth-ratio" and type(value) in {int, float}:
         return {
             "direction": "INCREASING" if value > 1 else "DECLINING" if value < 1 else "STABLE",
@@ -193,6 +205,44 @@ def _trend_outcome(result):
         if direction:
             return {"direction": direction, "comparison_contract": None}
     return None
+
+
+def _saved_google_trend_outcomes(evidence, source_id):
+    """Read classifications saved with matching Google bulk source evidence."""
+    if not isinstance(evidence, dict) or source_id != GOOGLE_SOURCE_ID:
+        return ()
+    analyses = evidence.get("trend_analyses")
+    if not isinstance(analyses, list):
+        return ()
+    outcomes = []
+    for analysis in analyses:
+        if (not isinstance(analysis, dict)
+                or analysis.get("status") != "COMPLETED"
+                or analysis.get("source_id") not in {
+                    "google_trends_top_terms", "google_trends_top_rising_terms",
+                }
+                or analysis.get("state") not in {
+                    "HOT", "RISING", "FALLING", "STABLE", "SPIKE", "SEASONAL",
+                }):
+            continue
+        direction = analysis.get("trend_direction")
+        if direction not in {"RISING", "FALLING", "STABLE"}:
+            continue
+        outcomes.append({
+            "algorithm_id": analysis.get("algorithm_id"),
+            "state": analysis["state"],
+            "direction": direction,
+            "trend_score": analysis.get("trend_score"),
+            "metric": analysis.get("metric"),
+            "unit": analysis.get("unit"),
+            "explanation": analysis.get("explanation"),
+            "comparison_contract": [
+                analysis.get("source_id"), analysis.get("metric"), analysis.get("unit"),
+                analysis.get("algorithm_id"), analysis.get("algorithm_version"),
+                analysis.get("analysis_date"),
+            ],
+        })
+    return tuple(outcomes)
 
 
 def build_multi_source_profile(*, canonical_keyword, canonical_identity, data_mode,
@@ -282,6 +332,20 @@ def build_multi_source_profile(*, canonical_keyword, canonical_identity, data_mo
         item["metric_observations"].extend(
             _metric_observations(source_row, row, scope)
         )
+        source_evidence = _object(source_row.get("evidence"))
+        for analysis in _saved_google_trend_outcomes(source_evidence, source_id):
+            algorithm_id = analysis.get("algorithm_id")
+            outcome_key = (
+                item["independent_evidence_group_id"], algorithm_id,
+                tuple(analysis.get("comparison_contract", ())),
+            )
+            if outcome_key not in signal_outcome_keys:
+                signal_outcome_keys.add(outcome_key)
+                signal_outcomes.append({
+                    "independent_evidence_group_id": item["independent_evidence_group_id"],
+                    "source_id": source_id,
+                    **analysis,
+                })
         collected_at = row.get("collected_at")
         if isinstance(collected_at, datetime):
             collected_at = collected_at.astimezone(timezone.utc)
@@ -344,83 +408,6 @@ def build_multi_source_profile(*, canonical_keyword, canonical_identity, data_mo
         elif role == "VERIFICATION":
             item["limitations"].append("SERP_POSITION_IS_NOT_SEARCH_DEMAND")
         item["limitations"].extend(getattr(capability, "known_limitations", ()))
-
-        # Google Trends may carry a separately scoped Google Search check in the
-        # keyword evidence. Keep it as verification and link it to the parent
-        # retained field rather than presenting a SERP rank as demand.
-        google_verification = _object(source_row.get("evidence", {}).get("serp_verification")
-                                      if isinstance(source_row.get("evidence"), dict) else None)
-        if (platform_id == "google_trends"
-                and _same_instant(source_row.get("evidence", {}).get("fetched_at")
-                                  if isinstance(source_row.get("evidence"), dict) else None,
-                                  row.get("collected_at"))
-                and google_verification
-                and (google_verification.get("status") or google_verification.get("results"))):
-            verification_scope = {
-                "evidence_kind": "search_verification",
-                "data_mode": data_mode,
-                "query": google_verification.get("query"),
-                "market": google_verification.get("market") or google_verification.get("region"),
-                "transport_id": google_verification.get("transport_id") or "serpapi",
-            }
-            verification_provider = google_verification.get("provider_id", "serpapi_google")
-            verification_group = _independence_key(
-                GOOGLE_SOURCE_ID, verification_provider, "google_search", "VERIFICATION",
-                "search_verification", verification_scope,
-            )
-            verification_adapter_id = "google_web_serp:serp_verification"
-            verification_identity = (
-                GOOGLE_SOURCE_ID, verification_adapter_id, "google_search",
-                verification_provider, "search_verification", "VERIFICATION",
-                verification_group,
-            )
-            verification_item = groups.setdefault(verification_identity, {
-                "source_id": GOOGLE_SOURCE_ID,
-                "source_name": "Google Search",
-                "source_adapter_id": verification_adapter_id,
-                "provider_id": verification_provider,
-                "transport_id": verification_scope["transport_id"],
-                "platform_id": "google_search",
-                "evidence_type": "search_verification",
-                "evidence_role": "VERIFICATION",
-                "independent_evidence_group_id": hashlib.sha256(
-                    verification_group.encode("utf-8")
-                ).hexdigest(),
-                "data_mode": data_mode,
-                "evidence_references": [], "metric_contracts": [],
-                "metric_observations": [], "source_specific_rankings": [],
-                "geography": [], "freshness": [],
-                "processing_permission": "VERIFICATION_ONLY", "limitations": [],
-            })
-            parent_reference = {
-                "evidence_id": row["id"],
-                "reference_type": "RETAINED_PARENT_FIELD",
-                "field_path": ["serp_verification"],
-                "content_digest": row.get("content_digest"),
-                "expires_at": (row["expires_at"].isoformat()
-                               if isinstance(row.get("expires_at"), datetime)
-                               else row.get("expires_at")),
-            }
-            if parent_reference not in verification_item["evidence_references"]:
-                verification_item["evidence_references"].append(parent_reference)
-            verification_market = verification_scope["market"]
-            if isinstance(verification_market, str) and verification_market.casefold() == "us":
-                verification_item["geography"].append("US_FILTER_ONLY")
-                market_values.add("US_FILTER_ONLY")
-            else:
-                verification_item["geography"].append("UNKNOWN")
-                market_values.add("UNKNOWN")
-            verification_item["metric_contracts"].append({
-                "metric": "result_rank" if google_verification.get("results") else None,
-                "unit": "ordinal result position" if google_verification.get("results") else None,
-            })
-            if isinstance(google_verification.get("fetched_at"), str):
-                verification_item["freshness"].append({
-                    "collected_at": google_verification["fetched_at"],
-                    "age_seconds": _age_seconds(google_verification["fetched_at"], now),
-                    "expires_at": parent_reference.get("expires_at"),
-                })
-            verification_item["limitations"].append("SERP_POSITION_IS_NOT_SEARCH_DEMAND")
 
     grouped_by_independence = defaultdict(list)
     for item in groups.values():

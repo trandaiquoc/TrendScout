@@ -16,9 +16,8 @@ from app.jobs.public_admission import PublicAdmission
 from app.jobs.source_checkpoints import CheckpointGrant
 from app.local_smoke_policy import local_smoke_policy
 from app.orchestration.distributed_public_fetch import DistributedPublicFetch
-from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID, YOUTUBE_SOURCE_ID
-from app.sources.guarded_collector import CollectionLimits, GuardedQueryCollector
-from app.sources.live_gateway import GatewayError, LivePageGateway
+from app.sources.catalog import WIKIMEDIA_SOURCE_ID
+from app.sources.gateway_contracts import GatewayError
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.wikimedia.live_gateway import WikimediaTopPageGateway
 from app.storage.local_file_security import secure_private_directory
@@ -63,18 +62,6 @@ async def local_live_composition(*, credentials, approvals, user_agent,
         admission = PublicAdmission(LocalSmokeStore(volatile),
             replace(local_smoke_policy(), enabled=True), state_key=local_ledger.STATE_KEY)
         runner = GuardedAttemptRunner(admission, clock=utcnow)
-        collectors = {}
-        for source in (GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID):
-            try:
-                gateway = await LivePageGateway.controlled_network(
-                    source, credentials, approvals, runner, clock=utcnow)
-            except GatewayError as exc:
-                if exc.code != "SOURCE_NOT_APPROVED":
-                    raise
-                collectors[source] = None
-                continue
-            stack.push_async_callback(gateway.aclose)
-            collectors[source] = GuardedQueryCollector(gateway, utcnow=utcnow)
         try:
             wiki = await WikimediaTopPageGateway.controlled_network(
                 approvals, runner, user_agent=user_agent, clock=utcnow)
@@ -84,14 +71,16 @@ async def local_live_composition(*, credentials, approvals, user_agent,
             wiki = None
         if wiki is not None:
             stack.push_async_callback(wiki.aclose)
-        source_handlers = D5SourceHandlers(query_collectors=collectors, wikimedia=wiki,
-            plan=DEFAULT_QUERY_PLAN, limits=CollectionLimits(max_queries=1,
-                max_pages_per_query=1, max_requests=1, max_retries_per_page=0,
-                deadline_seconds=60, max_results=10),
+        source_handlers = D5SourceHandlers(wikimedia=wiki,
+            plan=DEFAULT_QUERY_PLAN,
             observation_date=lambda: (utcnow() - timedelta(days=2)).date(),
             unavailable_mode="LIVE", utcnow=utcnow)
-        handlers = source_handlers.build()
-        cache_only_handlers = source_handlers.build_cache_only()
+        built_handlers = source_handlers.build()
+        built_cache_only_handlers = source_handlers.build_cache_only()
+        handlers = {WIKIMEDIA_SOURCE_ID: built_handlers[WIKIMEDIA_SOURCE_ID]}
+        cache_only_handlers = {
+            WIKIMEDIA_SOURCE_ID: built_cache_only_handlers[WIKIMEDIA_SOURCE_ID]
+        }
         worker = DistributedFetchWorker(admission, handlers=handlers,
             cache_only_handlers=cache_only_handlers,
             resolve_grant=checkpoint_grant, utcnow=utcnow)

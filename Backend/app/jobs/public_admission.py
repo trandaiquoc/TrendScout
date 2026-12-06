@@ -150,22 +150,17 @@ class PublicAdmission:
     """Atomic coalescing, fencing and conservative shared quota accounting."""
 
     def __init__(self, store: AtomicStateStore, policy: AdmissionPolicy, *, state_key: str,
-                 owner_manual_youtube_live: bool = False,
                  require_quota_evidence: bool = False,
                  enforce_quota_limits: bool = True):
         if not callable(getattr(store, "transact", None)):
             raise TypeError("atomic state store required")
         if (not isinstance(policy, AdmissionPolicy) or not _OWNER.fullmatch(state_key)
-                or type(owner_manual_youtube_live) is not bool
                 or type(require_quota_evidence) is not bool
-                or type(enforce_quota_limits) is not bool
-                or owner_manual_youtube_live and YOUTUBE_SOURCE_ID not in policy.enabled_sources):
+                or type(enforce_quota_limits) is not bool):
             raise ValueError("validated server policy and state key required")
         self.store, self.policy, self.state_key = store, policy, state_key
         self.require_quota_evidence = require_quota_evidence
         self.enforce_quota_limits = enforce_quota_limits
-        # Runtime-only owner authorization; intentionally excluded from policy state/digest.
-        self.owner_manual_youtube_live = owner_manual_youtube_live
         self._pools = MappingProxyType(dict(policy.pools))
         self.policy_digest = self._policy_digest(policy)
 
@@ -185,12 +180,14 @@ class PublicAdmission:
     def migrate_bounded_quota_policy(self, previous_policy: AdmissionPolicy, *,
                                      authorization_note: str, now: datetime,
                                      allow_fetch_capacity_increase: bool = False,
-                                     allow_job_lifetime_increase: bool = False) -> dict:
+                                     allow_job_lifetime_increase: bool = False,
+                                     allow_source_retirement: bool = False) -> dict:
         """Apply a narrow quota or Fetch-capacity increase without resetting state.
 
         This owner-invoked migration is deliberately narrow: all workflow,
         timing, concurrency, and non-SerpApi policy fields must stay identical.
         Existing usage, jobs, reservations, and start history are not reset.
+        Retired source pools may remain as historical counters in the ledger.
         """
         now = _utc(now)
         if (not isinstance(previous_policy, AdmissionPolicy)
@@ -198,7 +195,8 @@ class PublicAdmission:
                 or not 12 <= len(authorization_note) <= 256
                 or "\x00" in authorization_note
                 or type(allow_fetch_capacity_increase) is not bool
-                or type(allow_job_lifetime_increase) is not bool):
+                or type(allow_job_lifetime_increase) is not bool
+                or type(allow_source_retirement) is not bool):
             raise ValueError("previous policy and auditable owner authorization are required")
         previous_digest = self._policy_digest(previous_policy)
         previous_base, current_base = asdict(previous_policy), asdict(self.policy)
@@ -246,6 +244,31 @@ class PublicAdmission:
                 SOURCE_POOLS[YOUTUBE_SOURCE_ID], YOUTUBE_OTHER_POOL,
             }
         )
+        retired_sources = previous_sources - current_sources
+        retired_pools = set(previous_pools) - set(current_pools)
+        expected_retired_pools = set()
+        if BING_SOURCE_ID in retired_sources:
+            expected_retired_pools.update({"serpapi_google", "serpapi_bing"})
+        if YOUTUBE_SOURCE_ID in retired_sources:
+            expected_retired_pools.update({
+                SOURCE_POOLS[YOUTUBE_SOURCE_ID], YOUTUBE_OTHER_POOL,
+            })
+        retired_allocations = (
+            previous_allocations == {
+                GOOGLE_SOURCE_ID: "serpapi_google", BING_SOURCE_ID: "serpapi_bing",
+            }
+            and BING_SOURCE_ID in retired_sources
+            and not current_allocations
+        ) or previous_allocations == current_allocations == {}
+        retired_source_policy = (
+            allow_source_retirement
+            and bool(retired_sources)
+            and retired_sources <= {BING_SOURCE_ID, YOUTUBE_SOURCE_ID}
+            and current_sources <= previous_sources
+            and retired_pools == expected_retired_pools
+            and retired_allocations
+            and previous_base == current_base
+        )
         increased_fetch_capacity = (
             allow_fetch_capacity_increase
             and type(previous_fetch_cap) is int and type(current_fetch_cap) is int
@@ -261,12 +284,13 @@ class PublicAdmission:
                 or previous_lifetime != current_lifetime and not increased_job_lifetime
                 or current_sources != previous_sources
                 and not (added_bing_allocations or added_youtube_source
-                         or added_bing_and_youtube)
+                         or added_bing_and_youtube or retired_source_policy)
                 or previous_allocations != current_allocations
-                and not (added_bing_allocations or added_bing_and_youtube)
+                and not (added_bing_allocations or added_bing_and_youtube
+                         or retired_source_policy)
                 or not (set(previous_pools) == set(current_pools)
                         or added_bing_allocations or added_youtube_source
-                        or added_bing_and_youtube)):
+                        or added_bing_and_youtube or retired_source_policy)):
             raise AdmissionDenied("POLICY_MIGRATION_SCOPE_INVALID")
 
         changed_pools = []
@@ -274,6 +298,11 @@ class PublicAdmission:
             "daily_requests", "monthly_requests", "daily_cost_units", "monthly_cost_units",
         }
         for name, old_values in previous_pools.items():
+            if name not in current_pools:
+                if not retired_source_policy or name not in expected_retired_pools:
+                    raise AdmissionDenied("POLICY_MIGRATION_SCOPE_INVALID")
+                changed_pools.append(f"retired:{name}")
+                continue
             new_values = current_pools[name]
             if name != "serpapi":
                 if old_values != new_values:
@@ -284,11 +313,11 @@ class PublicAdmission:
             for limit_field, old_value in old_values.items():
                 new_value = new_values[limit_field]
                 if limit_field in budget_fields:
-                    if new_value < old_value:
+                    if new_value < old_value and not retired_source_policy:
                         raise AdmissionDenied("POLICY_MIGRATION_NOT_MONOTONIC")
                 elif new_value != old_value:
                     raise AdmissionDenied("POLICY_MIGRATION_SCOPE_INVALID")
-            if any(old_values[limit_field] < new_values[limit_field]
+            if any(old_values[limit_field] != new_values[limit_field]
                    for limit_field in budget_fields):
                 changed_pools.append(name)
         if added_bing_allocations or added_bing_and_youtube:
@@ -343,7 +372,10 @@ class PublicAdmission:
                 if not isinstance(key, str) or not isinstance(usage, dict):
                     raise AdmissionDenied("STATE_INVALID")
                 parts = key.split(":")
-                if (len(parts) != 3 or parts[0] not in self._pools
+                allowed_pools = set(self._pools)
+                if retired_source_policy:
+                    allowed_pools.update(expected_retired_pools)
+                if (len(parts) != 3 or parts[0] not in allowed_pools
                         or parts[1] not in {"day", "month", "cycle"}):
                     raise AdmissionDenied("STATE_INVALID")
                 if parts[1] == "cycle":
@@ -364,7 +396,10 @@ class PublicAdmission:
                 if (type(requests) is not int or type(cost) is not int
                         or requests < 0 or cost < 0):
                     raise AdmissionDenied("STATE_INVALID")
-                limit = self._pools[parts[0]]
+                limit = (self._pools.get(parts[0])
+                         or previous_policy.pools.get(parts[0]))
+                if limit is None:
+                    raise AdmissionDenied("STATE_INVALID")
                 request_limit = limit.daily_requests if parts[1] == "day" else limit.monthly_requests
                 cost_limit = limit.daily_cost_units if parts[1] == "day" else limit.monthly_cost_units
                 if requests > request_limit or cost > cost_limit:
@@ -382,7 +417,8 @@ class PublicAdmission:
                     (["max_starts_per_window"] if increased_fetch_capacity else [])
                     + (["max_job_seconds"] if increased_job_lifetime else [])
                     + (["enabled_sources"]
-                       if added_youtube_source or added_bing_and_youtube else [])
+                       if added_youtube_source or added_bing_and_youtube
+                       or retired_source_policy else [])
                 ),
                 "authorization_note": authorization_note,
                 "quota_preserved": True,
@@ -462,11 +498,8 @@ class PublicAdmission:
                                           now: datetime) -> dict:
         """Upgrade the known pre-Bing Google ledger without discarding usage.
 
-        This path is limited to the legacy Google/Wikimedia policy and an
-        additive local policy that includes YouTube. It permits changed
-        ceilings only when every persisted counter fits the destination pool.
-        Existing provider-level SerpApi counters remain intact and are copied
-        into Google's new source allocation before the policy digest changes.
+        The migration preserves the legacy Google/RSS counters and only accepts
+        destination limits that can contain every recorded counter.
         """
         now = _utc(now)
         if (not isinstance(previous_policy, AdmissionPolicy)
@@ -491,24 +524,14 @@ class PublicAdmission:
         current_sources = set(current_base.pop("enabled_sources"))
 
         legacy_sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
-        expected_allocations = (
-            {GOOGLE_SOURCE_ID: "serpapi_google", BING_SOURCE_ID: "serpapi_bing"}
-            if BING_SOURCE_ID in current_sources else {}
-        )
+        expected_allocations = {}
         added_pools = set(current_pools) - set(previous_pools)
-        expected_added_pools = (
-            ({"serpapi_google", "serpapi_bing"} if expected_allocations else set())
-            | ({SOURCE_POOLS[YOUTUBE_SOURCE_ID], YOUTUBE_OTHER_POOL}
-               if YOUTUBE_SOURCE_ID in current_sources else set())
-        )
         if (previous_sources != legacy_sources
                 or previous_allocations
-                or not legacy_sources <= current_sources
-                or YOUTUBE_SOURCE_ID not in current_sources
-                or current_sources - legacy_sources - {BING_SOURCE_ID, YOUTUBE_SOURCE_ID}
+                or current_sources != legacy_sources
                 or current_allocations != expected_allocations
                 or set(previous_pools) != {"wikimedia", "serpapi", "google_rss"}
-                or added_pools != expected_added_pools
+                or added_pools
                 or current_fetch_cap < previous_fetch_cap
                 or previous_base != current_base):
             raise AdmissionDenied("POLICY_MIGRATION_SCOPE_INVALID")
@@ -545,7 +568,6 @@ class PublicAdmission:
                     raise AdmissionDenied("POLICY_MIGRATION_BUSY")
 
             migrated_quota = deepcopy(quota)
-            google_pool = current_allocations.get(GOOGLE_SOURCE_ID)
             for key, usage in tuple(migrated_quota.items()):
                 if not isinstance(key, str) or not isinstance(usage, dict):
                     raise AdmissionDenied("STATE_INVALID")
@@ -584,26 +606,6 @@ class PublicAdmission:
                 if requests > request_limit or cost > cost_limit:
                     raise AdmissionDenied("POLICY_MIGRATION_QUOTA_INCOMPATIBLE")
 
-                if parts[0] == "serpapi" and google_pool:
-                    allocation_key = ":".join((google_pool, parts[1], parts[2]))
-                    existing_allocation = migrated_quota.get(allocation_key)
-                    if existing_allocation is not None and (
-                            existing_allocation.get("requests") != requests
-                            or existing_allocation.get("cost") != cost):
-                        raise AdmissionDenied("POLICY_MIGRATION_QUOTA_INCOMPATIBLE")
-                    allocation_limit = self._pools[google_pool]
-                    allocation_requests = (
-                        allocation_limit.daily_requests if parts[1] == "day"
-                        else allocation_limit.monthly_requests
-                    )
-                    allocation_cost = (
-                        allocation_limit.daily_cost_units if parts[1] == "day"
-                        else allocation_limit.monthly_cost_units
-                    )
-                    if requests > allocation_requests or cost > allocation_cost:
-                        raise AdmissionDenied("POLICY_MIGRATION_QUOTA_INCOMPATIBLE")
-                    if existing_allocation is None:
-                        migrated_quota[allocation_key] = deepcopy(usage)
 
             audit = state.get("policy_migration_audit", [])
             if not isinstance(audit, list) or len(audit) >= 32:
@@ -612,9 +614,6 @@ class PublicAdmission:
                 name for name, old_values in previous_pools.items()
                 if old_values != asdict(self._pools[name])
             )
-            changed_pools.extend(sorted(added_pools))
-            if previous_allocations != current_allocations:
-                changed_pools.append("source_allocations")
             changed_limits = []
             if previous_fetch_cap != current_fetch_cap:
                 changed_limits.append("max_starts_per_window")
@@ -627,7 +626,7 @@ class PublicAdmission:
                 "to_policy_digest": self.policy_digest,
                 "changed_pools": changed_pools,
                 "changed_admission_limits": changed_limits,
-                "migration_kind": "LEGACY_GOOGLE_TO_D6_YOUTUBE_V1",
+                "migration_kind": "LEGACY_GOOGLE_BULK_POLICY_V1",
                 "authorization_note": authorization_note,
                 "quota_preserved": True,
                 "jobs_preserved": True,
@@ -1790,9 +1789,7 @@ class PublicAdmission:
                 and type(value.get("history_days")) is int
                 and 1 <= value["history_days"] <= 2):
             return {"kind": "WIKIMEDIA_HISTORY", "history_days": value["history_days"]}
-        allowed = {"sources", "owner_fresh_acceptance", "manual_source_refresh", "cache_only",
-                   "recovery_of_job_id", "candidate_manifest_digest",
-                   "recovery_campaign_base_requests"}
+        allowed = {"sources", "owner_fresh_acceptance", "manual_source_refresh", "cache_only"}
         if (not isinstance(value, dict)
                 or "sources" not in value
                 or not set(value) <= allowed
@@ -1803,26 +1800,6 @@ class PublicAdmission:
                 or not set(value["sources"]) <= self.policy.enabled_sources):
             raise ValueError("invalid bounded Fetch request metadata")
         metadata = {"sources": sorted(value["sources"])}
-        recovery_fields = {"recovery_of_job_id", "candidate_manifest_digest"} & set(value)
-        if recovery_fields:
-            recovery_job_id = value.get("recovery_of_job_id")
-            manifest_digest = value.get("candidate_manifest_digest")
-            if (recovery_fields != {"recovery_of_job_id", "candidate_manifest_digest"}
-                    or metadata["sources"] != [BING_SOURCE_ID]
-                    or not isinstance(recovery_job_id, str)
-                    or not _JOB_ID.fullmatch(recovery_job_id)
-                    or not isinstance(manifest_digest, str)
-                    or not re.fullmatch(r"[a-f0-9]{64}", manifest_digest)):
-                raise ValueError("invalid bounded Bing recovery metadata")
-            metadata["recovery_of_job_id"] = recovery_job_id
-            metadata["candidate_manifest_digest"] = manifest_digest
-            if "recovery_campaign_base_requests" in value:
-                base_requests = value["recovery_campaign_base_requests"]
-                if type(base_requests) is not int or not 0 <= base_requests <= 1_000_000:
-                    raise ValueError("invalid Bing recovery campaign request baseline")
-                metadata["recovery_campaign_base_requests"] = base_requests
-        elif "recovery_campaign_base_requests" in value:
-            raise ValueError("recovery campaign baseline requires recovery metadata")
         if "cache_only" in value:
             if type(value["cache_only"]) is not bool:
                 raise ValueError("cache-only mode must be boolean")
@@ -1840,107 +1817,6 @@ class PublicAdmission:
                 raise ValueError("invalid manual source refresh metadata")
             metadata["manual_source_refresh"] = MANUAL_SOURCE_REFRESH_MARKER
         return metadata
-
-    def archive_job_for_bing_recovery(self, job_id: str, *, now: datetime) -> dict:
-        """Durably preserve an expired Bing job before admission cleanup can prune it."""
-        now = _utc(now)
-        if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
-            raise ValueError("valid recovery parent job ID required")
-
-        def op(state):
-            archives = state.setdefault("bing_recovery_archives", {})
-            if not isinstance(archives, dict):
-                raise AdmissionDenied("STATE_INVALID")
-            existing = archives.get(job_id)
-            if existing is not None:
-                if (not isinstance(existing, dict) or existing.get("job_id") != job_id
-                        or not isinstance(existing.get("archive_digest"), str)):
-                    raise AdmissionDenied("STATE_INVALID")
-                return deepcopy(existing)
-            job = state.get("jobs", {}).get(job_id)
-            if not isinstance(job, dict) or job.get("job_id") != job_id:
-                raise AdmissionDenied("JOB_NOT_FOUND")
-            try:
-                expired_queued = (job.get("state") == "QUEUED"
-                                  and isinstance(job.get("expires_at"), str)
-                                  and _parse(job["expires_at"]) <= now)
-                active_lease = (isinstance(job.get("lease_until"), str)
-                                and _parse(job["lease_until"]) > now)
-            except (TypeError, ValueError):
-                raise AdmissionDenied("RECOVERY_PARENT_STATE_INVALID") from None
-            if (job.get("state") not in {"COMPLETED", "PARTIAL", "FAILED", "ABORTED", "EXPIRED"}
-                    and not expired_queued or job.get("owner") is not None or active_lease):
-                raise AdmissionDenied("RECOVERY_PARENT_NOT_TERMINAL")
-            metadata = job.get("request_metadata")
-            sources = metadata.get("sources") if isinstance(metadata, dict) else None
-            if (not isinstance(sources, list) or BING_SOURCE_ID not in sources
-                    or len(sources) != len(set(sources))):
-                raise AdmissionDenied("RECOVERY_PARENT_SCOPE_INVALID")
-            checkpoints = job.get("source_checkpoints")
-            checkpoint = checkpoints.get(BING_SOURCE_ID) if isinstance(checkpoints, dict) else None
-            storage = checkpoint.get("snapshot_storage", "INLINE") if isinstance(checkpoint, dict) else None
-            reference = checkpoint.get("snapshot_ref") if isinstance(checkpoint, dict) else None
-            if (not isinstance(checkpoint, dict)
-                    or type(checkpoint.get("revision")) is not int
-                    or checkpoint.get("revision") < 1
-                    or checkpoint.get("data_mode") != "LIVE"):
-                raise AdmissionDenied("RECOVERY_CHECKPOINT_UNAVAILABLE")
-            snapshot = checkpoint.get("snapshot")
-            try:
-                if storage == "INLINE" and reference is None:
-                    encoded_snapshot = json.dumps(
-                        snapshot, sort_keys=True, ensure_ascii=False, allow_nan=False,
-                        separators=(",", ":"),
-                    ).encode("utf-8")
-                    snapshot_digest = hashlib.sha256(encoded_snapshot).hexdigest()
-                    digest_valid = snapshot_digest == checkpoint.get("digest")
-                elif storage == "EXTERNAL_RECORDS":
-                    progress = snapshot.get("progress") if isinstance(snapshot, dict) else None
-                    receipt = progress.get("bing_receipt") if isinstance(progress, dict) else None
-                    digest = checkpoint.get("digest")
-                    digest_valid = (
-                        isinstance(reference, dict)
-                        and reference.get("path") == ["progress", "bing_receipt", "records"]
-                        and isinstance(reference.get("digest"), str)
-                        and re.fullmatch(r"[a-f0-9]{64}", reference["digest"]) is not None
-                        and type(reference.get("raw_bytes")) is int
-                        and 0 <= reference["raw_bytes"] <= 5_700_000
-                        and type(reference.get("item_count")) is int
-                        and 0 <= reference["item_count"] <= 5000
-                        and isinstance(digest, str)
-                        and re.fullmatch(r"[a-f0-9]{64}", digest) is not None
-                        and isinstance(receipt, dict)
-                        and receipt.get("records") == []
-                    )
-                else:
-                    digest_valid = False
-                encoded_job = json.dumps(
-                    job, sort_keys=True, ensure_ascii=False, allow_nan=False,
-                    separators=(",", ":"),
-                ).encode("utf-8")
-            except (TypeError, ValueError, UnicodeError, RecursionError):
-                raise AdmissionDenied("RECOVERY_ARCHIVE_INVALID") from None
-            if (not digest_valid
-                    or not isinstance(snapshot, dict)
-                    or snapshot.get("source_id") != BING_SOURCE_ID
-                    or snapshot.get("data_mode") != "LIVE"
-                    or snapshot.get("plan_fingerprint") != self.policy.plan_fingerprint):
-                raise AdmissionDenied("RECOVERY_CHECKPOINT_INVALID")
-            if len(encoded_job) > 1_000_000:
-                raise AdmissionDenied("RECOVERY_ARCHIVE_TOO_LARGE")
-            archive = {
-                "schema": 1,
-                "job_id": job_id,
-                "archived_at": now.isoformat(),
-                "archive_digest": hashlib.sha256(encoded_job).hexdigest(),
-                "job": deepcopy(job),
-            }
-            if len(archives) >= self.policy.max_records:
-                raise AdmissionDenied("RECOVERY_ARCHIVE_CAPACITY")
-            archives[job_id] = archive
-            return deepcopy(archive)
-
-        return self._transaction(op)
 
     def lookup_idempotency(self, idempotency_key: str, *, now: datetime,
                            request_metadata=None) -> dict | None:
@@ -2532,7 +2408,6 @@ class PublicAdmission:
                                 if allocation is not None else None)
             allocation_monthly = (quota.setdefault(allocation_keys[1], {"requests": 0, "cost": 0})
                                   if allocation is not None else None)
-            manual_youtube = self.owner_manual_youtube_live and source_id == YOUTUBE_SOURCE_ID
             # The one-time all-source acceptance may overrun daily application
             # caps, but the attempt still increments every ledger bucket and
             # monthly provider/source allocations remain hard limits.
@@ -2549,7 +2424,7 @@ class PublicAdmission:
                 monthly["requests"] >= limit.monthly_requests
                 or monthly["cost"] + limit.cost_per_attempt > limit.monthly_cost_units
             )
-            if (self.enforce_quota_limits and not manual_youtube and (
+            if (self.enforce_quota_limits and (
                     monthly_exhausted or (daily_exhausted and not owner_fresh_acceptance))):
                 raise AdmissionDenied("QUOTA_EXHAUSTED")
             if allocation is not None and self.enforce_quota_limits:

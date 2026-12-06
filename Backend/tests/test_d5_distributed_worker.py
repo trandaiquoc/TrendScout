@@ -14,15 +14,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
-from test_d5_live_gateway import Approvals, Credentials
+from source_approval_fixtures import Approvals
 from test_d5_public_admission import NOW, SqliteTestStore, coordinator, policy
 from test_d5_wikimedia_gateway import USER_AGENT
 from test_d5_wikimedia_gateway import response as wikimedia_response
 
 from app.jobs.distributed_worker import DistributedFetchWorker, SourceWorkContext
 from app.jobs.public_admission import (
-    MANUAL_SOURCE_REFRESH_MARKER,
-    OWNER_FRESH_ACCEPTANCE_MARKER,
     AdmissionDenied,
     PoolLimit,
 )
@@ -36,9 +34,6 @@ from app.sources.catalog import (
     YOUTUBE_SOURCE_ID,
     source_capability,
 )
-from app.sources.google_trends.workflow import GoogleDiscoveryFallbackHandler
-from app.sources.guarded_collector import CollectionLimits, GuardedQueryCollector
-from app.sources.live_gateway import LivePageGateway
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.wikimedia.live_gateway import WikimediaTopPageGateway
 from app.workers.d5_source_handlers import D5SourceHandlers, _bounded_records
@@ -272,8 +267,7 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
             return {
                 "status": "SUCCESS", "data_mode": "LIVE", "delivery_state": "CACHED",
                 "record_count": len(records), "records": [],
-                "coverage": {"query": "trending now", "provider_request_count": 0,
-                             "attempted_calls": 0, "serp_verification_attempted": 0},
+                "coverage": {"provider_request_count": 0, "attempted_calls": 0},
                 "quality_flags": [], "provider_request_count": 0,
                 "source_input_digest": digest, "source_input_digest_version": 2,
             }
@@ -454,50 +448,6 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(worker._last_cache_reuse_diagnostic, "CHECKPOINT_GRANT_DENIED")
         self.assertEqual(reader_calls, [])
         self.assertEqual(cache_calls, [])
-
-    def test_google_workflow_exposes_trending_now_cache_manifest_reader(self):
-        class ManifestHandler:
-            async def __call__(self, _context):
-                return {"status": "SUCCESS", "data_mode": "LIVE", "records": [],
-                        "record_count": 0}
-
-            @staticmethod
-            def __call_mode__():
-                return "LIVE"
-
-            @staticmethod
-            def cached_input_manifest(context):
-                return {
-                    "status": "SUCCESS", "data_mode": "LIVE",
-                    "request_cache_only": context.request_metadata.get("cache_only"),
-                }
-
-        workflow = GoogleDiscoveryFallbackHandler(trending_now=ManifestHandler())
-        source_handlers = D5SourceHandlers(
-            query_collectors={
-                "google_web_serp": None,
-                "bing_web_serp": None,
-                "youtube_video_search": None,
-            },
-            wikimedia=None,
-            google_trends_handler=workflow,
-            plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(
-                max_queries=1, max_pages_per_query=1, max_requests=1,
-                max_retries_per_page=0, deadline_seconds=10,
-            ),
-            unavailable_mode="LIVE",
-        )
-        cache_handler = source_handlers.build_cache_only()[GOOGLE_SOURCE_ID]
-        context = SourceWorkContext(
-            "cache-manifest-delegation", "worker", 1, GOOGLE_SOURCE_ID,
-            "a" * 64, NOW + timedelta(minutes=5), None,
-            lambda _progress: 0, lambda: "ok", request_metadata={},
-        )
-
-        result = cache_handler.__trendscout_cache_manifest_reader__(context)
-
-        self.assertEqual(result["request_cache_only"], True)
 
     async def test_cache_only_handler_renews_lease_around_slow_cached_work(self):
         source = GOOGLE_SOURCE_ID
@@ -774,7 +724,6 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         })
 
     def test_compact_external_stale_receipt_reuses_without_losing_provenance(self):
-        from types import SimpleNamespace
 
         from app.collections.source_digest import source_input_digest
 
@@ -798,7 +747,6 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
                 "observation_window": "past_7_days",
                 "provider_request_count": 0,
                 "refresh_provider_request_count": 0,
-                "serp_verification_attempted": 0,
                 "refresh_state": "MANUAL_REFRESH_COOLDOWN",
                 "next_eligible_at": "2026-11-25T08:00:00+00:00",
                 "cache_fetched_at": "2026-11-25T00:00:00+00:00",
@@ -815,7 +763,6 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         previous["coverage"].update({
             "provider_request_count": 1,
             "refresh_provider_request_count": 1,
-            "serp_verification_attempted": 1,
         })
         previous_digest = source_input_digest(source_id, previous)
         self.assertEqual(digest, previous_digest)
@@ -959,7 +906,6 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(facade.worker.arguments[1]["previous_dataset_summary"], summary)
 
     def test_postgres_collection_reuse_reads_fresh_compact_summary(self):
-        from types import SimpleNamespace
 
         from app.collections.source_digest import (
             COLLECTION_INPUT_DIGEST_VERSION,
@@ -1253,7 +1199,6 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
             if context.source_id == GOOGLE_SOURCE_ID:
                 coverage.update({
                     "refresh_provider_request_count": 0,
-                    "serp_verification_attempted": False,
                 })
             result = {
                 **self.source_result(1),
@@ -1752,18 +1697,9 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
             transport=httpx.MockTransport(wikimedia_handler), clock=self.clock,
         )
         self.gateways.append(wikimedia)
-        collectors = {}
-        for source in (GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID):
-            gateway = LivePageGateway.offline_fixture(
-                source, Credentials(), Approvals(source), runner,
-                transport=httpx.MockTransport(lambda _request: httpx.Response(500)),
-                clock=self.clock,
-            )
-            self.gateways.append(gateway)
-            collectors[source] = GuardedQueryCollector(gateway, utcnow=self.clock)
         handlers = D5SourceHandlers(
-            query_collectors=collectors, wikimedia=wikimedia, plan=plan,
-            limits=CollectionLimits(max_queries=1, max_pages_per_query=1, max_requests=1),
+             wikimedia=wikimedia, plan=plan,
+
             observation_date=lambda: NOW.date(), shared_cache=cache,
             resolve_cache_grant=cache_grant, utcnow=self.clock,
         ).build()
@@ -1946,218 +1882,9 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["sources"][0]["records"][0]["title"],
                          "Offline evidence fixture")
 
-    async def test_all_four_guarded_fixture_adapters_run_through_worker(self):
-        self.gateways = []
-        query_config = policy(
-            enabled_sources=frozenset(SOURCES),
-            pools={**self.config.pools, "youtube": PoolLimit(2, 5, 2, 5, 1)},
-            lease_seconds=10, cooldown_seconds=0,
-            plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
-        )
-        admission = coordinator(self.path, query_config)
-        admission.admit("four-source-worker-fixture-key", now=self.clock())
-        runner = GuardedAttemptRunner(admission, clock=self.clock)
-        collectors = {}
-        request_counts = {source: 0 for source in SOURCES}
 
-        def search_handler(source):
-            def handle(request):
-                request_counts[source] += 1
-                return httpx.Response(200, json={
-                    "search_metadata": {"status": "Cached" if source == GOOGLE_SOURCE_ID else "Success"},
-                    "organic_results": [{"position": 1, "link": "https://example.org/fixture",
-                                         "title": "synthetic fixture result"}],
-                })
-            return handle
 
-        youtube_calls = []
-
-        def youtube_handler(request):
-            request_counts[YOUTUBE_SOURCE_ID] += 1
-            youtube_calls.append(request)
-            if len(youtube_calls) > 1:
-                return httpx.Response(500, json={"error": {"errors": [{"reason": "backendError"}]}})
-            return httpx.Response(200, json={
-                "kind": "youtube#searchListResponse",
-                "items": [{"kind": "youtube#searchResult",
-                           "id": {"kind": "youtube#video", "videoId": "AbCdEf12345"},
-                           "snippet": {"title": "synthetic video",
-                                       "publishedAt": "2026-11-11T00:00:00Z"}}],
-            })
-
-        for source in (GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID):
-            handler = youtube_handler if source == YOUTUBE_SOURCE_ID else search_handler(source)
-            gateway = LivePageGateway.offline_fixture(
-                source, Credentials(), Approvals(source), runner,
-                transport=httpx.MockTransport(handler), clock=self.clock,
-            )
-            self.gateways.append(gateway)
-            collectors[source] = GuardedQueryCollector(gateway, utcnow=self.clock)
-
-        wikimedia = WikimediaTopPageGateway.offline_fixture(
-            Approvals(WIKIMEDIA_SOURCE_ID), runner, user_agent=USER_AGENT,
-            transport=httpx.MockTransport(lambda _request: self._counted_wikimedia_response(
-                request_counts)), clock=self.clock,
-        )
-        self.gateways.append(wikimedia)
-        cache = SharedCache(SqliteTestStore(self.path))
-
-        def cache_grant(source_id, now):
-            return CacheGrant(source_id, "fixture-cache-policy-v1", now + timedelta(hours=1),
-                              max_fresh_seconds=600, max_stale_seconds=1200,
-                              max_retention_seconds=1800, allowed=True)
-
-        registry = D5SourceHandlers(
-            query_collectors=collectors, wikimedia=wikimedia, plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(max_queries=1, max_pages_per_query=1, max_requests=1),
-            observation_date=lambda: NOW.date(), shared_cache=cache,
-            resolve_cache_grant=cache_grant,
-            resolve_provider_batch=lambda source_id, _now: (
-                {"allowed": True} if source_id == YOUTUBE_SOURCE_ID else None
-            ),
-            utcnow=self.clock,
-        ).build()
-        worker = DistributedFetchWorker(admission, handlers=registry,
-                                        resolve_grant=self.grant, utcnow=self.clock)
-        result = await worker.run_once("fixture-worker")
-
-        self.assertEqual(set(result["sources"]), set(SOURCES))
-        for source_result in result["sources"].values():
-            self.assertEqual(source_result["data_mode"], "SYNTHETIC")
-            self.assertGreater(source_result["record_count"], 0)
-        self.assertEqual(result["sources"][GOOGLE_SOURCE_ID]["delivery_state"], "CACHED")
-        self.assertEqual(result["sources"][BING_SOURCE_ID]["delivery_state"], "FRESH")
-        self.assertEqual(result["sources"][YOUTUBE_SOURCE_ID]["delivery_state"], "FRESH")
-        self.assertNotIn("raw_record", repr(result))
-        first_request_counts = dict(request_counts)
-
-        cached_id = admission.admit("four-source-worker-cached-key", now=self.clock())["job_id"]
-        cached = await worker.run_once("cached-fixture-worker", job_id=cached_id,
-                                       max_sources=1, continue_cached=True)
-        self.assertEqual(cached["state"], "PARTIAL", repr(cached["sources"]))
-        self.assertEqual(request_counts, first_request_counts)
-        self.assertTrue(all(item.get("delivery_state") == "CACHED"
-                            for item in cached["sources"].values()),
-                        repr({source: {"delivery_state": item.get("delivery_state"),
-                                       "status": item.get("status"),
-                                       "error_code": item.get("error_code")}
-                              for source, item in cached["sources"].items()}))
-        self.assertEqual(len(youtube_calls), 1)
-        self.assertIsNotNone(cached["sources"][YOUTUBE_SOURCE_ID]
-                             ["coverage"]["cache_delivery_at"])
-        self.assertEqual(cached["sources"][YOUTUBE_SOURCE_ID]
-                         ["coverage"]["provider_request_count"], 0)
-        self.assertEqual(cached["sources"][YOUTUBE_SOURCE_ID]
-                         ["coverage"]["cached_provider_request_count"], 1)
-
-        self.clock.value += timedelta(seconds=601)
-        admission.admit("four-source-worker-stale-fallback-key", now=self.clock())
-        stale = await worker.run_once("stale-cache-worker")
-        self.assertEqual(stale["state"], "PARTIAL", repr(stale["sources"]))
-        youtube = stale["sources"][YOUTUBE_SOURCE_ID]
-        self.assertEqual(youtube["status"], "PARTIAL")
-        self.assertEqual(youtube["delivery_state"], "STALE_CACHE")
-        self.assertEqual(youtube["records"][0]["provider_video_id"], "AbCdEf12345")
-        self.assertEqual(youtube["coverage"]["source_fetched_at"],
-                         result["sources"][YOUTUBE_SOURCE_ID]["coverage"]["source_fetched_at"])
-        self.assertEqual(youtube["coverage"]["refresh_attempt_status"], "FAILED")
-        self.assertEqual(youtube["coverage"]["provider_request_count"], 1)
-        self.assertEqual(youtube["provider_request_count"], 1)
-        self.assertEqual(len(youtube_calls), 2)
-
-    async def test_manual_fresh_test_bypasses_cache_once_then_returns_to_cache_first(self):
-        cache = SharedCache(SqliteTestStore(self.path))
-
-        def cache_grant(source_id, now):
-            return CacheGrant(
-                source_id, "manual-fresh-test-policy", now + timedelta(days=1),
-                max_fresh_seconds=600, max_stale_seconds=1200,
-                max_retention_seconds=1800, allowed=True,
-            )
-
-        def registry(*, force_fresh=False):
-            return D5SourceHandlers(
-                query_collectors={
-                    GOOGLE_SOURCE_ID: None,
-                    BING_SOURCE_ID: None,
-                    YOUTUBE_SOURCE_ID: None,
-                },
-                wikimedia=None, plan=DEFAULT_QUERY_PLAN,
-                limits=CollectionLimits(max_queries=1, max_pages_per_query=1,
-                                        max_requests=1),
-                shared_cache=cache, resolve_cache_grant=cache_grant,
-                unavailable_mode="LIVE", youtube_query_mode="OWNER_MANUAL_LIVE",
-                force_youtube_refresh_once=force_fresh, utcnow=self.clock,
-            )
-
-        first_calls = []
-
-        async def first_collect():
-            first_calls.append(self.clock())
-            return {
-                "status": "SUCCESS", "data_mode": "SYNTHETIC",
-                "records": [{"video_id": "video-original"}], "record_count": 1,
-                "coverage": {"source_fetched_at": NOW.isoformat()},
-            }
-
-        normal = registry()
-        first = await normal._with_cache(YOUTUBE_SOURCE_ID, None, first_collect)
-        self.assertEqual(first["delivery_state"], "FRESH")
-        self.assertEqual(len(first_calls), 1)
-
-        self.clock.value += timedelta(minutes=1)
-        forced_calls = []
-
-        async def forced_collect():
-            forced_calls.append(self.clock())
-            return {
-                "status": "SUCCESS", "data_mode": "SYNTHETIC",
-                "records": [{"video_id": "video-forced-refresh"}], "record_count": 1,
-                "coverage": {"source_fetched_at": NOW.isoformat()},
-            }
-
-        owner_manual = registry(force_fresh=True)
-        forced = await owner_manual._with_cache(
-            YOUTUBE_SOURCE_ID, None, forced_collect
-        )
-        self.assertEqual(forced["delivery_state"], "FRESH")
-        self.assertTrue(forced["coverage"]["owner_manual_fresh_test"])
-        self.assertEqual(len(forced_calls), 1)
-
-        self.clock.value += timedelta(minutes=1)
-        cached = await owner_manual._with_cache(
-            YOUTUBE_SOURCE_ID, None, forced_collect
-        )
-        self.assertEqual(cached["delivery_state"], "CACHED")
-        self.assertEqual(cached["records"][0]["video_id"], "video-forced-refresh")
-        self.assertEqual(len(forced_calls), 1)
-
-        manual_context = SimpleNamespace(
-            job_id="manual-wikimedia-job",
-            request_metadata={"manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER},
-        )
-        wikimedia_calls = []
-
-        async def collect_wikimedia():
-            wikimedia_calls.append(self.clock())
-            return {
-                "status": "SUCCESS", "data_mode": "SYNTHETIC",
-                "records": [{"title": f"wikimedia-{len(wikimedia_calls)}"}],
-                "record_count": 1,
-            }
-
-        initial_wikimedia = await normal._with_cache(
-            WIKIMEDIA_SOURCE_ID, None, collect_wikimedia,
-        )
-        self.assertEqual(initial_wikimedia["delivery_state"], "FRESH")
-        refreshed_wikimedia = await normal._with_cache(
-            WIKIMEDIA_SOURCE_ID, manual_context, collect_wikimedia,
-        )
-        self.assertEqual(refreshed_wikimedia["delivery_state"], "FRESH")
-        self.assertEqual(refreshed_wikimedia["records"][0]["title"], "wikimedia-2")
-        self.assertEqual(len(wikimedia_calls), 2)
-
-    async def test_expired_checkpoint_can_replay_wikimedia_and_youtube_cache_only(self):
+    async def test_expired_checkpoint_can_replay_wikimedia_cache_only(self):
         cache = SharedCache(SqliteTestStore(self.path))
 
         def cache_grant(source_id, now):
@@ -2199,12 +1926,10 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
                       origin="LIVE", payload=payload, fetched_at=NOW, now=NOW)
 
         handlers = D5SourceHandlers(
-            query_collectors={GOOGLE_SOURCE_ID: None, BING_SOURCE_ID: None,
-                              YOUTUBE_SOURCE_ID: None},
+
             wikimedia=None,
             plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(max_queries=1, max_pages_per_query=1,
-                                    max_requests=1),
+
             observation_date=lambda: NOW.date(),
             shared_cache=cache,
             resolve_cache_grant=cache_grant,
@@ -2214,7 +1939,6 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.clock.value = NOW + timedelta(hours=10)
 
         wikimedia = handlers.read_cached_source_result(WIKIMEDIA_SOURCE_ID)
-        youtube = handlers.read_cached_source_result(YOUTUBE_SOURCE_ID)
 
         self.assertEqual(wikimedia["status"], "SUCCESS")
         self.assertEqual(wikimedia["delivery_state"], "CACHED")
@@ -2222,10 +1946,6 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(wikimedia["provider_request_count"], 0)
         self.assertEqual(wikimedia["coverage"]["cached_provider_request_count"], 1)
         self.assertNotIn("owner_fresh_acceptance", wikimedia["coverage"])
-        self.assertEqual(youtube["status"], "PARTIAL")
-        self.assertEqual(youtube["delivery_state"], "STALE_CACHE")
-        self.assertEqual(youtube["provider_request_count"], 0)
-        self.assertEqual(youtube["coverage"]["cached_provider_request_count"], 1)
 
     async def test_wikimedia_cache_only_replays_retained_observation_without_date_rejection(self):
         cache = SharedCache(SqliteTestStore(self.path))
@@ -2269,10 +1989,9 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         )
 
         handlers = D5SourceHandlers(
-            query_collectors={GOOGLE_SOURCE_ID: None, BING_SOURCE_ID: None,
-                              YOUTUBE_SOURCE_ID: None},
+
             wikimedia=None, plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(max_queries=1, max_pages_per_query=1, max_requests=1),
+
             observation_date=lambda: NOW.date(), shared_cache=cache,
             resolve_cache_grant=cache_grant, max_wikimedia_date_attempts=3,
             unavailable_mode="LIVE", utcnow=self.clock,
@@ -2300,235 +2019,10 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["coverage"]["cached_provider_request_count"], 1)
         self.assertEqual(len(heartbeats), 2)
 
-    async def test_d6_manual_youtube_fetch_refreshes_cache_through_provider_gate(self):
-        cache = SharedCache(SqliteTestStore(self.path))
-        current = [NOW]
 
-        def cache_grant(source_id, now):
-            return CacheGrant(
-                source_id, "D6_YOUTUBE_ACCEPTANCE_CACHE_V1", now + timedelta(days=1),
-                3600, 7 * 24 * 3600, 7 * 24 * 3600, allowed=True,
-            )
 
-        capability = source_capability(YOUTUBE_SOURCE_ID)
-        old_fetched_at = current[0] - timedelta(minutes=1)
-        scope = CacheScope(
-            source_id=YOUTUBE_SOURCE_ID,
-            provider_id=capability.provider_id,
-            query=DEFAULT_QUERY_PLAN.fingerprint,
-            plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
-            market=DEFAULT_QUERY_PLAN.market,
-            language=DEFAULT_QUERY_PLAN.language or "all",
-            window=DEFAULT_QUERY_PLAN.time_filter_rule,
-            parser_version=f"source-v{capability.capability_version}",
-            policy_version="D6_YOUTUBE_ACCEPTANCE_CACHE_V1",
-        )
-        cache.put(
-            scope, grant=cache_grant(YOUTUBE_SOURCE_ID, current[0]), origin="LIVE",
-            payload={"status": "SUCCESS", "data_mode": "LIVE", "delivery_state": "FRESH",
-                     "records": [{"provider_video_id": "old-video"}], "record_count": 1,
-                     "provider_request_count": 1,
-                     "coverage": {"provider_request_count": 1,
-                                  "source_fetched_at": old_fetched_at.isoformat()}},
-            fetched_at=old_fetched_at, now=current[0],
-        )
-        batch_decisions = []
-        batch_blocked = [False]
 
-        def resolve_batch(source_id, now, *, owner_fresh_acceptance=False,
-                          acceptance_job_id=None, manual_source_refresh=False,
-                          manual_job_id=None):
-            batch_decisions.append((source_id, owner_fresh_acceptance, acceptance_job_id,
-                                    manual_source_refresh, manual_job_id))
-            if batch_blocked[0]:
-                return {"allowed": False, "error_code": "NOT_YET_ELIGIBLE"}
-            return {"allowed": True, "quota_remaining": 5}
 
-        registry = D5SourceHandlers(
-            query_collectors={GOOGLE_SOURCE_ID: None, BING_SOURCE_ID: None,
-                              YOUTUBE_SOURCE_ID: None},
-            wikimedia=None, plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(max_queries=1, max_pages_per_query=1, max_requests=1),
-            unavailable_mode="LIVE", shared_cache=cache,
-            resolve_cache_grant=cache_grant,
-            resolve_provider_batch=resolve_batch,
-            utcnow=lambda: current[0],
-        )
-        calls = []
-
-        async def collect():
-            calls.append(current[0])
-            return {
-                "status": "SUCCESS", "data_mode": "LIVE", "delivery_state": "FRESH",
-                "records": [{"provider_video_id": "fresh-video"}], "record_count": 1,
-                "provider_request_count": 1,
-                "coverage": {"provider_request_count": 1,
-                             "source_fetched_at": current[0].isoformat()},
-            }
-
-        all_sources = sorted(SOURCES)
-
-        def context(job_id, metadata):
-            return SourceWorkContext(
-                job_id, "test-worker", 1, YOUTUBE_SOURCE_ID,
-                DEFAULT_QUERY_PLAN.fingerprint, current[0] + timedelta(minutes=5),
-                None, lambda _value: 1, lambda: "ACTIVE", request_metadata=metadata,
-            )
-
-        first = await registry._with_cache(YOUTUBE_SOURCE_ID, context("1" * 32, {
-            "sources": all_sources,
-            "owner_fresh_acceptance": OWNER_FRESH_ACCEPTANCE_MARKER,
-        }), collect)
-        self.assertEqual(first["delivery_state"], "FRESH")
-        self.assertEqual(first["records"][0]["provider_video_id"], "fresh-video")
-        self.assertTrue(first["coverage"]["owner_fresh_acceptance"])
-        self.assertEqual(first["provider_request_count"], 1)
-        self.assertEqual(batch_decisions, [(YOUTUBE_SOURCE_ID, True, "1" * 32,
-                                            False, None)])
-
-        current[0] += timedelta(minutes=1)
-        second = await registry._with_cache(
-            YOUTUBE_SOURCE_ID, context("2" * 32, {
-                "sources": all_sources,
-                "manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER,
-            }), collect,
-        )
-        self.assertEqual(second["delivery_state"], "FRESH")
-        self.assertEqual(second["records"][0]["provider_video_id"], "fresh-video")
-        self.assertEqual(second["provider_request_count"], 1)
-        self.assertEqual(second["coverage"]["provider_request_count"], 1)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(batch_decisions[1], (YOUTUBE_SOURCE_ID, False, None, True, "2" * 32))
-
-        batch_blocked[0] = True
-        current[0] += timedelta(minutes=1)
-        third = await registry._with_cache(YOUTUBE_SOURCE_ID, context("3" * 32, {
-            "sources": all_sources,
-            "manual_source_refresh": MANUAL_SOURCE_REFRESH_MARKER,
-        }), collect)
-        self.assertEqual(third["delivery_state"], "CACHED")
-        self.assertEqual(third["records"][0]["provider_video_id"], "fresh-video")
-        self.assertEqual(third["provider_request_count"], 0)
-        self.assertEqual(third["coverage"]["refresh_eligible"], False)
-        self.assertEqual(third["coverage"]["refresh_error_code"], "NOT_YET_ELIGIBLE")
-        self.assertEqual(len(calls), 2)
-
-        current[0] += timedelta(minutes=1)
-        fourth = await registry._with_cache(YOUTUBE_SOURCE_ID, context("4" * 32, {
-            "sources": all_sources,
-            "owner_fresh_acceptance": OWNER_FRESH_ACCEPTANCE_MARKER,
-        }), collect)
-        self.assertEqual(fourth["delivery_state"], "CACHED")
-        self.assertEqual(fourth["records"][0]["provider_video_id"], "fresh-video")
-        self.assertEqual(fourth["provider_request_count"], 0)
-        self.assertEqual(fourth["coverage"]["refresh_eligible"], False)
-        self.assertEqual(fourth["coverage"]["refresh_error_code"], "NOT_YET_ELIGIBLE")
-        self.assertNotIn("owner_fresh_acceptance", fourth["coverage"])
-        self.assertEqual(len(calls), 2)
-
-    def youtube_cache_only_handler(self, cache):
-        capability = source_capability(YOUTUBE_SOURCE_ID)
-        scope = CacheScope(
-            source_id=YOUTUBE_SOURCE_ID,
-            provider_id=capability.provider_id,
-            query=DEFAULT_QUERY_PLAN.fingerprint,
-            plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
-            market=DEFAULT_QUERY_PLAN.market,
-            language=DEFAULT_QUERY_PLAN.language or "all",
-            window=DEFAULT_QUERY_PLAN.time_filter_rule,
-            parser_version=f"source-v{capability.capability_version}",
-            policy_version="fixture-cache-policy-v1",
-        )
-
-        def cache_grant(source_id, now):
-            return CacheGrant(source_id, "fixture-cache-policy-v1", now + timedelta(days=1),
-                              max_fresh_seconds=10, max_stale_seconds=60,
-                              max_retention_seconds=120, allowed=True)
-
-        handlers = D5SourceHandlers(
-            query_collectors={GOOGLE_SOURCE_ID: None, BING_SOURCE_ID: None,
-                              YOUTUBE_SOURCE_ID: None},
-            wikimedia=None, plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(max_queries=1, max_pages_per_query=1, max_requests=1),
-            shared_cache=cache, resolve_cache_grant=cache_grant,
-            resolve_provider_batch=lambda _source, _now: {
-                "allowed": False, "error_code": "NOT_YET_ELIGIBLE",
-                "next_eligible_at": "2026-11-17T08:00:00+00:00",
-            },
-            unavailable_mode="LIVE", utcnow=self.clock,
-        ).build()
-        return handlers[YOUTUBE_SOURCE_ID], scope, cache_grant
-
-    async def test_youtube_fresh_cache_is_returned_before_schedule_with_zero_requests(self):
-        cache = SharedCache(SqliteTestStore(self.path))
-        handler, scope, cache_grant = self.youtube_cache_only_handler(cache)
-        fetched_at = self.clock() - timedelta(seconds=5)
-        cache.put(scope, grant=cache_grant(YOUTUBE_SOURCE_ID, fetched_at), origin="LIVE",
-                  payload={"status": "SUCCESS", "data_mode": "LIVE", "records": [],
-                           "record_count": 0, "coverage": {
-                               "provider_method": "search.list",
-                               "provider_request_count": 1,
-                               "source_fetched_at": fetched_at.isoformat(),
-                           }}, fetched_at=fetched_at, now=fetched_at)
-
-        result = await handler(None)
-
-        self.assertEqual((result["status"], result["data_mode"], result["delivery_state"]),
-                         ("SUCCESS", "LIVE", "CACHED"))
-        self.assertEqual(result["provider_request_count"], 0)
-        self.assertEqual(result["coverage"]["provider_request_count"], 0)
-        self.assertEqual(result["coverage"]["cached_provider_request_count"], 1)
-        self.assertEqual(result["coverage"]["source_fetched_at"], fetched_at.isoformat())
-        self.assertIsNotNone(result["coverage"]["cache_delivery_at"])
-
-    async def test_youtube_stale_cache_is_delivered_outside_schedule(self):
-        cache = SharedCache(SqliteTestStore(self.path))
-        handler, scope, cache_grant = self.youtube_cache_only_handler(cache)
-        fetched_at = self.clock() - timedelta(seconds=30)
-        cache.put(scope, grant=cache_grant(YOUTUBE_SOURCE_ID, fetched_at), origin="LIVE",
-                  payload={"status": "SUCCESS", "data_mode": "LIVE", "records": [],
-                           "record_count": 0, "coverage": {
-                               "provider_method": "search.list",
-                               "source_fetched_at": fetched_at.isoformat(),
-                           }}, fetched_at=fetched_at, now=fetched_at)
-
-        result = await handler(None)
-
-        self.assertEqual((result["status"], result["data_mode"], result["delivery_state"]),
-                         ("SUCCESS", "LIVE", "STALE_CACHE"))
-        self.assertEqual(result["provider_request_count"], 0)
-        self.assertEqual(result["coverage"]["cache_freshness"], "STALE_CACHE")
-        self.assertEqual(result["coverage"]["next_eligible_at"],
-                         "2026-11-17T08:00:00+00:00")
-        self.assertEqual(result["coverage"]["source_fetched_at"], fetched_at.isoformat())
-
-    async def test_youtube_missing_expired_and_invalid_cache_are_distinguished(self):
-        cache = SharedCache(SqliteTestStore(self.path))
-        handler, scope, cache_grant = self.youtube_cache_only_handler(cache)
-        missing = await handler(None)
-        self.assertEqual((missing["status"], missing["error_code"]),
-                         ("UNAVAILABLE", "NO_CACHE_AVAILABLE"))
-        self.assertEqual(missing["coverage"]["provider_request_count"], 0)
-        self.assertEqual(missing["coverage"]["next_eligible_at"],
-                         "2026-11-17T08:00:00+00:00")
-
-        expired_at = self.clock() - timedelta(minutes=5)
-        expiring_grant = CacheGrant(
-            YOUTUBE_SOURCE_ID, "fixture-cache-policy-v1", self.clock() + timedelta(days=1),
-            max_fresh_seconds=10, max_stale_seconds=20,
-            max_retention_seconds=30, allowed=True,
-        )
-        cache.put(scope, grant=expiring_grant, origin="LIVE",
-                  payload={"status": "SUCCESS", "data_mode": "LIVE", "records": [],
-                           "record_count": 0}, fetched_at=expired_at, now=expired_at)
-        expired = await handler(None)
-        self.assertEqual(expired["error_code"], "CACHE_EXPIRED")
-        self.assertEqual(expired["coverage"]["cache_reason"], "RETENTION_EXPIRED")
-
-        cache.store.transact(scope.key, lambda record: ({**record, "schema": 999}, None))
-        invalid = await handler(None)
-        self.assertEqual(invalid["error_code"], "CACHE_INVALID")
-        self.assertEqual(invalid["coverage"]["cache_reason"], "INVALID_CACHE_RECORD")
 
     @staticmethod
     def _counted_wikimedia_response(request_counts):

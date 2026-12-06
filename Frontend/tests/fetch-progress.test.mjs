@@ -1,18 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeFetchProgress, normalizeYouTubeQuerySummary } from '../public/modules/fetch-progress.js';
+import { normalizeFetchProgress } from '../public/modules/fetch-progress.js';
 
 test('uses reported source counts and preserves partial and failed outcomes', () => {
   const progress = normalizeFetchProgress({
-    selected_sources: ['google_web_serp', 'youtube_video_search'],
+    selected_sources: ['google_trends_bulk', 'wikimedia_pageviews_top_per_country'],
     sources: [
-      { source_id: 'google_web_serp', status: 'PARTIAL' },
-      { source_id: 'youtube_video_search', status: 'RUNNING' },
+      { source_id: 'google_trends_bulk', status: 'PARTIAL' },
+      { source_id: 'wikimedia_pageviews_top_per_country', status: 'RUNNING' },
     ],
     progress: { completed_sources: 1, total_sources: 2, percent: 50 },
     started_at: '2026-11-26T01:00:00Z',
   });
-  assert.deepEqual(progress.selectedSources, ['google_web_serp', 'youtube_video_search']);
+  assert.deepEqual(progress.selectedSources, ['google_trends_bulk', 'wikimedia_pageviews_top_per_country']);
   assert.equal(progress.completedSources, 1);
   assert.equal(progress.totalSources, 2);
   assert.equal(progress.outcomes[0].status, 'PARTIAL');
@@ -74,25 +74,4 @@ test('preserves only recognized source phases separately from outcomes', () => {
   assert.deepEqual(progress.outcomes.map((item) => item.status), [
     'RUNNING', 'QUEUED', 'FAILED',
   ]);
-});
-
-test('keeps YouTube Fetch focused on saved query text and counts', () => {
-  const summary = normalizeYouTubeQuerySummary({
-    status: 'PARTIAL',
-    coverage: {
-      queries: [{ original_query: '  health fitness wellness trends  ', accepted: 50, rejected: 2 }],
-    },
-    record_count: 50,
-    records: [{ title: 'Raw video title', description: 'Raw video description' }],
-  });
-
-  assert.deepEqual(summary, {
-    queries: [{ query: 'health fitness wellness trends', accepted: 50, rejected: 2 }],
-  });
-  assert.equal(JSON.stringify(summary).includes('Raw video'), false);
-});
-
-test('does not create a YouTube keyword summary for unsuccessful or invalid results', () => {
-  assert.equal(normalizeYouTubeQuerySummary({ status: 'FAILED', coverage: {} }), null);
-  assert.equal(normalizeYouTubeQuerySummary(null), null);
 });

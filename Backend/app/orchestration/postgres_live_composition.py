@@ -19,12 +19,7 @@ async def postgres_live_composition(
     credential_provider=None,
     force_refresh_trends: bool = False,
     allow_initial_google_acceptance: bool = False,
-    allow_initial_bing_acceptance: bool = False,
     preserve_expired_data: bool = False,
-    youtube_max_queries: int = 2,
-    youtube_manual_live: bool = False,
-    youtube_force_fresh_test_once: bool = False,
-    youtube_allow_initial_acceptance: bool = False,
     capability_metadata_request: bool = False,
     defer_ai_classification: bool = False,
 ):
@@ -74,10 +69,7 @@ async def postgres_live_composition(
         composition_options = {
             "force_refresh_trends": True,
             "allow_initial_google_acceptance": True,
-            "allow_initial_bing_acceptance": True,
             "preserve_expired_data": False,
-            "youtube_max_queries": 1,
-            "youtube_allow_initial_acceptance": True,
             "vercel_shared_live": True,
             "capability_metadata_request": capability_metadata_request,
             "vercel_postgres_runtime": True,
@@ -86,12 +78,7 @@ async def postgres_live_composition(
         composition_options = {
             "force_refresh_trends": force_refresh_trends,
             "allow_initial_google_acceptance": allow_initial_google_acceptance,
-            "allow_initial_bing_acceptance": allow_initial_bing_acceptance,
             "preserve_expired_data": preserve_expired_data,
-            "youtube_max_queries": youtube_max_queries,
-            "youtube_manual_live": youtube_manual_live,
-            "youtube_force_fresh_test_once": youtube_force_fresh_test_once,
-            "youtube_allow_initial_acceptance": youtube_allow_initial_acceptance,
             "capability_metadata_request": capability_metadata_request,
             "vercel_postgres_runtime": False,
         }
@@ -177,20 +164,6 @@ async def postgres_live_composition(
                     **facade.google_capabilities,
                     "runtime_scope": "VERCEL_POSTGRES_LIVE",
                     "local_only": False,
-                }
-                facade.youtube_capabilities = {
-                    **facade.youtube_capabilities,
-                    "approval_status": (
-                        "APPROVED_FOR_VERCEL_POSTGRES_RUNTIME"
-                        if config.youtube_approval_configured
-                        and facade.youtube_capabilities.get("configuration_status") == "PRESENT"
-                        else "PENDING_LIVE_APPROVAL"
-                    ),
-                    "live_host_status": (
-                        "VERCEL_POSTGRES_RUNTIME"
-                        if facade.normal_youtube_live else "NOT_DESIGNATED"
-                    ),
-                    "runtime_mode": "VERCEL_OWNER_TRIGGERED",
                 }
             yield facade
         finally:

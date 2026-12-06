@@ -11,10 +11,6 @@ _V1_TRANSIENT_COVERAGE_FIELDS = {
     "cached_provider_request_count",
     "refresh_provider_request_count",
     "attempted_calls",
-    "serp_verification_attempted",
-    "cached_serp_verification_attempted",
-    "serp_verification_failed_count",
-    "serp_admission_blocked_count",
     "cache_delivery_at",
     "cache_fetched_at",
     "cache_freshness",
@@ -147,12 +143,6 @@ def _reports_zero_provider_requests(source):
         count = coverage.get(field)
         if count is not None and (type(count) is not int or count != 0):
             return False
-    verification_attempted = coverage.get("serp_verification_attempted")
-    if verification_attempted is not None and not (
-        type(verification_attempted) is int and verification_attempted == 0
-        or type(verification_attempted) is bool and verification_attempted is False
-    ):
-        return False
     return True
 
 

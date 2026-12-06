@@ -10,8 +10,6 @@ const MAX_UNCERTAIN_SUBMISSION_RETRIES = 1;
 const UNCERTAIN_SUBMISSION_RETRY_MS = 2000;
 const STALLED_QUEUE_DISPATCH_MS = 6000;
 const WIKIMEDIA_SOURCE_ID = 'wikimedia_pageviews_top_per_country';
-const YOUTUBE_SOURCE_ID = 'youtube_video_search';
-const YOUTUBE_POLICY_VERSION_HEADER = 'X-YouTube-Policy-Version';
 
 const WIKIMEDIA_LIVE_MESSAGE_KEYS = {
   submitting: 'fetch.submitting-live',
@@ -94,7 +92,6 @@ const wait = (milliseconds) => new Promise((resolve) => {
 
 export class PublicFetchController {
   constructor({ onState, onTerminal, locale, historyDays = null, sourceIds = null,
-    youtubeSelected = () => false, youtubePolicyVersion = () => null,
     runtimeScope = () => 'LOCAL', fetchMode = 'LIVE' }) {
     if (historyDays !== null && (!Number.isInteger(historyDays) || historyDays < 1 || historyDays > 2)) {
       throw new RangeError('Historical Fetch is limited to one or two days.');
@@ -104,8 +101,6 @@ export class PublicFetchController {
     this.locale = locale;
     this.historyDays = historyDays;
     this.sourceIds = sourceIds;
-    this.youtubeSelected = youtubeSelected;
-    this.youtubePolicyVersion = youtubePolicyVersion;
     this.runtimeScope = runtimeScope;
     if (!['LIVE', 'CACHE_ONLY'].includes(fetchMode)) {
       throw new RangeError('Fetch mode must be LIVE or CACHE_ONLY.');
@@ -115,8 +110,6 @@ export class PublicFetchController {
     this.key = null;
     this.fetchId = null;
     this.requestBody = null;
-    this.activeYoutubePolicyVersion = null;
-    this.includesYouTube = false;
     this.resumeNeeded = false;
     this.busy = false;
     this.stopped = false;
@@ -154,15 +147,6 @@ export class PublicFetchController {
       if (!this.requestBody) {
         const selectedSources = this.historyDays === null && typeof this.sourceIds === 'function'
           ? this.sourceIds() : null;
-        this.includesYouTube = Array.isArray(selectedSources)
-          ? selectedSources.includes(YOUTUBE_SOURCE_ID) : this.youtubeSelected();
-        const policyVersion = this.includesYouTube
-          ? this.activeYoutubePolicyVersion || this.youtubePolicyVersion() : null;
-        if (this.includesYouTube && !policyVersion) {
-          const error = new Error('YouTube policy agreement is required before Fetch.');
-          error.code = 'YOUTUBE_POLICY_CONSENT_REQUIRED';
-          throw error;
-        }
         if (!this.key) {
           this.key = newIdempotencyKey();
           this.automaticContinuations = 0;
@@ -171,7 +155,6 @@ export class PublicFetchController {
           this.lastAutomaticDispatchAt = 0;
           this.continuationAcknowledged = false;
         }
-        this.activeYoutubePolicyVersion = this.includesYouTube ? policyVersion : null;
         this.requestBody = this.historyDays !== null
           ? { days: this.historyDays }
           : Array.isArray(selectedSources) && selectedSources.length
@@ -179,11 +162,6 @@ export class PublicFetchController {
         if (this.requestKind === 'latest' && this.fetchMode === 'CACHE_ONLY') {
           this.requestBody = { ...this.requestBody, mode: 'CACHE_ONLY' };
         }
-      }
-      if (this.includesYouTube && !this.activeYoutubePolicyVersion) {
-        const error = new Error('YouTube policy agreement is required before Fetch.');
-        error.code = 'YOUTUBE_POLICY_CONSENT_REQUIRED';
-        throw error;
       }
       if (!this.key) {
         this.key = newIdempotencyKey();
@@ -196,9 +174,6 @@ export class PublicFetchController {
       const headers = { 'Idempotency-Key': this.key };
       if (this.isVercelSharedLiveRuntime()) headers['X-TrendScout-Compact-Status'] = '1';
       if (isContinuation) headers['X-TrendScout-Fetch-Continuation'] = '1';
-      if (this.activeYoutubePolicyVersion) {
-        headers[YOUTUBE_POLICY_VERSION_HEADER] = this.activeYoutubePolicyVersion;
-      }
       let accepted;
       let submissionRetries = 0;
       while (!accepted) {
@@ -292,8 +267,6 @@ export class PublicFetchController {
       this.historyDays = historyDays;
       this.requestKind = 'history';
       this.requestBody = { days: historyDays };
-      this.includesYouTube = false;
-      this.activeYoutubePolicyVersion = null;
     } else {
       if (!Array.isArray(sources) || !sources.length
           || sources.some((source) => typeof source !== 'string')
@@ -302,9 +275,6 @@ export class PublicFetchController {
       this.requestKind = 'latest';
       this.requestBody = { sources: [...sources] };
       if (this.fetchMode === 'CACHE_ONLY') this.requestBody.mode = 'CACHE_ONLY';
-      this.includesYouTube = sources.includes(YOUTUBE_SOURCE_ID);
-      this.activeYoutubePolicyVersion = this.includesYouTube
-        ? this.youtubePolicyVersion() : null;
     }
     this.key = null;
     this.fetchId = typeof fetchId === 'string' && /^[a-f0-9]{32}$/.test(fetchId)
@@ -325,8 +295,6 @@ export class PublicFetchController {
     this.key = null;
     this.fetchId = null;
     this.requestBody = null;
-    this.activeYoutubePolicyVersion = null;
-    this.includesYouTube = false;
     this.resumeNeeded = false;
     this.automaticContinuations = 0;
     this.statusPolls = 0;
@@ -348,8 +316,6 @@ export class PublicFetchController {
           status = await getJson('/api/v1/fetches/' + encodeURIComponent(this.fetchId), {
             headers: {
               ...(this.isVercelSharedLiveRuntime() ? { 'X-TrendScout-Compact-Status': '1' } : {}),
-              ...(this.activeYoutubePolicyVersion
-                ? { [YOUTUBE_POLICY_VERSION_HEADER]: this.activeYoutubePolicyVersion } : {}),
             },
             locale: this.locale(),
           });
@@ -492,24 +458,6 @@ export class PublicFetchController {
   kindForError(error) {
     const code = error?.code || error?.body?.detail?.code || error?.body?.code;
     if (code === 'CACHE_ONLY_UNAVAILABLE') return 'cache-only-unavailable';
-    if (code === 'YOUTUBE_POLICY_NOT_APPROVED') {
-      this.fetchId = null;
-      this.key = null;
-      this.requestBody = null;
-      this.activeYoutubePolicyVersion = null;
-      this.includesYouTube = false;
-      this.resumeNeeded = false;
-      return 'policy-not-approved';
-    }
-    if (code === 'YOUTUBE_POLICY_CONSENT_REQUIRED') {
-      this.fetchId = null;
-      this.key = null;
-      this.requestBody = null;
-      this.activeYoutubePolicyVersion = null;
-      this.includesYouTube = false;
-      this.resumeNeeded = false;
-      return 'policy-consent-required';
-    }
     if (error instanceof ApiError && error.status === 429) {
       if (error.body?.detail?.code === 'STATUS_POLL_LIMIT'
           || error.body?.code === 'STATUS_POLL_LIMIT') {
@@ -532,8 +480,6 @@ export class PublicFetchController {
       this.fetchId = null;
       this.key = null;
       this.requestBody = null;
-      this.activeYoutubePolicyVersion = null;
-      this.includesYouTube = false;
       this.resumeNeeded = false;
       return 'submission-rejected';
     }

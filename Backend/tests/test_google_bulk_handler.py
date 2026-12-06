@@ -1,0 +1,341 @@
+"""The bulk handler reuses durable receipts across job continuation."""
+
+import json
+import unittest
+from copy import deepcopy
+from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from app.algorithms.trend_state import ALGORITHM_VERSION as TREND_ALGORITHM_VERSION
+from app.jobs.shared_cache import CacheGrant, SharedCache
+from app.sources.catalog import GOOGLE_SOURCE_ID
+from app.sources.google_trends.bigquery import BigQuerySnapshot
+from app.sources.google_trends.bulk_handler import (
+    LEGACY_PARSER_VERSIONS,
+    PARSER_VERSION,
+    GoogleTrendsBulkHandler,
+    _combine,
+)
+
+
+class _Context:
+    source_id = GOOGLE_SOURCE_ID
+    job_id = "job-1"
+    owner = "owner-1"
+    fence = 1
+
+    def __init__(self, resume_snapshot=None, request_metadata=None):
+        self.resume_snapshot = resume_snapshot or {}
+        self.request_metadata = request_metadata or {}
+        self.checkpoints = []
+        self.heartbeats = 0
+
+    def checkpoint(self, value):
+        self.checkpoints.append(value)
+
+    def heartbeat(self):
+        self.heartbeats += 1
+
+
+class _Atomic:
+    def __init__(self):
+        self.states = {}
+
+    def transact(self, key, operation):
+        replacement, result = operation(deepcopy(self.states.get(key, {})))
+        self.states[key] = deepcopy(replacement)
+        return deepcopy(result)
+
+
+class _BigQuery:
+    def __init__(self):
+        self.calls = 0
+
+    def fetch(self):
+        self.calls += 1
+        return SimpleNamespace(
+            rows=(), provider_request_count=2, provider_rows_by_source=(),
+            current_dma_records_by_source=(), unique_keywords_by_source=(),
+            dmas_by_source=(), refresh_date=date(2026, 12, 4),
+            observation_week=date(2026, 11, 29), query_rows_received=0,
+            bytes_processed=100, cache_hit=False,
+        )
+
+
+class _Page:
+    provider_record_count = 0
+    rejected_record_count = 0
+    provider_data_at = None
+    http_status = 200
+    records = ()
+
+
+class _RSS:
+    def __init__(self):
+        self.calls = 0
+
+    async def fetch_page(self, **kwargs):
+        self.calls += 1
+        kwargs["on_page_receipt"](SimpleNamespace(page=_Page()))
+
+
+class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def test_cache_scope_versions_provider_payload_independently_of_algorithm(self):
+        now = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        handler = GoogleTrendsBulkHandler(
+            cache=SharedCache(_Atomic()),
+            resolve_cache_grant=lambda source_id, _now: CacheGrant(
+                source_id, "google-cache-v1", now + timedelta(days=7),
+                max_fresh_seconds=3600, max_stale_seconds=7 * 86400,
+                max_retention_seconds=7 * 86400, allowed=True,
+            ),
+            policy_fingerprint="a" * 64,
+            utcnow=lambda: now,
+        )
+
+        scope, _grant = handler._cache_scope(now)
+
+        self.assertEqual(scope.parser_version, PARSER_VERSION)
+        self.assertNotIn(str(TREND_ALGORITHM_VERSION), scope.parser_version)
+
+    async def test_legacy_algorithm_cache_replays_saved_history_without_provider_calls(self):
+        now = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+        latest = date(2026, 11, 29)
+        rows = []
+        for index in range(8):
+            week = latest - timedelta(days=7 * (7 - index))
+            value = 10 if index < 4 else 30
+            rows.append({
+                "source_id": "google_trends_top_terms",
+                "term": "cached trend",
+                "week": week,
+                "latest_week": latest,
+                "refresh_date": date(2026, 12, 4),
+                "dma_count": 1,
+                "provider_row_count": 1,
+                "scored_dma_count": 1,
+                "ranked_dma_count": 1,
+                "mean_relative_interest": value,
+                "min_relative_interest": value,
+                "max_relative_interest": value,
+                "mean_provider_rank": 1,
+                "best_provider_rank": 1,
+                "worst_provider_rank": 1,
+                "percent_gain_dma_count": 0,
+                "min_provider_percent_gain": None,
+                "max_provider_percent_gain": None,
+                "duplicate_rows": 0,
+                "conflicting_dma_observations": 0,
+                "current_dma_rows": ([{
+                    "dma_id": 1, "dma_name": "DMA-1", "score": value,
+                    "rank": 1, "percent_gain": None, "provider_rows": 1,
+                    "conflicting_duplicate": False,
+                }] if week == latest else []),
+            })
+        snapshot = BigQuerySnapshot(
+            refresh_date=date(2026, 12, 4), observation_week=latest,
+            rows=tuple(rows), query_rows_received=8,
+            provider_rows_by_source=(("google_trends_top_terms", 8),),
+            current_dma_records_by_source=(("google_trends_top_terms", 1),),
+            unique_keywords_by_source=(("google_trends_top_terms", 1),),
+            dmas_by_source=(("google_trends_top_terms", 1),),
+            bytes_processed=100, provider_request_count=2, cache_hit=False,
+        )
+        saved_result = json.loads(json.dumps(_combine(
+            {"status": "SUCCESS", "provider_request_count": 2, "snapshot": snapshot},
+            {"status": "SUCCESS", "provider_request_count": 1, "records": []},
+            fetched_at=now,
+        )))
+        old_analysis = saved_result["records"][0]["trend_analyses"][0]
+        old_analysis["algorithm_version"] = "2"
+        old_analysis["state"] = "STABLE"
+        cache = SharedCache(_Atomic())
+
+        def grant(source_id, _now):
+            return CacheGrant(
+                source_id, "google-cache-v1", now + timedelta(days=7),
+                max_fresh_seconds=3600, max_stale_seconds=7 * 86400,
+                max_retention_seconds=7 * 86400, allowed=True,
+            )
+
+        seed_handler = GoogleTrendsBulkHandler(
+            cache=cache, resolve_cache_grant=grant, policy_fingerprint="a" * 64,
+            utcnow=lambda: now,
+        )
+        legacy_scope, legacy_grant = seed_handler._cache_scope(
+            now, parser_version=LEGACY_PARSER_VERSIONS[0],
+        )
+        cache.put(
+            legacy_scope, grant=legacy_grant, origin="LIVE",
+            payload={"result": saved_result}, fetched_at=now, now=now,
+        )
+        bigquery, rss = _BigQuery(), _RSS()
+        handler = GoogleTrendsBulkHandler(
+            bigquery_adapter=bigquery, rss_gateway=rss, cache=cache,
+            resolve_cache_grant=grant, policy_fingerprint="a" * 64,
+            utcnow=lambda: now,
+        )
+
+        replay = await handler(_Context())
+
+        analysis = replay["records"][0]["trend_analyses"][0]
+        self.assertEqual(replay["delivery_state"], "CACHED")
+        self.assertEqual(analysis["algorithm_version"], TREND_ALGORITHM_VERSION)
+        self.assertEqual(analysis["state"], "RISING")
+        self.assertTrue(replay["analysis_replayed_from_bulk_history"])
+        self.assertEqual(bigquery.calls, 0)
+        self.assertEqual(rss.calls, 0)
+
+    def test_bulk_result_contains_hot_and_rising_classifications(self):
+        latest = date(2026, 11, 29)
+        terms = {
+            "popular stable": [90] * 8,
+            "low rising": [10] * 4 + [25] * 4,
+            "peer a": [80] * 8,
+            "peer b": [70] * 8,
+            "peer c": [60] * 8,
+            "peer d": [50] * 8,
+        }
+        rows = []
+        for term, values in terms.items():
+            for index, value in enumerate(values):
+                week = latest - timedelta(days=7 * (7 - index))
+                current = week == latest
+                rows.append({
+                    "source_id": "google_trends_top_terms",
+                    "refresh_date": date(2026, 12, 4),
+                    "term": term,
+                    "week": week,
+                    "latest_week": latest,
+                    "dma_count": 1,
+                    "provider_row_count": 1,
+                    "scored_dma_count": 1,
+                    "ranked_dma_count": 1,
+                    "mean_relative_interest": float(value),
+                    "min_relative_interest": float(value),
+                    "max_relative_interest": float(value),
+                    "mean_provider_rank": 1.0,
+                    "best_provider_rank": 1,
+                    "worst_provider_rank": 1,
+                    "percent_gain_dma_count": 0,
+                    "min_provider_percent_gain": None,
+                    "max_provider_percent_gain": None,
+                    "duplicate_rows": 0,
+                    "conflicting_dma_observations": 0,
+                    "current_dma_rows": ([{
+                        "dma_id": 1, "dma_name": "DMA-1", "score": value,
+                        "rank": 1, "percent_gain": None,
+                        "provider_rows": 1, "conflicting_duplicate": False,
+                    }] if current else []),
+                })
+        snapshot = BigQuerySnapshot(
+            refresh_date=date(2026, 12, 4), observation_week=latest,
+            rows=tuple(rows), query_rows_received=len(rows),
+            provider_rows_by_source=(("google_trends_top_terms", len(rows)),),
+            current_dma_records_by_source=(("google_trends_top_terms", 6),),
+            unique_keywords_by_source=(("google_trends_top_terms", 6),),
+            dmas_by_source=(("google_trends_top_terms", 1),),
+            bytes_processed=1000, provider_request_count=2, cache_hit=False,
+        )
+
+        result = _combine(
+            {"status": "SUCCESS", "provider_request_count": 2, "snapshot": snapshot},
+            {"status": "NOT_CONFIGURED", "provider_request_count": 0, "records": []},
+            fetched_at=datetime(2026, 12, 5, tzinfo=timezone.utc),
+        )
+        records = {item["canonical_keyword"]: item for item in result["records"]}
+        popular = records["popular stable"]["trend_analyses"][0]
+        rising = records["low rising"]["trend_analyses"][0]
+
+        self.assertEqual(popular["state"], "STABLE")
+        self.assertIn("HOT", popular["labels"])
+        self.assertEqual(rising["state"], "RISING")
+        self.assertNotIn("HOT", rising["labels"])
+        self.assertGreater(rising["trend_score"], popular["trend_score"])
+        self.assertIsNone(rising["product_opportunity_score"])
+
+    async def test_resume_after_bigquery_receipt_does_not_fetch_bigquery_again(self):
+        bigquery, rss = _BigQuery(), _RSS()
+        context = _Context({"progress": {"google_bulk_receipt": {
+            "bigquery": {"status": "SUCCESS", "provider_request_count": 2,
+                         "snapshot": bigquery.fetch()},
+        }}})
+        bigquery.calls = 0
+
+        result = await GoogleTrendsBulkHandler(
+            bigquery_adapter=bigquery, rss_gateway=rss,
+            utcnow=lambda: datetime(2026, 12, 5, tzinfo=timezone.utc),
+        )(context)
+
+        self.assertEqual(bigquery.calls, 0)
+        self.assertEqual(rss.calls, 1)
+        self.assertEqual(result["status"], "SUCCESS")
+        self.assertEqual(result["coverage"]["providers"]["google_bigquery"]["bytes_processed"], 100)
+        serialized_receipts = json.loads(json.dumps(context.checkpoints))
+        replay_context = _Context({"progress": serialized_receipts[-1]})
+        replay_bigquery, replay_rss = _BigQuery(), _RSS()
+        replay = await GoogleTrendsBulkHandler(
+            bigquery_adapter=replay_bigquery, rss_gateway=replay_rss,
+        )(replay_context)
+        self.assertEqual(replay["status"], "SUCCESS")
+        self.assertEqual(replay_bigquery.calls, 0)
+        self.assertEqual(replay_rss.calls, 0)
+
+    async def test_complete_receipt_is_replayed_without_provider_calls(self):
+        snapshot = _BigQuery().fetch()
+        saved = {"progress": {"google_bulk_receipt": {
+            "bigquery": {"status": "SUCCESS", "provider_request_count": 2,
+                         "snapshot": snapshot},
+            "rss": {"status": "SUCCESS", "provider_request_count": 1,
+                    "records": [], "provider_record_count": 0,
+                    "rejected_record_count": 0},
+        }}}
+        bigquery, rss = _BigQuery(), _RSS()
+        result = await GoogleTrendsBulkHandler(
+            bigquery_adapter=bigquery, rss_gateway=rss,
+        )(_Context(saved))
+
+        self.assertEqual(result["status"], "SUCCESS")
+        self.assertEqual(bigquery.calls, 0)
+        self.assertEqual(rss.calls, 0)
+
+    async def test_cache_only_miss_makes_no_provider_calls(self):
+        bigquery, rss = _BigQuery(), _RSS()
+        result = await GoogleTrendsBulkHandler(
+            bigquery_adapter=bigquery, rss_gateway=rss,
+        )(_Context(request_metadata={"cache_only": True}))
+
+        self.assertEqual(result["error_code"], "CACHE_ONLY_MISS")
+        self.assertEqual(bigquery.calls, 0)
+        self.assertEqual(rss.calls, 0)
+
+    async def test_fresh_live_result_is_reused_without_provider_calls(self):
+        now = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+        bigquery, rss = _BigQuery(), _RSS()
+        cache = SharedCache(_Atomic())
+
+        def grant(source_id, _now):
+            return CacheGrant(
+                source_id, "google-cache-v1", now + timedelta(days=7),
+                max_fresh_seconds=3600, max_stale_seconds=7 * 86400,
+                max_retention_seconds=7 * 86400, allowed=True,
+            )
+
+        handler = GoogleTrendsBulkHandler(
+            bigquery_adapter=bigquery, rss_gateway=rss, cache=cache,
+            resolve_cache_grant=grant, policy_fingerprint="a" * 64,
+            utcnow=lambda: now,
+        )
+        first = await handler(_Context())
+        second = await handler(_Context(request_metadata={"cache_only": True}))
+
+        self.assertEqual(first["status"], "SUCCESS")
+        self.assertEqual(second["delivery_state"], "CACHED")
+        self.assertEqual(second["provider_request_count"], 0)
+        self.assertEqual(second["coverage"]["provider_request_count"], 0)
+        self.assertEqual(bigquery.calls, 1)
+        self.assertEqual(rss.calls, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

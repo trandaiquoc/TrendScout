@@ -49,8 +49,8 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
             rss_monthly_budget=self.settings.rss_monthly_budget,
             fetch_starts_per_hour=self.settings.fetch_starts_per_hour,
             bing_daily_budget=self.settings.bing_daily_budget,
-            bing_enabled=True,
-            youtube_enabled=True,
+            bing_enabled=False,
+            youtube_enabled=False,
         )
         self.previous = _vercel_previous_policy_candidates(self.settings)
 
@@ -86,8 +86,13 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
         }
 
     def test_known_old_policy_syncs_atomically_and_preserves_existing_ledger(self):
-        old_policy = self.previous["previous_without_bing_or_youtube"]
-        initial = self.state_for(old_policy)
+        old_policy = self.previous["previous_without_bing"]
+        quota = self.state_for(old_policy)["quota"]
+        quota["youtube:day:2026-11-19"] = {"requests": 1, "cost": 1}
+        quota["youtube:month:2026-11"] = {"requests": 1, "cost": 1}
+        quota["youtube_other:day:2026-11-19"] = {"requests": 1, "cost": 1}
+        quota["youtube_other:month:2026-11"] = {"requests": 1, "cost": 1}
+        initial = self.state_for(old_policy, quota=quota)
         store = _MemoryAtomicStateStore(initial)
         sync = self.sync(store)
 
@@ -105,8 +110,7 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
         self.assertEqual(store.state["starts"], initial["starts"])
         self.assertEqual(store.state["quota"]["serpapi:day:2026-11-19"],
                          initial["quota"]["serpapi:day:2026-11-19"])
-        self.assertEqual(store.state["quota"]["serpapi_google:day:2026-11-19"],
-                         initial["quota"]["serpapi:day:2026-11-19"])
+        self.assertEqual(store.state["quota"], initial["quota"])
         self.assertEqual(len(store.state["policy_migration_audit"]), 1)
         self.assertTrue(store.state["policy_migration_audit"][0]["quota_preserved"])
         self.assertTrue(store.state["policy_migration_audit"][0]["jobs_preserved"])
@@ -114,7 +118,7 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
 
     def test_unknown_policy_and_disabled_kill_switch_fail_closed_without_write(self):
         unknown_store = _MemoryAtomicStateStore({
-            **self.state_for(self.previous["previous_without_bing_or_youtube"]),
+            **self.state_for(self.previous["previous_without_bing"]),
             "policy_digest": "f" * 64,
         })
         unknown_sync = self.sync(unknown_store)
@@ -125,7 +129,7 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
         self.assertEqual(unknown_store.writes, 0)
 
         disabled_store = _MemoryAtomicStateStore(self.state_for(
-            self.previous["previous_without_bing_or_youtube"], operational_enabled=False
+            self.previous["previous_without_bing"], operational_enabled=False
         ))
         disabled_sync = self.sync(disabled_store)
         self.assertEqual(disabled_sync.status(), "FEATURE_DISABLED")
@@ -152,7 +156,39 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
         self.assertEqual(store.state, original)
         self.assertEqual(store.writes, 0)
 
-    def test_capacity_one_and_new_source_pools_are_reconciled_in_one_transaction(self):
+    def test_retired_bing_and_youtube_pools_preserve_their_historical_counters(self):
+        old_policy = self.previous["previous_bing_and_youtube"]
+        quota = self.state_for(old_policy)["quota"]
+        for pool in ("serpapi_google", "serpapi_bing", "youtube", "youtube_other"):
+            quota[f"{pool}:day:2026-11-19"] = {"requests": 1, "cost": 1}
+            quota[f"{pool}:month:2026-11"] = {"requests": 1, "cost": 1}
+        initial = self.state_for(old_policy, quota=quota)
+        store = _MemoryAtomicStateStore(initial)
+
+        self.assertEqual(self.sync(store).prepare_for_fetch(), "RECONCILED")
+
+        self.assertEqual(store.state["quota"], initial["quota"])
+        self.assertEqual(store.state["policy_digest"], self.sync(store).target.policy_digest)
+        self.assertTrue(store.state["policy_migration_audit"][-1]["quota_preserved"])
+
+    def test_source_retirement_requires_explicit_migration_scope(self):
+        previous = self.previous["previous_bing_and_youtube"]
+        initial = self.state_for(previous)
+        store = _MemoryAtomicStateStore(initial)
+        admission = PublicAdmission(store, self.target_policy, state_key=GOOGLE_STATE_KEY)
+
+        with self.assertRaises(AdmissionDenied) as error:
+            admission.migrate_bounded_quota_policy(
+                previous,
+                authorization_note="TEST_SOURCE_RETIREMENT_SCOPE",
+                now=NOW,
+            )
+
+        self.assertEqual(error.exception.code, "POLICY_MIGRATION_SCOPE_INVALID")
+        self.assertEqual(store.state, initial)
+        self.assertEqual(store.writes, 0)
+
+    def test_capacity_one_predecessor_is_reconciled_without_source_additions(self):
         old_policy = self.previous["previous_capacity_one_without_bing_or_youtube"]
         initial = self.state_for(old_policy)
         store = _MemoryAtomicStateStore(initial)
@@ -162,7 +198,7 @@ class VercelWikimediaPolicySyncTests(unittest.TestCase):
         self.assertEqual(store.writes, 1)
         audit = store.state["policy_migration_audit"][0]
         self.assertEqual(audit["changed_admission_limits"], [
-            "max_starts_per_window", "enabled_sources",
+            "max_starts_per_window",
         ])
         self.assertEqual(store.state["starts"], initial["starts"])
 

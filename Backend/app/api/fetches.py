@@ -26,14 +26,13 @@ from app.orchestration.runs import TERMINAL, RunBusy, RunCooldown
 from app.ports.storage import StorageError
 from app.retention.source_policy import retained_live_wikimedia_evidence_status
 from app.sources.catalog import (
-    BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
+    SOURCE_CAPABILITIES,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SOURCE_ID,
 )
-from app.sources.youtube.policy import YOUTUBE_POLICY_VERSION_HEADER
 
 router = APIRouter()
+_ACTIVE_SOURCE_IDS = frozenset(item.source_id for item in SOURCE_CAPABILITIES)
 MAX_BODY_BYTES = 1024
 MAX_IDEMPOTENCY_KEY_LENGTH = 128
 _logger = logging.getLogger(__name__)
@@ -92,19 +91,6 @@ def _collection_processing_grants(distributed):
     except Exception:
         return ()
     return tuple(grants) if isinstance(grants, (list, tuple)) else ()
-
-
-def _require_youtube_policy_consent(request: Request, distributed) -> None:
-    """Require reviewed policy and explicit browser acceptance for API Client use."""
-    workflow = getattr(distributed, "youtube_capabilities", None)
-    if not isinstance(workflow, dict):
-        return
-    if workflow.get("policy_status") != "APPROVED":
-        raise HTTPException(409, {"code": "YOUTUBE_POLICY_NOT_APPROVED"})
-    version = workflow.get("policy_version")
-    if (not isinstance(version, str) or not version
-            or request.headers.get(YOUTUBE_POLICY_VERSION_HEADER.lower()) != version):
-        raise HTTPException(428, {"code": "YOUTUBE_POLICY_CONSENT_REQUIRED"})
 
 
 def _origin_tuple(value: str):
@@ -499,9 +485,9 @@ async def create_fetch(
     if cache_only and (distributed is None or getattr(distributed, "data_mode", None) != "LIVE"):
         raise HTTPException(409, {"code": "CACHE_ONLY_UNAVAILABLE"})
     if distributed is not None:
-        available_sources = getattr(
+        available_sources = set(getattr(
             distributed, "available_sources", distributed.admission.policy.enabled_sources
-        )
+        )).intersection(_ACTIVE_SOURCE_IDS)
         if (selected_sources is not None
                 and not set(selected_sources) <= available_sources):
             raise HTTPException(422, {"code": "INVALID_SOURCE_SELECTION"})
@@ -521,17 +507,13 @@ async def create_fetch(
             and getattr(distributed, "data_mode", None) == "LIVE"
         )
         manual_source_refresh = not cache_only and (
-            (vercel_shared_live and bool(
-                effective_sources & {GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID}
+            (vercel_shared_live and GOOGLE_SOURCE_ID in effective_sources)
+            or (local_owner_live and bool(
+                effective_sources & {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
             ))
-            or (local_owner_live and bool(effective_sources & {
-                WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
-            }))
         )
         # Vercel SSO Deployment Protection is the authentication boundary for
         # every Production route. Provider and operator secrets stay server-side.
-        if YOUTUBE_SOURCE_ID in effective_sources:
-            _require_youtube_policy_consent(request, distributed)
         shared_state_policy_sync = None
         policy_sync = (getattr(distributed, "prepare_for_shared_fetch", None)
                        or getattr(distributed, "prepare_for_wikimedia_fetch", None))
@@ -1015,8 +997,6 @@ async def get_fetch(
             _raise_distributed_admission_error(exc.code, distributed)
         if result is None:
             raise HTTPException(404, {"code": "FETCH_NOT_FOUND"})
-        if YOUTUBE_SOURCE_ID in result.get("selected_sources", []):
-            _require_youtube_policy_consent(request, distributed)
         return result
     try:
         record = await request.app.state.fetch_registry.get(fetch_id)

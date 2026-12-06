@@ -153,7 +153,7 @@ class D2DashboardContractTests(unittest.TestCase):
         self.assertIn('id="source-registry-list"', html)
         self.assertIn("descriptors.values()", registry)
         self.assertNotIn("const SOURCE_CARDS", registry)
-        self.assertEqual(len(catalog["items"]), 81)
+        self.assertEqual(len(catalog["items"]), 79)
         self.assertTrue(all(item["runtime_adapter"] is False for item in catalog["items"]))
         self.assertIn("sources/library", (ROOT / "Backend" / "app" / "api" / "capabilities.py").read_text(encoding="utf-8"))
 

@@ -15,7 +15,7 @@ from app.jobs.shared_cache import CacheGrant, CacheScope, SharedCache
 from app.sources.catalog import GOOGLE_SOURCE_ID
 
 NOW = datetime(2026, 11, 12, 12, tzinfo=timezone.utc)
-SCOPE = CacheScope(GOOGLE_SOURCE_ID, "serpapi_google", "linen pants", "a" * 64,
+SCOPE = CacheScope(GOOGLE_SOURCE_ID, "google_trends_public_bigquery", "linen pants", "a" * 64,
                    "gl=us", "en", "7d", "v1", "policy-v1")
 GRANT = CacheGrant(GOOGLE_SOURCE_ID, "policy-v1", NOW + timedelta(days=1),
                    max_fresh_seconds=10, max_stale_seconds=20,

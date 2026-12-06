@@ -1,6 +1,5 @@
 """Guarded local LIVE HTTP integration using only fixture handlers."""
 
-import asyncio
 import tempfile
 import unittest
 from contextlib import asynccontextmanager
@@ -12,7 +11,7 @@ from unittest.mock import patch
 import httpx
 from local_security_helpers import private_test_directory
 from offline_http_guard import strict_offline_http_guard
-from test_d5_live_gateway import Approvals
+from source_approval_fixtures import Approvals
 from test_d5_wikimedia_gateway import USER_AGENT
 from test_d6_local_live_composition import FixtureApprovals
 
@@ -210,10 +209,8 @@ class LocalLiveHttpTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("DISCOVERY_PROCESSING_BLOCKED",
                                   body["discovery"]["limitations"])
                     sources = {row["source_id"]: row for row in body["sources"]}
-                    self.assertEqual(len(sources), 4)
+                    self.assertEqual(set(sources), {WIKIMEDIA_SOURCE_ID})
                     self.assertEqual(sources[WIKIMEDIA_SOURCE_ID]["record_count"], 1)
-                    for source in (GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID):
-                        self.assertEqual(sources[source]["error_code"], "SOURCE_NOT_APPROVED")
                     self.assertNotIn("Fixture_topic", status.text)
                     self.assertNotIn("raw-provider-body-marker", status.text)
 
@@ -247,15 +244,6 @@ class LocalLiveHttpTests(unittest.IsolatedAsyncioTestCase):
                         "articles": [{"article": "Fixture_topic", "project": "en.wikipedia",
                                       "views_ceil": 100, "rank": 1}],
                     }]}
-                elif host == "serpapi.com":
-                    payload = {"search_metadata": {"status": "Success"},
-                               "organic_results": [{
-                                   "position": 1,
-                                   "link": "https://example.org/fixture",
-                                   "title": "fixture-private-marker",
-                               }]}
-                elif host == "www.googleapis.com":
-                    payload = {"kind": "youtube#searchListResponse", "items": []}
                 else:
                     raise AssertionError(f"unexpected fixture host: {host}")
                 return httpx.Response(200, json=payload, request=request)
@@ -264,9 +252,7 @@ class LocalLiveHttpTests(unittest.IsolatedAsyncioTestCase):
 
             class FixtureCredentials:
                 def resolve(self, reference):
-                    if reference not in {"SERPAPI_API_KEY", "YOUTUBE_API_KEY"}:
-                        return None
-                    return "fixture-secret-never-real"
+                    raise AssertionError(f"unrelated credential resolved: {reference}")
 
             def retention_grant(source, now):
                 return CheckpointGrant(source, "LIVE", "fixture-retention",
@@ -300,37 +286,27 @@ class LocalLiveHttpTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(accepted.status_code, 202)
                     result = await client.get(accepted.json()["status_url"])
                     self.assertEqual(result.status_code, 200)
-                    self.assertEqual(result.json()["status"], "PARTIAL", result.text)
+                    self.assertEqual(result.json()["status"], "COMPLETED", result.text)
                     self.assertEqual(result.json()["data_mode"], "LIVE")
                     self.assertEqual(result.json()["discovery"]["candidate_count"], 0)
-                    self.assertEqual(len(result.json()["sources"]), 4)
+                    self.assertEqual(len(result.json()["sources"]), 1)
                     self.assertNotIn("fixture-private-marker", result.text)
                     self.assertNotIn("fixture-secret-never-real", result.text)
-                    self.assertEqual(sum(counts.values()), 4)
+                    self.assertEqual(sum(counts.values()), 1)
 
                     replay = await client.post(
                         "/api/v1/fetches", json={},
                         headers={"Idempotency-Key": "actual-local-composition-0001"},
                     )
                     self.assertEqual(replay.json()["fetch_id"], accepted.json()["fetch_id"])
-                    self.assertEqual(replay.json()["status"], "PARTIAL")
+                    self.assertEqual(replay.json()["status"], "COMPLETED")
                     await client.get(accepted.json()["status_url"])
-                    self.assertEqual(sum(counts.values()), 4)
+                    self.assertEqual(sum(counts.values()), 1)
 
-    async def test_guarded_http_contract_idempotency_status_and_cleanup(self):
+    async def test_guarded_http_contract_idempotency_and_status(self):
         with tempfile.TemporaryDirectory() as directory:
             facade, checkpoints, attempts = _live_facade(directory)
             lifecycle = {"entered": 0, "exited": 0}
-            retention_runs = []
-            loop = asyncio.get_running_loop()
-            retention_ran = asyncio.Event()
-
-            def retention_cleanup():
-                retention_runs.append("youtube-only")
-                loop.call_soon_threadsafe(retention_ran.set)
-
-            facade.youtube_retention_cleanup = retention_cleanup
-
             @asynccontextmanager
             async def composition():
                 lifecycle["entered"] += 1
@@ -347,8 +323,6 @@ class LocalLiveHttpTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(lifecycle, {"entered": 0, "exited": 0})
             inner = app.app
             async with inner.router.lifespan_context(inner):
-                await asyncio.wait_for(retention_ran.wait(), timeout=1)
-                self.assertEqual(retention_runs, ["youtube-only"])
                 self.assertEqual(attempts["count"], 0)
                 transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1234))
                 async with httpx.AsyncClient(transport=transport,
@@ -373,8 +347,8 @@ class LocalLiveHttpTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(status.json()["data_mode"], "LIVE")
                     self.assertEqual(status.json()["discovery"]["candidate_count"], 0)
                     source_results = status.json()["sources"]
-                    self.assertEqual(sum(item["status"] == "FAILED" for item in source_results), 1)
-                    self.assertEqual(sum(item["status"] == "SUCCESS" for item in source_results), 3)
+                    self.assertEqual(len(source_results), 1)
+                    self.assertEqual(source_results[0]["status"], "FAILED")
                     self.assertTrue(all(
                         item["delivery_state"] == (
                             "FRESH" if item["status"] == "SUCCESS" else None
@@ -382,10 +356,9 @@ class LocalLiveHttpTests(unittest.IsolatedAsyncioTestCase):
                         for item in source_results
                     ))
                     self.assertNotIn("fixture-private-content", status.text)
-                    self.assertIn("AbCdEf12345", status.text)
                     again = await client.get(first.json()["status_url"])
                     self.assertEqual(again.json()["status"], status.json()["status"])
-                    self.assertEqual(attempts["count"], 4)
+                    self.assertEqual(attempts["count"], 1)
             self.assertEqual(lifecycle, {"entered": 1, "exited": 1})
 
     async def test_loopback_host_proxy_origin_method_and_payload_guards(self):

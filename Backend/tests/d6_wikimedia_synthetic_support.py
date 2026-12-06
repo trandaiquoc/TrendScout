@@ -1,4 +1,4 @@
-"""Isolated Wikimedia-only SYNTHETIC Fetch composition for D6.2.3 tests."""
+"""Isolated current-source SYNTHETIC Fetch composition for Wikimedia regressions."""
 
 import json
 from datetime import date, datetime, timedelta, timezone
@@ -13,13 +13,10 @@ from app.main import create_app
 from app.orchestration.distributed_public_fetch import DistributedPublicFetch
 from app.settings import Settings
 from app.sources.catalog import (
-    BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SOURCE_ID,
 )
-from app.sources.guarded_collector import CollectionLimits
-from app.sources.live_gateway import SourceApproval
+from app.sources.gateway_contracts import SourceApproval
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.wikimedia.live_gateway import WikimediaTopPageGateway
 from app.storage.fake import FakeStorage
@@ -32,7 +29,7 @@ FIXTURE_PATH = ROOT / "tests" / "fixtures" / "d6_2_3_wikimedia_response.json"
 OBSERVATION_DATE = date(2026, 11, 10)
 FETCHED_AT = datetime(2026, 11, 12, 12, tzinfo=timezone.utc)
 SOURCE_IDS = frozenset({
-    WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
+    WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID,
 })
 RAW_BODY_MARKER = "D6_2_3_RAW_BODY_MUST_NOT_PERSIST"
 
@@ -80,7 +77,7 @@ class SyntheticWikimediaApprovals:
 
 
 def build_synthetic_app(directory: str):
-    """Build the real API/worker graph with one MockTransport and three unavailable sources."""
+    """Build the API/worker graph with one Wikimedia MockTransport."""
     directory_path = Path(directory)
     store = LocalSQLiteAtomicStateStore(
         directory_path / "synthetic-fetch.sqlite",
@@ -92,7 +89,6 @@ def build_synthetic_app(directory: str):
         pools={
             "wikimedia": PoolLimit(10, 100, 10, 100, 1, max_inflight=1),
             "serpapi": PoolLimit(10, 100, 10, 100, 1, max_inflight=1),
-            "youtube": PoolLimit(10, 100, 10, 100, 1, max_inflight=1),
         },
         plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
         max_starts_per_window=10,
@@ -132,14 +128,8 @@ def build_synthetic_app(directory: str):
         clock=lambda: FETCHED_AT,
     )
     handlers = D5SourceHandlers(
-        query_collectors={
-            GOOGLE_SOURCE_ID: None,
-            BING_SOURCE_ID: None,
-            YOUTUBE_SOURCE_ID: None,
-        },
         wikimedia=wikimedia,
         plan=DEFAULT_QUERY_PLAN,
-        limits=CollectionLimits(max_requests=1, max_results=50),
         observation_date=lambda: OBSERVATION_DATE,
         unavailable_mode="SYNTHETIC",
         utcnow=lambda: FETCHED_AT,
@@ -155,9 +145,11 @@ def build_synthetic_app(directory: str):
             True,
         )
 
+    worker_handlers = {source: handler for source, handler in handlers.items()
+                       if source in SOURCE_IDS}
     worker = DistributedFetchWorker(
         admission,
-        handlers=handlers,
+        handlers=worker_handlers,
         resolve_grant=checkpoint_grant,
         utcnow=lambda: FETCHED_AT,
     )

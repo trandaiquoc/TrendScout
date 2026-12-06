@@ -13,7 +13,7 @@ from app.storage.postgres_connection import PostgresConfigurationError
 
 def test_env_file_reads_only_database_urls_and_environment_takes_precedence(tmp_path):
     path = tmp_path / ".env"
-    path.write_text("SERPAPI_API_KEY=provider-secret\n"
+    path.write_text("GOOGLE_BIGQUERY_PROJECT_ID=provider-secret\n"
                     "DATABASE_URL_POOLED='postgres://u:p@pooled.db.prisma.io/postgres'\n"
                     "PRISMA_DATABASE_URL=postgres://u:p@db.prisma.io/postgres\n", encoding="utf-8")
     with patch("app.storage.postgres_config.verify_private_file"):

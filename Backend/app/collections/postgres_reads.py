@@ -806,7 +806,7 @@ class PostgresCollectionReader:
                                                 unassigned_only=False):
         conditions, parameters = [], []
         if include_invalid_google:
-            conditions.append(sql.SQL("(eligible=1 OR (source='google_web_serp' AND "
+            conditions.append(sql.SQL("(eligible=1 OR (source IN ('google_web_serp','google_trends_bulk') AND "
                                       "rejection_reason='INVALID_GOOGLE_TRENDS_RECORD'))"))
         if self.data_mode_scope:
             conditions.append(sql.SQL("data_mode=%s"))
@@ -1194,12 +1194,6 @@ class PostgresCollectionReader:
                     min(left(observed_at,10)) AS first_seen,max(left(observed_at,10)) AS last_seen
                     FROM {} k WHERE TRUE {} GROUP BY source ORDER BY keywords DESC,source""")
                     .format(self._table("keywords"), scope), parameters)
-                verification_rows_cursor = db.execute(sql.SQL("""SELECT
-                    count(*) FILTER (WHERE evidence->>'data_source'='GOOGLE_TRENDS') AS google_trends_candidates,
-                count(*) FILTER (WHERE jsonb_typeof(evidence->'serp_verification')='object') AS google_search_candidates,
-                count(*) FILTER (WHERE jsonb_typeof(evidence->'bing_verification')='object') AS bing_search_candidates
-                    FROM {} k WHERE k.source='google_web_serp' {}""").format(
-                        self._table("keywords"), scope), parameters)
                 algorithm_rows_cursor = None
                 observations_cursor = None
                 top_cursor = None
@@ -1268,7 +1262,6 @@ class PostgresCollectionReader:
                 classifications = classifications_cursor.fetchall()
                 industry_distribution = industry_distribution_cursor.fetchall()
                 source_rows = source_rows_cursor.fetchall()
-                verification_rows = verification_rows_cursor.fetchone()
                 algorithm_rows = algorithm_rows_cursor.fetchall() if algorithm_rows_cursor else []
                 observations = observations_cursor.fetchall() if observations_cursor else []
                 top = top_cursor.fetchall() if top_cursor else []
@@ -1283,7 +1276,6 @@ class PostgresCollectionReader:
                     "classifications": [dict(row) for row in classifications],
                     "industry_distribution": [dict(row) for row in industry_distribution],
                     "source_rows": [dict(row) for row in source_rows],
-                    "verification_rows": _json_result(verification_rows) if verification_rows else {},
                     "algorithm_rows": [dict(row) for row in algorithm_rows],
                     "observations": [dict(row) for row in observations],
                     "top": [_json_result(row) for row in top],
@@ -1541,7 +1533,8 @@ class PostgresCollectionReader:
         if evidence_source == "wikimedia_pageviews_top_per_country":
             clauses.append("k.source='wikimedia_pageviews_top_per_country'")
         elif evidence_source == "google_trends":
-            clauses.append("k.source='google_web_serp' AND k.evidence->>'data_source'='GOOGLE_TRENDS'")
+            clauses.append("k.source IN ('google_web_serp','google_trends_bulk') "
+                           "AND k.evidence->>'data_source'='GOOGLE_TRENDS'")
         elif evidence_source == "google_web_serp":
             clauses.append("k.source='google_web_serp' AND jsonb_typeof(k.evidence->'serp_verification')='object'")
         elif evidence_source == "bing_web_serp":

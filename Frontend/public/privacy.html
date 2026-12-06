@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Privacy Policy for the TrendScout demonstration and its source integrations.">
+  <meta name="description" content="Privacy Policy for the TrendScout demonstration and source integrations.">
   <link rel="canonical" href="https://trend-scout-mu.vercel.app/dashboard/privacy.html">
-  <title>Privacy Policy ? TrendScout</title>
+  <title>Privacy Policy - TrendScout</title>
   <link rel="stylesheet" href="policy.css">
 </head>
 <body>
@@ -15,70 +15,57 @@
   </header>
   <main>
     <h1>Privacy Policy</h1>
-    <p class="intro">This Privacy Policy explains how the TrendScout demonstration handles browser information and source data. It applies to the public dashboard at <a href="https://trend-scout-mu.vercel.app/dashboard/">https://trend-scout-mu.vercel.app/dashboard/</a> and to the operator-run standalone demonstration described below.</p>
-
+    <p class="intro">This policy describes the TrendScout demonstration at <a href="https://trend-scout-mu.vercel.app/dashboard/">trend-scout-mu.vercel.app</a> and the local operator-run demo.</p>
     <dl class="policy-facts">
       <div><dt>Operator</dt><dd>Trần Đại Quốc</dd></div>
       <div><dt>Privacy contact</dt><dd><a href="mailto:tdquoc02@gmail.com">tdquoc02@gmail.com</a></dd></div>
-      <div><dt>Effective date</dt><dd>2026-11-12</dd></div>
-      <div><dt>Policy version</dt><dd>d6-youtube-v2</dd></div>
+      <div><dt>Effective date</dt><dd>2026-12-06</dd></div>
+      <div><dt>Policy version</dt><dd>trendscout-bulk-data-v1</dd></div>
     </dl>
 
     <section>
       <h2>1. Service and current status</h2>
-      <p>TrendScout helps users review keyword candidates and their source evidence. It does not require a TrendScout account, Google sign-in, or Google OAuth. The hosted dashboard is served through Vercel. Shared LIVE Fetch and Collections use the existing shared Firestore database; the older process-backed run creation route is not used by Vercel Functions. A Fetch may run only for sources enabled by the operator and when the shared Firestore quota ledger allows it; an unknown or invalid ledger blocks the request before provider access. The current Vercel demo can select Wikimedia Pageviews, Google Trends/Search, Bing Search, and YouTube Search. Selecting Bing also runs the Google candidate step first; a fresh shared Google cache avoids another Google provider request.</p>
-      <p>Publishing this policy does not enable a provider integration. YouTube remains separately gated by server configuration, applicable source approvals, and the user's acceptance of the current policy version.</p>
+      <p>TrendScout helps evaluate US-facing trend signals and product hypotheses. It does not require a TrendScout account or Google sign-in. A Fetch is user-triggered and runs only when the server reports the selected source and PostgreSQL operational state as available. An unavailable or mismatched quota policy blocks provider requests.</p>
+      <p>The target sources are Google Trends public BigQuery data and Google Trends RSS, plus Wikimedia Pageviews. Bing SERP and YouTube video search are retired. Bing Webmaster statistics are not used as platform-wide popularity. YouTube Search Trends is not enabled until its keyword-data integration and rights review pass. Publishing this page does not enable a source or Fetch.</p>
     </section>
 
     <section>
-      <h2>2. YouTube API Services</h2>
-      <p>If YouTube is enabled in a supported runtime and selected for Fetch, TrendScout may receive public video IDs and canonical watch URLs, titles, descriptions, channel IDs and names, publication times, thumbnails, broadcast status, result position, query scope, and collection timestamps. This feature does not request view counts or other video statistics.</p>
-      <p>The purpose is to display attributed YouTube evidence and Fetch status. YouTube records are excluded from keyword extraction, trend scoring, and product recommendations. A US region filter describes video availability or relevance; it does not establish where a creator or viewer resides or prove US demand.</p>
-      <p>Current owner-stated YouTube purpose and approval status: TrendScout is a personal US-market keyword discovery demonstration. Proposed YouTube features include public video metadata search, keyword extraction, topic categorization and source-specific trend analysis. Additional YouTube-derived analytics permission has not been granted; the restricted features remain disabled.</p>
-      <p>The API key is resolved by the server and is not sent to the browser. TrendScout does not access a user's Google account or private YouTube data. When the feature is enabled, the server requires acceptance of the exact current TrendScout policy version before a YouTube Fetch proceeds.</p>
-      <p>YouTube use is subject to the <a href="https://developers.google.com/youtube/terms/developer-policies/">YouTube Developer Policies</a>, <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>, and <a href="https://policies.google.com/privacy">Google Privacy Policy</a>.</p>
+      <h2>2. Source data and providers</h2>
+      <p>A user-triggered Google Fetch sends a bounded SQL query to BigQuery for the selected public Google Trends tables and may request the Google Trends US RSS feed. Google receives the query and normal service request metadata. BigQuery project credentials remain on the server. The saved evidence may include search terms, relative-interest scores, provider ranks, percent-gain ranges, DMA identifiers, observation weeks, refresh dates and collection timestamps. These metrics do not reveal an individual searcher.</p>
+      <p>A Wikimedia Fetch requests public US Pageviews data. The returned values are approximate pageview counts for listed pages. Bing SERP and YouTube video records are not part of this target workflow. Providers receive only the request parameters needed for an enabled Fetch; the dashboard has no free-text provider-query field.</p>
+      <p>Google Trends is sampled, normalized and scaled relative interest. It is not a count of searches, purchase intent, or proof of US customer demand. RSS traffic buckets are not search counts. Provider top-list absence is not recorded as zero. A US geography scope does not establish the residence of an author, reader, viewer or buyer.</p>
     </section>
 
     <section>
-      <h2>3. Other sources and data sharing</h2>
-      <p>Depending on the runtime and the sources enabled by the operator, TrendScout can retrieve Wikimedia pageviews, Google Trends RSS, Google Search results, or Bing Search results through SerpApi. Providers receive the bounded query and request parameters needed to answer a selected Fetch. TrendScout's current source plans are server-curated and do not provide a free-text field for personal information.</p>
-      <p>TrendScout does not sell source records or use them for advertising. The application does not send collection text to a hosted generative-AI service. Provider processing is governed by the relevant provider's terms and privacy notice. A user-triggered Vercel Shared LIVE Fetch sends bounded server-curated requests only to its selected, enabled sources. The backend uses the existing Firestore database for shared cache, job history, checkpoints, quota reservations, and refresh state. A Bing-only selection may also read the shared Google cache and may request Google data when the cache needs refresh. YouTube remains gated by server approval, provider quota controls, and acceptance of the current policy version.</p>
+      <h2>3. AI processing and data transfer</h2>
+      <p>TrendScout may use Groq as the primary AI service and Cloudflare as a fallback for permitted classification or product-recommendation tasks. Source evidence is sent only when the server-side source-transfer policy allows it. Google Trends, RSS and YouTube Search Trends evidence remain excluded from AI transfer until source rights and transfer approval are documented. AI does not calculate or replace Hot/Trend metrics. Recommendations are hypotheses and may be unavailable when evidence is insufficient.</p>
+      <p>AI providers may process approved inputs under their own terms and privacy notices. No provider key or database credential is sent to the browser. The server does not log full provider response bodies or credential values by design.</p>
     </section>
 
     <section>
-      <h2>4. Browser and user information</h2>
-      <p>The browser stores display preferences (theme, language, selected Fetch defaults, and sidebar state) and, when required by the runtime, the accepted policy version. These values use browser local storage; clearing site data removes them. TrendScout does not store API keys in browser storage and does not configure analytics cookies.</p>
-      <p>The application has no user account or profile. A provider does not receive a user's identity, browser history, or location from the YouTube adapter. The hosting platform may process request metadata as described in Section 6.</p>
+      <h2>4. Browser information</h2>
+      <p>The browser may store display preferences such as language and theme. These values contain no provider credentials or source records. The application does not configure advertising or analytics cookies. The hosting platform may process request metadata under its own terms.</p>
     </section>
 
     <section>
-      <h2>5. Storage, cache, and Fetch history</h2>
-      <p>Vercel Shared LIVE Fetch uses the existing <code>trendscout-192e4/(default)</code> Firestore database for bounded source caches, job history, checkpoints, quota reservations, and refresh state. Collections requests use a temporary SQLite working copy backed by a versioned Firestore snapshot, so separate Vercel invocations can share saved Collections. A local Windows installation continues to use SQLite by default; Firestore sharing is opt-in. Local SQLite files are not synchronized unless that shared runtime is explicitly configured.</p>
-      <p>If YouTube is enabled in that standalone implementation, video records remain in the YouTube-scoped cache and Fetch checkpoint only as needed to serve a result. Cache freshness is eight hours, the cache retention ceiling is seven days, and a completed Fetch receipt/checkpoint is retained for up to one hour. Startup and hourly cleanup remove expired YouTube cache and checkpoint data; request-time checks prevent expired checkpoints from being returned.</p>
-      <p>The Collections database does not store YouTube videos as keywords or scoring observations. It may store a source manifest and counts for a Fetch. Targeted YouTube deletion removes YouTube manifest entries and adjusts mixed-source counts. Fetch identifiers, quota reservations, refresh eligibility, and other non-content operational records may remain to prevent repeated requests and preserve operational history.</p>
+      <h2>5. Storage and retention</h2>
+      <p>Production LIVE Fetch, source evidence, quota state and Collections use the configured PostgreSQL database. Runtime connections use the pooled endpoint; migration operations use the direct endpoint. Local runtime uses the configured PostgreSQL database when PostgreSQL LIVE is enabled. The app does not fall back to Firebase, Firestore or a new database when PostgreSQL is unavailable.</p>
+      <p>Provider observations are retained for no more than seven days after collection when the source policy permits. Historical observation dates do not extend that period. Collection time, provider freshness, observation time and expiry are recorded separately where available. Operational quota or audit records may follow a separate retention period; exact hosting log and backup retention is controlled by the operator and has not been independently verified.</p>
     </section>
 
     <section>
-      <h2>6. Hosting logs, diagnostics, and backups</h2>
-      <p>Operator-provided hosting and access-log practice: The public dashboard is hosted on Vercel. The local demonstration uses synthetic data and temporary local storage. Browser localStorage keeps theme and language preferences. Exact hosting access-log retention has not yet been verified.</p>
-      <p>The Vercel-hosted dashboard may produce platform runtime and access logs. Vercel documents that runtime-log retention depends on the account plan; the plan's current retention and any external log drain are controlled by the account owner and are not verified by TrendScout. See <a href="https://vercel.com/docs/logs/runtime">Vercel Runtime Logs documentation</a>. TrendScout's gateway is designed to keep API keys, full provider request URLs, and provider response bodies out of its sanitized diagnostics.</p>
-      <p>No automatic backup job for the standalone SQLite databases was found in the repository. Operators may make their own copies; the application cannot discover copies outside its known data directories. Backups and externally retained console output require separate review after a deletion request. TrendScout cannot remove a provider's copy of data.</p>
+      <h2>6. Requests and deletion</h2>
+      <p>To ask about information held by the operator or request deletion, contact <a href="mailto:tdquoc02@gmail.com">tdquoc02@gmail.com</a>. TrendScout has no account-based self-service deletion. Requests are reviewed against the records and systems actually in use. Provider-side copies, hosting logs and external backups may require separate handling; the app cannot delete a provider's records.</p>
     </section>
 
     <section>
-      <h2>7. Requests and deletion</h2>
-      <p>To ask about information held by the operator or request deletion, use this channel: tdquoc02@gmail.com. The operator's identity-verification process is: For deletion requests, verify control of the contact email and request only the minimum information necessary to locate relevant data. The demo does not provide user accounts or Google OAuth.. The response and completion target is: Proposed: acknowledge requests within 2 business days; complete verified, applicable YouTube-related deletion requests as soon as possible and within 7 calendar days. Implementation and verification are pending; do not publish this as an active guarantee.</p>
-      <p>There is no account-based self-service deletion. For supported standalone SQLite stores, the operator verifies the request, stops the application, previews the targeted YouTube records, and runs the documented operator-only deletion workflow. It removes YouTube cache entries, YouTube Fetch checkpoints and unshared checkpoint blobs, and YouTube-only Fetch summaries while preserving Google, Bing, and Wikimedia records, shared quota ledgers, and source refresh schedules.</p>
-      <p>The deletion receipt stores an opaque request hash, timestamps, and record counts without video IDs or requester contact details. Receipt retention is: The current default idempotency receipt TTL is 3600 seconds. Expired records are eligible for cleanup; immediate or scheduled deletion is not guaranteed. Other quota state and provider data have separate retention rules.. The operator must separately review manual backups and redirected console output. TrendScout deletion does not remove records held by YouTube or another provider. Users can clear browser site data on their own device to remove policy-version and display preferences.</p>
-    </section>
-
-    <section>
-      <h2>8. Policy updates</h2>
-      <p>The operator will update this page and the matching <a href="https://trend-scout-mu.vercel.app/dashboard/terms.html">Terms of Service</a> when data practices or enabled features materially change. A change affecting YouTube use also requires a new in-app policy version so users must review and accept the updated documents before using that feature.</p>
+      <h2>7. Hosting and policy changes</h2>
+      <p>The public dashboard is hosted on Vercel. Vercel runtime-log retention varies by plan; the active plan's retention and any external log destination have not been verified. See <a href="https://vercel.com/docs/logs/runtime">Vercel Runtime Logs documentation</a>.</p>
+      <p>Material changes to source providers, AI transfer, storage or retention will be reflected in this policy and the matching <a href="https://trend-scout-mu.vercel.app/dashboard/terms.html">Terms of Service</a> before those practices are represented as enabled.</p>
     </section>
 
     <footer>
-      <nav aria-label="Related documents"><a href="https://trend-scout-mu.vercel.app/dashboard/terms.html">Terms of Service</a> ? <a href="https://developers.google.com/youtube/terms/developer-policies/">YouTube Developer Policies</a> ? <a href="https://policies.google.com/privacy">Google Privacy Policy</a></nav>
+      <nav aria-label="Related documents"><a href="https://trend-scout-mu.vercel.app/dashboard/terms.html">Terms of Service</a> · <a href="https://support.google.com/trends/answer/4365533">Google Trends data FAQ</a> · <a href="https://cloud.google.com/bigquery/public-data">BigQuery public datasets</a></nav>
     </footer>
   </main>
 </body>

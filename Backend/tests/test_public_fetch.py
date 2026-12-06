@@ -11,16 +11,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
-from test_d5_live_gateway import Approvals, Credentials
-from test_d5_public_admission import NOW, coordinator, policy
-from test_d5_wikimedia_gateway import USER_AGENT
-from test_d5_wikimedia_gateway import response as wikimedia_fixture
+from test_d5_public_admission import coordinator, policy
 from test_runs import fixture
 
 from app.api.fetches import _process_fetch_collections
 from app.jobs.distributed_worker import DistributedFetchWorker
 from app.jobs.public_admission import PoolLimit
-from app.jobs.shared_cache import CacheGrant, SharedCache
 from app.jobs.source_checkpoints import CheckpointGrant
 from app.main import create_app
 from app.orchestration.distributed_public_fetch import DistributedPublicFetch
@@ -31,14 +27,8 @@ from app.sources.catalog import (
     WIKIMEDIA_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
-from app.sources.guarded_collector import CollectionLimits, GuardedQueryCollector
-from app.sources.live_gateway import LivePageGateway
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
-from app.sources.wikimedia.live_gateway import WikimediaTopPageGateway
 from app.storage.fake import FakeStorage
-from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
-from app.workers.d5_source_handlers import D5SourceHandlers
-from app.workers.guarded_attempt import GuardedAttemptRunner
 
 TEST_ENV = {
     "TREND_SCOUT_ENVIRONMENT": "test",
@@ -48,7 +38,7 @@ TEST_ENV = {
     "TREND_SCOUT_OPERATOR_TOKEN": "test-only-legacy-token-123456789",
 }
 _DISTRIBUTED_SOURCES = {
-    WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
+    WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID,
 }
 
 
@@ -56,8 +46,7 @@ def distributed_fixture_service(state_path):
     config = policy(
         enabled_sources=frozenset(_DISTRIBUTED_SOURCES),
         pools={"wikimedia": PoolLimit(2, 5, 2, 5, 1),
-               "serpapi": PoolLimit(2, 5, 2, 5, 1),
-               "youtube": PoolLimit(1, 3, 1, 3, 1)},
+               "serpapi": PoolLimit(2, 5, 2, 5, 1)},
         plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
         cooldown_seconds=0, max_status_polls=20,
     )
@@ -79,89 +68,6 @@ def distributed_fixture_service(state_path):
     worker = DistributedFetchWorker(admission, handlers=handlers,
                                     resolve_grant=resolve_grant)
     return DistributedPublicFetch(admission, worker, resolve_grant=resolve_grant)
-
-
-def distributed_cached_fixture_service(state_path):
-    """Compose public API services over one local atomic file, fixtures only."""
-    config = policy(
-        enabled_sources=frozenset(_DISTRIBUTED_SOURCES),
-        pools={"wikimedia": PoolLimit(2, 5, 2, 5, 1),
-               "serpapi": PoolLimit(2, 5, 2, 5, 1),
-               "youtube": PoolLimit(1, 3, 1, 3, 1)},
-        plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
-        cooldown_seconds=0,
-    )
-    store = LocalSQLiteAtomicStateStore(state_path, environment_profile="test")
-    admission = coordinator(state_path, config)
-    runner = GuardedAttemptRunner(admission, clock=lambda: NOW)
-    calls = {source_id: 0 for source_id in _DISTRIBUTED_SOURCES}
-    gateways = []
-
-    def search_handler(source_id):
-        def handle(_request):
-            calls[source_id] += 1
-            return httpx.Response(200, json={
-                "search_metadata": {"status": "Success"},
-                "organic_results": [{"position": 1, "link": "https://example.org/fixture",
-                                     "title": "synthetic fixture result"}],
-            })
-        return handle
-
-    def youtube_handler(_request):
-        calls[YOUTUBE_SOURCE_ID] += 1
-        return httpx.Response(200, json={
-            "kind": "youtube#searchListResponse",
-            "items": [{"kind": "youtube#searchResult",
-                       "id": {"kind": "youtube#video", "videoId": "AbCdEf12345"},
-                       "snippet": {"title": "synthetic video",
-                                   "publishedAt": "2026-11-11T00:00:00Z"}}],
-        })
-
-    collectors = {}
-    for source_id in (GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID):
-        handler = youtube_handler if source_id == YOUTUBE_SOURCE_ID else search_handler(source_id)
-        gateway = LivePageGateway.offline_fixture(
-            source_id, Credentials(), Approvals(source_id), runner,
-            transport=httpx.MockTransport(handler), clock=lambda: NOW,
-        )
-        gateways.append(gateway)
-        collectors[source_id] = GuardedQueryCollector(gateway, utcnow=lambda: NOW)
-
-    def wikimedia_handler(_request):
-        calls[WIKIMEDIA_SOURCE_ID] += 1
-        return httpx.Response(200, json=wikimedia_fixture(NOW.date()))
-
-    wikimedia = WikimediaTopPageGateway.offline_fixture(
-        Approvals(WIKIMEDIA_SOURCE_ID), runner, user_agent=USER_AGENT,
-        transport=httpx.MockTransport(wikimedia_handler), clock=lambda: NOW,
-    )
-    gateways.append(wikimedia)
-
-    def cache_grant(source_id, now):
-        return CacheGrant(source_id, "offline-fixture-cache-v1", now + timedelta(hours=1),
-                          max_fresh_seconds=600, max_stale_seconds=1200,
-                          max_retention_seconds=1800, allowed=True)
-
-    source_handlers = D5SourceHandlers(
-        query_collectors=collectors, wikimedia=wikimedia, plan=DEFAULT_QUERY_PLAN,
-        limits=CollectionLimits(max_queries=1, max_pages_per_query=1, max_requests=1),
-        observation_date=lambda: NOW.date(), shared_cache=SharedCache(store),
-        resolve_cache_grant=cache_grant, utcnow=lambda: NOW,
-    )
-    handlers = source_handlers.build()
-
-    def checkpoint_grant(source_id, now):
-        return CheckpointGrant(source_id, "SYNTHETIC", "offline-fixture-v1",
-                               now + timedelta(hours=1), 300, True)
-
-    worker = DistributedFetchWorker(
-        admission, handlers=handlers, resolve_grant=checkpoint_grant, utcnow=lambda: NOW
-    )
-    service = DistributedPublicFetch(admission, worker, resolve_grant=checkpoint_grant,
-                                    utcnow=lambda: NOW)
-    service.cache_only_handlers = source_handlers.build_cache_only()
-    service.d5_source_handlers = source_handlers
-    return service, gateways, calls
 
 
 class OfflineFixtureAdapter:
@@ -206,7 +112,7 @@ class PublicFetchApiTests(unittest.IsolatedAsyncioTestCase):
             headers={"Content-Type": "application/json", **(headers or self.headers(key))},
         )
 
-    async def test_anonymous_capabilities_are_safe_and_describe_all_sources(self):
+    async def test_anonymous_capabilities_list_only_active_bulk_sources(self):
         response = await self.client.get("/api/v1/capabilities")
 
         self.assertEqual(response.status_code, 200)
@@ -218,27 +124,18 @@ class PublicFetchApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(value["query_plan"]["id"], "demo-us-en")
         self.assertEqual(
             {source["source_id"] for source in value["sources"]},
-            {WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID},
+            {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID},
         )
         sources = {source["source_id"]: source for source in value["sources"]}
         self.assertEqual(sources[WIKIMEDIA_SOURCE_ID]["adapter_status"], "IMPLEMENTED")
         self.assertEqual(sources[WIKIMEDIA_SOURCE_ID]["live_verification_status"], "LOCAL_LIVE_VERIFIED")
-        youtube = sources[YOUTUBE_SOURCE_ID]
-        self.assertEqual(youtube["adapter_status"], "IMPLEMENTED_OFFLINE_VERIFIED")
-        self.assertEqual(youtube["supported_data_modes"], ["LIVE"])
-        self.assertEqual(youtube["approval_status"], "PENDING_LIVE_APPROVAL")
-        self.assertEqual(youtube["configuration_status"], "NOT_CONFIGURED")
-        self.assertEqual(youtube["live_verification_status"], "NOT_VERIFIED")
-        self.assertFalse(youtube["enabled_for_current_operation"])
-        workflow = value["youtube_workflow"]
-        self.assertEqual(workflow["policy_status"], "APPROVED")
-        self.assertEqual(workflow["policy_version"], "d6-youtube-v2")
-        self.assertTrue(workflow["policy_agreement_required"])
-        self.assertEqual(workflow["approval_status"], "PENDING_LIVE_APPROVAL")
-        self.assertEqual(workflow["live_host_status"], "NOT_DESIGNATED")
-        for source_id in (GOOGLE_SOURCE_ID, BING_SOURCE_ID):
-            self.assertEqual(sources[source_id]["approval_status"], "PENDING_APPROVAL")
-            self.assertFalse(sources[source_id]["enabled_for_current_operation"])
+        self.assertNotIn("youtube_workflow", value)
+        self.assertNotIn("youtube_quota", value)
+        self.assertEqual(sources[GOOGLE_SOURCE_ID]["approval_status"],
+                         "PENDING_LIVE_ACCEPTANCE")
+        self.assertFalse(sources[GOOGLE_SOURCE_ID]["enabled_for_current_operation"])
+        self.assertNotIn(BING_SOURCE_ID, sources)
+        self.assertNotIn(YOUTUBE_SOURCE_ID, sources)
         self.assertEqual(value["query_plan"]["request_budget_per_source"], 1)
         self.assertNotIn("Authorization", response.text)
         self.assertNotIn("password", response.text.lower())
@@ -383,29 +280,6 @@ class PublicFetchApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(distributed.asserted_options, (True, False))
         self.assertEqual(calls, [("cache-only-fetch", [], True, True)])
 
-    async def test_wikimedia_and_youtube_cache_misses_never_reach_providers(self):
-        with tempfile.TemporaryDirectory() as directory:
-            service, _gateways, calls = distributed_cached_fixture_service(
-                str(Path(directory) / "cache-only-sources.sqlite")
-            )
-            provider_collect_calls = []
-
-            async def forbidden_collect():
-                provider_collect_calls.append("called")
-                raise AssertionError("cache-only miss must not invoke collection")
-
-            for source_id in (WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID):
-                result = await service.d5_source_handlers._with_cache(
-                    source_id,
-                    SimpleNamespace(request_metadata={"cache_only": True}),
-                    forbidden_collect,
-                )
-                self.assertEqual(result["status"], "UNAVAILABLE")
-                self.assertEqual(result["error_code"], "CACHE_ONLY_MISS")
-                self.assertEqual(result["provider_request_count"], 0)
-                self.assertEqual(calls[source_id], 0)
-            self.assertEqual(provider_collect_calls, [])
-
     async def test_origin_host_and_forwarded_headers_are_not_trusted(self):
         wrong_origin = await self.post_fetch(
             headers={**self.headers(), "Origin": "https://attacker.invalid"}
@@ -485,67 +359,6 @@ class PublicFetchApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(retained_status.status_code, 200)
         self.assertNotIn("api_key", status.text.lower())
         self.assertNotIn("Authorization", capabilities.text)
-
-    async def test_public_api_worker_quota_queue_and_shared_cache_run_together(self):
-        state_path = str(Path(self.tmp.name) / "distributed-cache.sqlite")
-        service, gateways, calls = distributed_cached_fixture_service(state_path)
-        app = create_app(
-            settings=Settings.from_environment(TEST_ENV),
-            storage=FakeStorage(), adapter_factory=OfflineFixtureAdapter,
-            lock_path=str(Path(self.tmp.name) / "distributed-cache.lock"),
-            distributed_public_fetch=service,
-        )
-        try:
-            async with app.router.lifespan_context(app):
-                async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
-                ) as client:
-                    first = await client.post(
-                        "/api/v1/fetches", content="{}", headers={
-                            "Content-Type": "application/json", "Origin": "http://127.0.0.1",
-                            "Idempotency-Key": "combined-api-cache-fetch-0001",
-                        },
-                    )
-                    self.assertEqual(first.status_code, 202)
-                    first_status = await client.get(first.json()["status_url"])
-                    self.assertEqual(first_status.status_code, 200, first_status.text)
-                    self.assertEqual(first_status.json()["status"], "PARTIAL")
-                    self.assertTrue(all(row["status"] in {"SUCCESS", "PARTIAL"}
-                                        for row in first_status.json()["sources"]))
-                    first_calls = dict(calls)
-                    self.assertEqual(set(first_calls.values()), {1})
-
-                    second = await client.post(
-                        "/api/v1/fetches", content="{}", headers={
-                            "Content-Type": "application/json", "Origin": "http://127.0.0.1",
-                            "Idempotency-Key": "combined-api-cache-fetch-0002",
-                        },
-                    )
-                    self.assertEqual(second.status_code, 202)
-                    second_status = await client.get(second.json()["status_url"])
-                    self.assertEqual(second_status.status_code, 200)
-                    self.assertTrue(all(row["delivery_state"] == "CACHED"
-                                        for row in second_status.json()["sources"]))
-                    self.assertTrue(all(row["data_mode"] == "SYNTHETIC"
-                                        for row in second_status.json()["sources"]))
-                    discovery = second_status.json()["discovery"]
-                    self.assertEqual(discovery["status"], "INSUFFICIENT_EVIDENCE")
-                    self.assertEqual(discovery["data_mode"], "SYNTHETIC")
-                    self.assertGreater(discovery["candidate_count"], 0)
-                    evidence = [entry for candidate in discovery["candidates"]
-                                for entry in candidate["evidence"]]
-                    self.assertTrue(evidence)
-                    self.assertEqual({entry["data_mode"] for entry in evidence}, {"SYNTHETIC"})
-                    self.assertEqual({entry["delivery_mode"] for entry in evidence}, {"CACHED"})
-                    self.assertTrue(all(
-                        assessment["classification"] == "INSUFFICIENT_EVIDENCE"
-                        for candidate in discovery["candidates"]
-                        for assessment in candidate["assessments"]
-                    ))
-                    self.assertEqual(calls, first_calls)
-        finally:
-            for gateway in gateways:
-                await gateway.aclose()
 
     async def test_distributed_fetch_injection_cannot_enable_read_only_or_live(self):
         state_path = str(Path(self.tmp.name) / "read-only-distributed.sqlite")

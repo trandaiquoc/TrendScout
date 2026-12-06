@@ -7,9 +7,8 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-import httpx
 from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -28,10 +27,8 @@ from app.main import (
 )
 from app.normal_wikimedia_live_policy import GOOGLE_STATE_KEY, normal_google_live_policy
 from app.orchestration.normal_google_live_composition import (
-    _matches_postgres_previous_policy,
     _prepare_postgres_runtime,
-    _serpapi_account_evidence_status,
-    _should_run_youtube_retention_cleanup,
+    _should_run_startup_retention_cleanup,
     normal_google_live_composition,
 )
 from app.orchestration.postgres_live_composition import postgres_live_composition
@@ -39,7 +36,6 @@ from app.orchestration.vercel_postgres_read_composition import vercel_postgres_r
 from app.scheduling.postgres import PostgresScheduleStore
 from app.settings import Settings
 from app.sources.catalog import GOOGLE_SOURCE_ID, SOURCE_CAPABILITIES
-from app.sources.serpapi.account import SerpApiAccountClient
 from app.storage.postgres_analysis import PostgresAnalysisStorage
 from app.storage.postgres_atomic_state import PostgresAtomicStateStore
 from app.storage.postgres_connection import postgres_connection
@@ -76,9 +72,9 @@ def _seed_cutover_readiness(connection, environment, schema, *, now):
         rss_daily_budget=google.rss_daily_budget,
         rss_monthly_budget=google.rss_monthly_budget,
         fetch_starts_per_hour=google.fetch_starts_per_hour,
-        bing_enabled=google.paid_bing_approved,
+        bing_enabled=False,
         bing_daily_budget=google.bing_daily_budget,
-        youtube_enabled=True,
+        youtube_enabled=False,
     )
     store = PostgresAtomicStateStore(environment, schema=schema)
     admission = PublicAdmission(
@@ -129,9 +125,9 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
             rss_daily_budget=settings.rss_daily_budget,
             rss_monthly_budget=settings.rss_monthly_budget,
             fetch_starts_per_hour=settings.fetch_starts_per_hour,
-            bing_enabled=settings.paid_bing_approved,
+            bing_enabled=False,
             bing_daily_budget=settings.bing_daily_budget,
-            youtube_enabled=True,
+            youtube_enabled=False,
         )
         admission = PublicAdmission(
             MemoryAtomicStore(), policy, state_key=GOOGLE_STATE_KEY,
@@ -145,7 +141,7 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["starts"], [])
         self.assertTrue(state["policy_migration_audit"][-1]["unknown_quota_status_preserved"])
         admission.initialize_operational_state(now=now)
-        expected_unknown_pools = {"serpapi", "wikimedia", "youtube", "youtube_other"}
+        expected_unknown_pools = {"serpapi", "wikimedia"}
         self.assertEqual(
             admission.quota_unknown_pools(
                 source_ids=tuple(sorted(policy.enabled_sources)), now=now,
@@ -160,36 +156,6 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                 authorization_note="GOAL_AUTHORIZED_UNKNOWN_QUOTA_REBIND_V1", now=now,
             )
         self.assertEqual(denied.exception.code, "POLICY_MIGRATION_UNSAFE")
-
-    def test_owner_youtube_policy_matching_skips_predecessors_without_youtube(self):
-        settings = GoogleLiveSettings()
-
-        def policy(youtube_enabled):
-            return normal_google_live_policy(
-                serpapi_daily_budget=settings.serpapi_daily_budget,
-                serpapi_monthly_budget=settings.serpapi_monthly_budget,
-                rss_daily_budget=settings.rss_daily_budget,
-                rss_monthly_budget=settings.rss_monthly_budget,
-                fetch_starts_per_hour=settings.fetch_starts_per_hour,
-                bing_enabled=settings.paid_bing_approved,
-                bing_daily_budget=settings.bing_daily_budget,
-                youtube_enabled=youtube_enabled,
-            )
-
-        disabled = policy(False)
-        self.assertFalse(_matches_postgres_previous_policy(
-            object(), disabled, "irrelevant", youtube_manual_live=True,
-        ))
-
-        store = SimpleNamespace(transact=lambda _key, operation: operation({}))
-        enabled = policy(True)
-        digest = PublicAdmission(
-            store, enabled, state_key=GOOGLE_STATE_KEY,
-            owner_manual_youtube_live=True, require_quota_evidence=True,
-        ).policy_digest
-        self.assertTrue(_matches_postgres_previous_policy(
-            store, enabled, digest, youtube_manual_live=True,
-        ))
 
     def test_capability_get_validates_postgres_without_initializing_source_rows(self):
         environment = {"DATABASE_URL": "masked"}
@@ -219,53 +185,23 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
         initialize.assert_called_once_with(environment, schema="trendscout")
         verify.assert_not_called()
 
-    def test_capability_reads_skip_startup_youtube_retention_cleanup(self):
-        self.assertFalse(_should_run_youtube_retention_cleanup(
+    def test_capability_reads_skip_startup_retention_cleanup(self):
+        self.assertFalse(_should_run_startup_retention_cleanup(
             preserve_expired_data=False, uses_firestore=False,
             capability_metadata_request=True,
         ))
-        self.assertTrue(_should_run_youtube_retention_cleanup(
+        self.assertTrue(_should_run_startup_retention_cleanup(
             preserve_expired_data=False, uses_firestore=False,
             capability_metadata_request=False,
         ))
-        self.assertFalse(_should_run_youtube_retention_cleanup(
+        self.assertFalse(_should_run_startup_retention_cleanup(
             preserve_expired_data=True, uses_firestore=False,
             capability_metadata_request=False,
         ))
-        self.assertFalse(_should_run_youtube_retention_cleanup(
+        self.assertFalse(_should_run_startup_retention_cleanup(
             preserve_expired_data=False, uses_firestore=True,
             capability_metadata_request=False,
         ))
-
-    def test_capability_reads_skip_serpapi_account_evidence_preflight(self):
-        admission = SimpleNamespace(
-            serpapi_account_evidence_needed=Mock(
-                side_effect=AssertionError("capability reads must remain provider-free")
-            )
-        )
-
-        result = _serpapi_account_evidence_status(
-            admission, now=datetime.now(timezone.utc),
-            capability_metadata_request=True,
-        )
-
-        self.assertEqual(result, (False, False))
-        admission.serpapi_account_evidence_needed.assert_not_called()
-
-    def test_invalid_serpapi_account_evidence_does_not_abort_runtime_composition(self):
-        admission = SimpleNamespace(
-            serpapi_account_evidence_needed=Mock(
-                side_effect=AdmissionDenied("STATE_INVALID")
-            )
-        )
-
-        result = _serpapi_account_evidence_status(
-            admission, now=datetime.now(timezone.utc),
-            capability_metadata_request=False,
-        )
-
-        self.assertEqual(result, (False, True))
-        admission.serpapi_account_evidence_needed.assert_called_once()
 
     async def test_lightweight_read_composition_constructs_only_collection_store(self):
         store = object()
@@ -411,20 +347,11 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                 yield facade
 
         safe_provider_environment = {
-            "SERPAPI_API_KEY": "",
-            "YOUTUBE_API_KEY": "",
             "GROQ_API_KEY": "",
             "CLOUDFLARE_ACCOUNT_ID": "",
             "CLOUDFLARE_API_TOKEN": "",
             "TRENDSCOUT_AI_ENABLED": "false",
             "TRENDSCOUT_AI_DATA_PROFILE": "PUBLIC_DATA",
-            "TREND_SCOUT_GOOGLE_TRENDS_APPROVED": "false",
-            "TREND_SCOUT_GOOGLE_RSS_APPROVED": "false",
-            "TREND_SCOUT_GOOGLE_SERP_APPROVED": "false",
-            "TREND_SCOUT_BING_SERP_APPROVED": "false",
-            "TREND_SCOUT_SERPAPI_BING_POLICY_MIGRATION_APPROVED": "false",
-            "TREND_SCOUT_SERPAPI_ACCOUNT_API_APPROVED": "false",
-            "TREND_SCOUT_YOUTUBE_LIVE_APPROVED": "false",
             "TREND_SCOUT_SCHEDULER_ENABLED": "false",
             "TREND_SCOUT_POSTGRES_SCHEMA": schema,
         }
@@ -640,90 +567,6 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                         sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(namespace)
                     )
 
-    async def test_unknown_serpapi_cycle_is_reconciled_by_account_api_without_search(self):
-        url = os.environ.get("TRENDSCOUT_TEST_POSTGRES_URL")
-        if not url:
-            self.skipTest("TRENDSCOUT_TEST_POSTGRES_URL is not configured")
-        environment = {"DATABASE_URL": url, "DATABASE_URL_UNPOOLED": url}
-        schema = "ts_test_" + uuid.uuid4().hex
-        created = False
-        account_requests = []
-
-        async def account_handler(request):
-            account_requests.append(request.url.path)
-            return httpx.Response(
-                200,
-                headers={"Content-Type": "application/json"},
-                json={
-                    "account_status": "Active",
-                    "searches_per_month": 250,
-                    "plan_searches_left": 208,
-                    "total_searches_left": 208,
-                    "this_month_usage": 42,
-                    "this_hour_searches": 0,
-                    "account_rate_limit_per_hour": 250,
-                    "plan_renewal_date": "2026-12-11",
-                },
-            )
-
-        account_client = SerpApiAccountClient.offline_fixture(
-            "offline-account-key", transport=httpx.MockTransport(account_handler),
-            clock=lambda: datetime(2026, 11, 26, 8, 5, tzinfo=timezone.utc),
-        )
-
-        async def fake_controlled_network(_cls, _key, **_kwargs):
-            return account_client
-
-        with postgres_connection(environment, direct=True) as connection:
-            connection.autocommit = True
-            try:
-                apply_migrations(connection, schema=schema)
-                created = True
-                with patch.object(
-                    SerpApiAccountClient,
-                    "controlled_network",
-                    classmethod(fake_controlled_network),
-                ):
-                    async with normal_google_live_composition(
-                        user_agent="TrendScoutTest/1.0 (https://example.invalid)",
-                        google_settings=GoogleLiveSettings(account_api_approved=True),
-                        credential_provider=type(
-                            "OfflineCredentials", (),
-                            {"resolve": lambda self, reference:
-                             "offline-serpapi-key" if reference == "SERPAPI_API_KEY" else None},
-                        )(),
-                        postgres_environment=environment,
-                        postgres_schema=schema,
-                        utcnow=lambda: datetime(2026, 11, 26, 8, 5, tzinfo=timezone.utc),
-                    ) as facade:
-                        state = facade.admission.store.read_many(
-                            [GOOGLE_STATE_KEY]
-                        )[GOOGLE_STATE_KEY]
-                        self.assertEqual(facade.google_account_quota_state["status"], "AVAILABLE")
-                        self.assertEqual(
-                            state["quota"]["serpapi:cycle:2026-12-11"],
-                            {"requests": 42, "cost": 42},
-                        )
-                        self.assertEqual(
-                            state["quota_verification"]["serpapi"]["monthly"]["status"],
-                            "VERIFIED",
-                        )
-                        self.assertEqual(
-                            state["quota_verification"]["serpapi"]["daily"]["status"],
-                            "UNKNOWN",
-                        )
-                        self.assertFalse(facade.normal_bing_live)
-                        self.assertFalse(facade.normal_youtube_live)
-                await_account_close = account_client.aclose()
-                if hasattr(await_account_close, "__await__"):
-                    await await_account_close
-                self.assertEqual(account_requests, ["/account.json"])
-            finally:
-                if created:
-                    connection.execute(
-                        sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema))
-                    )
-
     async def test_empty_postgres_fresh_start_serves_empty_reads_and_blocks_live_fetch(self):
         url = os.environ.get("TRENDSCOUT_TEST_POSTGRES_URL")
         if not url:
@@ -745,18 +588,9 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
         })
         safe_provider_environment = {
             "VERCEL": "1",
-            "SERPAPI_API_KEY": "",
-            "YOUTUBE_API_KEY": "",
             "GROQ_API_KEY": "",
             "CLOUDFLARE_ACCOUNT_ID": "",
             "CLOUDFLARE_API_TOKEN": "",
-            "TREND_SCOUT_GOOGLE_TRENDS_APPROVED": "false",
-            "TREND_SCOUT_GOOGLE_RSS_APPROVED": "false",
-            "TREND_SCOUT_GOOGLE_SERP_APPROVED": "false",
-            "TREND_SCOUT_BING_SERP_APPROVED": "false",
-            "TREND_SCOUT_SERPAPI_BING_POLICY_MIGRATION_APPROVED": "false",
-            "TREND_SCOUT_SERPAPI_ACCOUNT_API_APPROVED": "false",
-            "TREND_SCOUT_YOUTUBE_LIVE_APPROVED": "false",
             "TREND_SCOUT_SCHEDULER_ENABLED": "false",
         }
 
@@ -1064,18 +898,9 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                 }
                 local_settings = Settings.from_environment(local_settings_environment)
                 local_provider_environment = {
-                    "SERPAPI_API_KEY": "",
-                    "YOUTUBE_API_KEY": "",
                     "GROQ_API_KEY": "",
             "CLOUDFLARE_ACCOUNT_ID": "",
             "CLOUDFLARE_API_TOKEN": "",
-                    "TREND_SCOUT_GOOGLE_TRENDS_APPROVED": "false",
-                    "TREND_SCOUT_GOOGLE_RSS_APPROVED": "false",
-                    "TREND_SCOUT_GOOGLE_SERP_APPROVED": "false",
-                    "TREND_SCOUT_BING_SERP_APPROVED": "false",
-                    "TREND_SCOUT_SERPAPI_BING_POLICY_MIGRATION_APPROVED": "false",
-                    "TREND_SCOUT_SERPAPI_ACCOUNT_API_APPROVED": "false",
-                    "TREND_SCOUT_YOUTUBE_LIVE_APPROVED": "false",
                     "TREND_SCOUT_SCHEDULER_ENABLED": "false",
                     "TREND_SCOUT_POSTGRES_SCHEMA": schema,
                 }
@@ -1136,9 +961,9 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                     rss_daily_budget=google.rss_daily_budget,
                     rss_monthly_budget=google.rss_monthly_budget,
                     fetch_starts_per_hour=google.fetch_starts_per_hour,
-                    bing_enabled=google.paid_bing_approved,
+                    bing_enabled=False,
                     bing_daily_budget=google.bing_daily_budget,
-                    youtube_enabled=True,
+                    youtube_enabled=False,
                 )
                 # Vercel PostgreSQL composition migrates the durable policy to
                 # the configured 600-second job lifetime during this test.
@@ -1160,18 +985,9 @@ class PostgresLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                 })
                 with patch.dict(os.environ, {
                     "VERCEL": "1",
-                    "SERPAPI_API_KEY": "",
-                    "YOUTUBE_API_KEY": "",
                     "GROQ_API_KEY": "",
             "CLOUDFLARE_ACCOUNT_ID": "",
             "CLOUDFLARE_API_TOKEN": "",
-                    "TREND_SCOUT_GOOGLE_TRENDS_APPROVED": "false",
-                    "TREND_SCOUT_GOOGLE_RSS_APPROVED": "false",
-                    "TREND_SCOUT_GOOGLE_SERP_APPROVED": "false",
-                    "TREND_SCOUT_BING_SERP_APPROVED": "false",
-                    "TREND_SCOUT_SERPAPI_BING_POLICY_MIGRATION_APPROVED": "false",
-                    "TREND_SCOUT_SERPAPI_ACCOUNT_API_APPROVED": "false",
-                    "TREND_SCOUT_YOUTUBE_LIVE_APPROVED": "false",
                     "TREND_SCOUT_SCHEDULER_ENABLED": "false",
                 }, clear=False):
                     vercel_app = create_app(

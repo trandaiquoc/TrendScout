@@ -2,12 +2,9 @@
 import base64
 import json
 import os
-import sys
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from types import ModuleType
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs
 
@@ -49,17 +46,6 @@ def vercel_oidc_token(*, issuer=VERCEL_OIDC_ISSUER, audience=VERCEL_OIDC_TOKEN_A
     return f'{header}.{encode(claims)}.synthetic-signature'
 
 
-def dashboard_bundle_module():
-    public = Path(__file__).resolve().parents[2] / 'Frontend' / 'public'
-    module = ModuleType('app.dashboard_assets')
-    module.ASSETS = {
-        path.relative_to(public).as_posix(): path.read_bytes()
-        for path in sorted(public.rglob('*'))
-        if path.is_file() and not any(part.startswith('.') for part in path.relative_to(public).parts)
-    }
-    return module
-
-
 class ReadOnlyTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_paths_protection_and_no_recovery(self):
         storage = FakeStorage()
@@ -70,34 +56,32 @@ class ReadOnlyTests(unittest.IsolatedAsyncioTestCase):
              patch('app.main.HostRunLock', side_effect=AssertionError('must not create lock')), \
              patch('app.main.RunService', side_effect=AssertionError('must not start runs')):
             app = create_app(storage=storage, read_only=True, read_storage_factory=factory)
-            with patch.dict(sys.modules, {'app.dashboard_assets': dashboard_bundle_module()}):
-                async with app.router.lifespan_context(app):
-                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-                        self.assertEqual((await client.get('/')).status_code, 200)
-                        self.assertEqual((await client.get('/api/health')).status_code, 200)
-                        self.assertEqual((await client.get('/api/runs/' + RUN)).status_code, 401)
-                        self.assertEqual((await client.get('/api/v1/capabilities')).status_code, 200)
-                        for path in ['/', '/keywords', '/products', '/collections/collection-a',
-                                     '/sources/google_web_serp', '/app.js', '/styles.css',
-                                     '/modules/api.js', '/modules/i18n/en.js']:
-                            response = await client.get(path)
-                            self.assertEqual(response.status_code, 200, path)
-                        self.assertEqual((await client.post('/api/runs', headers={'Authorization': AUTH})).status_code, 405)
-                        self.assertEqual((await client.post('/api/v1/fetches', content='{}')).status_code, 405)
-                        for path in ['/api/runs/' + RUN, '/api/runs/' + RUN + '/keywords']:
-                            response = await client.get(path, headers={'Authorization': AUTH})
-                            self.assertEqual(response.status_code, 200, path)
-                            self.assertEqual(response.headers['cache-control'], 'no-store')
-                        self.assertEqual((await client.get('/api/runs/' + RUN, headers={'Authorization': 'Basic invalid'})).status_code, 401)
-                        self.assertEqual((await client.get('/AGENTS.md')).status_code, 404)
-                        self.assertEqual((await client.get('/dashboard/AGENTS.md', follow_redirects=False)).status_code, 308)
-                        self.assertEqual((await client.get('/modules/../app/main.py')).status_code, 404)
-                        self.assertTrue((await client.get('/api/config')).json()['read_only'])
+            async with app.router.lifespan_context(app):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+                    self.assertEqual((await client.get('/')).status_code, 200)
+                    self.assertEqual((await client.get('/api/health')).status_code, 200)
+                    self.assertEqual((await client.get('/api/runs/' + RUN)).status_code, 401)
+                    self.assertEqual((await client.get('/api/v1/capabilities')).status_code, 200)
+                    for path in ['/', '/keywords', '/products', '/collections/collection-a',
+                                 '/sources/google_web_serp', '/app.js', '/styles.css',
+                                 '/modules/api.js', '/modules/i18n/en.js']:
+                        response = await client.get(path)
+                        self.assertEqual(response.status_code, 200, path)
+                    self.assertEqual((await client.post('/api/runs', headers={'Authorization': AUTH})).status_code, 405)
+                    self.assertEqual((await client.post('/api/v1/fetches', content='{}')).status_code, 405)
+                    for path in ['/api/runs/' + RUN, '/api/runs/' + RUN + '/keywords']:
+                        response = await client.get(path, headers={'Authorization': AUTH})
+                        self.assertEqual(response.status_code, 200, path)
+                        self.assertEqual(response.headers['cache-control'], 'no-store')
+                    self.assertEqual((await client.get('/api/runs/' + RUN, headers={'Authorization': 'Basic invalid'})).status_code, 401)
+                    self.assertEqual((await client.get('/AGENTS.md')).status_code, 404)
+                    self.assertEqual((await client.get('/dashboard/AGENTS.md', follow_redirects=False)).status_code, 308)
+                    self.assertEqual((await client.get('/modules/../app/main.py')).status_code, 404)
+                    self.assertTrue((await client.get('/api/config')).json()['read_only'])
 
     async def test_vercel_shared_mode_is_writable_but_legacy_run_reads_fail_closed(self):
         read_storage_factory = Mock(side_effect=AssertionError('private storage read'))
-        with patch.dict(os.environ, {'VERCEL': '1'}, clear=True), \
-             patch.dict(sys.modules, {'app.dashboard_assets': dashboard_bundle_module()}):
+        with patch.dict(os.environ, {'VERCEL': '1'}, clear=True):
             app = create_app(read_storage_factory=read_storage_factory)
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:

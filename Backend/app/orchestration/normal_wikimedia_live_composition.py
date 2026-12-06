@@ -16,8 +16,7 @@ from app.jobs.source_checkpoints import CheckpointGrant
 from app.normal_wikimedia_live_policy import POLICY_VERSION, STATE_KEY, normal_wikimedia_live_policy
 from app.orchestration.distributed_public_fetch import DistributedPublicFetch
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID
-from app.sources.guarded_collector import CollectionLimits
-from app.sources.live_gateway import SourceApproval
+from app.sources.gateway_contracts import SourceApproval
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.wikimedia.live_gateway import WikimediaTopPageGateway
 from app.storage.local_file_security import secure_private_directory
@@ -177,15 +176,8 @@ async def normal_wikimedia_live_composition(*, user_agent,
                                     now + timedelta(minutes=15), POLICY_VERSION),)
 
         source_handlers = D5SourceHandlers(
-            query_collectors={
-                "google_web_serp": None,
-                "bing_web_serp": None,
-                "youtube_video_search": None,
-            },
             wikimedia=wiki,
             plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(max_queries=1, max_pages_per_query=1,
-                max_requests=3, max_retries_per_page=0, deadline_seconds=60),
             observation_date=lambda: (utcnow().astimezone(timezone.utc) - timedelta(days=2)).date(),
             shared_cache=cache,
             resolve_cache_grant=resolve_cache_grant,

@@ -1,1 +1,0 @@
-"""Google SERP offline adapter."""

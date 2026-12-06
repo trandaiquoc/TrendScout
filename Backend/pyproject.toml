@@ -60,10 +60,6 @@ local-runtime = [
     "click==8.5.1",
     "uvicorn==0.54.0",
 ]
-legacy-local-embeddings = [
-    "fastembed==0.9.1",
-]
-
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["app*"]

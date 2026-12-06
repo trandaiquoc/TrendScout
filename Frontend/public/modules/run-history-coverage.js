@@ -44,18 +44,20 @@ export function extractRunSourceCoverage(item) {
     const coverage = source?.coverage && typeof source.coverage === 'object'
       ? source.coverage : {};
     const sourceId = typeof source?.source_id === 'string' ? source.source_id : '';
-    const acceptedQueries = sourceId === 'youtube_video_search' && Array.isArray(coverage.queries)
-      ? coverage.queries.map(query => count(query?.accepted)).filter(value => value !== null)
-      : [];
-    const rejectedQueries = sourceId === 'youtube_video_search' && Array.isArray(coverage.queries)
-      ? coverage.queries.map(query => count(query?.rejected)) : [];
+    const googleProviders = coverage.providers && typeof coverage.providers === 'object'
+      ? coverage.providers : {};
+    const googleBigQuery = googleProviders.google_bigquery
+      && typeof googleProviders.google_bigquery === 'object' ? googleProviders.google_bigquery : {};
+    const googleRSS = googleProviders.google_trends_rss
+      && typeof googleProviders.google_trends_rss === 'object' ? googleProviders.google_trends_rss : {};
+    const googleKeywordCounts = googleBigQuery.unique_keywords
+      && typeof googleBigQuery.unique_keywords === 'object' ? googleBigQuery.unique_keywords : {};
     const sourceCoverage = {
       sourceId,
       status: typeof source?.status === 'string' ? source.status : 'UNKNOWN',
       providerReturnedRecords: firstCount(
         coverage.provider_returned_records,
         coverage.item_count,
-        ...(acceptedQueries.length ? [acceptedQueries.reduce((sum, value) => sum + value, 0)] : []),
       ),
       retainedRecords: firstCount(
         coverage.accepted_records,
@@ -64,54 +66,45 @@ export function extractRunSourceCoverage(item) {
       rejectedRecords: firstCount(
         coverage.rejected_records,
         coverage.rejected,
-        ...(rejectedQueries.length && rejectedQueries.every(value => value !== null)
-          ? [rejectedQueries.reduce((sum, value) => sum + value, 0)] : []),
       ),
       omittedRecords: firstCount(
         coverage.explicitly_omitted_records,
         coverage.records_omitted_storage_limit,
       ),
-      googleDiscoveryMode: sourceId === 'google_web_serp'
-        && ['SERPAPI_TRENDING_NOW', 'RSS_LIMITED_DISCOVERY'].includes(coverage.discovery_mode)
-        ? coverage.discovery_mode : null,
-      googleCandidateCount: sourceId === 'google_web_serp'
-        ? count(coverage.trending_candidate_count) : null,
-      googleDistinctKeywordCount: sourceId === 'google_web_serp'
-        ? count(coverage.distinct_keyword_count) : null,
-      googleVerifiedCount: sourceId === 'google_web_serp'
-        ? count(coverage.serp_verified_candidate_count) : null,
-      googleProviderDataAt: sourceId === 'google_web_serp'
-        && typeof coverage.provider_data_at === 'string' ? coverage.provider_data_at : null,
-      googleFetchedAt: sourceId === 'google_web_serp'
-        && typeof coverage.fetched_at === 'string' ? coverage.fetched_at : null,
+      googleTopTermsCount: sourceId === 'google_trends_bulk'
+        ? count(googleKeywordCounts.google_trends_top_terms) : null,
+      googleRisingTermsCount: sourceId === 'google_trends_bulk'
+        ? count(googleKeywordCounts.google_trends_top_rising_terms) : null,
+      googleSnapshotRefreshDate: sourceId === 'google_trends_bulk'
+        && typeof googleBigQuery.refresh_date === 'string' ? googleBigQuery.refresh_date : null,
+      googleObservationWeek: sourceId === 'google_trends_bulk'
+        && typeof googleBigQuery.observation_week === 'string' ? googleBigQuery.observation_week : null,
+      googleRSSKeywordCount: sourceId === 'google_trends_bulk'
+        ? count(googleRSS.unique_keywords) : null,
+      googleRSSProviderDataAt: sourceId === 'google_trends_bulk'
+        && typeof googleRSS.provider_data_at === 'string' ? googleRSS.provider_data_at : null,
+      googleRSSFetchedAt: sourceId === 'google_trends_bulk'
+        && typeof googleRSS.fetched_at === 'string' ? googleRSS.fetched_at : null,
+      googleProviderRequestCount: sourceId === 'google_trends_bulk'
+        ? count(coverage.provider_request_count) : null,
       deliveryState: (['SUCCESS', 'PARTIAL'].includes(source?.status)
         && ['FRESH', 'CACHED', 'STALE_CACHE'].includes(source?.delivery_state)
         || source?.status === 'UNAVAILABLE' && source?.delivery_state === 'NOT_ELIGIBLE')
         ? source.delivery_state : null,
       sourceFetchedAt: [coverage.source_fetched_at, coverage.fetched_at,
-        coverage.provider_data_at, coverage.cache_fetched_at]
+        coverage.provider_data_at, coverage.cache_fetched_at,
+        googleRSS.fetched_at]
         .find(value => typeof value === 'string' && !Number.isNaN(Date.parse(value))) || null,
       cacheDeliveryAt: typeof coverage.cache_delivery_at === 'string'
         && !Number.isNaN(Date.parse(coverage.cache_delivery_at))
         ? coverage.cache_delivery_at : null,
       providerMethod: typeof coverage.provider_method === 'string' ? coverage.provider_method : null,
-      query: sourceId === 'youtube_video_search' && Array.isArray(coverage.queries)
-        ? coverage.queries.map(query => typeof query?.original_query === 'string'
-          ? query.original_query : null).filter(Boolean).join(' · ') || null : null,
+      query: typeof coverage.query === 'string' ? coverage.query : null,
       queryScopes: Array.isArray(coverage.query_scopes)
         ? coverage.query_scopes.filter(value => typeof value === 'string') : [],
       marketFilter: typeof coverage.market_filter === 'string' ? coverage.market_filter : null,
       languageFilter: typeof coverage.language_filter === 'string' ? coverage.language_filter : null,
     };
-    if (sourceId === 'youtube_video_search'
-        && (coverage.sample_limit_reached === true
-          || Array.isArray(coverage.queries)
-            && coverage.queries.some(query => query?.sample_limit_reached === true))) {
-      sourceCoverage.youtubeSampleLimitReached = true;
-    }
-    if (sourceId === 'youtube_video_search' && coverage.stop_reason === 'PAGE_CAP_REACHED') {
-      sourceCoverage.youtubePageCapReached = true;
-    }
     const diagnostic = failureDiagnostic(sourceId, coverage);
     if (diagnostic) sourceCoverage.failureDiagnostic = diagnostic;
     if (typeof source?.error_code === 'string') sourceCoverage.errorCode = source.error_code;

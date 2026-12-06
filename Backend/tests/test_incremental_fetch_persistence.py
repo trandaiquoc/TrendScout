@@ -67,7 +67,7 @@ class IncrementalStore:
         self.status = "FAILED"
 
 
-def test_postgres_persists_source_batches_before_deferred_bing_evidence():
+def test_postgres_persists_current_sources_and_ignores_retired_bing_evidence():
     store = IncrementalStore()
     service = CollectionService(store)
     sources = [
@@ -108,19 +108,16 @@ def test_postgres_persists_source_batches_before_deferred_bing_evidence():
     result = service._process_fetch("incremental-fetch", sources)
 
     assert result["status"] == "COMPLETED"
-    assert len(store.persistence_calls) == 3
+    assert len(store.persistence_calls) == 2
     assert store.persistence_calls[0]["source_evidence_rows"][0]["source_id"] == (
         WIKIMEDIA_SOURCE_ID
     )
     assert store.persistence_calls[0]["records"] == []
     assert store.persistence_calls[1]["source_evidence_rows"] == []
-    assert store.persistence_calls[2]["bing_updates"] == []
-    assert store.persistence_calls[2]["source_evidence_rows"][0]["source_id"] == (
-        BING_SOURCE_ID
-    )
-    assert store.persistence_calls[2]["source_evidence_rows"][0]["keyword_ids"] == (
-        "google-candidate",
-    )
+    assert all(call["bing_updates"] == [] for call in store.persistence_calls)
+    assert all(BING_SOURCE_ID not in {
+        row["source_id"] for row in call["source_evidence_rows"]
+    } for call in store.persistence_calls)
     assert store.snapshots and store.completed
 
 

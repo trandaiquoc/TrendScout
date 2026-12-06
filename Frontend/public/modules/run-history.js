@@ -163,8 +163,6 @@ function renderRunHistoryDetail(item, errorMessage = null) {
         source.failureDiagnostic.exceptionClass,
       ].filter(Boolean).join(' · ')}` : null,
       source.providerMethod ? `${t('runs.provider-method')}: ${source.providerMethod}` : null,
-      source.youtubeSampleLimitReached ? t('fetch.youtube-evidence-sample-limit') : null,
-      source.youtubePageCapReached ? t('fetch.youtube-evidence-page-cap') : null,
       source.query ? `${t('runs.source-query')}: ${source.query}` : null,
       source.queryScopes.length ? `${t('runs.source-scope')}: ${source.queryScopes.join(', ')}` : null,
       source.marketFilter ? `${t('runs.source-market')}: ${source.marketFilter}` : null,
@@ -172,17 +170,16 @@ function renderRunHistoryDetail(item, errorMessage = null) {
     ].filter(Boolean).join(' · ');
     return `${localizedSourceName(source.sourceId)}: ${counts || t('common.unavailable')}`;
   }).join(' | ') || t('common.unavailable');
-  const googleSummary=coverage.sources.filter(source=>source.sourceId==='google_web_serp').map(source=>{
-    const mode=source.googleDiscoveryMode==='RSS_LIMITED_DISCOVERY'
-      ? t('fetch.discovery.rss-limited') : source.googleDiscoveryMode==='SERPAPI_TRENDING_NOW'
-        ? t('fetch.discovery.trending-now') : null;
+  const googleSummary=coverage.sources.filter(source=>source.sourceId==='google_trends_bulk').map(source=>{
     return [
-      mode,
-      source.googleCandidateCount==null?null:`${t('runs.google-candidates')}: ${number(source.googleCandidateCount)}`,
-      source.googleDistinctKeywordCount==null?null:`${t('runs.google-distinct')}: ${number(source.googleDistinctKeywordCount)}`,
-      source.googleVerifiedCount==null?null:`${t('runs.google-verified')}: ${number(source.googleVerifiedCount)}`,
-      source.googleProviderDataAt?`${t('runs.google-source-time')}: ${timestamp(source.googleProviderDataAt)}`:null,
-      source.googleFetchedAt?`${t('runs.google-fetched-at')}: ${timestamp(source.googleFetchedAt)}`:null,
+      source.googleTopTermsCount==null?null:`${t('runs.google-top-terms')}: ${number(source.googleTopTermsCount)}`,
+      source.googleRisingTermsCount==null?null:`${t('runs.google-rising-terms')}: ${number(source.googleRisingTermsCount)}`,
+      source.googleSnapshotRefreshDate?`${t('runs.google-refresh-date')}: ${date(source.googleSnapshotRefreshDate)}`:null,
+      source.googleObservationWeek?`${t('runs.google-observation-week')}: ${date(source.googleObservationWeek)}`:null,
+      source.googleRSSKeywordCount==null?null:`${t('runs.google-rss-keywords')}: ${number(source.googleRSSKeywordCount)}`,
+      source.googleRSSProviderDataAt?`${t('runs.google-source-time')}: ${timestamp(source.googleRSSProviderDataAt)}`:null,
+      source.googleRSSFetchedAt?`${t('runs.google-fetched-at')}: ${timestamp(source.googleRSSFetchedAt)}`:null,
+      source.googleProviderRequestCount==null?null:`${t('runs.source-provider-requests')}: ${number(source.googleProviderRequestCount)}`,
       source.deliveryState?`${t('runs.google-delivery')}: ${t(`fetch.delivery.${source.deliveryState}`)}`:null,
     ].filter(Boolean).join(' · ');
   }).filter(Boolean).join(' | ');

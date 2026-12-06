@@ -6,10 +6,12 @@ import unittest
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from app.analysis.keyword_identity import normalize_keyword_text as normalize_keyword
 from app.api.collections import _mode
 from app.collections import embeddings
 from app.collections.entity_context import EntityContext
@@ -24,8 +26,7 @@ from app.collections.service import CollectionService
 from app.collections.store import CollectionStore, fingerprint, keyword_record
 from app.main import create_app
 from app.settings import Settings
-from app.sources.catalog import WIKIMEDIA_SOURCE_ID
-from app.sources.google_trends.trending_now import normalize_keyword
+from app.sources.catalog import GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID
 from app.sources.wikimedia.cleaning_rules import collection_technical_reason
 
 
@@ -793,7 +794,7 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertIn("keyword-identity-nfc-case-preserving-v2",
                       json.loads(first["evidence"])["normalization_provenance"])
 
-    def test_evidence_source_filters_tolerate_malformed_legacy_json_and_return_zero_counts(self):
+    def test_source_filters_tolerate_malformed_legacy_json_without_legacy_diagnostics(self):
         with self.store.connect() as db:
             db.execute("""INSERT INTO keywords(id,keyword,normalized,source,project,observed_at,
                 data_mode,evidence) VALUES(?,?,?,?,?,?,?,?)""",
@@ -803,11 +804,7 @@ class SmartCollectionsTests(unittest.TestCase):
         results = self.store.search_keywords(evidence_source="google_trends")
         overview = self.store.analytics_overview_inputs()
         self.assertEqual(results["total"], 0)
-        self.assertEqual(overview["verification_rows"], {
-            "google_trends_candidates": 0,
-            "google_search_candidates": 0,
-            "bing_search_candidates": 0,
-        })
+        self.assertNotIn("verification_rows", overview)
 
     def test_wikimedia_only_algorithms_and_nested_verification_roles(self):
         wiki_row = {
@@ -818,8 +815,8 @@ class SmartCollectionsTests(unittest.TestCase):
             "views_ceil": 8400, "country_scope": "US", "source_url": "https://wikimedia.org/",
         }
         google_record = {
-            "data_source": "GOOGLE_TRENDS", "provider_id": "google_trends_rss",
-            "transport_id": "google_trends_rss_http", "discovery_mode": "RSS_LIMITED_DISCOVERY",
+            "data_source": "GOOGLE_TRENDS", "provider_id": "google_trends_public_bigquery",
+            "transport_id": "bigquery_rest_and_trends_rss", "discovery_mode": "BULK_SNAPSHOT",
             "canonical_keyword": "Portable Solar Generator",
             "canonical_keyword_identity": hashlib.sha256(
                 normalize_keyword("Portable Solar Generator")[1].encode("utf-8")
@@ -827,16 +824,16 @@ class SmartCollectionsTests(unittest.TestCase):
             "region": "US", "language": "en", "time_window_hours": None,
             "provider_data_at": "2026-11-15T11:55:00+00:00", "provider_created_at": None,
             "fetched_at": "2026-11-15T12:01:00+00:00",
-            "source_url": "https://trends.google.com/trending?geo=US&hl=en-US",
+            "source_url": "https://trends.google.com/trends/",
             "delivery_state": "FRESH", "quality_flags": [],
-            "serp_verification": {"source_id": "google_web_serp", "query_scope": "candidate"},
-            "bing_verification": {"source_id": "bing_web_serp", "query_scope": "candidate"},
+            "google_trends_datasets": {},
+            "google_trends_rss": {"region": "US", "provider_data_at": "2026-11-15T11:55:00+00:00"},
             "trend_clusters": [{"trend_cluster_id": "cluster-1", "started_at": None,
                 "ended_at": None, "active": None, "search_volume": None,
                 "search_volume_display": "20K+", "increase_percentage": None,
                 "categories": None, "related_queries": None}],
         }
-        google_source = [{"source_id": "google_web_serp", "data_mode": "LIVE",
+        google_source = [{"source_id": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
             "status": "SUCCESS", "record_count": 1, "records": [google_record]}]
         with patch.object(embeddings, "embed", side_effect=fake_embed):
             self.service._process_fetch("source-role-mix", [*live_source([wiki_row]), *google_source])
@@ -845,11 +842,11 @@ class SmartCollectionsTests(unittest.TestCase):
             rows = db.execute("SELECT id,source,evidence FROM keywords ORDER BY source").fetchall()
             results = db.execute("SELECT keyword_id,algorithm_id,result_json FROM algorithm_results").fetchall()
         self.assertEqual({row["source"] for row in rows}, {
-            "wikimedia_pageviews_top_per_country", "google_web_serp",
+            "wikimedia_pageviews_top_per_country", GOOGLE_SOURCE_ID,
         })
         self.assertEqual(len(results), 4)
         self.assertTrue(all(row["keyword_id"] != next(item["id"] for item in rows
-                                                        if item["source"] == "google_web_serp")
+                                                        if item["source"] == GOOGLE_SOURCE_ID)
                             for row in results))
         rank_payload = json.loads(next(row["result_json"] for row in results
                                        if row["algorithm_id"] == "observed-volume-rank"))
@@ -877,58 +874,69 @@ class SmartCollectionsTests(unittest.TestCase):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
                 overview = await client.get("/api/v1/analytics/overview")
                 attached = await client.get("/api/v1/datasets/latest/keywords", params={
-                    "source": "google_web_serp", "evidence_source": "bing_web_serp",
+                    "source": GOOGLE_SOURCE_ID, "evidence_source": "google_trends",
                 })
                 return overview, attached
         overview, attached = __import__("asyncio").run(source_views())
         profiles = {profile["source_id"]: profile for profile in overview.json()["source_roles"]}
-        self.assertEqual(profiles["google_web_serp"]["keyword_records"], 1)
-        self.assertEqual(profiles["google_web_serp"]["verification_candidate_records"], 1)
-        self.assertEqual(profiles["bing_web_serp"]["keyword_records"], 0)
+        self.assertEqual(profiles[GOOGLE_SOURCE_ID]["keyword_records"], 1)
+        self.assertIsNone(profiles[GOOGLE_SOURCE_ID]["verification_candidate_records"])
+        self.assertEqual(set(profiles), {GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID})
         self.assertEqual(overview.json()["multi_source_coverage"]["composite_score"], None)
         self.assertEqual(overview.json()["multi_source_coverage"]["shared_keyword_overlap"], None)
         self.assertEqual(attached.json()["total"], 1)
-        self.assertEqual(attached.json()["items"][0]["source"], "google_web_serp")
+        self.assertEqual(attached.json()["items"][0]["source"], GOOGLE_SOURCE_ID)
 
-    def test_cache_only_collection_reuse_requires_completed_matching_source_evidence(self):
+    def test_google_bulk_cache_reuse_uses_saved_input_without_provider_requests(self):
+        from app.analysis.keyword_identity import canonical_keyword_digest
         from app.collections.source_digest import reusable_collection_input
 
-        live_store = CollectionStore(Path(self.temp.name) / "cache-reuse.sqlite",
+        live_store = CollectionStore(Path(self.temp.name) / "google-cache-reuse.sqlite",
                                      data_mode_scope="LIVE")
-        service = CollectionService(live_store)
+        service = CollectionService(
+            live_store,
+            fetch_model_inference_enabled=False,
+            ai_engine=SimpleNamespace(can_classify_item=lambda _record: False),
+        )
+        record = {
+            "source_id": GOOGLE_SOURCE_ID,
+            "data_source": "GOOGLE_TRENDS",
+            "provider_id": "google_trends_public_bigquery",
+            "transport_id": "bigquery_rest_and_trends_rss",
+            "canonical_keyword": "Reusable bottle",
+            "canonical_keyword_identity": canonical_keyword_digest("Reusable bottle"),
+            "project": "google_trends:US:en", "region": "US", "language": "en",
+            "data_mode": "LIVE", "fetched_at": "2026-12-05T12:00:00Z",
+            "provider_data_at": "2026-12-04T00:00:00Z",
+            "observation_week": "2026-11-29", "refresh_date": "2026-12-04",
+            "source_url": "https://trends.google.com/trends/", "trend_clusters": [],
+            "google_trends_datasets": {"google_trends_top_terms": {
+                "latest_observation_week": "2026-11-29",
+                "historical_weekly_scores": [{
+                    "week": "2026-11-29", "mean_relative_interest": 67,
+                    "scored_dma_count": 180, "dma_count": 210,
+                }],
+            }},
+            "google_trends_rss": None, "trend_analyses": [], "quality_flags": [],
+        }
         source = {
-            "source_id": "youtube_video_search",
-            "status": "SUCCESS",
-            "data_mode": "LIVE",
-            "delivery_state": "FRESH",
-            "provider_request_count": 1,
-            "record_count": 1,
-            "records": [{
-                "provider_video_id": "AbCdEf12345",
-                "canonical_video_url": "https://www.youtube.com/watch?v=AbCdEf12345",
-                "title": "Portable Solar Generator Review",
-                "description": "Consumer product evidence",
-                "published_at": "2026-11-15T00:00:00Z",
-                "result_rank": 1,
-                "data_mode": "LIVE",
-            }],
+            "source_id": GOOGLE_SOURCE_ID, "status": "SUCCESS", "data_mode": "LIVE",
+            "delivery_state": "FRESH", "provider_request_count": 2,
+            "record_count": 1, "records": [record],
             "coverage": {
-                "provider_method": "search.list",
-                "query": "portable solar generator",
-                "provider_request_count": 1,
-                "attempted_calls": 1,
-                "serp_verification_attempted": 1,
-                "serp_verification_failed_count": 0,
-                "serp_admission_blocked_count": 0,
-                "source_fetched_at": "2026-11-16T00:00:00+00:00",
+                "providers": {"google_bigquery": {
+                    "status": "SUCCESS", "observation_week": "2026-11-29",
+                    "provider_request_count": 2,
+                }},
+                "provider_request_count": 2,
             },
         }
-        first = service._process_fetch("cache-reuse-base", [source])
-        self.assertEqual(first["status"], "COMPLETED")
+        first = service._process_fetch("google-cache-base", [source])
+        self.assertIn(first["status"], {"COMPLETED", "PARTIAL_SUCCESS"})
         with live_store.connect() as db:
             saved = db.execute(
                 "SELECT source_manifest,processing_status FROM dataset_snapshots "
-                "WHERE dataset_id='cache-reuse-base'"
+                "WHERE dataset_id='google-cache-base'"
             ).fetchone()
             previous_manifest = json.loads(saved["source_manifest"])
 
@@ -936,133 +944,38 @@ class SmartCollectionsTests(unittest.TestCase):
         cached.update(delivery_state="CACHED", provider_request_count=0)
         cached["records"][0]["delivery_state"] = "CACHED"
         cached["coverage"].update({
-            "provider_request_count": 0,
-            "cached_provider_request_count": 1,
-            "cache_delivery_at": "2026-11-17T12:00:00+00:00",
-            "cache_fetched_at": "2026-11-16T00:00:00+00:00",
-            "cache_freshness": "CACHED",
-            "cache_status": "CACHED",
-            "cache_reason": "FRESH_ENTRY",
-            "refresh_attempted_at": "2026-11-17T11:59:59+00:00",
-            "attempted_calls": 0,
-            "serp_verification_attempted": 0,
-            "cached_serp_verification_attempted": 1,
+            "provider_request_count": 0, "cached_provider_request_count": 1,
         })
         self.assertTrue(reusable_collection_input(
-            [cached], previous_manifest,
-            processing_status=saved["processing_status"],
+            [cached], previous_manifest, processing_status=saved["processing_status"],
         ))
+        changed = deepcopy(cached)
+        changed["records"][0]["google_trends_datasets"][
+            "google_trends_top_terms"]["historical_weekly_scores"][0][
+                "mean_relative_interest"] = 68
         self.assertFalse(reusable_collection_input(
-            [cached], previous_manifest, processing_status="MODEL_UNAVAILABLE",
-        ))
-        changed_scope = deepcopy(cached)
-        changed_scope["coverage"]["query"] = "different query"
-        self.assertFalse(reusable_collection_input(
-            [changed_scope], previous_manifest,
-            processing_status=saved["processing_status"],
+            [changed], previous_manifest, processing_status=saved["processing_status"],
         ))
         provider_work = deepcopy(cached)
         provider_work["provider_request_count"] = 1
         self.assertFalse(reusable_collection_input(
-            [provider_work], previous_manifest,
-            processing_status=saved["processing_status"],
+            [provider_work], previous_manifest, processing_status=saved["processing_status"],
         ))
-        inconsistent_provider_work = deepcopy(cached)
-        inconsistent_provider_work["coverage"]["provider_request_count"] = 1
-        self.assertFalse(reusable_collection_input(
-            [inconsistent_provider_work], previous_manifest,
-            processing_status=saved["processing_status"],
-        ))
-        stale = deepcopy(cached)
-        stale.update({
-            "delivery_state": "STALE_CACHE",
-            "status": "PARTIAL",
-            "error_code": "MANUAL_REFRESH_COOLDOWN",
-            "quality_flags": ["STALE_SHARED_CACHE_REUSED"],
-        })
-        stale["records"][0]["quality_flags"] = ["STALE_SHARED_CACHE_REUSED"]
-        stale["coverage"].update({
-            "refresh_state": "MANUAL_REFRESH_COOLDOWN",
-            "eligible_slot": None,
-            "next_slots_timezone": "Asia/Ho_Chi_Minh",
-        })
-        self.assertTrue(reusable_collection_input(
-            [stale], previous_manifest,
-            processing_status=saved["processing_status"],
-        ))
-        stale_boolean_verification = deepcopy(stale)
-        stale_boolean_verification["coverage"]["serp_verification_attempted"] = False
-        self.assertTrue(reusable_collection_input(
-            [stale_boolean_verification], previous_manifest,
-            processing_status=saved["processing_status"],
-        ))
-        attempted_verification = deepcopy(stale_boolean_verification)
-        attempted_verification["coverage"]["serp_verification_attempted"] = True
-        self.assertFalse(reusable_collection_input(
-            [attempted_verification], previous_manifest,
-            processing_status=saved["processing_status"],
-        ))
-        changed_quality = deepcopy(cached)
-        changed_quality["records"][0]["quality_flags"] = ["MISSING_TITLE"]
-        self.assertFalse(reusable_collection_input(
-            [changed_quality], previous_manifest,
-            processing_status=saved["processing_status"],
-        ))
-        from app.collections.source_digest import legacy_source_input_digest
-        legacy_manifest = [deepcopy(previous_manifest[0])]
-        legacy_manifest[0].pop("source_input_digest_version", None)
-        legacy_manifest[0]["source_input_digest"] = legacy_source_input_digest(
-            cached["source_id"], cached, legacy_manifest[0],
-        )
-        self.assertTrue(reusable_collection_input(
-            [stale], legacy_manifest, processing_status=saved["processing_status"],
-        ))
-        legacy_changed_scope = deepcopy(stale)
-        legacy_changed_scope["coverage"]["query"] = "different query"
-        self.assertFalse(reusable_collection_input(
-            [legacy_changed_scope], legacy_manifest,
-            processing_status=saved["processing_status"],
-        ))
-        legacy_changed_quality = deepcopy(stale)
-        legacy_changed_quality["quality_flags"] = ["MISSING_TITLE"]
-        self.assertFalse(reusable_collection_input(
-            [legacy_changed_quality], legacy_manifest,
-            processing_status=saved["processing_status"],
-        ))
-        legacy_changed_count = deepcopy(stale)
-        legacy_changed_count["records"] = []
-        legacy_changed_count["record_count"] = 0
-        self.assertFalse(reusable_collection_input(
-            [legacy_changed_count], legacy_manifest,
-            processing_status=saved["processing_status"],
-        ))
-
-        reused = service._process_fetch(
-            "cache-reuse-hit", [stale], cached_context_only=True
-        )
+        reused = service._process_fetch("google-cache-hit", [cached], cached_context_only=True)
         self.assertEqual(reused["status"], "REUSED")
-        self.assertEqual(reused["dataset_id"], "cache-reuse-base")
+        self.assertEqual(reused["dataset_id"], "google-cache-base")
         with live_store.connect() as db:
             self.assertIsNone(db.execute(
-                "SELECT 1 FROM fetch_jobs WHERE fetch_id='cache-reuse-hit'"
+                "SELECT 1 FROM fetch_jobs WHERE fetch_id='google-cache-hit'"
             ).fetchone())
             self.assertEqual(db.execute("SELECT count(*) FROM dataset_snapshots").fetchone()[0], 1)
 
-        changed = deepcopy(cached)
-        changed["records"][0]["description"] = "Changed source evidence"
-        processed = service._process_fetch(
-            "cache-reuse-changed", [changed], cached_context_only=True
-        )
-        self.assertEqual(processed["status"], "COMPLETED")
-        with live_store.connect() as db:
-            self.assertEqual(db.execute("SELECT count(*) FROM dataset_snapshots").fetchone()[0], 2)
-
-    def test_live_unavailable_source_is_preserved_in_run_history_manifest(self):
+    def test_wikimedia_unavailable_source_is_preserved_in_run_history_manifest(self):
         live_store = CollectionStore(Path(self.temp.name) / "unavailable-live-collections.sqlite",
                                      data_mode_scope="LIVE")
         service = CollectionService(live_store)
         source = {
-            "source_id": "youtube_video_search",
+            "source_id": WIKIMEDIA_SOURCE_ID,
             "status": "UNAVAILABLE",
             "data_mode": "LIVE",
             "delivery_state": "NOT_ELIGIBLE",
@@ -1078,12 +991,12 @@ class SmartCollectionsTests(unittest.TestCase):
             },
         }
 
-        service._process_fetch("live-unavailable-youtube-manifest", [source])
+        service._process_fetch("live-unavailable-wikimedia-manifest", [source])
 
         with live_store.connect() as db:
             row = db.execute(
                 "SELECT data_mode,source_manifest FROM dataset_snapshots "
-                "WHERE dataset_id='live-unavailable-youtube-manifest'"
+                "WHERE dataset_id='live-unavailable-wikimedia-manifest'"
             ).fetchone()
         self.assertEqual(row["data_mode"], "LIVE")
         manifest = json.loads(row["source_manifest"])
@@ -1093,86 +1006,6 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(manifest[0]["delivery_state"], "NOT_ELIGIBLE")
         self.assertEqual(manifest[0]["coverage"]["next_eligible_at"],
                          "2026-11-17T08:00:00+00:00")
-
-    def test_source_center_keeps_unavailable_error_without_losing_prior_observation(self):
-        from types import SimpleNamespace
-
-        from app.api.capabilities import _saved_source_activity
-
-        prior = {
-            "source_id": "youtube_video_search", "status": "SUCCESS",
-            "data_mode": "LIVE", "delivery_state": "FRESH", "record_count": 1,
-            "records": [{
-                "provider_video_id": "AbCdEf12345",
-                "canonical_video_url": "https://www.youtube.com/watch?v=AbCdEf12345",
-                "title": "Existing observation", "data_mode": "LIVE",
-                "fetched_at": "2026-11-16T00:00:00+00:00",
-            }],
-            "coverage": {"provider_method": "search.list",
-                         "provider_request_count": 1,
-                         "source_fetched_at": "2026-11-16T00:00:00+00:00"},
-        }
-        unavailable = {
-            "source_id": "youtube_video_search", "status": "UNAVAILABLE",
-            "data_mode": "LIVE", "delivery_state": "NOT_ELIGIBLE", "record_count": 0,
-            "records": [], "error_code": "NO_CACHE_AVAILABLE",
-            "provider_request_count": 0,
-            "coverage": {"provider_request_count": 0, "cache_status": "UNAVAILABLE",
-                         "cache_reason": "CACHE_MISS",
-                         "next_eligible_at": "2026-11-17T08:00:00+00:00"},
-        }
-        self.service._process_fetch("youtube-activity-prior", [prior])
-        self.service._process_fetch("youtube-activity-unavailable", [unavailable])
-        request = SimpleNamespace(app=SimpleNamespace(
-            state=SimpleNamespace(collection_service=self.service)
-        ))
-
-        activity = _saved_source_activity(request)["youtube_video_search"]
-
-        self.assertEqual(activity["status"], "UNAVAILABLE")
-        self.assertEqual(activity["error_code"], "NO_CACHE_AVAILABLE")
-        self.assertEqual(activity["delivery_state"], "NOT_ELIGIBLE")
-        self.assertEqual(activity["last_successful_observation_at"],
-                         "2026-11-16T00:00:00+00:00")
-        self.assertEqual(activity["youtube_coverage"]["next_eligible_at"],
-                         "2026-11-17T08:00:00+00:00")
-
-    def test_youtube_capability_keeps_observation_and_cache_delivery_times_separate(self):
-        from types import SimpleNamespace
-
-        from app.api.capabilities import _saved_source_activity
-
-        source = {
-            "source_id": "youtube_video_search",
-            "status": "SUCCESS",
-            "data_mode": "LIVE",
-            "delivery_state": "CACHED",
-            "record_count": 1,
-            "records": [{
-                "provider_video_id": "AbCdEf12345",
-                "canonical_video_url": "https://www.youtube.com/watch?v=AbCdEf12345",
-                "title": "Portable Solar Generator Review",
-                "fetched_at": "2026-11-15T08:00:00+00:00",
-                "data_mode": "LIVE",
-            }],
-            "coverage": {
-                "provider_method": "search.list",
-                "source_fetched_at": "2026-11-15T08:00:00+00:00",
-                "cache_delivery_at": "2026-11-16T08:00:00+00:00",
-            },
-        }
-        self.service._process_fetch("youtube-cache-delivery-capability", [source])
-        request = SimpleNamespace(app=SimpleNamespace(
-            state=SimpleNamespace(collection_service=self.service)
-        ))
-
-        activity = _saved_source_activity(request)["youtube_video_search"]
-
-        self.assertEqual(activity["last_successful_observation_at"],
-                         "2026-11-15T08:00:00+00:00")
-        self.assertEqual(activity["last_cache_delivery_at"],
-                         "2026-11-16T08:00:00+00:00")
-        self.assertEqual(activity["delivery_state"], "CACHED")
 
     def test_configured_local_store_directory_is_respected(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(
@@ -1198,9 +1031,9 @@ class SmartCollectionsTests(unittest.TestCase):
 
         catalog_response, results_response = __import__("asyncio").run(request())
         self.assertEqual(catalog_response.status_code, 200)
-        self.assertEqual(len(catalog_response.json()["algorithms"]), 13)
+        self.assertEqual(len(catalog_response.json()["algorithms"]), 12)
         self.assertEqual(results_response.status_code, 200)
-        self.assertEqual(len(results_response.json()["catalog"]["algorithms"]), 13)
+        self.assertEqual(len(results_response.json()["catalog"]["algorithms"]), 12)
         summaries = {row["algorithm_id"]: row for row in results_response.json()["summary"]}
         self.assertEqual(summaries["observed-volume-rank"]["completed"], 2)
         self.assertIn("NOT_YET_EVALUATED", results_response.json()["evaluation_status"])
@@ -2007,20 +1840,22 @@ class SmartCollectionsTests(unittest.TestCase):
         title, identity = normalize_keyword("Portable Outdoor Blanket")
         digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
         google_record = {
-            "data_source": "GOOGLE_TRENDS", "provider_id": "google_trends_rss",
-            "transport_id": "google_trends_rss_http", "discovery_mode": "RSS_LIMITED_DISCOVERY",
+            "data_source": "GOOGLE_TRENDS", "provider_id": "google_trends_public_bigquery",
+            "transport_id": "bigquery_rest_and_trends_rss", "discovery_mode": "BULK_SNAPSHOT",
             "canonical_keyword": title, "canonical_keyword_identity": digest,
             "region": "US", "language": "en", "time_window_hours": None,
             "provider_data_at": "2026-11-15T11:55:00+00:00", "provider_created_at": None,
             "fetched_at": "2026-11-15T12:01:00+00:00",
-            "source_url": "https://trends.google.com/trending?geo=US&hl=en-US",
+            "source_url": "https://trends.google.com/trends/",
             "delivery_state": "FRESH", "quality_flags": ["RSS_LIMITED_COVERAGE"],
+            "google_trends_datasets": {},
+            "google_trends_rss": {"region": "US", "provider_data_at": "2026-11-15T11:55:00+00:00"},
             "trend_clusters": [{"trend_cluster_id": "cluster-1", "started_at": None,
                 "ended_at": None, "active": None, "search_volume": None,
                 "search_volume_display": "20K+", "increase_percentage": None,
                 "categories": None, "related_queries": None}],
         }
-        google_source = [{"source_id": "google_web_serp", "data_mode": "LIVE",
+        google_source = [{"source_id": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
             "status": "SUCCESS", "record_count": 1, "records": [google_record]}]
         outcome = service._process_fetch("google-only-live", google_source)
 
@@ -2029,7 +1864,8 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(read_integrity(), before)
         with live_store.connect() as db:
             self.assertEqual(db.execute(
-                "SELECT count(*) FROM keywords WHERE source='google_web_serp' AND data_mode='LIVE'"
+                "SELECT count(*) FROM keywords WHERE source=? AND data_mode='LIVE'",
+                (GOOGLE_SOURCE_ID,)
             ).fetchone()[0], 1)
             self.assertEqual(db.execute(
                 "SELECT decision FROM keyword_decisions WHERE keyword_id=?", (wiki_keyword["id"],)
@@ -2229,7 +2065,7 @@ class SmartCollectionsTests(unittest.TestCase):
         self.assertEqual(result["skipped"], 0)
         self.assertEqual(result["algorithms"]["eligible_keywords"], 212)
         self.assertEqual(executed_keywords, 212)
-        self.assertEqual(result["algorithms"]["registered_algorithms"], 13)
+        self.assertEqual(result["algorithms"]["registered_algorithms"], 12)
         self.assertEqual(self.store.search_keywords(limit=None, ids_only=True)["total"], 212)
         self.assertEqual(len(self.store.search_keywords(limit=None, ids_only=True)["ids"]), 212)
         with self.store.connect() as db:

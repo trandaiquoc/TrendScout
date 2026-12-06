@@ -22,6 +22,7 @@ from app.retention.source_policy import (
 from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
+    LEGACY_GOOGLE_SERP_SOURCE_ID,
     WIKIMEDIA_CONTEXT_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
@@ -60,6 +61,7 @@ _GOOGLE_KEYWORD_FIELDS = frozenset({
     "canonical_keyword_identity", "source_keyword_raw", "region", "language", "time_window_hours",
     "provider_data_at", "provider_created_at", "fetched_at", "source_url",
     "delivery_state", "trend_clusters", "serp_verification", "quality_flags",
+    "google_trends_datasets", "google_trends_rss", "trend_analyses",
 })
 _WIKIMEDIA_KEYWORD_FIELDS = frozenset({
     "article_original", "article_display", "provider_rank", "views_ceil",
@@ -402,8 +404,12 @@ def build_source_evidence(sources, *, bing_updates=(), entity_context_rows=()):
             elif (source_id == GOOGLE_SOURCE_ID
                   and content.get("data_source") == "GOOGLE_TRENDS"):
                 title = content.get("canonical_keyword")
-                scope_content["source_metric_name"] = "google_trends_cluster_metrics"
-                scope_content["source_metric_unit"] = "provider-defined per cluster"
+                if content.get("transport_id") == "bigquery_rest_and_trends_rss":
+                    scope_content["source_metric_name"] = "source_specific_trends"
+                    scope_content["source_metric_unit"] = "multiple_non_comparable_metrics"
+                else:
+                    scope_content["source_metric_name"] = "google_trends_cluster_metrics"
+                    scope_content["source_metric_unit"] = "provider-defined per cluster"
             elif content.get("keyword_extraction_mode") == "DIRECT_KEYWORD":
                 try:
                     capability = source_capability(source_id)
@@ -561,7 +567,7 @@ def build_source_evidence(sources, *, bing_updates=(), entity_context_rows=()):
 
             # Google keyword evidence can contain several attached Bing checks.
             # Index those separately so provider-specific expiry can be applied.
-            if source_id == "google_web_serp":
+            if source_id in {GOOGLE_SOURCE_ID, LEGACY_GOOGLE_SERP_SOURCE_ID}:
                 history = record.get("bing_verification_history", [])
                 current = record.get("bing_verification")
                 verifications = [*(history if isinstance(history, list) else [])]

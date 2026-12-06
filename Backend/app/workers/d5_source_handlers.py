@@ -12,7 +12,7 @@ import re
 from dataclasses import fields, is_dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
-from typing import Callable, Mapping
+from typing import Callable
 
 from app.jobs.distributed_worker import SourceWorkContext
 from app.jobs.public_admission import (
@@ -22,25 +22,18 @@ from app.jobs.public_admission import (
 )
 from app.jobs.shared_cache import CacheGrant, CacheScope, SharedCache
 from app.sources.catalog import (
-    BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SOURCE_ID,
     source_capability,
 )
-from app.sources.guarded_collector import CollectionLimits, GuardedQueryCollector
-from app.sources.live_gateway import GatewayError
-from app.sources.query_plan import QueryPlan
+from app.sources.gateway_contracts import GatewayError
 from app.sources.wikimedia.live_gateway import (
     WikimediaGatewayError,
     WikimediaRequest,
     WikimediaTopPageGateway,
 )
-from app.sources.youtube.query_planner import YOUTUBE_QUERY_PLANNER_VERSION
-from app.sources.youtube.storage_budget import MAX_YOUTUBE_BATCH_BYTES
 
-_QUERY_SOURCES = frozenset({GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID})
-_ALL_SOURCES = _QUERY_SOURCES | {WIKIMEDIA_SOURCE_ID}
+_ALL_SOURCES = frozenset({GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID})
 _NORMALIZED_RESULT_BUDGET_BYTES = 100_000
 
 
@@ -87,107 +80,56 @@ def _bounded_records(records, *, byte_budget=_NORMALIZED_RESULT_BUDGET_BYTES):
 
 
 class D5SourceHandlers:
-    """Build the fixed four-source handler map expected by DistributedFetchWorker."""
+    """Build handlers for the current Google bulk and Wikimedia sources."""
 
-    def __init__(self, *, query_collectors: Mapping[str, GuardedQueryCollector],
-                 wikimedia: WikimediaTopPageGateway, plan: QueryPlan,
-                 limits: CollectionLimits,
+    def __init__(self, *, wikimedia: WikimediaTopPageGateway,
+                 plan,
                  google_trends_handler: Callable | None = None,
-                 bing_search_handler: Callable | None = None,
                  observation_date: Callable[[], date] | None = None,
                  shared_cache: SharedCache | None = None,
                  resolve_cache_grant: Callable[[str, datetime], CacheGrant | None] | None = None,
-                 source_limits: Mapping[str, CollectionLimits] | None = None,
-                 resolve_provider_batch: Callable[[str, datetime], dict | None] | None = None,
-                 resolve_query_scopes: Callable[..., tuple[str, ...] | None] | None = None,
                  max_wikimedia_date_attempts: int = 1,
                  include_wikimedia_transport_metrics: bool = False,
                  unavailable_mode: str | None = None,
-                 youtube_query_mode: str = "NORMAL_DEMO",
-                 force_youtube_refresh_once: bool = False,
                  utcnow: Callable[[], datetime] = lambda: datetime.now(timezone.utc)):
-        if (set(query_collectors) != _QUERY_SOURCES
-                or unavailable_mode not in {None, "LIVE", "SYNTHETIC"}
-                or any((value is None and unavailable_mode is None)
-                       or (value is not None and (not isinstance(value, GuardedQueryCollector)
-                           or value.gateway.source_id != source))
-                       for source, value in query_collectors.items())
+        if (unavailable_mode not in {None, "LIVE", "SYNTHETIC"}
                 or (wikimedia is None and unavailable_mode is None)
                 or (wikimedia is not None and not isinstance(wikimedia, WikimediaTopPageGateway))
                 or (google_trends_handler is not None and (
                     not callable(google_trends_handler)
                     or not callable(getattr(google_trends_handler, "__call_mode__", None))
                 ))
-                or (bing_search_handler is not None and (
-                    not callable(bing_search_handler)
-                    or not callable(getattr(bing_search_handler, "__call_mode__", None))
-                ))
-                or not isinstance(plan, QueryPlan) or not isinstance(limits, CollectionLimits)
+                or plan is None
                 or (observation_date is not None and not callable(observation_date))
                 or (shared_cache is not None and not isinstance(shared_cache, SharedCache))
                 or ((shared_cache is None) != (resolve_cache_grant is None))
                 or (resolve_cache_grant is not None and not callable(resolve_cache_grant))
-                or (source_limits is not None and (
-                    not isinstance(source_limits, Mapping)
-                    or not set(source_limits) <= _QUERY_SOURCES
-                    or any(not isinstance(value, CollectionLimits)
-                           for value in source_limits.values())
-                ))
-                or (resolve_provider_batch is not None
-                    and not callable(resolve_provider_batch))
-                or (resolve_query_scopes is not None and not callable(resolve_query_scopes))
                 or type(max_wikimedia_date_attempts) is not int
                 or not 1 <= max_wikimedia_date_attempts <= 3
                 or type(include_wikimedia_transport_metrics) is not bool
-                or youtube_query_mode not in {"NORMAL_DEMO", "OWNER_MANUAL_LIVE"}
-                or type(force_youtube_refresh_once) is not bool
-                or force_youtube_refresh_once and youtube_query_mode != "OWNER_MANUAL_LIVE"
                 or not callable(utcnow)):
-            raise ValueError("fixed four-source collectors, plan and limits required")
-        youtube_limits = (source_limits or {}).get(YOUTUBE_SOURCE_ID, limits)
-        if youtube_limits.result_byte_budget > MAX_YOUTUBE_BATCH_BYTES:
-            raise ValueError("YouTube batch exceeds its configured normalized storage budget")
-        self.query_collectors = dict(query_collectors)
+            raise ValueError("valid current source handlers and Wikimedia policy required")
         self.wikimedia = wikimedia
         self.google_trends_handler = google_trends_handler
-        self.bing_search_handler = bing_search_handler
         self.plan = plan
-        self.limits = limits
         self.observation_date = observation_date or (lambda: datetime.now(timezone.utc).date())
         self.shared_cache = shared_cache
         self.resolve_cache_grant = resolve_cache_grant
-        self.source_limits = dict(source_limits or {})
-        self.resolve_provider_batch = resolve_provider_batch
-        self.resolve_query_scopes = resolve_query_scopes
         self.max_wikimedia_date_attempts = max_wikimedia_date_attempts
         self.include_wikimedia_transport_metrics = include_wikimedia_transport_metrics
         self.unavailable_mode = unavailable_mode
-        self.youtube_query_mode = youtube_query_mode
-        self._youtube_force_fresh_once = force_youtube_refresh_once
         self.utcnow = utcnow
 
     def build(self) -> dict[str, Callable[[SourceWorkContext], object]]:
         handlers = {}
-        for source in sorted(_QUERY_SOURCES):
-            if source == GOOGLE_SOURCE_ID and self.google_trends_handler is not None:
-                async def collect_google(context, handler=self.google_trends_handler):
-                    return await handler(context)
-                mode = self.google_trends_handler.__call_mode__()
-                setattr(collect_google, "__trendscout_data_mode__", mode)
-                handlers[source] = collect_google
-            elif source == BING_SOURCE_ID and self.bing_search_handler is not None:
-                async def collect_bing(context, handler=self.bing_search_handler):
-                    return await handler(context)
-                mode = self.bing_search_handler.__call_mode__()
-                setattr(collect_bing, "__trendscout_data_mode__", mode)
-                handlers[source] = collect_bing
-            else:
-                if self.query_collectors[source] is not None:
-                    handlers[source] = self._query_handler(source)
-                elif source == YOUTUBE_SOURCE_ID and self.shared_cache is not None:
-                    handlers[source] = self._youtube_cache_only_handler()
-                else:
-                    handlers[source] = self._unavailable_handler()
+        if self.google_trends_handler is None:
+            handlers[GOOGLE_SOURCE_ID] = self._unavailable_handler()
+        else:
+            async def collect_google(context):
+                return await self.google_trends_handler(context)
+            setattr(collect_google, "__trendscout_data_mode__",
+                    self.google_trends_handler.__call_mode__())
+            handlers[GOOGLE_SOURCE_ID] = collect_google
         async def collect_wikimedia(context):
             observation_date = self.observation_date()
             history_days = context.request_metadata.get("history_days")
@@ -201,7 +143,7 @@ class D5SourceHandlers:
             setattr(collect_wikimedia, "__trendscout_data_mode__", self.wikimedia.data_mode)
             handlers[WIKIMEDIA_SOURCE_ID] = collect_wikimedia
         if set(handlers) != _ALL_SOURCES:
-            raise ValueError("incomplete guarded source registry")
+            raise ValueError("incomplete active source registry")
         return handlers
 
     def build_cache_only(self) -> dict[str, Callable[[SourceWorkContext], object]]:
@@ -321,154 +263,6 @@ class D5SourceHandlers:
             }
         return None
 
-    def _query_handler(self, source_id):
-        collector = self.query_collectors[source_id]
-        limits = self.source_limits.get(source_id, self.limits)
-
-        async def collect(context: SourceWorkContext):
-            return await self._with_cache(
-                source_id, context, lambda: collect_from_provider(context)
-            )
-
-        async def collect_from_provider(context: SourceWorkContext):
-            context.heartbeat()
-            saved_progress = (context.resume_snapshot or {}).get("progress", {})
-            resume_snapshot = (saved_progress.get("collector")
-                               if isinstance(saved_progress, dict) else None)
-            query_scopes = (self.resolve_query_scopes(
-                                source_id, self.utcnow(),
-                                request_metadata=context.request_metadata,
-                            )
-                            if source_id == YOUTUBE_SOURCE_ID
-                            and self.resolve_query_scopes is not None else None)
-            result = await collector.collect(
-                plan=self.plan,
-                limits=limits,
-                job_id=context.job_id,
-                owner=context.owner,
-                fence=context.fence,
-                heartbeat=context.heartbeat,
-                checkpoint=lambda snapshot: context.checkpoint({"collector": snapshot}),
-                resume_snapshot=resume_snapshot,
-                query_scopes=query_scopes,
-            )
-            retry_times = [row.retry_at for row in result.queries if row.retry_at is not None]
-            should_defer = result.stop_reason == "DEFERRED" and bool(retry_times)
-            if should_defer and result.attempted_calls == 0:
-                return {"status": "DEFERRED", "retry_at": max(retry_times)}
-            records, omitted = _bounded_records(
-                [_jsonable(record) for record in result.records],
-                byte_budget=(limits.result_byte_budget
-                             if source_id == YOUTUBE_SOURCE_ID
-                             else _NORMALIZED_RESULT_BUDGET_BYTES),
-            )
-            # SerpApi may return a cached provider response even on a network call.
-            # Preserve that fact at the source level and keep per-query evidence.
-            cached = any(
-                evidence.get("cache_state") == "CACHED"
-                for record in records for evidence in record.get("evidence", [])
-                if isinstance(evidence, dict)
-            )
-            query_results = []
-            selected_scopes = query_scopes or tuple(seed.scope for seed in self.plan.seeds)
-            seeds_by_scope = {seed.scope: seed for seed in self.plan.seeds}
-            authenticated_youtube_manual = (
-                source_id == YOUTUBE_SOURCE_ID
-                and isinstance(context.request_metadata, dict)
-                and context.request_metadata.get("manual_source_refresh")
-                == MANUAL_SOURCE_REFRESH_MARKER
-            )
-            for index, row in enumerate(result.queries):
-                query_result = {
-                    "query_fingerprint": row.query_fingerprint,
-                    "pages": row.pages,
-                    "accepted": row.accepted,
-                    "rejected": row.rejected,
-                    "reason": row.reason,
-                    "retry_at": _jsonable(row.retry_at),
-                }
-                if source_id == YOUTUBE_SOURCE_ID:
-                    scope = selected_scopes[index] if index < len(selected_scopes) else None
-                    seed = seeds_by_scope.get(scope)
-                    query_result.update({
-                        "original_query": seed.query if seed else None,
-                        "query_source": (
-                            "CURATED_MANUAL_ROTATION"
-                            if self.youtube_query_mode == "OWNER_MANUAL_LIVE"
-                            else "CURATED_AUTHENTICATED_MANUAL_ROTATION"
-                            if authenticated_youtube_manual
-                            else "CURATED_SLOT_ROTATION"
-                        ),
-                        "taxonomy_scope": scope,
-                        "market_filter": self.plan.market,
-                        "language_filter": self.plan.language,
-                        "request_timestamps": [
-                            _jsonable(value) for value in row.request_timestamps
-                        ],
-                        "next_page_available": row.reason in {
-                            "PAGE_CAP_REACHED", "SAMPLE_LIMIT_REACHED",
-                        },
-                        "sample_limit_reached": row.reason == "SAMPLE_LIMIT_REACHED",
-                        # The running checkpoint can hold a cursor, but the
-                        # terminal receipt does not retain it for continuation.
-                        "next_page_token_saved": False,
-                    })
-                query_results.append(query_result)
-            youtube_fetch_times = [record.fetched_at for record in result.records
-                                   if source_id == YOUTUBE_SOURCE_ID
-                                   and isinstance(getattr(record, "fetched_at", None), datetime)
-                                   and record.fetched_at.tzinfo is not None
-                                   and record.fetched_at.utcoffset() is not None]
-            youtube_request_times = [timestamp for query in query_results
-                                     for timestamp in query.get("request_timestamps", [])]
-            youtube_coverage = ({
-                "provider_method": "search.list",
-                "provider_id": "youtube_data_api_v3",
-                "provider_request_count": result.attempted_calls,
-                "query_planner_version": YOUTUBE_QUERY_PLANNER_VERSION,
-                "query_plan_id": self.plan.plan_id,
-                "query_plan_version": self.plan.version,
-                "query_plan_fingerprint": self.plan.fingerprint,
-                "market_filter": self.plan.market,
-                "language_filter": self.plan.language,
-                "batch_requested_at": min(youtube_request_times)
-                    if youtube_request_times else None,
-                "source_fetched_at": _jsonable(max(youtube_fetch_times))
-                    if youtube_fetch_times else None,
-            } if source_id == YOUTUBE_SOURCE_ID else {})
-            return {
-                "status": "PARTIAL" if omitted or result.checkpoint_records_omitted or should_defer
-                          else result.status,
-                "data_mode": result.data_mode or collector.gateway.data_mode,
-                "records": records,
-                "record_count": len(records),
-                "delivery_state": "CACHED" if cached else "FRESH",
-                **({"error_code": "RATE_LIMITED"} if should_defer else {}),
-                "coverage": {"attempted_calls": result.attempted_calls,
-                             "complete": result.complete,
-                             "records_omitted_storage_limit": (
-                                 omitted + result.checkpoint_records_omitted),
-                             "query_scopes": list(query_scopes or ()),
-                             "queries": query_results,
-                             "stop_reason": result.stop_reason,
-                             **youtube_coverage,
-                             "retry_at": _jsonable(max(retry_times)) if should_defer else None},
-            }
-
-        setattr(collect, "__trendscout_data_mode__", collector.gateway.data_mode)
-        return collect
-
-    def _youtube_cache_only_handler(self):
-        async def no_live_adapter(_context):
-            return {"status": "UNAVAILABLE", "data_mode": "LIVE", "record_count": 0,
-                    "records": [], "error_code": "SOURCE_NOT_APPROVED"}
-
-        async def cached_only(context):
-            return await self._with_cache(YOUTUBE_SOURCE_ID, context, lambda: no_live_adapter(context))
-
-        setattr(cached_only, "__trendscout_data_mode__", "LIVE")
-        return cached_only
-
     async def _with_cache(self, source_id, context, collect, *, query_scope=None,
                           skip_cache_read=False, cache_fetched_at=None):
         if (type(skip_cache_read) is not bool
@@ -487,19 +281,13 @@ class D5SourceHandlers:
             and context.request_metadata.get("manual_source_refresh")
             == MANUAL_SOURCE_REFRESH_MARKER
         )
-        owner_manual_fresh = (source_id == YOUTUBE_SOURCE_ID
-                              and self._youtube_force_fresh_once)
         cache_only = (
             isinstance(getattr(context, "request_metadata", None), dict)
             and context.request_metadata.get("cache_only") is True
         )
         # A manual LIVE Fetch is an explicit request for current provider data.
         # Keep cached data as a fallback if the provider cannot refresh it.
-        force_fresh = acceptance_fresh or manual_source_refresh or owner_manual_fresh
-        if owner_manual_fresh:
-            # This local-launcher one-shot is consumed by the next user-triggered
-            # YouTube handler, even when admission later rejects the attempt.
-            self._youtube_force_fresh_once = False
+        force_fresh = acceptance_fresh or manual_source_refresh
         if self.shared_cache is None:
             if cache_only:
                 return {
@@ -511,28 +299,12 @@ class D5SourceHandlers:
                                  "cache_status": "UNAVAILABLE"},
                 }
             result = await collect()
-            if owner_manual_fresh:
-                result = self._mark_owner_fresh_test(result)
             return self._mark_owner_acceptance_fresh(result) if acceptance_fresh else result
         now = self.utcnow()
         if cache_fetched_at is not None and cache_fetched_at > now:
             raise ValueError("cache recovery timestamp cannot be in the future")
-        batch_decision = None
         cache_fallback = None
         cache_lookup = None
-
-        def provider_batch_decision():
-            if acceptance_fresh:
-                return self.resolve_provider_batch(
-                    source_id, now, owner_fresh_acceptance=True,
-                    acceptance_job_id=context.job_id,
-                )
-            if manual_source_refresh:
-                return self.resolve_provider_batch(
-                    source_id, now, manual_source_refresh=True,
-                    manual_job_id=context.job_id,
-                )
-            return self.resolve_provider_batch(source_id, now)
 
         try:
             grant = self.resolve_cache_grant(source_id, now)
@@ -559,25 +331,7 @@ class D5SourceHandlers:
                         return self._cache_delivery(
                             payload, "CACHED", now, cache_fetched_at=cached.get("fetched_at"),
                         )
-                    if (cached_status == "STALE" and not force_fresh
-                            and not cache_only
-                            and source_id == YOUTUBE_SOURCE_ID
-                            and self.resolve_provider_batch is not None):
-                        try:
-                            batch_decision = provider_batch_decision()
-                        except Exception:
-                            batch_decision = {"allowed": False,
-                                              "error_code": "REFRESH_POLICY_UNAVAILABLE"}
-                        if (not isinstance(batch_decision, dict)
-                                or batch_decision.get("allowed") is not True):
-                            return self._cache_delivery(
-                                payload, "STALE_CACHE", now,
-                                cache_fetched_at=cached.get("fetched_at"),
-                                next_eligible_at=(batch_decision.get("next_eligible_at")
-                                                  if isinstance(batch_decision, dict) else None),
-                                refresh_eligible=False,
-                            )
-                    elif not force_fresh:
+                    if not force_fresh:
                         return self._cache_delivery(
                             payload, "STALE_CACHE", now,
                             cache_fetched_at=cached.get("fetched_at"),
@@ -603,71 +357,6 @@ class D5SourceHandlers:
                     "provider_request_count": 0},
             }
 
-        if (source_id == YOUTUBE_SOURCE_ID and self.resolve_provider_batch is not None
-                and batch_decision is None):
-            try:
-                decision = provider_batch_decision()
-            except Exception:
-                decision = {"allowed": False, "error_code": "REFRESH_POLICY_UNAVAILABLE"}
-            if not isinstance(decision, dict) or decision.get("allowed") is not True:
-                cache_reason = (cache_lookup.get("reason")
-                                if isinstance(cache_lookup, dict) else None)
-                cache_error = {
-                    "CACHE_MISS": "NO_CACHE_AVAILABLE",
-                    "RETENTION_EXPIRED": "CACHE_EXPIRED",
-                    "STALE_WINDOW_EXPIRED": "CACHE_EXPIRED",
-                    "INVALID_CACHE_RECORD": "CACHE_INVALID",
-                    "INVALID_CACHE_TIME": "CACHE_INVALID",
-                    "POLICY_UNAVAILABLE": "CACHE_POLICY_UNAVAILABLE",
-                    "POLICY_REVOKED": "CACHE_POLICY_REVOKED",
-                }.get(cache_reason)
-                error_code = decision.get("error_code") if isinstance(decision, dict) else None
-                if error_code == "NOT_YET_ELIGIBLE" and cache_error:
-                    error_code = cache_error
-                cache_coverage = {
-                    "refresh_eligible": False,
-                    "provider_request_count": 0,
-                    "cache_status": cache_lookup.get("status")
-                        if isinstance(cache_lookup, dict) else "UNAVAILABLE",
-                    "cache_reason": cache_reason or "CACHE_LOOKUP_UNAVAILABLE",
-                }
-                provider_request_count = 0
-                next_eligible_at = (decision.get("next_eligible_at")
-                                    if isinstance(decision, dict) else None)
-                if isinstance(next_eligible_at, str):
-                    cache_coverage["next_eligible_at"] = next_eligible_at
-                if cache_fallback is not None:
-                    fallback_payload, cached_fetched_at, delivery_state = cache_fallback
-                    cached_result = self._cache_delivery(
-                        fallback_payload, delivery_state, now,
-                        cache_fetched_at=cached_fetched_at,
-                        next_eligible_at=next_eligible_at,
-                        refresh_eligible=False,
-                    )
-                    cached_result["coverage"].update(cache_coverage)
-                    cached_result["coverage"]["refresh_attempt_status"] = "NOT_ATTEMPTED"
-                    cached_result["coverage"]["refresh_error_code"] = (
-                        error_code or "NOT_YET_ELIGIBLE"
-                    )
-                    if delivery_state == "STALE_CACHE":
-                        cached_result["status"] = "PARTIAL"
-                        cached_result["error_code"] = (
-                            error_code or "NOT_YET_ELIGIBLE"
-                        )
-                    return cached_result
-                return {
-                    "status": "UNAVAILABLE", "data_mode": "LIVE", "records": [],
-                    "record_count": 0,
-                    "error_code": error_code or "NOT_YET_ELIGIBLE",
-                    "delivery_state": "NOT_ELIGIBLE",
-                    "provider_request_count": provider_request_count,
-                    "coverage": {**cache_coverage,
-                                  **({"owner_manual_fresh_test": True}
-                                     if owner_manual_fresh else {}),
-                                  **({"owner_fresh_acceptance": True}
-                                     if acceptance_fresh else {})},
-                }
-
         try:
             result = await collect()
         except Exception as exc:
@@ -682,8 +371,6 @@ class D5SourceHandlers:
             }
         if not isinstance(result, dict):
             return result
-        if owner_manual_fresh:
-            result = self._mark_owner_fresh_test(result)
         if acceptance_fresh:
             result = self._mark_owner_acceptance_fresh(result)
         if (cache_fallback is not None
@@ -766,15 +453,6 @@ class D5SourceHandlers:
             parser_version=f"source-v{capability.capability_version}",
             policy_version=grant.policy_version,
         )
-
-    @staticmethod
-    def _mark_owner_fresh_test(result):
-        if not isinstance(result, dict):
-            return result
-        coverage = result.get("coverage")
-        coverage = dict(coverage) if isinstance(coverage, dict) else {}
-        coverage["owner_manual_fresh_test"] = True
-        return {**result, "coverage": coverage}
 
     @staticmethod
     def _mark_owner_acceptance_fresh(result):

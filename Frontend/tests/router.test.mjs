@@ -23,7 +23,7 @@ test('clean routes resolve to a page and active navigation destination', () => {
     page: 'products', nav: 'products', pathname: '/products', search: '?keyword_id=abc&collection_id=collection-a',
     replace: true, legacy: true,
   });
-  assert.equal(resolveLocation({ pathname: '/sources/google_web_serp' }).itemId, 'google_web_serp');
+  assert.equal(resolveLocation({ pathname: '/sources/google_trends_bulk' }).itemId, 'google_trends_bulk');
   const report = resolveLocation({ pathname: '/reports', search: '?job_id=ai_example' });
   assert.equal(report.page, 'reports');
   assert.equal(report.nav, 'reports');
@@ -43,7 +43,7 @@ test('legacy hashes migrate to clean paths while preserving query parameters', (
 });
 
 test('Analysis uses the dashboard tab query and legacy Trends URLs preserve it', () => {
-  const route = resolveLocation({ pathname: '/', search: '?source=google_web_serp&tab=analysis' });
+  const route = resolveLocation({ pathname: '/', search: '?source=google_trends_bulk&tab=analysis' });
   assert.equal(route.page, 'overview');
   assert.equal(route.nav, 'overview');
   assert.equal(route.tab, 'analysis');
@@ -56,9 +56,9 @@ test('Analysis uses the dashboard tab query and legacy Trends URLs preserve it',
 });
 
 test('unknown paths fall back to overview without dropping the query', () => {
-  const route = resolveLocation({ pathname: '/not-a-view', search: '?source=google_web_serp' });
+  const route = resolveLocation({ pathname: '/not-a-view', search: '?source=google_trends_bulk' });
   assert.equal(route.pathname, '/');
-  assert.equal(route.search, '?source=google_web_serp');
+  assert.equal(route.search, '?source=google_trends_bulk');
   assert.equal(route.invalid, true);
 });
 

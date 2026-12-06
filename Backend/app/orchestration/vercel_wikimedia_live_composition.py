@@ -25,8 +25,7 @@ from app.normal_wikimedia_live_policy import (
 from app.orchestration.distributed_public_fetch import DistributedPublicFetch
 from app.orchestration.firestore_shared_live_composition import _client_project_id
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID
-from app.sources.guarded_collector import CollectionLimits
-from app.sources.live_gateway import SourceApproval
+from app.sources.gateway_contracts import SourceApproval
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.wikimedia.live_gateway import WikimediaTopPageGateway
 from app.storage.firestore_atomic_state import FirestoreAtomicStateStore
@@ -139,6 +138,9 @@ class _VercelWikimediaPolicySync:
                 allow_fetch_capacity_increase=(
                     label == "previous_capacity_one_without_bing_or_youtube"
                 ),
+                allow_source_retirement=bool(
+                    previous.enabled_sources - self.target.policy.enabled_sources
+                ),
             )
 
         final_state = self._read()
@@ -158,14 +160,14 @@ def _vercel_previous_policy_candidates(google):
         "bing_daily_budget": google.bing_daily_budget,
     }
     return {
+        "previous_bing_and_youtube": normal_google_live_policy(
+            **common, bing_enabled=True, youtube_enabled=True
+        ),
         "previous_without_bing": normal_google_live_policy(
             **common, bing_enabled=False, youtube_enabled=True
         ),
         "previous_without_youtube": normal_google_live_policy(
             **common, bing_enabled=True, youtube_enabled=False
-        ),
-        "previous_without_bing_or_youtube": normal_google_live_policy(
-            **common, bing_enabled=False, youtube_enabled=False
         ),
         "previous_capacity_one_without_bing_or_youtube": normal_google_live_policy(
             **{**common, "fetch_starts_per_hour": 1},
@@ -222,12 +224,11 @@ async def vercel_wikimedia_live_composition(
         rss_daily_budget=google.rss_daily_budget,
         rss_monthly_budget=google.rss_monthly_budget,
         fetch_starts_per_hour=google.fetch_starts_per_hour,
-        # Share the same quota-policy shape as the Windows 2 Firestore LIVE
-        # launcher. Bing remains unavailable below; this reserves the shared
-        # pool without enabling its adapter or making provider requests.
-        bing_enabled=True,
+        # Only the active Google bulk/RSS and Wikimedia sources participate
+        # in this runtime's admission policy.
+        bing_enabled=False,
         bing_daily_budget=google.bing_daily_budget,
-        youtube_enabled=True,
+        youtube_enabled=False,
     )
     state_store = FirestoreAtomicStateStore(client)
     snapshot_blobs = FirestoreSnapshotBlobs(client)
@@ -291,20 +292,8 @@ async def vercel_wikimedia_live_composition(
             ),)
 
         source_handlers = D5SourceHandlers(
-            query_collectors={
-                "google_web_serp": None,
-                "bing_web_serp": None,
-                "youtube_video_search": None,
-            },
             wikimedia=wiki,
             plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(
-                max_queries=1,
-                max_pages_per_query=1,
-                max_requests=3,
-                max_retries_per_page=0,
-                deadline_seconds=45,
-            ),
             observation_date=lambda: (
                 utcnow().astimezone(timezone.utc) - timedelta(days=2)
             ).date(),
@@ -353,9 +342,6 @@ async def vercel_wikimedia_live_composition(
         facade.google_capabilities = {
             "trends_discovery": "NOT_ENABLED_FOR_VERCEL",
             "rss_discovery": "NOT_ENABLED_FOR_VERCEL",
-            "serp_verification": "NOT_ENABLED_FOR_VERCEL",
-            "bing_serp_verification": "NOT_ENABLED_FOR_VERCEL",
-            "account_api": "NOT_CHECKED",
             "live_verified": False,
         }
         yield facade
@@ -366,7 +352,10 @@ async def vercel_wikimedia_live_composition(
 class _VercelEnvironmentCredentialProvider:
     """Resolve only the approved server-side provider credentials."""
 
-    _ALLOWED_REFERENCES = frozenset({"SERPAPI_API_KEY", "YOUTUBE_API_KEY"})
+    _ALLOWED_REFERENCES = frozenset({
+        "GOOGLE_BIGQUERY_CREDENTIALS_BASE64",
+        "GOOGLE_BIGQUERY_PROJECT_ID",
+    })
 
     def resolve(self, reference):
         if reference not in self._ALLOWED_REFERENCES:
@@ -413,9 +402,9 @@ async def vercel_shared_live_composition(
         rss_daily_budget=google.rss_daily_budget,
         rss_monthly_budget=google.rss_monthly_budget,
         fetch_starts_per_hour=google.fetch_starts_per_hour,
-        bing_enabled=google.paid_bing_approved,
+        bing_enabled=False,
         bing_daily_budget=google.bing_daily_budget,
-        youtube_enabled=True,
+        youtube_enabled=False,
     )
     state_store = FirestoreAtomicStateStore(client)
     policy_sync = _VercelWikimediaPolicySync(
@@ -455,13 +444,10 @@ async def vercel_shared_live_composition(
             collection_store=collection_store,
             force_refresh_trends=True,
             allow_initial_google_acceptance=True,
-            allow_initial_bing_acceptance=True,
             preserve_expired_data=True,
-            youtube_max_queries=1,
             shared_firestore_client=client,
             vercel_shared_live=True,
             capability_metadata_request=capability_metadata_request,
-            youtube_allow_initial_acceptance=True,
         ) as facade:
             facade.available_sources = frozenset(policy.enabled_sources)
             facade.vercel_shared_live = True
@@ -477,20 +463,6 @@ async def vercel_shared_live_composition(
                 **facade.google_capabilities,
                 "runtime_scope": "VERCEL_SHARED_LIVE",
                 "local_only": False,
-            }
-            facade.youtube_capabilities = {
-                **facade.youtube_capabilities,
-                "approval_status": (
-                    "APPROVED_FOR_VERCEL_SHARED_RUNTIME"
-                    if google.youtube_approval_configured
-                    and facade.youtube_capabilities.get("configuration_status") == "PRESENT"
-                    else "PENDING_LIVE_APPROVAL"
-                ),
-                "live_host_status": (
-                    "VERCEL_SHARED_RUNTIME"
-                    if facade.normal_youtube_live else "NOT_DESIGNATED"
-                ),
-                "runtime_mode": "VERCEL_OWNER_TRIGGERED",
             }
             from app.collections.entity_context import WikimediaEntityContextResolver
             from app.collections.service import CollectionService

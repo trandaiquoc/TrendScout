@@ -13,7 +13,7 @@ from app.sources.http_policy import (
     HttpRequestFailure,
     HttpResponseTooLarge,
 )
-from app.sources.live_gateway import (
+from app.sources.gateway_contracts import (
     ApprovalProvider,
     GatewayError,
     checked_source_approval,

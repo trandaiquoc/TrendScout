@@ -4,6 +4,10 @@ import { createSourceMark } from './source-brand.js';
 const CAPABILITIES_REQUEST_TIMEOUT_MS = 55_000;
 const CAPABILITY_RETRY_DELAYS_MS = Object.freeze([2_000, 5_000, 10_000]);
 const CAPABILITIES_CACHE_KEY = 'trendscout.public-capabilities.v1';
+const ACTIVE_FETCH_SOURCE_IDS = new Set([
+  'wikimedia_pageviews_top_per_country',
+  'google_trends_bulk',
+]);
 
 function storageOrNull(storage) {
   if (storage !== undefined) return storage;
@@ -61,17 +65,9 @@ const SOURCE_TEXT = {
     "meaning": "Approximate upper-bound pageviews for listed pages",
     "scope": "US country-scoped Wikimedia top list"
   },
-  "youtube_video_search": {
-    "meaning": "Position in query-scoped YouTube search results",
-    "scope": "US regionCode filter; not author or viewer residence"
-  },
-  "google_web_serp": {
-    "meaning": "Position in the returned Google SERP sample",
-    "scope": "Google gl=us localization filter; not author or viewer residence"
-  },
-  "bing_web_serp": {
-    "meaning": "Position in the returned Bing SERP sample",
-    "scope": "Bing mkt=en-US localization filter; not author or viewer residence"
+  "google_trends_bulk": {
+    "meaning": "Google Trends relative search interest",
+    "scope": "US DMA snapshot; not search volume or purchase intent"
   }
 };
 
@@ -114,22 +110,17 @@ function currentOrLastKnownStatus(status, stale, translate) {
 
 function enabledSourceIds(capabilities) {
   return (Array.isArray(capabilities?.sources) ? capabilities.sources : [])
+    .filter((source) => ACTIVE_FETCH_SOURCE_IDS.has(source?.source_id))
     .filter((source) => source?.enabled_for_current_operation === true)
     .map((source) => source.source_id)
     .filter((sourceId) => typeof sourceId === 'string');
 }
 
-const YOUTUBE_APPROVAL_STATUSES = Object.freeze([
-  'APPROVED_FOR_LOCAL_RUNTIME',
-  'APPROVED_FOR_VERCEL_SHARED_RUNTIME',
-  'APPROVED_FOR_VERCEL_POSTGRES_RUNTIME',
-]);
-
-export function sourceAvailableForOperation(source, capabilities) {
-  if (source?.enabled_for_current_operation !== true
+export function sourceAvailableForOperation(source) {
+  if (!ACTIVE_FETCH_SOURCE_IDS.has(source?.source_id)
+      || source?.enabled_for_current_operation !== true
       || source?.operational_readiness === 'BLOCKED') return false;
-  return source.source_id !== 'youtube_video_search'
-    || YOUTUBE_APPROVAL_STATUSES.includes(capabilities?.youtube_workflow?.approval_status);
+  return true;
 }
 
 export function enabledFetchSourceIds(capabilities) {
@@ -137,7 +128,7 @@ export function enabledFetchSourceIds(capabilities) {
     .map((source) => [source?.source_id, source]));
   return enabledSourceIds(capabilities).filter((sourceId) => {
     const source = sources.get(sourceId);
-    return sourceAvailableForOperation(source, capabilities);
+    return sourceAvailableForOperation(source);
   });
 }
 
@@ -174,9 +165,7 @@ export function renderFetchDefaults(capabilities, translate) {
   const selected = new Set(initial);
   const labels = {
     wikimedia_pageviews_top_per_country: 'fetch.source.wikimedia',
-    google_web_serp: 'fetch.source.google',
-    bing_web_serp: 'fetch.source.bing',
-    youtube_video_search: 'fetch.source.youtube',
+    google_trends_bulk: 'fetch.source.google',
   };
   fieldset.replaceChildren();
   for (const source of Array.isArray(capabilities?.sources) ? capabilities.sources : []) {
@@ -211,120 +200,6 @@ export function renderFetchDefaults(capabilities, translate) {
     ? translate('sources.fetch-defaults-saved') : translate('sources.fetch-defaults-all');
 }
 
-function renderSerpApiProviderBudget(capabilities, translate) {
-  const section = document.querySelector('#serpapi-provider-budget');
-  const values = document.querySelector('#serpapi-provider-budget-values');
-  if (!section || !values) return;
-  const sourceIds = new Set((Array.isArray(capabilities?.sources) ? capabilities.sources : [])
-    .map((source) => source?.source_id));
-  section.hidden = !sourceIds.has('google_web_serp') && !sourceIds.has('bing_web_serp');
-  values.replaceChildren();
-  if (section.hidden) return;
-  const quota = capabilities?.google_quota || {};
-  const provider = quota.provider_account || {};
-  const workflow = capabilities?.google_workflow || {};
-  const format = (value) => Number.isInteger(value)
-    ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(value)
-    : translate('common.unavailable');
-  const observed = provider.observed_at ? new Date(provider.observed_at) : null;
-  const checkedAt = observed && !Number.isNaN(observed.getTime())
-    ? new Intl.DateTimeFormat(document.documentElement.lang || 'vi', {dateStyle:'medium',timeStyle:'short'}).format(observed)
-    : translate('common.unavailable');
-  capabilityRow(values, translate('sources.provider-status'),
-    localizedStatus(quota.provider_account_status || workflow.account_api, translate));
-  capabilityRow(values, translate('sources.provider-usage'), translate('source.provider-quota-summary', {
-    limit: format(provider.monthly_limit), used: format(provider.month_to_date_searches),
-    remaining: format(provider.monthly_remaining ?? provider.total_remaining),
-  }));
-  capabilityRow(values, translate('sources.provider-reset'),
-    provider.plan_renewal_date || translate('common.unavailable'));
-  capabilityRow(values, translate('sources.provider-checked'), checkedAt);
-}
-
-function renderYouTubeBudget(capabilities, translate) {
-  const section = document.querySelector('#youtube-provider-budget');
-  const values = document.querySelector('#youtube-provider-budget-values');
-  if (!section || !values) return;
-  const source = (capabilities?.sources || []).find((item) =>
-    item?.source_id === 'youtube_video_search');
-  section.hidden = !source;
-  values.replaceChildren();
-  if (!source) return;
-
-  const workflow = capabilities?.youtube_workflow || {};
-  const quota = capabilities?.youtube_quota || {};
-  const schedule = capabilities?.refresh_schedule?.sources?.youtube_video_search || {};
-  const saved = source.last_saved_fetch || {};
-  const formatCount = (value) => Number.isInteger(value) && value >= 0
-    ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(value)
-    : translate('common.unavailable');
-  const time = (value, zone = 'Asia/Ho_Chi_Minh') =>
-    scheduleTimestamp(value, zone) || translate('common.unavailable');
-  const manualMode = workflow.runtime_mode === 'OWNER_MANUAL_LIVE';
-
-  capabilityRow(values, translate('sources.youtube-provider'), workflow.provider || 'YouTube Data API v3');
-  capabilityRow(values, translate('sources.youtube-runtime-mode'),
-    localizedStatus(workflow.runtime_mode || 'NOT_CONFIGURED', translate));
-  capabilityRow(values, translate('sources.youtube-approval'),
-    localizedStatus(workflow.approval_status || source.approval_status, translate));
-  capabilityRow(values, translate('sources.youtube-policy-status'),
-    localizedStatus(workflow.policy_status, translate));
-  capabilityRow(values, translate('sources.youtube-policy-version'),
-    typeof workflow.policy_version === 'string' && workflow.policy_version
-      ? workflow.policy_version : translate('common.unavailable'));
-  capabilityRow(values, translate('sources.youtube-user-agreement'),
-    localizedStatus(workflow.policy_agreement_required ? 'REQUIRED' : 'NOT_REQUIRED', translate));
-  capabilityRow(values, translate('sources.youtube-key'),
-    localizedStatus(workflow.configuration_status || source.configuration_status, translate));
-  capabilityRow(values, translate('sources.youtube-host'),
-    localizedStatus(workflow.live_host_status || 'NOT_DESIGNATED', translate));
-  capabilityRow(values, translate('sources.youtube-provider-quota'),
-    localizedStatus(quota.provider_quota?.status || 'UNKNOWN', translate));
-  capabilityRow(values, translate('sources.youtube-search-budget'),
-    `${translate('source.quota-daily')}: ${quotaUse(quota.search?.daily, translate)} · ${translate('source.quota-monthly')}: ${quotaUse(quota.search?.monthly, translate)}`);
-  capabilityRow(values, translate('sources.youtube-other-budget'),
-    `${translate('source.quota-daily')}: ${quotaUnitUse(quota.other_methods?.daily, translate)} · ${translate('source.quota-monthly')}: ${quotaUnitUse(quota.other_methods?.monthly, translate)}`);
-  capabilityRow(values, translate('sources.youtube-next-reset'),
-    time(quota.search?.daily?.reset_at, 'America/Los_Angeles'));
-  capabilityRow(values, translate('sources.youtube-last-request'),
-    time(quota.last_provider_request_at, 'America/Los_Angeles'));
-  capabilityRow(values, translate('sources.youtube-last-attempt-reserved'),
-    time(quota.last_attempt_reserved_at, 'America/Los_Angeles'));
-  capabilityRow(values, translate('sources.youtube-last-observation'),
-    time(saved.last_successful_observation_at || saved.fetched_at || null));
-  capabilityRow(values, translate('sources.youtube-last-cached-delivery'),
-    time(saved.last_cache_delivery_at));
-  const observationAt = saved.last_successful_observation_at || saved.fetched_at;
-  const fetchedAt = observationAt ? new Date(observationAt) : null;
-  const ageHours = fetchedAt && !Number.isNaN(fetchedAt.getTime())
-    ? Math.max(0, Math.floor((Date.now() - fetchedAt.getTime()) / 3_600_000)) : null;
-  capabilityRow(values, translate('sources.youtube-cache-age'), ageHours === null
-    ? translate('common.unavailable')
-    : translate('sources.youtube-cache-age-hours', { hours: formatCount(ageHours) }));
-  capabilityRow(values, translate('sources.youtube-last-delivery'),
-    saved.delivery_state ? translate(`fetch.delivery.${saved.delivery_state}`)
-      : translate('common.unavailable'));
-  capabilityRow(values, translate('sources.youtube-last-request-count'),
-    saved.youtube_coverage && Number.isInteger(saved.youtube_coverage.provider_request_count)
-      ? formatCount(saved.youtube_coverage.provider_request_count)
-      : translate('common.unavailable'));
-  capabilityRow(values, translate('sources.youtube-cache-status'),
-    saved.youtube_coverage?.cache_freshness
-      ? translate(`fetch.delivery.${saved.youtube_coverage.cache_freshness}`)
-      : saved.youtube_coverage?.cache_status || translate('common.unavailable'));
-  capabilityRow(values, translate('sources.youtube-result-count'),
-    formatCount(saved.last_successful_observation_record_count ?? saved.record_count));
-  capabilityRow(values, translate('sources.youtube-last-error'),
-    saved.error_code || translate('common.unavailable'));
-  capabilityRow(values, translate('source.refresh-schedule'),
-    manualMode ? translate('source.refresh-owner-manual') : Array.isArray(schedule.slots)
-      ? `${schedule.slots.join(' · ')} · ${schedule.timezone || 'Asia/Ho_Chi_Minh'}`
-      : translate('common.unavailable'));
-  capabilityRow(values, translate('source.refresh-next'),
-    manualMode ? translate('source.refresh-user-triggered')
-      : time(schedule.next_eligible_at, schedule.timezone || 'Asia/Ho_Chi_Minh'));
-}
-
 export function loadCapabilities(locale = 'vi') {
   return getJson('/api/v1/capabilities', {
     locale,
@@ -345,7 +220,8 @@ export function isVercelSharedLive(capabilities) {
 export function cacheOnlySourceIds(capabilities) {
   if (!Array.isArray(capabilities?.cache_only_source_ids)) return [];
   const knownSources = new Set((Array.isArray(capabilities.sources) ? capabilities.sources : [])
-    .map((source) => source?.source_id).filter((sourceId) => typeof sourceId === 'string'));
+    .map((source) => source?.source_id)
+    .filter((sourceId) => ACTIVE_FETCH_SOURCE_IDS.has(sourceId)));
   return [...new Set(capabilities.cache_only_source_ids.filter((sourceId) =>
     typeof sourceId === 'string' && knownSources.has(sourceId)))];
 }
@@ -400,26 +276,6 @@ function capabilityRow(list, label, value) {
   const row=document.createElement('div');row.append(dt,dd);list.append(row);
 }
 
-function quotaUse(value, translate) {
-  if (!value || !Number.isInteger(value.used) || !Number.isInteger(value.limit)
-      || !Number.isInteger(value.remaining)) return translate('common.unavailable');
-  const format = (number) => new Intl.NumberFormat(document.documentElement.lang || 'vi').format(number);
-  return translate('source.quota-use', {
-    used: format(value.used), limit: format(value.limit), remaining: format(value.remaining),
-  });
-}
-
-function quotaUnitUse(value, translate) {
-  if (!value || !Number.isInteger(value.units_reserved)
-      || !Number.isInteger(value.units_limit)
-      || !Number.isInteger(value.units_remaining)) return translate('common.unavailable');
-  const format = (number) => new Intl.NumberFormat(document.documentElement.lang || 'vi').format(number);
-  return translate('source.quota-use', {
-    used: format(value.units_reserved), limit: format(value.units_limit),
-    remaining: format(value.units_remaining),
-  });
-}
-
 function savedFetchSummary(activity, translate) {
   if (!activity) return translate('source.fetch-no-saved-data');
   const status = ['SUCCESS', 'PARTIAL', 'FAILED'].includes(activity.status)
@@ -446,9 +302,9 @@ function scheduleTimestamp(value, timezone) {
 
 export function renderSourceCapabilities(capabilities, translate, { stale = false } = {}) {
   sourceCapabilitiesStale = stale === true;
-  renderSerpApiProviderBudget(capabilities, translate);
-  renderYouTubeBudget(capabilities, translate);
-  const descriptors = new Map((Array.isArray(capabilities?.sources) ? capabilities.sources : []).map(source => [source.source_id, source]));
+  const descriptors = new Map((Array.isArray(capabilities?.sources) ? capabilities.sources : [])
+    .filter((source) => ACTIVE_FETCH_SOURCE_IDS.has(source?.source_id))
+    .map((source) => [source.source_id, source]));
   const readySourceIds = new Set(enabledFetchSourceIds(capabilities));
   sourceDescriptors = descriptors;
   const grid = document.querySelector('#source-registry-list');
@@ -510,85 +366,41 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
         capabilityRow(list, translate('source.latest-delivery'),
           delivered ? translate(`fetch.delivery.${delivered}`) : translate('common.unavailable'));
       }
-      if (descriptor.source_id === 'google_web_serp') {
+      if (descriptor.source_id === 'google_trends_bulk') {
         const workflow = capabilities?.google_workflow || {};
-        const quota = capabilities?.google_quota || {};
-        const googleSerpQuota = quota.serpapi_google || quota.serpapi;
         capabilityRow(list, translate('source.google-trends-discovery'), localizedStatus(workflow.trends_discovery, translate));
         capabilityRow(list, translate('source.google-rss-discovery'), localizedStatus(workflow.rss_discovery, translate));
-        capabilityRow(list, translate('source.google-serp-verification'), localizedStatus(workflow.serp_verification, translate));
-        capabilityRow(list, translate('source.google-account-api'), localizedStatus(workflow.account_api, translate));
-        capabilityRow(list, translate('source.google-serpapi-budget'),
-          `${translate('source.quota-daily')}: ${quotaUse(googleSerpQuota?.daily, translate)} · ${translate('source.quota-monthly')}: ${quotaUse(googleSerpQuota?.monthly, translate)}`);
-        capabilityRow(list, translate('source.google-rss-budget'),
-          `${translate('source.quota-daily')}: ${quotaUse(quota.google_rss?.daily, translate)} · ${translate('source.quota-monthly')}: ${quotaUse(quota.google_rss?.monthly, translate)}`);
-        const provider = quota.provider_account || {};
-        const formatProviderCount = (value) => Number.isInteger(value)
-          ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(value)
-          : translate('common.unavailable');
-        capabilityRow(list, translate('source.google-provider-quota'), translate('source.provider-quota-summary', {
-          limit: formatProviderCount(provider.monthly_limit),
-          used: formatProviderCount(provider.month_to_date_searches),
-          remaining: formatProviderCount(provider.monthly_remaining ?? provider.total_remaining),
-        }));
-        capabilityRow(list, translate('source.google-provider-reset'),
-          provider.plan_renewal_date || translate('common.unavailable'));
-        capabilityRow(list, translate('source.google-provider-remaining'),
-          formatProviderCount(provider.total_remaining));
         const saved = descriptor.last_saved_fetch?.google_coverage;
         if (saved && typeof saved === 'object') {
-          const modeKey = saved.discovery_mode === 'RSS_LIMITED_DISCOVERY'
-            ? 'fetch.discovery.rss-limited' : 'fetch.discovery.trending-now';
-          const count = Number.isInteger(saved.trending_candidate_count)
-            ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(saved.trending_candidate_count)
-            : translate('common.unavailable');
-          const verified = Number.isInteger(saved.serp_verified_candidate_count)
-            ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(saved.serp_verified_candidate_count)
-            : translate('common.unavailable');
-          capabilityRow(list, translate('source.google-latest-discovery'),
-            `${translate(modeKey)} · ${translate('fetch.google-counts', { candidates: count, verified })}`);
-          capabilityRow(list, translate('source.google-source-time'),
-            saved.provider_data_at || saved.provider_created_at || translate('common.unavailable'));
+          capabilityRow(list, translate('source.google-refresh-date'),
+            saved.refresh_date || translate('common.unavailable'));
+          capabilityRow(list, translate('source.google-observation-week'),
+            saved.observation_week || translate('common.unavailable'));
+          capabilityRow(list, translate('source.google-weekly-rows'),
+            Number.isInteger(saved.query_rows_received)
+              ? new Intl.NumberFormat(document.documentElement.lang || 'vi')
+                .format(saved.query_rows_received) : translate('common.unavailable'));
+          capabilityRow(list, translate('source.google-bytes-processed'),
+            Number.isInteger(saved.bytes_processed)
+              ? new Intl.NumberFormat(document.documentElement.lang || 'vi')
+                .format(saved.bytes_processed) : translate('common.unavailable'));
+          const rssRequestCount = saved.rss_provider_request_count;
+          capabilityRow(list, translate('source.google-rss-status'),
+            localizedStatus(saved.rss_status, translate));
+          capabilityRow(list, translate('source.google-rss-provider-time'),
+            saved.rss_provider_data_at || translate('common.unavailable'));
+          if (Number.isInteger(rssRequestCount)) {
+            capabilityRow(list, translate('source.google-rss-requests'),
+              new Intl.NumberFormat(document.documentElement.lang || 'vi')
+                .format(rssRequestCount));
+          }
           const delivered = ['SUCCESS', 'PARTIAL'].includes(descriptor.last_saved_fetch?.status)
             ? saved.delivery_state : null;
           capabilityRow(list, translate('source.google-delivery'),
             delivered ? translate(`fetch.delivery.${delivered}`) : translate('common.unavailable'));
         }
       }
-      if (descriptor.source_id === 'bing_web_serp') {
-        const workflow = capabilities?.google_workflow || {};
-        const quota = capabilities?.google_quota || {};
-        const allocation = quota.serpapi_bing;
-        capabilityRow(list, translate('source.bing-serp-verification'),
-          localizedStatus(workflow.bing_serp_verification, translate));
-        capabilityRow(list, translate('source.bing-serpapi-budget'),
-          `${translate('source.quota-daily')}: ${quotaUse(allocation?.daily, translate)} · ${translate('source.quota-monthly')}: ${quotaUse(allocation?.monthly, translate)}`);
-        const saved = descriptor.last_saved_fetch;
-        if (saved && ['SUCCESS', 'PARTIAL'].includes(saved.status)) {
-          capabilityRow(list, translate('source.bing-latest-fetch'),
-            savedFetchSummary(saved, translate));
-          const coverage = saved.bing_coverage;
-          if (coverage && typeof coverage === 'object') {
-            if (typeof coverage.query === 'string') {
-              capabilityRow(list, translate('source.bing-latest-query'), coverage.query);
-            }
-            const resultCount = Number.isInteger(coverage.accepted_result_count)
-              ? new Intl.NumberFormat(document.documentElement.lang || 'vi')
-                .format(coverage.accepted_result_count)
-              : translate('common.unavailable');
-            capabilityRow(list, translate('source.bing-latest-results'), resultCount);
-            capabilityRow(list, translate('source.bing-latest-delivery'),
-              coverage.delivery_state
-                ? translate(`fetch.delivery.${coverage.delivery_state}`)
-                : translate('common.unavailable'));
-            capabilityRow(list, translate('source.bing-latest-provider-time'),
-              coverage.provider_created_at || translate('common.unavailable'));
-            capabilityRow(list, translate('source.bing-latest-cache'),
-              coverage.provider_cache_state || translate('common.unavailable'));
-          }
-        }
-      }
-      if (['google_web_serp', 'bing_web_serp'].includes(descriptor.source_id)) {
+      if (descriptor.source_id === 'google_trends_bulk') {
         const schedule = capabilities?.refresh_schedule?.sources?.[descriptor.source_id];
         const policy = capabilities?.refresh_schedule || {};
         if (schedule && schedule.status !== 'UNAVAILABLE') {

@@ -54,10 +54,9 @@ from app.ports.storage import StorageError
 from app.scheduling.worker import ScheduleWorker
 from app.settings import Settings
 from app.sources.catalog import (
-    BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
+    SOURCE_CAPABILITIES,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SOURCE_ID,
 )
 
 _logger = logging.getLogger(__name__)
@@ -85,19 +84,6 @@ _SAFE_SNAPSHOT_FAILURE_REASONS = frozenset({
     "SAVE_CONFIRMATION_FAILED",
     "SNAPSHOT_COMMIT_FAILED",
 })
-_YOUTUBE_RETENTION_SWEEP_INTERVAL_SECONDS = 60 * 60
-
-
-async def _run_youtube_retention_sweeper(cleanup, *, sleep=asyncio.sleep):
-    """Run local retention cleanup without making provider requests."""
-    while True:
-        try:
-            await asyncio.to_thread(cleanup)
-        except Exception:
-            _logger.exception("Local retention cleanup failed")
-        await sleep(_YOUTUBE_RETENTION_SWEEP_INTERVAL_SECONDS)
-
-
 async def _close_request_client(client):
     close = getattr(client, "close", None)
     if callable(close):
@@ -107,6 +93,16 @@ async def _close_request_client(client):
                 await result
         except Exception:
             pass
+
+
+async def _run_local_retention_sweeper(cleanup, *, sleep=asyncio.sleep):
+    """Run bounded local retention cleanup without provider requests."""
+    while True:
+        try:
+            await asyncio.to_thread(cleanup)
+        except Exception:
+            _logger.exception("Local retention cleanup failed")
+        await sleep(60 * 60)
 
 
 def _is_vercel_shared_live_request(settings, method, path, *, enabled):
@@ -1000,7 +996,8 @@ def create_app(
                 or run_mode != "live"
                 or read_only
                 or settings.read_only
-                or settings.google_cloud_project or settings.public_fetch_enabled
+                or settings.google_cloud_project
+                or settings.public_fetch_enabled and not settings.postgres_runtime_enabled
                 or os.environ.get("VERCEL")):
             raise ValueError(
                 "guarded local LIVE runtime requires explicit local-only configuration"
@@ -1021,17 +1018,15 @@ def create_app(
         if getattr(distributed_public_fetch, "normal_wikimedia_live", False):
             expected_sources = {WIKIMEDIA_SOURCE_ID}
         elif getattr(distributed_public_fetch, "normal_google_live", False):
-            expected_sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, YOUTUBE_SOURCE_ID}
-            if getattr(distributed_public_fetch, "normal_bing_live", False):
-                expected_sources.add(BING_SOURCE_ID)
+            expected_sources = set(getattr(
+                distributed_public_fetch, "normal_google_live_sources", ()
+            ))
         elif getattr(distributed_public_fetch, "firestore_shared_live", False):
             expected_sources = set(getattr(
                 distributed_public_fetch, "normal_google_live_sources", ()
             ))
         else:
-            expected_sources = {
-                WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
-            }
+            expected_sources = {item.source_id for item in SOURCE_CAPABILITIES}
         if (not isinstance(distributed_public_fetch, DistributedPublicFetch)
                 or settings.environment_profile not in {"local", "test"}
                 or read_only
@@ -1040,7 +1035,6 @@ def create_app(
                     or not (getattr(distributed_public_fetch, "local_live", False)
                             or getattr(distributed_public_fetch, "normal_wikimedia_live", False)
                             or getattr(distributed_public_fetch, "normal_google_live", False)
-                            or getattr(distributed_public_fetch, "normal_bing_live", False)
                             or getattr(distributed_public_fetch, "firestore_shared_live", False))))
                 or (not local_live_opt_in and (run_mode != "synthetic"
                     or not settings.public_fetch_enabled
@@ -1193,13 +1187,11 @@ def create_app(
                             "PostgreSQL composition requires TREND_SCOUT_POSTGRES_RUNTIME_ENABLED"
                         )
                     retention_task = None
-                    youtube_retention_cleanup = getattr(
-                        local_live_fetch, "youtube_retention_cleanup", None
-                    )
-                    if callable(youtube_retention_cleanup):
+                    retention_cleanup = getattr(local_live_fetch, "local_retention_cleanup", None)
+                    if callable(retention_cleanup):
                         retention_task = asyncio.create_task(
-                            _run_youtube_retention_sweeper(youtube_retention_cleanup),
-                            name="trendscout-youtube-retention",
+                            _run_local_retention_sweeper(retention_cleanup),
+                            name="trendscout-local-retention",
                         )
                     if not settings.postgres_runtime_enabled:
                         try:
@@ -1331,7 +1323,10 @@ def create_app(
     application.state.public_fetch_source_ids = (
         tuple(sorted(distributed_public_fetch.admission.policy.enabled_sources))
         if distributed_public_fetch is not None
-        else PUBLIC_SOURCE_IDS + (GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID)
+        else PUBLIC_SOURCE_IDS + tuple(
+            source_id for source_id in (GOOGLE_SOURCE_ID,)
+            if source_id not in PUBLIC_SOURCE_IDS
+        )
         if synthetic_supplement is not None else PUBLIC_SOURCE_IDS
     )
     application.state.public_fetch_limit = MAX_FETCHES_PER_WINDOW
@@ -1646,7 +1641,6 @@ def _validate_local_live_facade(facade):
             or not (getattr(facade, "local_live", False)
                     or getattr(facade, "normal_wikimedia_live", False)
             or getattr(facade, "normal_google_live", False)
-            or getattr(facade, "normal_bing_live", False)
             or getattr(facade, "firestore_shared_live", False))):
         raise ValueError("local composition did not provide a guarded LIVE facade")
 

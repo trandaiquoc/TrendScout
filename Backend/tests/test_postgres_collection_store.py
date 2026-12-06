@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from app.analysis.keyword_identity import normalize_keyword_text as normalize_keyword
 from app.api.collections import router as collections_router
 from app.collections.entity_context import EntityContext, WikimediaEntityContextResolver
 from app.collections.identity import fingerprint
@@ -22,9 +23,7 @@ from app.collections.postgres_store import PostgresCollectionStore, _normalized_
 from app.collections.service import CollectionService
 from app.collections.source_lineage import build_source_evidence
 from app.collections.store import keyword_record
-from app.discovery.contracts import ProcessingGrant
 from app.sources.catalog import GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID
-from app.sources.google_trends.trending_now import normalize_keyword
 from app.storage.postgres_connection import postgres_connection
 from app.storage.postgres_migrations import apply_migrations
 
@@ -1044,7 +1043,7 @@ def test_taxonomy_memberships_use_one_bounded_database_roundtrip(monkeypatch):
     assert parameters[3][0] == "latest taxonomy reason"
 
 
-def test_google_trends_increase_rank_persists_lineage_and_skips_unchanged_inputs():
+def test_google_bulk_analysis_persists_with_source_evidence():
     url = os.environ.get("TRENDSCOUT_TEST_POSTGRES_URL")
     if not url:
         pytest.skip("TRENDSCOUT_TEST_POSTGRES_URL is not configured")
@@ -1058,271 +1057,70 @@ def test_google_trends_increase_rank_persists_lineage_and_skips_unchanged_inputs
         try:
             apply_migrations(connection, schema=schema)
             store = PostgresCollectionStore(environment, schema=schema)
-            service = CollectionService(store, fetch_model_inference_enabled=False)
             fetched_at_value = datetime.now(timezone.utc).replace(microsecond=0)
             fetched_at = fetched_at_value.isoformat()
-            provider_data_at = (fetched_at_value - timedelta(minutes=30)).isoformat()
-            rows = []
-            for phrase, increase, volume in (
-                    ("linen pants", 300.0, 20000),
-                    ("portable solar generator", 100.0, 5000),
-                    ("quiet coffee maker", 300.0, 10000)):
-                _, identity = normalize_keyword(phrase)
-                rows.append({
-                    "data_source": "GOOGLE_TRENDS",
-                    "provider_id": "serpapi_google_trends_trending_now",
-                    "transport_id": "serpapi",
-                    "discovery_mode": "SERPAPI_TRENDING_NOW",
-                    "canonical_keyword": phrase,
-                    "canonical_keyword_identity": hashlib.sha256(
-                        identity.encode("utf-8")
-                    ).hexdigest(),
-                    "region": "US", "language": "en", "time_window_hours": 24,
-                    "provider_data_at": provider_data_at,
-                    "provider_created_at": provider_data_at,
-                    "fetched_at": fetched_at,
-                    "source_url": "https://trends.google.com/trending?geo=US&hl=en-US",
-                    "delivery_state": "FRESH", "quality_flags": [],
-                    "trend_clusters": [{
-                        "trend_cluster_id": "cluster-" + hashlib.sha256(
-                            phrase.encode("utf-8")
-                        ).hexdigest()[:12],
-                        "increase_percentage": increase,
-                        "search_volume": volume,
-                        "search_volume_display": f"{volume // 1000}K+",
-                        "search_volume_semantics": "PROVIDER_REPORTED_APPROXIMATE_BUCKET",
-                        "started_at": provider_data_at,
-                        "ended_at": fetched_at,
-                    }],
-                })
-            source = {
-                "source_id": GOOGLE_SOURCE_ID, "status": "SUCCESS",
-                "data_mode": "SYNTHETIC", "record_count": len(rows), "records": rows,
+            observation_week = fetched_at_value.date().isoformat()
+            phrase = "reusable solar lantern"
+            _, identity = normalize_keyword(phrase)
+            analysis = {
+                "status": "COMPLETED", "source_id": "google_trends_top_terms",
+                "metric": "relative_search_interest", "unit": "index_0_100",
+                "state": "RISING", "labels": ["RISING"],
+                "trend_score": 62.5, "trend_score_metric": "source_scoped_momentum_0_100",
+                "current_value": 75, "algorithm_id": "source-trend-state",
+                "algorithm_version": "4", "explanation": "RISING from saved weekly scores",
+                "quality_flags": ["TOP_LIST_CENSORED"],
             }
-            cleaned = [keyword_record(row, GOOGLE_SOURCE_ID, "SYNTHETIC") for row in rows]
-            assert all(cleaned)
+            history = [{
+                "week": (fetched_at_value.date() - timedelta(days=7 * offset)).isoformat(),
+                "mean_relative_interest": value, "dma_count": 210,
+                "scored_dma_count": 210,
+            } for offset, value in enumerate((30, 30, 30, 30, 50, 50, 60, 70))]
+            record = {
+                "data_source": "GOOGLE_TRENDS", "provider_id": "google_trends_public_bigquery",
+                "transport_id": "bigquery_rest_and_trends_rss",
+                "canonical_keyword": phrase,
+                "canonical_keyword_identity": hashlib.sha256(identity.encode("utf-8")).hexdigest(),
+                "project": "google_trends:US:en", "region": "US", "language": "en",
+                "data_mode": "LIVE", "source_url": "https://trends.google.com/trends/",
+                "refresh_date": fetched_at_value.date().isoformat(),
+                "observation_week": observation_week, "provider_data_at": fetched_at,
+                "fetched_at": fetched_at,
+                "google_trends_datasets": {
+                    "google_trends_top_terms": {"historical_weekly_scores": history},
+                },
+                "trend_analyses": [analysis], "provider_ids": ["google_bigquery"],
+            }
+            source = {
+                "source_id": GOOGLE_SOURCE_ID, "status": "SUCCESS", "data_mode": "LIVE",
+                "record_count": 1, "records": [record],
+                "coverage": {"observation_week": observation_week},
+            }
+            cleaned = keyword_record(record, GOOGLE_SOURCE_ID, "LIVE")
             lineage = build_source_evidence([source])["rows"]
             persisted = store.persist_cleaned_keywords(
-                cleaned, source_evidence_rows=lineage,
+                [cleaned], source_evidence_rows=lineage,
             )
-            first = service._analyze_google_trends_keywords(
-                persisted["records"], sources=[source],
-                keyword_id_map=persisted["id_remap"],
-                persisted_source_evidence_ids=persisted["source_evidence_ids"],
-            )
-            assert first["executed_keywords"] == 3
-            assert first["recomputed_algorithms"] == 3
-            assert first["rankable_cohort_count"] == 1
-
-            result_rows = connection.execute(sql.SQL("""SELECT k.keyword,r.status,r.value,
-                r.reason_code,r.result_json,r.input_digest FROM {} r JOIN {} k ON k.id=r.keyword_id
-                WHERE r.algorithm_id='google-trends-increase-rank' ORDER BY k.keyword""").format(
-                    sql.Identifier(schema, "algorithm_results"),
-                    sql.Identifier(schema, "keywords"))).fetchall()
-            ranks = {row[0]: row[2] for row in result_rows}
-            assert ranks == {"linen pants": 1, "portable solar generator": 3,
-                             "quiet coffee maker": 1}
-            completed_payload = json.loads(result_rows[0][4])
-            assert completed_payload["input_metric"] == "provider_increase_percentage"
-            assert completed_payload["provider_reported_increase_percentage"] in {100, 300}
-            assert completed_payload["approximate_search_volume_bucket"]["semantics"] == (
-                "PROVIDER_REPORTED_APPROXIMATE_BUCKET"
-            )
-            assert completed_payload["geography"] == {
-                "provider_region_filter": "US", "language_filter": "en",
-                "market_evidence": "US_FILTER_ONLY", "audience_residence_claimed": False,
-            }
-            assert completed_payload["available_observation_days"] == 1
-            assert completed_payload["required_observation_days"] == 1
-            assert completed_payload["actual_observation_window"]["start_date"] == (
-                completed_payload["actual_observation_window"]["end_date"]
-            )
-            assert completed_payload["evidence_references"]
-            reference_id = completed_payload["evidence_references"][0]["source_evidence_id"]
-            assert completed_payload["evidence_references"][0]["expires_at"]
-            assert connection.execute(sql.SQL("SELECT count(*) FROM {} WHERE id=%s")
-                                      .format(sql.Identifier(schema, "source_evidence")),
-                                      (reference_id,)).fetchone()[0] == 1
-            assert connection.execute(sql.SQL("SELECT count(*) FROM {} WHERE evidence_id=%s")
-                                      .format(sql.Identifier(schema, "evidence_keywords")),
-                                      (reference_id,)).fetchone()[0] >= 1
-            exposed = store.algorithm_results_overview(
-                algorithm_id="google-trends-increase-rank", status="COMPLETED",
-            )
-            assert exposed["total"] == 3
-
-            import httpx
-
-            from app.main import create_app
-            from app.settings import Settings
-
-            app = create_app(read_only=True, settings=Settings.from_environment({
-                "TREND_SCOUT_ENVIRONMENT": "test", "TREND_SCOUT_READ_ONLY": "true",
-            }))
-            app.state.collection_service = service
-
-            async def read_algorithm_results():
-                async with httpx.AsyncClient(
-                        transport=httpx.ASGITransport(app=app),
-                        base_url="http://testserver") as client:
-                    return await client.get("/api/v1/algorithms/results", params={
-                        "algorithm_id": "google-trends-increase-rank",
-                        "status": "COMPLETED",
-                    })
-
-            api_response = asyncio.run(read_algorithm_results())
-            assert api_response.status_code == 200
-            assert api_response.json()["total"] == 3
-            assert all(item["algorithm_id"] == "google-trends-increase-rank"
-                       for item in api_response.json()["items"])
-
-            from unittest.mock import patch
-            with patch("app.composition.algorithm_engine") as engine_factory:
-                second = service._analyze_google_trends_keywords(
-                    persisted["records"], sources=[source],
-                    keyword_id_map=persisted["id_remap"],
-                    persisted_source_evidence_ids=persisted["source_evidence_ids"],
-                )
-                engine_factory.return_value.run.assert_not_called()
-            assert second["unchanged_keywords"] == 3
-            assert second["recomputed_algorithms"] == 0
-
-            expired_keyword_id = connection.execute(sql.SQL(
-                "SELECT keyword_id FROM {} WHERE algorithm_id='google-trends-increase-rank' "
-                "AND input_digest=%s"
-            ).format(sql.Identifier(schema, "algorithm_results")),
-                (completed_payload["input_digest"],)).fetchone()[0]
-            connection.execute(sql.SQL("UPDATE {} SET expires_at=%s WHERE id=%s").format(
-                sql.Identifier(schema, "source_evidence")),
-                (datetime.now(timezone.utc) - timedelta(seconds=1), reference_id))
-            after_expiry = store.algorithm_results_overview(
-                algorithm_id="google-trends-increase-rank", status="COMPLETED",
-            )
-            assert after_expiry["total"] == 2
-            assert all(item["keyword_id"] != expired_keyword_id
-                       for item in after_expiry["items"])
-            expired_api_response = asyncio.run(read_algorithm_results())
-            assert expired_api_response.status_code == 200
-            assert expired_api_response.json()["total"] == 2
-            assert all(item["keyword_id"] != expired_keyword_id
-                       for item in expired_api_response.json()["items"])
-            keyword_page = store.search_keywords(keyword_id=expired_keyword_id)
-            assert keyword_page["items"][0]["algorithm_results"] == []
-            ai_context = store.ai_recommendation_context(
-                [expired_keyword_id], allowed_sources=[GOOGLE_SOURCE_ID],
-            )
-            assert ai_context["keywords"][0]["algorithm_results"] == []
-            profile = store.multi_source_trend_profile(expired_keyword_id)
-            assert all(not item["source_specific_rankings"]
-                       for item in profile["source_breakdown"])
-
-            refreshed_rows = [dict(row) for row in rows]
-            refreshed_rows[0] = {
-                **refreshed_rows[0],
-                "fetched_at": "2026-11-26T12:05:00+00:00",
-                "trend_clusters": [{
-                    **refreshed_rows[0]["trend_clusters"][0],
-                    "search_volume": 21000,
-                    "search_volume_display": "21K+",
-                }],
-            }
-            refreshed_source = {**source, "records": refreshed_rows}
-            refreshed_cleaned = [keyword_record(row, GOOGLE_SOURCE_ID, "SYNTHETIC")
-                                 for row in refreshed_rows]
-            refreshed_persisted = store.persist_cleaned_keywords(
-                refreshed_cleaned,
-                source_evidence_rows=build_source_evidence([refreshed_source])["rows"],
-            )
-            with patch("app.composition.algorithm_engine") as engine_factory:
-                metadata_refresh = service._analyze_google_trends_keywords(
-                    refreshed_persisted["records"], sources=[refreshed_source],
-                    keyword_id_map=refreshed_persisted["id_remap"],
-                    persisted_source_evidence_ids=refreshed_persisted["source_evidence_ids"],
-                )
-                engine_factory.return_value.run.assert_not_called()
-            assert metadata_refresh["unchanged_keywords"] == 3
-            assert metadata_refresh["recomputed_algorithms"] == 0
-            assert metadata_refresh["metadata_updated_results"] == 1
-            refreshed_payload = connection.execute(sql.SQL("""SELECT r.result_json FROM {} r
-                JOIN {} k ON k.id=r.keyword_id WHERE k.keyword='linen pants'
-                AND r.algorithm_id='google-trends-increase-rank'""").format(
-                    sql.Identifier(schema, "algorithm_results"),
-                    sql.Identifier(schema, "keywords"))).fetchone()[0]
-            refreshed_payload = (json.loads(refreshed_payload)
-                                 if isinstance(refreshed_payload, str) else refreshed_payload)
-            assert refreshed_payload["approximate_search_volume_bucket"]["value"] == 21000
-            assert refreshed_payload["freshness"]["fetched_at"] == (
-                "2026-11-26T12:05:00+00:00"
-            )
-            linked_evidence_ids = {
-                row[0] for row in connection.execute(sql.SQL("""SELECT evidence_id FROM {}
-                    WHERE keyword_id=%s""").format(sql.Identifier(schema, "evidence_keywords")),
-                    (refreshed_payload["keyword_id"],)).fetchall()
-            }
-            expected_evidence_ids = sorted(
-                linked_evidence_ids.intersection(refreshed_persisted["source_evidence_ids"])
-            )
-            assert [ref["source_evidence_id"]
-                    for ref in refreshed_payload["evidence_references"]] == expected_evidence_ids
-
-            changed_rows = [dict(row) for row in rows]
-            changed_rows[0]["trend_clusters"] = [{
-                **changed_rows[0]["trend_clusters"][0], "increase_percentage": 50.0,
-            }]
-            changed_source = {**source, "records": changed_rows}
-            changed_cleaned = [keyword_record(row, GOOGLE_SOURCE_ID, "SYNTHETIC")
-                               for row in changed_rows]
-            changed_persisted = store.persist_cleaned_keywords(
-                changed_cleaned,
-                source_evidence_rows=build_source_evidence([changed_source])["rows"],
-            )
-            changed = service._analyze_google_trends_keywords(
-                changed_persisted["records"], sources=[changed_source],
-                keyword_id_map=changed_persisted["id_remap"],
-                persisted_source_evidence_ids=changed_persisted["source_evidence_ids"],
-            )
-            assert changed["executed_keywords"] == 3
-            assert changed["recomputed_algorithms"] == 3
-
-            live_phrase = "live trend sample"
-            _, live_identity = normalize_keyword(live_phrase)
-            live_row = {
-                **rows[0],
-                "canonical_keyword": live_phrase,
-                "canonical_keyword_identity": hashlib.sha256(
-                    live_identity.encode("utf-8")
-                ).hexdigest(),
-                "trend_clusters": [{**rows[0]["trend_clusters"][0],
-                                    "trend_cluster_id": "live-cluster"}],
-            }
-            live_source = {**source, "data_mode": "LIVE", "records": [live_row],
-                           "record_count": 1}
-            live_cleaned = keyword_record(live_row, GOOGLE_SOURCE_ID, "LIVE")
-            live_lineage = build_source_evidence([live_source])["rows"]
-            live_persisted = store.persist_cleaned_keywords(
-                [live_cleaned], source_evidence_rows=live_lineage,
-            )
-            denied = ProcessingGrant(
-                GOOGLE_SOURCE_ID, True, False,
-                datetime.now(timezone.utc) + timedelta(minutes=5), "test-policy",
-            )
-            policy_result = service._analyze_google_trends_keywords(
-                live_persisted["records"], sources=[live_source],
-                processing_grants=(denied,),
-                keyword_id_map=live_persisted["id_remap"],
-                persisted_source_evidence_ids=live_persisted["source_evidence_ids"],
-            )
-            assert policy_result["skipped_keywords"] == 1
-            policy_row = connection.execute(sql.SQL("SELECT status,reason_code,value FROM {} "
-                "WHERE keyword_id=%s AND algorithm_id='google-trends-increase-rank'").format(
-                    sql.Identifier(schema, "algorithm_results")),
-                (live_persisted["records"][0]["id"],)).fetchone()
-            assert policy_row == ("SKIPPED", "POLICY_RESTRICTED", None)
+            evidence_id = persisted["source_evidence_ids"][0]
+            payload = connection.execute(
+                sql.SQL("SELECT payload,query_scope,observed_at,collected_at,expires_at "
+                        "FROM {} WHERE id=%s").format(sql.Identifier(schema, "source_evidence")),
+                (evidence_id,),
+            ).fetchone()
+            stored_payload = payload[0]
+            stored_payload = json.loads(stored_payload) if isinstance(stored_payload, str) else stored_payload
+            assert stored_payload["trend_analyses"][0]["algorithm_version"] == "4"
+            assert stored_payload["google_trends_datasets"][
+                "google_trends_top_terms"]["historical_weekly_scores"] == history
+            assert payload[1]["observation_week"] == observation_week
+            assert payload[2] is not None and payload[3] is not None
+            assert payload[4] - payload[3] <= timedelta(days=7)
+            assert payload[4] - payload[3] > timedelta(0)
         finally:
             connection.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
 
 
-def test_postgres_multi_source_profile_keeps_metrics_roles_and_lineage_separate():
+def test_postgres_multi_source_profile_keeps_bulk_metrics_and_lineage_separate():
     url = os.environ.get("TRENDSCOUT_TEST_POSTGRES_URL")
     if not url:
         pytest.skip("TRENDSCOUT_TEST_POSTGRES_URL is not configured")
@@ -1336,246 +1134,83 @@ def test_postgres_multi_source_profile_keeps_metrics_roles_and_lineage_separate(
         try:
             apply_migrations(connection, schema=schema)
             store = PostgresCollectionStore(environment, schema=schema)
-            service = CollectionService(store, fetch_model_inference_enabled=False)
             fetched_at_value = datetime.now(timezone.utc).replace(microsecond=0)
-            fetched_at = fetched_at_value.isoformat().replace("+00:00", "Z")
-            provider_data_at = (fetched_at_value - timedelta(minutes=30)).isoformat().replace(
-                "+00:00", "Z",
-            )
-            google_rows = []
-            for phrase, increase, volume in (
-                    ("wireless headphones", 250.0, 20000),
-                    ("over-ear headphones", 100.0, 5000)):
-                _, identity = normalize_keyword(phrase)
-                google_rows.append({
-                    "data_source": "GOOGLE_TRENDS",
-                    "provider_id": "serpapi_google_trends_trending_now",
-                    "transport_id": "serpapi",
-                    "discovery_mode": "SERPAPI_TRENDING_NOW",
-                    "canonical_keyword": phrase,
-                    "canonical_keyword_identity": hashlib.sha256(
-                        identity.encode("utf-8")
-                    ).hexdigest(),
-                    "region": "US", "language": "en", "time_window_hours": 24,
-                    "provider_data_at": provider_data_at,
-                    "provider_created_at": provider_data_at,
-                    "fetched_at": fetched_at,
-                    "source_url": "https://trends.google.com/trending?geo=US&hl=en-US",
-                    "delivery_state": "FRESH", "quality_flags": [],
-                    "serp_verification": {
-                        "status": "VERIFIED", "provider_id": "serpapi_google",
-                        "transport_id": "serpapi", "query": phrase, "market": "US",
-                        "fetched_at": fetched_at,
-                        "results": [{"rank": 1, "title": phrase}],
-                    } if phrase == "wireless headphones" else None,
-                    "bing_verification": {
-                        "status": "VERIFIED", "provider_id": "serpapi_bing",
-                        "verification_mode": "BING_SERP", "query": phrase,
-                        "market": "US", "language": "en-US", "fetched_at": fetched_at,
-                        "results": [{"rank": 1, "title": phrase}],
-                    } if phrase == "wireless headphones" else None,
-                    "trend_clusters": [{
-                        "trend_cluster_id": "cluster-" + hashlib.sha256(
-                            phrase.encode("utf-8")
-                        ).hexdigest()[:12],
-                        "increase_percentage": increase,
-                        "search_volume": volume,
-                        "search_volume_display": f"{volume // 1000}K+",
-                        "search_volume_semantics": "PROVIDER_REPORTED_APPROXIMATE_BUCKET",
-                        "started_at": provider_data_at,
-                        "ended_at": fetched_at,
-                    }],
-                })
-            google_source = {
-                "source_id": GOOGLE_SOURCE_ID, "status": "SUCCESS",
-                "data_mode": "SYNTHETIC", "record_count": len(google_rows),
-                "records": google_rows,
+            fetched_at = fetched_at_value.isoformat()
+            observation_week = fetched_at_value.date().isoformat()
+            phrase = "wireless headphones"
+            _, identity = normalize_keyword(phrase)
+            history = [{
+                "week": (fetched_at_value.date() - timedelta(days=7 * offset)).isoformat(),
+                "mean_relative_interest": value, "min_relative_interest": value - 5,
+                "max_relative_interest": value + 5, "mean_provider_rank": 20,
+                "scored_dma_count": 180, "dma_count": 210,
+            } for offset, value in enumerate((25, 25, 28, 30, 35, 42, 50, 62))]
+            analysis = {
+                "status": "COMPLETED", "source_id": "google_trends_top_terms",
+                "metric": "relative_search_interest", "unit": "index_0_100",
+                "state": "RISING", "trend_direction": "RISING",
+                "trend_score": 68.0, "algorithm_id": "source-trend-state",
+                "algorithm_version": "4", "analysis_date": observation_week,
+                "explanation": "RISING from saved weekly relative-interest observations.",
             }
-            google_cleaned = [keyword_record(row, GOOGLE_SOURCE_ID, "SYNTHETIC")
-                              for row in google_rows]
-            google_saved = store.persist_cleaned_keywords(
-                google_cleaned,
-                source_evidence_rows=build_source_evidence([google_source])["rows"],
-            )
-            google_analysis = service._analyze_google_trends_keywords(
-                google_saved["records"], sources=[google_source],
-                keyword_id_map=google_saved["id_remap"],
-                persisted_source_evidence_ids=google_saved["source_evidence_ids"],
-            )
-            assert google_analysis["executed_keywords"] == 2
-            google_result_rows = connection.execute(sql.SQL("""SELECT keyword_id,result_json FROM {}
-                WHERE algorithm_id='google-trends-increase-rank'""").format(
-                    sql.Identifier(schema, "algorithm_results"))).fetchall()
-            for result_keyword_id, raw_payload in google_result_rows:
-                result_payload = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
-                references = result_payload["evidence_references"]
-                assert references
-                assert all(reference["source_id"] == GOOGLE_SOURCE_ID for reference in references)
-                linked_google_ids = {
-                    row[0] for row in connection.execute(sql.SQL("""SELECT se.id FROM {} se
-                        JOIN {} ek ON ek.evidence_id=se.id WHERE ek.keyword_id=%s AND se.source_id=%s""")
-                        .format(sql.Identifier(schema, "source_evidence"),
-                                sql.Identifier(schema, "evidence_keywords")),
-                        (result_keyword_id, GOOGLE_SOURCE_ID)).fetchall()
-                }
-                assert {reference["source_evidence_id"] for reference in references} <= linked_google_ids
-
-            wikimedia_rows = [{
-                "article_display": phrase,
-                "article_original": phrase.replace(" ", "_"),
-                "project": "en.wikipedia", "country_scope": "US",
-                "access": "all-access", "observation_date": fetched_at_value.date().isoformat(),
-                "fetched_at": fetched_at,
-                "provider_rank": rank, "views_ceil": views,
-                "source_url": "https://en.wikipedia.org/wiki/" + phrase.replace(" ", "_"),
-                "quality_flags": [],
-            } for phrase, rank, views in (
-                ("wireless headphones", 10, 4000),
-                ("over-ear headphones", 20, 2000),
-            )]
-            wikimedia_source = {
-                "source_id": WIKIMEDIA_SOURCE_ID, "status": "SUCCESS",
-                "data_mode": "SYNTHETIC", "record_count": len(wikimedia_rows),
-                "records": wikimedia_rows,
+            record = {
+                "data_source": "GOOGLE_TRENDS",
+                "provider_id": "google_trends_public_bigquery",
+                "transport_id": "bigquery_rest_and_trends_rss",
+                "canonical_keyword": phrase,
+                "canonical_keyword_identity": hashlib.sha256(identity.encode("utf-8")).hexdigest(),
+                "project": "google_trends:US:en", "region": "US", "language": "en",
+                "data_mode": "LIVE", "source_url": "https://trends.google.com/trends/",
+                "refresh_date": observation_week, "observation_week": observation_week,
+                "provider_data_at": fetched_at, "fetched_at": fetched_at,
+                "trend_clusters": [],
+                "google_trends_datasets": {
+                    "google_trends_top_terms": {
+                        "latest_observation_week": observation_week,
+                        "historical_weekly_scores": history,
+                    },
+                },
+                "trend_analyses": [analysis],
             }
-            wikimedia_cleaned = [keyword_record(row, WIKIMEDIA_SOURCE_ID, "SYNTHETIC")
-                                 for row in wikimedia_rows]
-            wikimedia_saved = store.persist_cleaned_keywords(
-                wikimedia_cleaned,
-                source_evidence_rows=build_source_evidence([wikimedia_source])["rows"],
-            )
-            wikimedia_analysis = service._analyze_persisted_keywords(
-                wikimedia_saved["records"], sources=[wikimedia_source],
-            )
-            assert wikimedia_analysis["recomputed_algorithms"] >= 2
-
-            google_id = next(record["id"] for record in google_saved["records"]
-                             if record["keyword"] == "wireless headphones")
-            wikimedia_id = next(record["id"] for record in wikimedia_saved["records"]
-                                if record["keyword"] == "wireless headphones")
-            assert google_id != wikimedia_id
-            profile = store.multi_source_trend_profile(
-                google_id, now=fetched_at_value + timedelta(hours=1),
-            )
-            assert profile["canonical_keyword_identity"] == hashlib.sha256(
-                b"wireless headphones"
-            ).hexdigest()
-            assert {"US_COUNTRY_SCOPED", "US_FILTER_ONLY"} == set(
-                profile["market_relevance"]["evidence_scopes"]
-            )
-            assert profile["market_relevance"]["status"] == "MIXED"
-            assert profile["market_relevance"]["audience_geography_inferred"] is False
-            assert profile["corroboration"]["composite_score"] is None
-            assert profile["corroboration"]["ranking_method"] == "SOURCE_SPECIFIC_RESULTS_ONLY"
-            assert profile["corroboration"]["independent_trend_signal_group_count"] == 1
-            assert {outcome["source_id"] for outcome in profile["trend_signal_outcomes"]} == {
-                GOOGLE_SOURCE_ID,
+            source = {
+                "source_id": GOOGLE_SOURCE_ID, "status": "SUCCESS", "data_mode": "LIVE",
+                "record_count": 1, "records": [record],
+                "coverage": {"observation_week": observation_week},
             }
-            assert profile["corroboration"]["status"] == "SINGLE_INDEPENDENT_TREND_SIGNAL"
-            profiles = profile["source_breakdown"]
-            google_trends = next(item for item in profiles
-                                 if item["platform_id"] == "google_trends"
-                                 and item["evidence_status"] == "PRESENT")
-            wikimedia = next(item for item in profiles
-                             if item["platform_id"] == "wikimedia"
-                             and item["evidence_status"] == "PRESENT")
-            google_search = next(item for item in profiles
-                                 if item["platform_id"] == "google_search"
-                                 and item["evidence_status"] == "PRESENT")
-            bing = next(item for item in profiles
-                        if item["source_id"] == "bing_web_serp"
-                        and item["evidence_status"] == "PRESENT")
-            youtube = next(item for item in profiles
-                           if item["source_id"] == "youtube_video_search")
-            assert google_trends["evidence_role"] == "TREND_SIGNAL"
-            assert google_trends["coverage"]["keyword_evidence_reference_count"] == 1
-            assert google_trends["coverage"]["snapshot_statuses"] == ["SUCCESS"]
-            assert google_trends["coverage"]["source_population_totals"] == "NOT_RETAINED"
-            assert google_trends["source_specific_rankings"]
-            assert all(len(item["input_digest"]) == 64
-                       and item["version"]
-                       and item["result"]["source_id"] == GOOGLE_SOURCE_ID
-                       for item in google_trends["source_specific_rankings"])
-            assert google_trends["metric_observations"] == [
-                {"metric": "approximate_search_volume_bucket",
-                 "unit": "PROVIDER_REPORTED_APPROXIMATE_BUCKET", "value": 20000,
-                 "display": "20K+"},
-                {"metric": "provider_increase_percentage",
-                 "unit": "provider_reported_percentage", "value": 250.0},
-            ]
-            assert wikimedia["evidence_role"] == "OBSERVED_ACTIVITY"
-            assert wikimedia["source_specific_rankings"]
-            assert {"views_ceil", "provider_rank"} <= {
-                metric["metric"] for metric in wikimedia["metric_observations"]
+            cleaned = keyword_record(record, GOOGLE_SOURCE_ID, "LIVE")
+            persisted = store.persist_cleaned_keywords(
+                [cleaned], source_evidence_rows=build_source_evidence([source])["rows"],
+            )
+            keyword_id = persisted["records"][0]["id"]
+            profile = store.multi_source_trend_profile(keyword_id, now=fetched_at_value)
+            google = next(item for item in profile["source_breakdown"]
+                          if item["source_id"] == GOOGLE_SOURCE_ID
+                          and item["evidence_status"] == "PRESENT")
+            assert profile["trend_signal_outcomes"][0]["state"] == "RISING"
+            assert profile["trend_signal_outcomes"][0]["algorithm_id"] == "source-trend-state"
+            observations = google["metric_observations"]
+            assert {item["metric"] for item in observations} >= {
+                "relative_search_interest", "mean_provider_rank",
             }
-            assert google_search["evidence_role"] == "VERIFICATION"
-            assert bing["evidence_role"] == "VERIFICATION"
-            verification_groups = [item for item in profile["independent_evidence_groups"]
-                                   if item["role"] == "VERIFICATION"]
-            assert len(verification_groups) == 1
-            assert len(verification_groups[0]["source_adapter_ids"]) == 2
-            assert youtube["evidence_status"] == "POLICY_RESTRICTED"
-            assert all(item.get("absence_is_negative_evidence") is not True
-                       for item in profiles if not item["evidence_references"])
-
-            import httpx
-
-            from app.main import create_app
-            from app.settings import Settings
-
-            app = create_app(read_only=True, settings=Settings.from_environment({
-                "TREND_SCOUT_ENVIRONMENT": "test", "TREND_SCOUT_READ_ONLY": "true",
-            }))
-            app.state.collection_service = service
-
-            async def read_profile():
-                async with httpx.AsyncClient(
-                        transport=httpx.ASGITransport(app=app),
-                        base_url="http://testserver") as client:
-                    return await client.get(f"/api/v1/algorithms/multi-source/{google_id}")
-
-            response = asyncio.run(read_profile())
-            assert response.status_code == 200
-            assert response.json()["canonical_keyword_identity"] == (
-                profile["canonical_keyword_identity"]
-            )
-            api_profile = response.json()
-            assert api_profile["market_relevance"] == profile["market_relevance"]
-            assert api_profile["corroboration"] == profile["corroboration"]
-
-            def without_dynamic_ages(source_breakdown):
-                return [
-                    {
-                        **source,
-                        "freshness": [
-                            {**freshness, "age_seconds": None}
-                            for freshness in source["freshness"]
-                        ],
-                    }
-                    for source in source_breakdown
-                ]
-
-            assert without_dynamic_ages(api_profile["source_breakdown"]) == (
-                without_dynamic_ages(profile["source_breakdown"])
-            )
-
-            connection.execute(sql.SQL("""UPDATE {} SET expires_at=%s
-                WHERE id IN (SELECT evidence_id FROM {} WHERE keyword_id=%s)""").format(
-                    store._table("source_evidence"), store._table("evidence_keywords")),
-                (datetime.fromisoformat("2026-11-26T12:59:59+00:00"), wikimedia_id))
-            retained_profile = store.multi_source_trend_profile(
-                google_id, now=datetime.fromisoformat("2026-11-26T13:00:00+00:00"),
-            )
-            assert "US_COUNTRY_SCOPED" not in retained_profile[
-                "market_relevance"]["evidence_scopes"]
-            assert any(item["source_id"] == WIKIMEDIA_SOURCE_ID
-                       and item["evidence_status"] == "NO_STORED_EVIDENCE"
-                       for item in retained_profile["source_breakdown"])
-            assert all(not item["source_specific_rankings"]
-                       for item in retained_profile["source_breakdown"]
-                       if item["source_id"] == WIKIMEDIA_SOURCE_ID)
+            assert all(item["unit"] in {"index_0_100", "ordinal_dma_rank",
+                                         "provider_reported_percentage"}
+                       for item in observations)
+            assert all(item["coverage"] == {"scored_dma_count": 180, "dma_count": 210}
+                       for item in observations)
+            stored = connection.execute(
+                sql.SQL("SELECT payload,expires_at,collected_at FROM {} WHERE id=%s")
+                    .format(sql.Identifier(schema, "source_evidence")),
+                (persisted["source_evidence_ids"][0],),
+            ).fetchone()
+            payload = stored[0]
+            payload = json.loads(payload) if isinstance(payload, str) else payload
+            assert payload["trend_analyses"][0]["algorithm_version"] == "4"
+            assert payload["google_trends_datasets"][
+                "google_trends_top_terms"]["historical_weekly_scores"] == history
+            assert stored[1] - stored[2] <= timedelta(days=7)
         finally:
-            connection.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
+            connection.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                sql.Identifier(schema)))
 
 
 def test_collection_service_processes_fixture_through_postgres_without_model_or_provider_calls():

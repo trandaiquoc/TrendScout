@@ -4,36 +4,33 @@ import asyncio
 import tempfile
 import unittest
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 import httpx
 from offline_http_guard import strict_offline_http_guard
-from test_d5_live_gateway import Approvals
 from test_d5_public_admission import NOW, coordinator, policy
 
 from app.jobs.public_admission import PoolLimit
 from app.sources.catalog import (
-    BING_SOURCE_ID,
-    GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SOURCE_ID,
 )
-from app.sources.live_gateway import GatewayError
+from app.sources.gateway_contracts import GatewayError, SourceApproval
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.wikimedia.live_gateway import WikimediaRequest, WikimediaTopPageGateway
 from app.workers.guarded_attempt import GuardedAttemptRunner
+from source_approval_fixtures import Approvals
 
 USER_AGENT = "TrendScoutTestBot/0.1 (https://example.invalid/contact)"
 
 
 def enabled_policy():
-    pools = {"serpapi": PoolLimit(10, 20, 10, 20, 1),
-             "youtube": PoolLimit(10, 20, 10, 20, 1),
-             "wikimedia": PoolLimit(10, 20, 10, 20, 1)}
-    return policy(enabled_sources=frozenset({GOOGLE_SOURCE_ID, BING_SOURCE_ID,
-        YOUTUBE_SOURCE_ID, WIKIMEDIA_SOURCE_ID}), pools=pools,
-        plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint)
+    return policy(
+        enabled_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
+        pools={"wikimedia": PoolLimit(10, 20, 10, 20, 1)},
+        plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
+    )
 
 
 def response(day):

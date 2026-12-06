@@ -9,14 +9,14 @@ from datetime import datetime, timezone
 import httpx
 
 from app.sources.catalog import GOOGLE_SOURCE_ID
-from app.sources.google_trends.rss import RSS_ENDPOINT, parse_google_trends_rss
-from app.sources.http_policy import HttpPolicy
-from app.sources.live_gateway import (
+from app.sources.gateway_contracts import (
     GatewayError,
     GatewayPage,
     checked_source_approval,
 )
-from app.sources.serpapi.errors import SerpApiError
+from app.sources.google_trends.errors import GoogleTrendsError
+from app.sources.google_trends.rss import RSS_ENDPOINT, parse_google_trends_rss
+from app.sources.http_policy import HttpPolicy
 from app.workers.guarded_attempt import GuardedAttemptRunner
 
 _NETWORK_CONSTRUCTION = object()
@@ -58,6 +58,7 @@ class GoogleTrendsRSSGateway:
         if not isinstance(self.policy, HttpPolicy) or self.policy.max_retries != 0:
             raise ValueError("RSS gateway performs one reserved physical attempt")
         self._closed = False
+        self._last_provider_request_started_at = None
         self._shared_transport = _SharedTransport(inner)
         self._client = httpx.AsyncClient(
             transport=self._shared_transport, follow_redirects=False, trust_env=False
@@ -92,6 +93,10 @@ class GoogleTrendsRSSGateway:
             runner=self.runner,
         )
 
+    @property
+    def last_provider_request_started_at(self):
+        return self._last_provider_request_started_at
+
     async def fetch_page(self, *, job_id, owner, fence, attempt_id,
                          timeout_seconds=15, on_page_receipt=None):
         if self._closed:
@@ -100,6 +105,7 @@ class GoogleTrendsRSSGateway:
             raise GatewayError("INVALID_RECEIPT_CALLBACK")
         approved = self._check_approval()
         parsed = []
+        self._last_provider_request_started_at = None
 
         async def parse(response):
             page = parse_google_trends_rss(
@@ -117,12 +123,13 @@ class GoogleTrendsRSSGateway:
                 return
             try:
                 parsed.append((await parse(response), None))
-            except SerpApiError as error:
+            except GoogleTrendsError as error:
                 parsed.append((None, error))
 
         async def request():
             if self._check_approval() != approved:
                 return ("SOURCE_NOT_APPROVED", None)
+            self._last_provider_request_started_at = self.clock()
             response = await self.policy.get_bounded(
                 self._client, RSS_ENDPOINT,
                 headers={"Accept": "application/rss+xml, application/xml;q=0.9"},

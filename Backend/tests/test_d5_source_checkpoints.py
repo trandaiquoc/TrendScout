@@ -171,6 +171,52 @@ class SourceCheckpointTests(unittest.TestCase):
         self.assertEqual(restored["snapshot"]["progress"]["collector"]["records"],
                          collector_records)
 
+    def test_bigquery_history_checkpoint_uses_existing_record_blob_store(self):
+        class SnapshotBlobs:
+            def __init__(self):
+                self.rows = None
+
+            def put(self, rows, *, now, retain_until):
+                self.rows = deepcopy(rows)
+                return {"digest": "b" * 64, "raw_bytes": 200_000,
+                        "item_count": len(rows)}
+
+            def get(self, _reference, *, now):
+                return deepcopy(self.rows)
+
+        blobs = SnapshotBlobs()
+        journal = SourceCheckpointJournal(self.admission, snapshot_blobs=blobs)
+        rows = [{"week": "2026-11-29", "payload": "x" * 180_000}]
+        snapshot = {
+            "schema": 1, "source_id": GOOGLE_SOURCE_ID, "data_mode": "SYNTHETIC",
+            "plan_fingerprint": self.admission.policy.plan_fingerprint,
+            "phase": "RUNNING", "progress": {"google_bulk_receipt": {
+                "bigquery": {"snapshot": {"rows": rows}},
+            }},
+        }
+
+        self.assertEqual(journal.save(
+            self.job, self.owner, self.fence, source_id=GOOGLE_SOURCE_ID,
+            grant=grant(), now=NOW, expected_revision=0, snapshot=snapshot,
+        ), 1)
+        stored = self.admission.store.transact(
+            "public", lambda state: (
+                state, state["jobs"][self.job]["source_checkpoints"][GOOGLE_SOURCE_ID],
+            ),
+        )
+        self.assertEqual(stored["snapshot_storage"], "EXTERNAL_RECORDS")
+        self.assertEqual(stored["snapshot_ref"]["path"], [
+            "progress", "google_bulk_receipt", "bigquery", "snapshot", "rows",
+        ])
+        restored = journal.load(
+            self.job, self.owner, self.fence, source_id=GOOGLE_SOURCE_ID,
+            grant=grant(), now=NOW,
+        )
+        self.assertEqual(
+            restored["snapshot"]["progress"]["google_bulk_receipt"]
+            ["bigquery"]["snapshot"]["rows"], rows,
+        )
+
     def test_unknown_checkpoint_commit_is_reconciled_without_losing_receipt(self):
         underlying = self.admission.store
 

@@ -9,16 +9,19 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from app import local_ledger
-from test_d5_live_gateway import Approvals
+from source_approval_fixtures import Approvals
 from test_d5_public_admission import NOW
 from test_d5_wikimedia_gateway import USER_AGENT
 
-from app.jobs.source_checkpoints import CheckpointGrant
+from app import local_ledger
 from app.jobs.public_admission import AdmissionDenied, PublicAdmission
+from app.jobs.source_checkpoints import CheckpointGrant
 from app.local_smoke_policy import local_smoke_policy
-from app.orchestration.local_live_composition import local_live_composition, _bounded_checkpoint_resolver
-from app.sources.catalog import GOOGLE_SOURCE_ID
+from app.orchestration.local_live_composition import (
+    _bounded_checkpoint_resolver,
+    local_live_composition,
+)
+from app.sources.catalog import WIKIMEDIA_SOURCE_ID
 from app.storage.local_smoke_store import LocalSmokeStore
 from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
 
@@ -44,7 +47,7 @@ def grant(source, now):
 
 class LocalLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
     async def test_checkpoint_cap_does_not_extend_or_grant_permission(self):
-        source = GOOGLE_SOURCE_ID
+        source = WIKIMEDIA_SOURCE_ID
         long_grant = replace(grant(source, NOW), max_retention_seconds=3600)
         resolve = _bounded_checkpoint_resolver(lambda _source, _now: long_grant)
         self.assertEqual(resolve(source, NOW).max_retention_seconds, 120)
@@ -75,12 +78,12 @@ class LocalLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
                                       state_key=local_ledger.STATE_KEY)
                 self.assertEqual(cli.admit("shared-ledger-idempotency-001", now=NOW)["job_id"], job)
                 fence = facade.admission.claim(job, "fixture", now=NOW)["fence"]
-                facade.admission.reserve_attempt(job, "fixture", fence, source_id=GOOGLE_SOURCE_ID,
+                facade.admission.reserve_attempt(job, "fixture", fence, source_id=WIKIMEDIA_SOURCE_ID,
                     attempt_id="fixture-first-attempt", now=NOW)
                 facade.admission.settle_attempt(job, "fixture", fence,
                     attempt_id="fixture-first-attempt", now=NOW)
                 with self.assertRaises(AdmissionDenied):
-                    cli.reserve_attempt(job, "fixture", fence, source_id=GOOGLE_SOURCE_ID,
+                    cli.reserve_attempt(job, "fixture", fence, source_id=WIKIMEDIA_SOURCE_ID,
                         attempt_id="fixture-second-attempt", now=NOW)
             async with local_live_composition(**args):
                 pass
@@ -89,10 +92,10 @@ class LocalLiveCompositionTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(local_ledger, "DIRECTORY", Path(directory) / "smoke"):
             args = dict(credentials=NoCredentials(),
-                approvals=FixtureApprovals(denied="bing_web_serp"), user_agent=USER_AGENT,
+                approvals=FixtureApprovals(denied=WIKIMEDIA_SOURCE_ID), user_agent=USER_AGENT,
                 resolve_checkpoint_grant=grant, resolve_processing_grants=lambda _now: (), utcnow=lambda: NOW)
             async with local_live_composition(**args) as facade:
-                denied = await facade.worker.handlers["bing_web_serp"](None)
+                denied = await facade.worker.handlers[WIKIMEDIA_SOURCE_ID](None)
                 self.assertEqual(denied["status"], "UNAVAILABLE")
                 self.assertEqual(denied["error_code"], "SOURCE_NOT_APPROVED")
                 self.assertEqual(denied["records"], [])

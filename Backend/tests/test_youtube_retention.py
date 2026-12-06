@@ -11,7 +11,7 @@ from pathlib import Path
 from local_security_helpers import private_test_directory
 
 from app.jobs.shared_cache import CacheGrant, CacheScope, SharedCache
-from app.main import _run_youtube_retention_sweeper
+from app.main import _run_local_retention_sweeper
 from app.sources.catalog import GOOGLE_SOURCE_ID, YOUTUBE_SOURCE_ID
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.youtube.retention import (
@@ -49,15 +49,15 @@ class YouTubeRetentionTests(unittest.TestCase):
             policy_version="fixture-youtube-retention-v1",
         )
         self.other_scope = CacheScope(
-            source_id="google_web_serp",
-            provider_id="serpapi_google",
+            source_id="wikimedia_pageviews_top_per_country",
+            provider_id="wikimedia_aqs",
             query=DEFAULT_QUERY_PLAN.fingerprint,
             plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
             market="US",
             language="en-US",
             window=DEFAULT_QUERY_PLAN.time_filter_rule,
             parser_version="source-v1",
-            policy_version="fixture-google-retention-v1",
+            policy_version="fixture-wikimedia-retention-v1",
         )
 
     def _grant(self, source_id, now, *, seconds=7 * 24 * 60 * 60):
@@ -65,7 +65,7 @@ class YouTubeRetentionTests(unittest.TestCase):
             source_id=source_id,
             policy_version=("fixture-youtube-retention-v1"
                             if source_id == YOUTUBE_SOURCE_ID
-                            else "fixture-google-retention-v1"),
+                            else "fixture-wikimedia-retention-v1"),
             expires_at=now + timedelta(seconds=seconds),
             max_fresh_seconds=60,
             max_stale_seconds=seconds,
@@ -85,8 +85,9 @@ class YouTubeRetentionTests(unittest.TestCase):
 
     def test_expired_youtube_data_is_deleted_without_touching_other_sources(self):
         self._put(self.youtube_scope, self.now, self._grant(YOUTUBE_SOURCE_ID, self.now))
-        self._put(self.other_scope, self.now, self._grant("google_web_serp", self.now,
-                                                          seconds=30 * 24 * 60 * 60))
+        self._put(self.other_scope, self.now, self._grant(
+            "wikimedia_pageviews_top_per_country", self.now
+        ))
 
         expired_at = self.now + timedelta(days=8)
         deleted = purge_expired_youtube_cache(
@@ -142,7 +143,7 @@ class YouTubeRetentionTests(unittest.TestCase):
         self.assertEqual(cached["payload"]["records"][0]["provider_video_id"], "AbCdEf12345")
 
 
-class YouTubeRetentionSweeperTests(unittest.IsolatedAsyncioTestCase):
+class LocalRetentionSweeperTests(unittest.IsolatedAsyncioTestCase):
     async def test_lifespan_sweeper_runs_cleanup_and_cancels_cleanly(self):
         calls = []
 
@@ -152,7 +153,7 @@ class YouTubeRetentionSweeperTests(unittest.IsolatedAsyncioTestCase):
         async def cancel_after_first_wait(_seconds):
             raise asyncio.CancelledError
 
-        task = asyncio.create_task(_run_youtube_retention_sweeper(
+        task = asyncio.create_task(_run_local_retention_sweeper(
             cleanup, sleep=cancel_after_first_wait
         ))
         with self.assertRaises(asyncio.CancelledError):

@@ -7,7 +7,7 @@ import {
   liveFetchMessageKey,
   relocalizeFetchSourceOptions,
 } from './modules/fetch.js';
-import { normalizeFetchProgress, normalizeYouTubeQuerySummary } from './modules/fetch-progress.js';
+import { normalizeFetchProgress } from './modules/fetch-progress.js';
 import { formatDate, formatNumber, formatTimestamp } from './modules/format.js';
 import { applyLocale, getLocale, initializeLocale, t } from './modules/i18n.js';
 import { initializeTheme } from './modules/theme.js';
@@ -21,10 +21,7 @@ import { createSourceMark } from './modules/source-brand.js';
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const WIKIMEDIA_SOURCE_ID = 'wikimedia_pageviews_top_per_country';
-const GOOGLE_SOURCE_ID = 'google_web_serp';
-const BING_SOURCE_ID = 'bing_web_serp';
-const YOUTUBE_SOURCE_ID = 'youtube_video_search';
-const YOUTUBE_POLICY_STORAGE_KEY = 'trendscout.youtube-policy.version';
+const GOOGLE_SOURCE_ID = 'google_trends_bulk';
 const activeStatuses = new Set(['QUEUED', 'FETCHING', 'NORMALIZING', 'ANALYZING', 'PERSISTING']);
 let keywordWorkbenchPromise = null;
 let productLibrary = null;
@@ -170,26 +167,29 @@ function compactTimestamp(value) {
 }
 
 function googleFetchSummary(source) {
-  if (source.source_id !== 'google_web_serp' || !source.coverage
+  if (source.source_id !== 'google_trends_bulk' || !source.coverage
       || typeof source.coverage !== 'object') return '';
   const coverage = source.coverage;
+  const providers = coverage.providers && typeof coverage.providers === 'object'
+    ? coverage.providers : {};
+  const bigquery = providers.google_bigquery && typeof providers.google_bigquery === 'object'
+    ? providers.google_bigquery : {};
+  const rss = providers.google_trends_rss && typeof providers.google_trends_rss === 'object'
+    ? providers.google_trends_rss : {};
+  const keywordCounts = bigquery.unique_keywords && typeof bigquery.unique_keywords === 'object'
+    ? bigquery.unique_keywords : {};
   const count = (value) => Number.isInteger(value) && value >= 0
     ? number(value) : t('common.unavailable');
-  const modeKeys = {
-    SERPAPI_TRENDING_NOW: 'fetch.discovery.trending-now',
-    RSS_LIMITED_DISCOVERY: 'fetch.discovery.rss-limited',
-  };
-  const modeKey = modeKeys[coverage.discovery_mode];
-  const mode = modeKey ? t(modeKey) : t('common.unavailable');
-  const sourceTime = coverage.provider_data_at || coverage.provider_created_at;
-  return t('fetch.google-summary', {
-    scope: t('fetch.google-scope'),
-    mode,
-    candidates: count(coverage.trending_candidate_count),
-    verified: count(coverage.serp_verified_candidate_count),
-    keywords: count(coverage.distinct_keyword_count),
-    source_time: sourceTime ? timestamp(sourceTime) : t('common.unavailable'),
-    fetched_at: coverage.fetched_at ? timestamp(coverage.fetched_at) : t('common.unavailable'),
+  return t('fetch.google-bulk-summary', {
+    keywords: count(coverage.unique_keyword_count),
+    top_terms: count(keywordCounts.google_trends_top_terms),
+    rising_terms: count(keywordCounts.google_trends_top_rising_terms),
+    refresh_date: bigquery.refresh_date || t('common.unavailable'),
+    observation_week: bigquery.observation_week || t('common.unavailable'),
+    rss_keywords: count(rss.unique_keywords),
+    rss_source_time: rss.provider_data_at ? timestamp(rss.provider_data_at) : t('common.unavailable'),
+    rss_fetched_at: rss.fetched_at ? timestamp(rss.fetched_at) : t('common.unavailable'),
+    requests: count(coverage.provider_request_count),
     delivery: t(`fetch.delivery.${['SUCCESS', 'PARTIAL'].includes(source.status)
       ? source.delivery_state || 'UNKNOWN' : 'UNKNOWN'}`),
   });
@@ -410,10 +410,8 @@ function evidenceSourceKey(source, evidence) {
   if (evidence?.data_source === 'GOOGLE_TRENDS') return 'source.name.google-trends';
   return ({
       wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
-      youtube_video_search: 'source.name.youtube',
-      google_web_serp: 'source.name.google',
+      google_trends_bulk: 'source.name.google-trends',
       google_trends: 'source.name.google-trends',
-      bing_web_serp: 'source.name.bing',
   })[source];
 }
 
@@ -526,7 +524,7 @@ async function loadAnalytics(preloadedData = null, { includeDetails = true } = {
     renderDataTable($('#analysis-source-roles'), [t('analysis.source'), t('analysis.source-role'),
       t('analysis.measurement'), t('analysis.keyword-count'), t('analysis.verification-count'),
       t('analysis.persisted-methods'), t('analysis.scope-limits')], (data.source_roles || []).map(profile => [
-      profile.source_id === 'google_web_serp'
+      profile.source_id === 'google_trends_bulk'
         ? t('analysis.source-role-name.google') : localizedSourceName(profile.source_id),
       t(`analysis.source-role.${profile.role}`),
       t(`analysis.measurement.${profile.measurement}`),
@@ -673,9 +671,7 @@ function formatWindowRanges(values) {
 function localizedSourceName(id) {
   const keys = {
     wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
-    youtube_video_search: 'source.name.youtube',
-    google_web_serp: 'source.name.google',
-    bing_web_serp: 'source.name.bing',
+    google_trends_bulk: 'source.name.google-trends',
   };
   return keys[id] ? t(keys[id]) : String(id || t('common.unavailable')).replaceAll('_', ' ');
 }
@@ -1010,13 +1006,10 @@ async function loadRuntimeStatus() {
   const root=$('#settings-runtime-details'); if (!root) return;
   try {
     const data=await getJson('/api/v1/runtime',{locale:getLocale()});
-    const e=data.embedding || {}; const l=data.llm || {}; const s=data.scheduler || {};
+    const l=data.llm || {}; const s=data.scheduler || {};
     setSettingsScheduleAvailable(Boolean(s.enabled && s.worker_running));
     root.replaceChildren();
     const fields=[
-      [t('settings.embedding-model'),e.model], [t('settings.embedding-version'),`${e.package || 'FastEmbed'} ${e.package_version || '—'} · ${e.model_version || '—'}`],
-      [t('settings.inference-device'),e.inference_device], [t('settings.embedding-cache'),`${number(e.cache_vectors || 0)} · ${e.vector_dimensions || '—'} ${t('settings.dimensions')}`],
-      [t('settings.classification-policy'),e.classification_policy_version], [t('settings.taxonomy-version'),e.taxonomy_version],
       [t('settings.llm-state'),l.status], [t('settings.ai-usage'),l.usage_instrumented ? t('settings.measured') : t('settings.not-measured')],
     ];
     for(const [label,value] of fields){const row=element('div');row.append(element('dt',label),element('dd',value ?? t('common.unavailable')));root.append(row);}
@@ -1213,15 +1206,11 @@ const FETCH_STATE_MESSAGES = {
   'auto-resuming': 'fetch.auto-resuming',
   'retry-wait': 'fetch.retry-waiting',
   expired: 'fetch.expired',
-  'policy-not-approved': 'fetch.youtube-policy-pending',
-  'policy-consent-required': 'fetch.youtube-consent-required',
   'cache-only-unavailable': 'fetch.cache-only-unavailable',
 };
 const FETCH_SOURCE_LABELS = {
   wikimedia_pageviews_top_per_country: 'fetch.source.wikimedia',
-  google_web_serp: 'fetch.source.google',
-  bing_web_serp: 'fetch.source.bing',
-  youtube_video_search: 'fetch.source.youtube',
+  google_trends_bulk: 'fetch.source.google',
 };
 function renderFetchSourceOutcomes(fetchStatus) {
   const progress = normalizeFetchProgress(fetchStatus);
@@ -1453,11 +1442,6 @@ function renderFetchPresentation() {
   const canResume = ['poll-limit', 'poll-error', 'recovery-available'].includes(presentation.kind);
   const busy = Boolean(presentation.busy);
   const cacheOnlyReady = canStartCacheOnly(state.capabilities);
-  const youtubeSelected = effectiveFetchSourceIds().includes(YOUTUBE_SOURCE_ID);
-  const youtubeWorkflow = state.capabilities?.youtube_workflow || {};
-  const youtubePolicyPending = youtubeSelected && youtubeWorkflow.policy_status !== 'APPROVED';
-  const youtubeConsentMissing = youtubeSelected && !youtubePolicyPending
-    && !acceptedYoutubePolicyVersion();
 
   const showCapabilityNote = state.capabilitiesStale || state.capabilityCheckFailed;
   if (busy) {
@@ -1478,8 +1462,7 @@ function renderFetchPresentation() {
     capabilityRetry.disabled = state.fetchCapabilitiesLoading;
   }
 
-  button.disabled = !state.fetchReady || busy || presentation.kind === 'rate-limited'
-    || youtubePolicyPending;
+  button.disabled = !state.fetchReady || busy || presentation.kind === 'rate-limited';
   const sourceSelect = $('#fetch-source-select');
   if (sourceSelect) sourceSelect.disabled = !(state.fetchReady || cacheOnlyReady) || busy;
   const buttonKey = ['retryable', 'submission-rejected'].includes(presentation.kind)
@@ -1492,8 +1475,7 @@ function renderFetchPresentation() {
   const liveFetch = isLocalLiveDemo(state.capabilities) || isVercelSharedLive(state.capabilities);
   if (cacheOnlyButton) {
     cacheOnlyButton.hidden = !liveFetch;
-    cacheOnlyButton.disabled = !cacheOnlyReady || busy || presentation.kind === 'rate-limited'
-      || youtubePolicyPending;
+    cacheOnlyButton.disabled = !cacheOnlyReady || busy || presentation.kind === 'rate-limited';
   }
   historyButton.hidden = !isLocalLiveDemo(state.capabilities);
   historyButton.disabled = !state.fetchReady || busy || presentation.kind === 'rate-limited';
@@ -1518,9 +1500,7 @@ function renderFetchPresentation() {
   readiness.textContent = capabilityRetryPending ? t('fetch.capabilities-retrying')
     : capabilityCheckPending ? t('fetch.capabilities-loading')
     : state.capabilityCheckFailed && !state.capabilities ? t('fetch.capability-unavailable')
-    : youtubePolicyPending ? t('fetch.youtube-policy-pending')
-    : youtubeConsentMissing ? t('fetch.youtube-consent-required')
-      : !state.fetchReady && cacheOnlyReady ? t('fetch.cache-only-ready')
+    : !state.fetchReady && cacheOnlyReady ? t('fetch.cache-only-ready')
         : state.fetchReady ? t(policySyncRequired
         ? 'fetch.policy-sync-ready'
         : liveFetch ? 'fetch.live-ready' : 'fetch.ready') : t(blockKey);
@@ -1547,48 +1527,7 @@ function renderFetchPresentation() {
     if (progressSummary) status.append(progressSummary);
     const sourceOutcomes = renderFetchSourceOutcomes(presentation.fetch);
     if (sourceOutcomes) status.append(sourceOutcomes);
-    renderYouTubeQuerySummary(status, presentation.fetch);
   }
-}
-
-function renderYouTubeQuerySummary(container, fetchStatus) {
-  const source = (Array.isArray(fetchStatus?.sources) ? fetchStatus.sources : [])
-    .find((item) => item?.source_id === 'youtube_video_search');
-  const summary = normalizeYouTubeQuerySummary(source);
-  if (!summary) return;
-
-  const section = document.createElement('section');
-  section.className = 'youtube-query-summary';
-  const heading = element('h2', t('fetch.youtube-query-title'));
-  const brand = document.createElement('a');
-  brand.className = 'youtube-brand';
-  brand.href = 'https://www.youtube.com/';
-  brand.target = '_blank';
-  brand.rel = 'noopener noreferrer';
-  brand.setAttribute('aria-label', 'YouTube');
-  brand.title = 'YouTube';
-  const logo = document.createElement('img');
-  logo.src = '/assets/youtube-logo.svg';
-  logo.alt = '';
-  logo.decoding = 'async';
-  brand.append(logo);
-  const headingRow = document.createElement('div');
-  headingRow.className = 'youtube-query-heading';
-  headingRow.append(heading, brand);
-  section.append(headingRow);
-  if (summary.queries.length) {
-    for (const query of summary.queries) {
-      section.append(element('span', query.query, 'youtube-query-chip'));
-      section.append(element('p', t('fetch.youtube-query-coverage', {
-        accepted: number(query.accepted),
-        rejected: number(query.rejected),
-      })));
-    }
-  } else {
-    section.append(element('p', t('fetch.youtube-query-unavailable')));
-  }
-  section.append(element('p', t('fetch.youtube-keyword-disabled')));
-  container.append(section);
 }
 
 function renderCollectionRecoveryState(stateKey) {
@@ -1825,110 +1764,11 @@ function effectiveFetchSourceIds() {
   return cachedSources.slice(0, 1);
 }
 
-function acceptedYoutubePolicyVersion() {
-  const workflow = state.capabilities?.youtube_workflow || {};
-  if (workflow.policy_status !== 'APPROVED' || workflow.policy_agreement_required !== true
-      || typeof workflow.policy_version !== 'string' || !workflow.policy_version) return null;
-  try {
-    return localStorage.getItem(YOUTUBE_POLICY_STORAGE_KEY) === workflow.policy_version
-      ? workflow.policy_version : null;
-  } catch {
-    return null;
-  }
-}
-
-function controllerFetchSourceIds(controller, fallback = effectiveFetchSourceIds()) {
-  return Array.isArray(controller?.requestBody?.sources)
-    ? controller.requestBody.sources : fallback;
-}
-
-function renderYoutubePolicySettings(feedbackKey = null) {
-  const section = $('#youtube-policy-settings');
-  if (!section) return;
-  const workflow = state.capabilities?.youtube_workflow || {};
-  const version = typeof workflow.policy_version === 'string' ? workflow.policy_version : '';
-  const approved = workflow.policy_status === 'APPROVED' && Boolean(version);
-  const accepted = approved && acceptedYoutubePolicyVersion() === version;
-  const checkbox = $('#settings-youtube-policy-consent');
-  const status = $('#settings-youtube-policy-status');
-  const policyVersion = $('#settings-youtube-policy-version');
-  const feedback = $('#settings-youtube-policy-feedback');
-
-  section.hidden = workflow.policy_agreement_required !== true;
-  if (checkbox) {
-    checkbox.checked = accepted;
-    checkbox.disabled = !approved;
-  }
-  if (policyVersion) policyVersion.textContent = version || '—';
-  if (status) {
-    status.textContent = t(!approved ? 'settings.youtube-policy-pending'
-      : accepted ? 'settings.youtube-policy-accepted' : 'settings.youtube-policy-required');
-    status.classList.toggle('pill--green', accepted);
-    status.classList.toggle('pill--amber', approved && !accepted);
-    status.classList.toggle('pill--gray', !approved);
-  }
-  if (feedback && feedbackKey) {
-    feedback.dataset.i18n = feedbackKey;
-    feedback.textContent = t(feedbackKey);
-    feedback.classList.toggle('youtube-policy-error',
-      feedbackKey === 'fetch.youtube-consent-storage-error');
-  }
-}
-
-function openYoutubePolicySettings() {
-  showView('settings');
-  renderYoutubePolicySettings('fetch.youtube-consent-required');
-  $('#settings-youtube-policy-consent')?.focus();
-}
-
-function sourceSelectionHasYoutube(sourceIds) {
-  return Array.isArray(sourceIds) && sourceIds.includes(YOUTUBE_SOURCE_ID);
-}
-
-function hasCurrentYoutubeConsent(sourceIds) {
-  if (!sourceSelectionHasYoutube(sourceIds)) return true;
-  const workflow = state.capabilities?.youtube_workflow || {};
-  if (workflow.policy_status !== 'APPROVED'
-      || typeof workflow.policy_version !== 'string' || !workflow.policy_version) {
-    renderFetchPresentation();
-    return false;
-  }
-  if (!acceptedYoutubePolicyVersion()) {
-    openYoutubePolicySettings();
-    return false;
-  }
-  return true;
-}
-
-function activateFetchWithPolicyConsent(controller) {
+function activateFetchWhenReady(controller) {
   const cacheOnlyReady = controller?.fetchMode === 'CACHE_ONLY'
     && canStartCacheOnly(state.capabilities);
   if (!state.fetchReady && !cacheOnlyReady) return;
-  if (!hasCurrentYoutubeConsent(controllerFetchSourceIds(controller))) return;
   void controller.activate();
-}
-
-function saveYoutubePolicySetting(event) {
-  const workflow = state.capabilities?.youtube_workflow || {};
-  const checkbox = $('#settings-youtube-policy-consent');
-  const version = workflow.policy_version;
-  if (!checkbox || workflow.policy_status !== 'APPROVED'
-      || workflow.policy_agreement_required !== true
-      || typeof version !== 'string' || !version) {
-    renderYoutubePolicySettings('settings.youtube-policy-pending');
-    return;
-  }
-  try {
-    if (checkbox.checked) localStorage.setItem(YOUTUBE_POLICY_STORAGE_KEY, version);
-    else localStorage.removeItem(YOUTUBE_POLICY_STORAGE_KEY);
-  } catch {
-    checkbox.checked = acceptedYoutubePolicyVersion() === version;
-    renderYoutubePolicySettings('fetch.youtube-consent-storage-error');
-    return;
-  }
-  renderYoutubePolicySettings(checkbox.checked
-    ? 'settings.youtube-policy-saved' : 'settings.youtube-policy-revoked');
-  renderFetchPresentation();
 }
 
 function scheduleCapabilityRefresh(delayMs) {
@@ -1942,7 +1782,6 @@ function scheduleCapabilityRefresh(delayMs) {
 function applyPublicCapabilities(capabilities) {
   state.capabilities = capabilities;
   renderDatasetSourceOptions();
-  renderYoutubePolicySettings();
   state.fetchBlockReason = capabilities.fetch_block_reason || null;
   state.fetchReady = canStartFetch(capabilities);
   if (!state.fetchReady && !state.fetchBlockReason) {
@@ -2118,8 +1957,6 @@ function handleFetchTerminal(runId, fetchStatus) {
 const fetchController = new PublicFetchController({
   onState: handleFetchState, onTerminal: handleFetchTerminal, locale: getLocale,
   sourceIds: () => effectiveFetchSourceIds(),
-  youtubeSelected: () => effectiveFetchSourceIds().includes(YOUTUBE_SOURCE_ID),
-  youtubePolicyVersion: acceptedYoutubePolicyVersion,
   runtimeScope: () => isVercelSharedLive(state.capabilities)
     ? 'VERCEL_SHARED_LIVE' : 'LOCAL',
 });
@@ -2130,8 +1967,6 @@ const cacheOnlyFetchController = new PublicFetchController({
   onState: handleFetchState, onTerminal: handleFetchTerminal, locale: getLocale,
   fetchMode: 'CACHE_ONLY',
   sourceIds: () => effectiveFetchSourceIds(),
-  youtubeSelected: () => effectiveFetchSourceIds().includes(YOUTUBE_SOURCE_ID),
-  youtubePolicyVersion: acceptedYoutubePolicyVersion,
   runtimeScope: () => isVercelSharedLive(state.capabilities)
     ? 'VERCEL_SHARED_LIVE' : 'LOCAL',
 });
@@ -2143,7 +1978,6 @@ async function resumeRecoveredFetch(run) {
   const controller = requestKind === 'WIKIMEDIA_HISTORY' ? historyFetchController
     : run.fetch_mode === 'CACHE_ONLY' ? cacheOnlyFetchController : fetchController;
   showView('overview', { loadDashboard: false });
-  if (!hasCurrentYoutubeConsent(run.sources)) return;
   void controller.resumeAvailableJob({
     sources: run.sources,
     requestKind,
@@ -2752,9 +2586,7 @@ function renderAnalysisSourceVolume(dataset) {
   const sourceId = sources[0];
   const sourceNames = {
     wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
-    youtube_video_search: 'source.name.youtube',
-    google_web_serp: 'source.name.google-trends',
-    bing_web_serp: 'source.name.bing',
+    google_trends_bulk: 'source.name.google-trends',
   };
   root.replaceChildren(
     element('strong', number(dataset.snapshot_retained_keyword_count), 'analysis-value'),
@@ -3746,21 +3578,19 @@ function bindEvents() {
   $('#load-run').addEventListener('click', () => loadRun($('#run-id').value));
   $('#settings-schedule-cancel').addEventListener('click',cancelScheduleEdit);
   $('#open-fetch').addEventListener('click', () => {
-    activateFetchWithPolicyConsent(fetchController);
+    activateFetchWhenReady(fetchController);
   });
   $('#open-cache-only-fetch').addEventListener('click', () => {
-    activateFetchWithPolicyConsent(cacheOnlyFetchController);
+    activateFetchWhenReady(cacheOnlyFetchController);
   });
   $('#open-history-fetch').addEventListener('click', () => {
     if (state.fetchReady) historyFetchController.activate();
   });
   $('#empty-fetch').addEventListener('click', () => {
-    if (state.fetchReady) activateFetchWithPolicyConsent(fetchController);
+    if (state.fetchReady) activateFetchWhenReady(fetchController);
     else showView('overview');
   });
   $('#fetch-source-select').addEventListener('change', renderFetchPresentation);
-  $('#settings-youtube-policy-consent')
-    .addEventListener('change', saveYoutubePolicySetting);
   $('#run-id').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       loadRun(event.currentTarget.value);
@@ -3907,7 +3737,6 @@ function bindEvents() {
     }
     runHistory.relocalize();
     reports.relocalize();
-    renderYoutubePolicySettings();
     if (state.activeNav === 'settings') loadRuntimeStatus();
     renderFetchPresentation();
     $('#breadcrumb-current').textContent = t(state.activeNav === 'overview' && state.activeView === 'overview'

@@ -44,10 +44,25 @@ class SourceCatalogTests(unittest.TestCase):
                 }]), "2026-11-13T01:00:00Z", "2026-11-11", "2026-11-11", "1",
             ))
             db.execute("""INSERT INTO dataset_snapshots VALUES(?,?,?,?,?,?,?)""", (
-                "FAILED", "LIVE", json.dumps([{
-                    "source_id": GOOGLE_SOURCE_ID, "status": "FAILED",
-                    "record_count": 0, "delivery_state": "FRESH",
-                    "coverage": {"discovery_mode": "SERPAPI_TRENDING_NOW"},
+                "COMPLETED", "LIVE", json.dumps([{
+                    "source_id": GOOGLE_SOURCE_ID, "status": "SUCCESS",
+                    "record_count": 50, "delivery_state": "FRESH",
+                    "coverage": {"providers": {
+                        "google_bigquery": {
+                            "status": "SUCCESS", "refresh_date": "2026-12-04",
+                            "observation_week": "2026-11-29", "query_rows_received": 13100,
+                            "bytes_processed": 10485760, "provider_request_count": 2,
+                            "unique_keywords": {"google_trends_top_terms": 25},
+                            "current_dma_records": {"google_trends_top_terms": 5250},
+                            "dma_coverage": {"google_trends_top_terms": 210},
+                            "cache_hit": True,
+                        },
+                        "google_trends_rss": {
+                            "status": "PARTIAL", "provider_request_count": 1,
+                            "provider_data_at": "2026-12-04T10:00:00Z",
+                            "record_count": 20,
+                        },
+                    }},
                 }]), None, None, None, "3",
             ))
             db.commit()
@@ -82,15 +97,30 @@ class SourceCatalogTests(unittest.TestCase):
             "observation_end": "2026-11-13",
         })
         self.assertNotIn("PRIVATE_PROVIDER_DETAIL", json.dumps(activity))
-        self.assertEqual(activities[GOOGLE_SOURCE_ID]["status"], "FAILED")
-        self.assertNotIn("delivery_state", activities[GOOGLE_SOURCE_ID]["google_coverage"])
+        google = activities[GOOGLE_SOURCE_ID]
+        self.assertEqual(google["status"], "SUCCESS")
+        self.assertEqual(google["google_coverage"], {
+            "contract": "GOOGLE_TRENDS_BULK",
+            "refresh_date": "2026-12-04",
+            "observation_week": "2026-11-29",
+            "query_rows_received": 13100,
+            "bytes_processed": 10485760,
+            "provider_request_count": 2,
+            "unique_keywords": {"google_trends_top_terms": 25},
+            "current_dma_records": {"google_trends_top_terms": 5250},
+            "dma_coverage": {"google_trends_top_terms": 210},
+            "cache_hit": True,
+            "rss_status": "PARTIAL",
+            "rss_provider_request_count": 1,
+            "rss_provider_data_at": "2026-12-04T10:00:00Z",
+            "rss_record_count": 20,
+            "delivery_state": "FRESH",
+        })
 
-    def test_four_capabilities_have_central_endpoint_and_readiness_metadata(self):
+    def test_active_capabilities_are_bulk_google_and_wikimedia(self):
         expected = {
             WIKIMEDIA_SOURCE_ID: ("wikimedia_aqs", "IMPLEMENTED", True),
-            YOUTUBE_SOURCE_ID: ("youtube_data_api_v3", "IMPLEMENTED", False),
-            GOOGLE_SOURCE_ID: ("serpapi_google", "PENDING_APPROVAL", False),
-            BING_SOURCE_ID: ("serpapi_bing", "PENDING_APPROVAL", False),
+            GOOGLE_SOURCE_ID: ("google_trends_public_bigquery", "IMPLEMENTED", True),
         }
 
         self.assertEqual({item.source_id for item in SOURCE_CAPABILITIES}, set(expected))
@@ -98,18 +128,29 @@ class SourceCatalogTests(unittest.TestCase):
             with self.subTest(source_id=source_id):
                 item = source_capability(source_id)
                 self.assertEqual((item.provider_id, item.readiness, item.default_enabled), wanted)
-                self.assertEqual(item.capability_version, 1)
+                self.assertEqual(item.capability_version, 2 if source_id == GOOGLE_SOURCE_ID else 1)
                 self.assertTrue(item.endpoint.startswith("https://"))
                 self.assertTrue(item.metric_name)
                 self.assertTrue(item.metric_unit)
 
+        for source_id in (BING_SOURCE_ID, YOUTUBE_SOURCE_ID):
+            with self.subTest(retired_source=source_id):
+                historical = source_capability(source_id)
+                self.assertEqual(historical.readiness, "RETIRED")
+                self.assertEqual(historical.adapter_status, "RETIRED")
+                self.assertIsNone(historical.credential_reference)
+                self.assertFalse(historical.default_enabled)
+
     def test_focused_official_rechecks_keep_candidates_locked(self):
         path = Path(__file__).resolve().parents[1] / "app" / "sources" / "research_catalog.json"
         catalog = json.loads(path.read_text(encoding="utf-8"))
+        source_ids = {item["source_id"] for item in catalog["items"]}
+        self.assertNotIn("google_serp", source_ids)
+        self.assertNotIn("bing_serp", source_ids)
         reviewed = {item["source_id"]: item for item in catalog["items"]
                     if item.get("revalidated_on") == "2026-11-14"}
         self.assertEqual(set(reviewed), {
-            "youtube", "google_trends", "wikimedia_pageviews", "google_serp", "bing_serp",
+            "youtube", "google_trends", "wikimedia_pageviews",
             "facebook", "instagram", "tiktok", "reddit", "pinterest",
             "bluesky", "mastodon", "stack_exchange", "hacker_news", "github",
             "x", "threads", "snapchat", "linkedin", "whatsapp",
@@ -148,11 +189,10 @@ class SourceCatalogTests(unittest.TestCase):
             source_capability(WIKIMEDIA_SOURCE_ID).endpoint,
             "https://wikimedia.org/api/rest_v1/metrics/pageviews/top-per-country/US/all-access",
         )
+        self.assertIsNone(source_capability(YOUTUBE_SOURCE_ID).credential_reference)
         self.assertEqual(
-            source_capability(YOUTUBE_SOURCE_ID).credential_reference, "YOUTUBE_API_KEY"
-        )
-        self.assertEqual(
-            source_capability(GOOGLE_SOURCE_ID).credential_reference, "SERPAPI_API_KEY"
+            source_capability(GOOGLE_SOURCE_ID).credential_reference,
+            "GOOGLE_BIGQUERY_CREDENTIALS_BASE64",
         )
         self.assertNotIn("key=", " ".join(item.endpoint for item in SOURCE_CAPABILITIES))
 
@@ -164,20 +204,30 @@ class SourceCatalogTests(unittest.TestCase):
         self.assertEqual(wikimedia.local_live_verification_status, "LOCAL_LIVE_VERIFIED")
         self.assertEqual(wikimedia.production_readiness, "NOT_PRODUCTION_READY")
         youtube = source_capability(YOUTUBE_SOURCE_ID)
-        self.assertEqual(youtube.adapter_status, "IMPLEMENTED_OFFLINE_VERIFIED")
-        self.assertEqual(youtube.readiness, "IMPLEMENTED")
-        self.assertEqual(youtube.approval_status, "PENDING_APPROVAL")
-        self.assertEqual(youtube.configuration_status, "SERVER_SIDE_OPTIONAL")
+        self.assertEqual(youtube.adapter_status, "RETIRED")
+        self.assertEqual(youtube.readiness, "RETIRED")
+        self.assertEqual(youtube.approval_status, "RETIRED")
+        self.assertEqual(youtube.configuration_status, "NOT_SUPPORTED")
         self.assertEqual(youtube.live_verification_status, "NOT_VERIFIED")
-        self.assertEqual(youtube.supported_data_modes, ("LIVE",))
+        self.assertEqual(youtube.supported_data_modes, ())
         self.assertFalse(youtube.default_enabled)
-        for source_id in (GOOGLE_SOURCE_ID, BING_SOURCE_ID):
+        google = source_capability(GOOGLE_SOURCE_ID)
+        self.assertEqual(google.adapter_status, "IMPLEMENTED")
+        self.assertEqual(google.approval_status, "PENDING_LIVE_ACCEPTANCE")
+        self.assertEqual(google.configuration_status, "SERVER_SIDE_REQUIRED")
+        self.assertEqual(google.metric_name, "relative_search_interest")
+        self.assertEqual(google.metric_unit, "index_0_100")
+        self.assertFalse(google.query_based)
+        self.assertTrue(google.default_enabled)
+        self.assertIn("weekly_history", google.capabilities)
+        self.assertEqual(google.platform_id, "google_trends")
+        for source_id in (BING_SOURCE_ID,):
             capability = source_capability(source_id)
-            self.assertEqual(capability.adapter_status, "IMPLEMENTED_OFFLINE_VERIFIED")
-            self.assertEqual(capability.approval_status, "PENDING_APPROVAL")
-            self.assertEqual(capability.configuration_status, "NOT_CONFIGURED")
+            self.assertEqual(capability.adapter_status, "RETIRED")
+            self.assertEqual(capability.approval_status, "RETIRED")
+            self.assertEqual(capability.configuration_status, "NOT_SUPPORTED")
             self.assertEqual(capability.live_verification_status, "NOT_VERIFIED")
-            self.assertEqual(capability.supported_data_modes, ("SYNTHETIC",))
+            self.assertEqual(capability.supported_data_modes, ())
             self.assertFalse(capability.default_enabled)
 
     def test_default_registry_registers_only_enabled_implemented_sources(self):

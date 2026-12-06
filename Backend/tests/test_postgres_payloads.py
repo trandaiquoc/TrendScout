@@ -127,7 +127,7 @@ def test_payload_integrity_and_cache_retention_in_isolated_schema():
 
             cache = SharedCache(PostgresAtomicStateStore(environment, schema=schema),
                                 payload_blobs=payloads, max_inline_bytes=1)
-            scope = CacheScope(GOOGLE_SOURCE_ID, "serpapi_google", "synthetic", "a" * 64,
+            scope = CacheScope(GOOGLE_SOURCE_ID, "google_trends_public_bigquery", "synthetic", "a" * 64,
                                "gl=us", "en", "7d", "v1", "policy-v1")
             cache_now = datetime.now(timezone.utc)
             grant = CacheGrant(GOOGLE_SOURCE_ID, "policy-v1", cache_now + timedelta(days=1),

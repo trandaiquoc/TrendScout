@@ -73,8 +73,6 @@ def test_analytics_overview_batches_independent_reads_in_one_pipeline(monkeypatc
             rows = [
                 {"keywords": 0, "eligible": 0, "excluded": 0},
                 [], [], [],
-                {"google_trends_candidates": 0, "google_search_candidates": 0,
-                 "bing_search_candidates": 0},
                 [], [], [], None, [], None,
                 {"count": 0}, {"count": 0},
             ]
@@ -82,8 +80,6 @@ def test_analytics_overview_batches_independent_reads_in_one_pipeline(monkeypatc
                 rows = [
                     {"keywords": 0, "eligible": 0, "excluded": 0},
                     [], [], [],
-                    {"google_trends_candidates": 0, "google_search_candidates": 0,
-                     "bing_search_candidates": 0},
                     None, None,
                 ]
             result = rows[self.analytics_statements - 1]
@@ -105,7 +101,7 @@ def test_analytics_overview_batches_independent_reads_in_one_pipeline(monkeypatc
     assert result["latest"] is None
     assert result["membership_count"] == result["unassigned_topic_count"] == 0
     assert connection.pipeline_syncs == 1
-    assert connection.analytics_statements == 13
+    assert connection.analytics_statements == 12
 
     connection.pipeline_syncs = 0
     connection.analytics_statements = 0
@@ -115,7 +111,7 @@ def test_analytics_overview_batches_independent_reads_in_one_pipeline(monkeypatc
     assert summary["history"] == []
     assert summary["membership_count"] is summary["unassigned_topic_count"] is None
     assert connection.pipeline_syncs == 1
-    assert connection.analytics_statements == 7
+    assert connection.analytics_statements == 6
 
 
 def test_persisted_read_batches_transaction_setup_in_pipeline(monkeypatch):

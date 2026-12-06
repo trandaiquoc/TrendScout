@@ -37,9 +37,7 @@ function setStatus(text, error = false) {
 function localeSource(sourceId) {
   const key = ({
     wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
-    google_web_serp: 'source.name.google',
-    bing_web_serp: 'source.name.bing',
-    youtube_video_search: 'source.name.youtube',
+    google_trends_bulk: 'source.name.google-trends',
     wikimedia_entity_context: 'source.name.wikimedia-content',
   })[sourceId];
   return key && t(key) !== key ? t(key) : sourceId || label('common.unavailable', 'Unavailable');

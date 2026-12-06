@@ -8,10 +8,10 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 from app.retention.source_policy import source_evidence_timestamp_status
-from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID
+from app.sources.catalog import WIKIMEDIA_SOURCE_ID
 
 ALGORITHM_ID = "collection-observed-volume-rank"
-ALGORITHM_VERSION = "1.0.0"
+ALGORITHM_VERSION = "1.1.0"
 MIN_COMPARABLE_SUPPORT = 3
 TOP_KEYWORD_COUNT = 5
 
@@ -39,12 +39,55 @@ def _measurement(record, evidence):
         value = _numeric(evidence.get("views_ceil"))
         if value is not None:
             return "observed_pageviews", "approx_pageviews_upper_bound", value
-    if source in {GOOGLE_SOURCE_ID, BING_SOURCE_ID}:
-        value = _numeric(evidence.get("search_volume"))
-        unit = evidence.get("search_volume_semantics") or evidence.get("search_volume_unit")
-        if value is not None and isinstance(unit, str) and unit.strip():
-            return "observed_search_volume", unit.strip()[:80], value
     return None
+
+
+def _trend_analysis_rows(record, evidence):
+    analyses = evidence.get("trend_analyses")
+    if not isinstance(analyses, list):
+        return ()
+    observation_week = evidence.get("observation_week")
+    rows = []
+    for analysis in analyses:
+        if (not isinstance(analysis, dict)
+                or analysis.get("status") != "COMPLETED"
+                or not isinstance(analysis.get("source_id"), str)
+                or not isinstance(analysis.get("metric"), str)
+                or not isinstance(analysis.get("unit"), str)
+                or not isinstance(analysis.get("algorithm_id"), str)
+                or not isinstance(analysis.get("algorithm_version"), str)
+                or analysis.get("state") not in {
+                    "HOT", "RISING", "FALLING", "STABLE", "SPIKE", "SEASONAL",
+                }):
+            continue
+        score = _numeric(analysis.get("trend_score"))
+        if score is None or score > 100:
+            continue
+        current = _numeric(analysis.get("current_value"))
+        popularity = _numeric(analysis.get("popularity_percentile"))
+        labels = analysis.get("labels")
+        if not isinstance(labels, list) and not isinstance(labels, tuple):
+            labels = []
+        rows.append({
+            "keyword_id": record.get("id"),
+            "keyword": record.get("keyword"),
+            "source_id": analysis["source_id"],
+            "metric": analysis["metric"],
+            "unit": analysis["unit"],
+            "observation_week": observation_week,
+            "state": analysis["state"],
+            "trend_direction": analysis.get("trend_direction"),
+            "labels": [label for label in labels if isinstance(label, str)],
+            "trend_score": score,
+            "current_value": current,
+            "popularity_percentile": popularity,
+            "product_opportunity_score": analysis.get("product_opportunity_score"),
+            "algorithm_id": analysis["algorithm_id"],
+            "algorithm_version": analysis["algorithm_version"],
+            "explanation": analysis.get("explanation"),
+            "quality_flags": analysis.get("quality_flags", []),
+        })
+    return rows
 
 
 def build_collection_top_hot(records, *, collection_id, collection_name, generated_at=None):
@@ -62,6 +105,8 @@ def build_collection_top_hot(records, *, collection_id, collection_name, generat
     rankable_ids = set()
     eligible_ids = set()
     unrankable_reasons = Counter()
+    trend_cohorts = defaultdict(dict)
+    trend_failure_reasons = Counter()
     for record in records:
         if not isinstance(record, dict) or record.get("eligible") not in (True, 1):
             continue
@@ -81,6 +126,28 @@ def build_collection_top_hot(records, *, collection_id, collection_name, generat
         if source_evidence_timestamp_status(source, collected_at, now=now) != "CURRENT":
             unrankable_reasons["EVIDENCE_NOT_CURRENT"] += 1
             continue
+        analyses = evidence.get("trend_analyses")
+        for analysis in analyses if isinstance(analyses, list) else ():
+            reason = analysis.get("reason_code") if isinstance(analysis, dict) else None
+            if (isinstance(analysis, dict)
+                    and analysis.get("status") == "INSUFFICIENT_DATA"
+                    and isinstance(analysis.get("source_id"), str)
+                    and isinstance(analysis.get("metric"), str)
+                    and isinstance(analysis.get("unit"), str)
+                    and isinstance(reason, str)
+                    and reason.replace("_", "").isalnum()):
+                trend_failure_reasons[reason] += 1
+        for analysis in _trend_analysis_rows(record, evidence):
+            if (analysis["keyword_id"] != keyword_id
+                    or not isinstance(analysis["keyword"], str)
+                    or analysis["observation_week"] != evidence.get("observation_week")):
+                continue
+            scope = (
+                analysis["source_id"], analysis["metric"], analysis["unit"],
+                analysis["observation_week"], analysis["algorithm_id"],
+                analysis["algorithm_version"],
+            )
+            trend_cohorts[scope][keyword_id] = analysis
         measured = _measurement(record, evidence)
         if measured is None:
             unrankable_reasons["METRIC_NOT_AVAILABLE"] += 1
@@ -139,7 +206,49 @@ def build_collection_top_hot(records, *, collection_id, collection_name, generat
             ] if support >= MIN_COMPARABLE_SUPPORT else [],
         })
 
-    available = any(item["status"] == "AVAILABLE" for item in results)
+    hot_results = []
+    trend_results = []
+    for scope, members in sorted(trend_cohorts.items(), key=lambda item: str(item[0])):
+        source, metric, unit, observation_week, algorithm_id, algorithm_version = scope
+        comparable = sorted(members.values(), key=lambda item: (
+            -item["trend_score"], item["keyword"].casefold(), item["keyword_id"],
+        ))
+        hot = sorted(
+            (item for item in comparable if "HOT" in item["labels"]
+             and item["popularity_percentile"] is not None),
+            key=lambda item: (-item["popularity_percentile"],
+                              -(item["current_value"] or 0), item["keyword"].casefold()),
+        )
+        trending = [item for item in comparable
+                    if item["state"] in {"RISING", "SPIKE", "SEASONAL"}]
+        trend_scope = {
+            "source_id": source, "metric": metric, "unit": unit,
+            "observation_week": observation_week,
+            "algorithm_id": algorithm_id, "algorithm_version": algorithm_version,
+        }
+        hot_results.append({
+            "status": "AVAILABLE" if hot else "NO_HOT_KEYWORDS",
+            "ranking_basis": "source_scoped_popularity_percentile",
+            "support_count": len(members), "scope": trend_scope,
+            "items": [{"rank": index, **item}
+                      for index, item in enumerate(hot[:TOP_KEYWORD_COUNT], start=1)],
+        })
+        trend_results.append({
+            "status": "AVAILABLE" if trending else "NO_TRENDING_KEYWORDS",
+            "ranking_basis": "source_scoped_upward_trend_score_descending",
+            "support_count": len(trending),
+            "comparable_keyword_count": len(comparable),
+            "state_counts": dict(sorted(Counter(
+                item["state"] for item in comparable
+            ).items())),
+            "scope": trend_scope,
+            "items": [{"rank": index, **item}
+                      for index, item in enumerate(trending[:TOP_KEYWORD_COUNT], start=1)],
+        })
+
+    available = (any(item["status"] == "AVAILABLE" for item in results)
+                 or any(item["status"] == "AVAILABLE" for item in hot_results)
+                 or any(item["status"] == "AVAILABLE" for item in trend_results))
     return {
         "schema_version": "trendscout-collection-top-hot-v1",
         "collection_id": collection_id,
@@ -152,10 +261,18 @@ def build_collection_top_hot(records, *, collection_id, collection_name, generat
         "counts": {
             "eligible_keywords": len(eligible_ids),
             "rankable_keywords": len(rankable_ids),
+            "analyzed_keywords": len({
+                keyword_id for members in trend_cohorts.values()
+                for keyword_id in members
+            }),
+            "trend_ineligible_analyses": sum(trend_failure_reasons.values()),
+            "trend_ineligible_reasons": dict(sorted(trend_failure_reasons.items())),
             "unrankable_keywords": len(eligible_ids - rankable_ids),
             "unrankable_reasons": dict(sorted(unrankable_reasons.items())),
         },
         "cohorts": results,
+        "hot_cohorts": hot_results,
+        "trend_cohorts": trend_results,
         "limitations": [
             "Ranks describe observed provider-reported volume within one matching source and snapshot scope.",
             "A single observation does not establish growth, demand, purchase intent, or a universal US trend.",

@@ -7,7 +7,7 @@ import { liveFetchMessageKey, PublicFetchController } from '../public/modules/fe
 
 const COMPLETED_ID = 'a'.repeat(32);
 
-async function activateWithSources(sourceIds, { youtubePolicyVersion = null } = {}) {
+async function activateWithSources(sourceIds) {
   const requests = [];
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async (path, options = {}) => {
@@ -33,7 +33,6 @@ async function activateWithSources(sourceIds, { youtubePolicyVersion = null } = 
       onTerminal: () => {},
       locale: () => 'en',
       sourceIds: () => sourceIds,
-      youtubePolicyVersion: () => youtubePolicyVersion,
     });
     await controller.activate();
     return requests;
@@ -42,19 +41,11 @@ async function activateWithSources(sourceIds, { youtubePolicyVersion = null } = 
   }
 }
 
-test('posts the selected Google source for a Google-only Fetch', async () => {
-  const requests = await activateWithSources(['google_web_serp']);
+test('posts the selected source for a single-source Fetch', async () => {
+  const requests = await activateWithSources(['google_trends_bulk']);
 
   assert.equal(requests[0].path, '/api/v1/fetches');
-  assert.deepEqual(JSON.parse(requests[0].body), { sources: ['google_web_serp'] });
-  assert.equal(requests[1].path, '/api/v1/fetches/' + COMPLETED_ID);
-});
-
-test('posts only Bing for a Bing-only Fetch', async () => {
-  const requests = await activateWithSources(['bing_web_serp']);
-
-  assert.equal(requests[0].path, '/api/v1/fetches');
-  assert.deepEqual(JSON.parse(requests[0].body), { sources: ['bing_web_serp'] });
+  assert.deepEqual(JSON.parse(requests[0].body), { sources: ['google_trends_bulk'] });
   assert.equal(requests[1].path, '/api/v1/fetches/' + COMPLETED_ID);
 });
 
@@ -73,17 +64,17 @@ test('cache-only Fetch sends an explicit mode and keeps it on continuation', asy
   try {
     const controller = new PublicFetchController({
       onState: () => {}, onTerminal: () => {}, locale: () => 'en',
-      sourceIds: () => ['google_web_serp'], runtimeScope: () => 'VERCEL_SHARED_LIVE',
+      sourceIds: () => ['google_trends_bulk'], runtimeScope: () => 'VERCEL_SHARED_LIVE',
       fetchMode: 'CACHE_ONLY',
     });
     await controller.activate();
 
     assert.equal(requests.length, 2);
     assert.deepEqual(JSON.parse(requests[0].body), {
-      sources: ['google_web_serp'], mode: 'CACHE_ONLY',
+      sources: ['google_trends_bulk'], mode: 'CACHE_ONLY',
     });
     assert.deepEqual(JSON.parse(requests[1].body), {
-      sources: ['google_web_serp'], mode: 'CACHE_ONLY',
+      sources: ['google_trends_bulk'], mode: 'CACHE_ONLY',
     });
     assert.equal(requests[0].headers['Idempotency-Key'],
       requests[1].headers['Idempotency-Key']);
@@ -92,87 +83,11 @@ test('cache-only Fetch sends an explicit mode and keeps it on continuation', asy
   }
 });
 
-test('sends the accepted YouTube policy version for submit and status polling', async () => {
-  const requests = [];
-  const previousFetch = globalThis.fetch;
-  globalThis.fetch = async (path, options = {}) => {
-    requests.push({ path: String(path), ...options });
-    if (path === '/api/v1/fetches') {
-      return new Response(JSON.stringify({ fetch_id: COMPLETED_ID, data_mode: 'LIVE' }), {
-        status: 202, headers: { 'Content-Type': 'application/json' },
-      });
-    }
-    return new Response(JSON.stringify({ status: 'COMPLETED', run_id: null }), {
-      status: 200, headers: { 'Content-Type': 'application/json' },
-    });
-  };
-
-  try {
-    const controller = new PublicFetchController({
-      onState: () => {}, onTerminal: () => {}, locale: () => 'en',
-      sourceIds: () => ['youtube_video_search'],
-      youtubePolicyVersion: () => 'd6-youtube-v1',
-    });
-    await controller.activate();
-
-    assert.equal(requests[0].headers['X-YouTube-Policy-Version'], 'd6-youtube-v1');
-    assert.equal(requests[1].headers['X-YouTube-Policy-Version'], 'd6-youtube-v1');
-  } finally {
-    globalThis.fetch = previousFetch;
-  }
-});
-
-test('does not submit a YouTube Fetch without an accepted policy version', async () => {
-  const previousFetch = globalThis.fetch;
-  const requests = [];
-  const kinds = [];
-  globalThis.fetch = async (path) => {
-    requests.push(String(path));
-    throw new Error('A YouTube request must not be sent without consent.');
-  };
-
-  try {
-    const controller = new PublicFetchController({
-      onState: (state) => kinds.push(state.kind), onTerminal: () => {},
-      locale: () => 'en', sourceIds: () => ['youtube_video_search'],
-    });
-    await controller.activate();
-
-    assert.deepEqual(requests, []);
-    assert.equal(kinds.at(-1), 'policy-consent-required');
-  } finally {
-    globalThis.fetch = previousFetch;
-  }
-});
-
-test('posts Google and Bing together when both search sources are selected', async () => {
-  const sources = ['google_web_serp', 'bing_web_serp'];
-  const requests = await activateWithSources(sources);
-
-  assert.deepEqual(JSON.parse(requests[0].body), { sources });
-});
-
 test('posts Google and Wikimedia together when both are selected', async () => {
-  const sources = ['google_web_serp', 'wikimedia_pageviews_top_per_country'];
+  const sources = ['google_trends_bulk', 'wikimedia_pageviews_top_per_country'];
   const requests = await activateWithSources(sources);
 
   assert.deepEqual(JSON.parse(requests[0].body), { sources });
-});
-
-test('submits all four selected sources with current YouTube policy consent', async () => {
-  const sources = [
-    'wikimedia_pageviews_top_per_country',
-    'google_web_serp',
-    'bing_web_serp',
-    'youtube_video_search',
-  ];
-  const requests = await activateWithSources(sources, {
-    youtubePolicyVersion: 'd6-youtube-v2',
-  });
-
-  assert.deepEqual(JSON.parse(requests[0].body), { sources });
-  assert.equal(requests[0].headers['X-YouTube-Policy-Version'], 'd6-youtube-v2');
-  assert.equal(requests[1].headers['X-YouTube-Policy-Version'], 'd6-youtube-v2');
 });
 
 test('chains acknowledged Vercel LIVE source slices without stalled-queue delays', async () => {
@@ -182,9 +97,7 @@ test('chains acknowledged Vercel LIVE source slices without stalled-queue delays
   const pollDelays = [];
   const sourceIds = [
     'wikimedia_pageviews_top_per_country',
-    'google_web_serp',
-    'bing_web_serp',
-    'youtube_video_search',
+    'google_trends_bulk',
   ];
   let completedSlices = 0;
   let statusReads = 0;
@@ -236,7 +149,6 @@ test('chains acknowledged Vercel LIVE source slices without stalled-queue delays
     const controller = new PublicFetchController({
       onState: () => {}, onTerminal: () => {}, locale: () => 'en',
       sourceIds: () => sourceIds,
-      youtubePolicyVersion: () => 'd6-youtube-v2',
       runtimeScope: () => 'VERCEL_SHARED_LIVE',
     });
     await controller.activate();
@@ -253,9 +165,6 @@ test('chains acknowledged Vercel LIVE source slices without stalled-queue delays
     )).filter(Boolean)).size, 1);
     assert.ok(submissions.every((request) => (
       JSON.parse(request.body).sources.join(',') === sourceIds.join(',')
-    )));
-    assert.ok(submissions.every((request) => (
-      request.headers['X-YouTube-Policy-Version'] === 'd6-youtube-v2'
     )));
     assert.equal(requests[1].url, '/api/v1/fetches');
     assert.equal(requests[2].url, '/api/v1/fetches');
@@ -307,12 +216,12 @@ test('uses validated cached terminal status in continuation without a status GET
 });
 
 test('uses source-neutral LIVE messages for Google and mixed-source fetches', () => {
-  assert.equal(liveFetchMessageKey('failed', 'latest', ['google_web_serp']),
+  assert.equal(liveFetchMessageKey('failed', 'latest', ['google_trends_bulk']),
     'fetch.live-failed');
   assert.equal(liveFetchMessageKey('partial', 'latest', [
-    'google_web_serp', 'wikimedia_pageviews_top_per_country',
+    'google_trends_bulk', 'wikimedia_pageviews_top_per_country',
   ]), 'fetch.live-partial');
-  assert.equal(liveFetchMessageKey('completed', 'latest', ['bing_web_serp']),
+  assert.equal(liveFetchMessageKey('completed', 'latest', ['google_trends_bulk']),
     'fetch.live-completed');
 });
 
@@ -320,16 +229,16 @@ test('preserves Wikimedia-only and Wikimedia-history LIVE messages', () => {
   assert.equal(liveFetchMessageKey('completed', 'latest', [
     'wikimedia_pageviews_top_per_country',
   ]), 'fetch.completed-live');
-  assert.equal(liveFetchMessageKey('failed', 'history', ['google_web_serp']),
+  assert.equal(liveFetchMessageKey('failed', 'history', ['google_trends_bulk']),
     'fetch.history-failed-live');
 });
 
 test('uses source-neutral LIVE messages for hosted Fetches', () => {
   assert.equal(liveFetchMessageKey('running', 'latest', [
-    'google_web_serp', 'bing_web_serp',
+    'google_trends_bulk', 'wikimedia_pageviews_top_per_country',
   ]), 'fetch.live-running');
   assert.equal(liveFetchMessageKey('auto-resuming', 'latest', [
-    'google_web_serp', 'bing_web_serp',
+    'google_trends_bulk', 'wikimedia_pageviews_top_per_country',
   ]), 'fetch.live-auto-resuming');
   assert.equal(liveFetchMessageKey('running', 'latest', [
     'wikimedia_pageviews_top_per_country',
@@ -343,7 +252,7 @@ test('hosted LIVE capability uses source-neutral status copy', () => {
   };
   assert.equal(isVercelSharedLive(capabilities), true);
   assert.equal(liveFetchMessageKey('running', 'latest', [
-    'google_web_serp', 'bing_web_serp', 'youtube_video_search',
+    'google_trends_bulk', 'wikimedia_pageviews_top_per_country',
   ]), 'fetch.live-running');
   assert.equal(isVercelSharedLive({ ...capabilities, environment_mode: 'local' }), false);
 });
@@ -367,7 +276,7 @@ test('reports a status-poll allowance separately from provider rate limits', asy
       onState: (state) => kinds.push(state.kind),
       onTerminal: () => {},
       locale: () => 'en',
-      sourceIds: () => ['google_web_serp'],
+      sourceIds: () => ['google_trends_bulk'],
     });
     await controller.activate();
     assert.equal(kinds.at(-1), 'poll-limit');
@@ -408,7 +317,7 @@ test('automatically resumes a recovered durable job with the same idempotent req
       onState: (state) => states.push(state.kind),
       onTerminal: () => {},
       locale: () => 'en',
-      sourceIds: () => ['google_web_serp'],
+      sourceIds: () => ['google_trends_bulk'],
     });
     await controller.activate();
     const submissions = requests.filter((request) => request.path === '/api/v1/fetches');
@@ -499,7 +408,7 @@ test('uncertain continuation polls its existing job before another source slice'
   try {
     const controller = new PublicFetchController({
       onState: (state) => states.push(state.kind), onTerminal: () => {},
-      locale: () => 'en', sourceIds: () => ['google_web_serp'],
+      locale: () => 'en', sourceIds: () => ['google_trends_bulk'],
       runtimeScope: () => 'VERCEL_SHARED_LIVE',
     });
     await controller.activate();
@@ -539,7 +448,7 @@ test('a successful submission without a job ID retries once instead of polling a
   try {
     const controller = new PublicFetchController({
       onState: (state) => states.push(state.kind), onTerminal: () => {},
-      locale: () => 'en', sourceIds: () => ['google_web_serp'],
+      locale: () => 'en', sourceIds: () => ['google_trends_bulk'],
     });
     await controller.activate();
     assert.equal(requests.length, 2);
@@ -596,11 +505,11 @@ test('definitive submission rejection allows corrected options with a fresh requ
     });
     await controller.activate();
     assert.equal(states.at(-1), 'submission-rejected');
-    sources = ['google_web_serp'];
+    sources = ['google_trends_bulk'];
     await controller.activate();
     const submissions = requests.filter((request) => request.path === '/api/v1/fetches');
     assert.deepEqual(JSON.parse(submissions[0].body), { sources: ['unknown_source'] });
-    assert.deepEqual(JSON.parse(submissions[1].body), { sources: ['google_web_serp'] });
+    assert.deepEqual(JSON.parse(submissions[1].body), { sources: ['google_trends_bulk'] });
     assert.notEqual(submissions[0].headers['Idempotency-Key'], submissions[1].headers['Idempotency-Key']);
     assert.equal(states.at(-1), 'completed');
   } finally {
@@ -643,7 +552,7 @@ test('retries transient status failures through one bounded same-key continuatio
   try {
     const controller = new PublicFetchController({
       onState: (state) => states.push(state.kind), onTerminal: () => {},
-      locale: () => 'en', sourceIds: () => ['google_web_serp'],
+      locale: () => 'en', sourceIds: () => ['google_trends_bulk'],
     });
     await controller.activate();
 
@@ -692,7 +601,7 @@ test('automatically continues through multiple transient status outages without 
   try {
     const controller = new PublicFetchController({
       onState: (state) => states.push(state.kind), onTerminal: () => {},
-      locale: () => 'en', sourceIds: () => ['google_web_serp'],
+      locale: () => 'en', sourceIds: () => ['google_trends_bulk'],
     });
     await controller.activate();
 
@@ -782,7 +691,7 @@ test('retries a concurrent snapshot conflict with the same Fetch key', async () 
   try {
     const controller = new PublicFetchController({
       onState: () => {}, onTerminal: () => {}, locale: () => 'en',
-      sourceIds: () => ['google_web_serp'],
+      sourceIds: () => ['google_trends_bulk'],
     });
     await controller.activate();
     const posts = requests.filter((request) => request.path === '/api/v1/fetches');
@@ -795,7 +704,7 @@ test('retries a concurrent snapshot conflict with the same Fetch key', async () 
   }
 });
 
-test('automatically resumes a recovered job and reaches four final source states', async () => {
+test('automatically resumes a recovered job and reaches final source states', async () => {
   const previousFetch = globalThis.fetch;
   const previousWindow = globalThis.window;
   const requests = [];
@@ -819,9 +728,7 @@ test('automatically resumes a recovered job and reaches four final source states
         status: 'PARTIAL', recovery_available: false, terminal: true,
         sources: [
           { source_id: 'wikimedia_pageviews_top_per_country', status: 'SUCCESS', provider_request_count: 1 },
-          { source_id: 'google_web_serp', status: 'FAILED', error_code: 'RESULT_PERSISTENCE_FAILED' },
-          { source_id: 'bing_web_serp', status: 'UNAVAILABLE', error_code: 'NO_ELIGIBLE_GOOGLE_CANDIDATES' },
-          { source_id: 'youtube_video_search', status: 'FAILED', error_code: 'SOURCE_EXECUTION_FAILED' },
+          { source_id: 'google_trends_bulk', status: 'FAILED', error_code: 'RESULT_PERSISTENCE_FAILED' },
         ],
       };
     return new Response(JSON.stringify(body), {
@@ -835,10 +742,8 @@ test('automatically resumes a recovered job and reaches four final source states
       onTerminal: () => {},
       locale: () => 'en',
       sourceIds: () => [
-        'wikimedia_pageviews_top_per_country', 'google_web_serp',
-        'bing_web_serp', 'youtube_video_search',
+        'wikimedia_pageviews_top_per_country', 'google_trends_bulk',
       ],
-      youtubePolicyVersion: () => 'd6-youtube-v2',
     });
     await controller.activate();
 
@@ -846,7 +751,6 @@ test('automatically resumes a recovered job and reaches four final source states
     assert.equal(submissions.length, 2);
     assert.equal(submissions[0].headers['Idempotency-Key'], submissions[1].headers['Idempotency-Key']);
     assert.equal(submissions[0].body, submissions[1].body);
-    assert.equal(submissions[0].headers['X-YouTube-Policy-Version'], 'd6-youtube-v2');
     assert.ok(states.includes('auto-resuming'));
     assert.equal(states.at(-1), 'partial');
     assert.equal(statusReads, 2);
@@ -889,7 +793,7 @@ test('redispatches a stalled queued Vercel job with the same idempotency key', a
       onState: (state) => states.push(state.kind),
       onTerminal: () => {},
       locale: () => 'en',
-      sourceIds: () => ['wikimedia_pageviews_top_per_country', 'google_web_serp'],
+      sourceIds: () => ['wikimedia_pageviews_top_per_country', 'google_trends_bulk'],
     });
     await controller.activate();
 
@@ -985,7 +889,7 @@ test('retries an uncertain Vercel submission with the same idempotency key', asy
   try {
     const controller = new PublicFetchController({
       onState: () => {}, onTerminal: () => {}, locale: () => 'en',
-      sourceIds: () => ['google_web_serp'],
+      sourceIds: () => ['google_trends_bulk'],
     });
     await controller.activate();
     const posts = requests.filter((request) => request.path === '/api/v1/fetches');
@@ -1021,10 +925,10 @@ test('Run History recovery resubmits the stored source scope after reload', asyn
       sourceIds: () => [],
     });
     await controller.resumeAvailableJob({
-      sources: ['google_web_serp', 'bing_web_search'], requestKind: 'LATEST',
+      sources: ['google_trends_bulk', 'wikimedia_pageviews_top_per_country'], requestKind: 'LATEST',
     });
     const post = requests.find((request) => request.path === '/api/v1/fetches');
-    assert.deepEqual(JSON.parse(post.body), { sources: ['google_web_serp', 'bing_web_search'] });
+    assert.deepEqual(JSON.parse(post.body), { sources: ['google_trends_bulk', 'wikimedia_pageviews_top_per_country'] });
     assert.ok(post.headers['Idempotency-Key']);
     assert.equal(requests.filter((request) => request.path === '/api/v1/fetches').length, 1);
     assert.equal(requests.filter((request) => request.method === 'GET').length, 1);
@@ -1054,7 +958,7 @@ test('continuation keeps the job ID and sends no operator token with POST or GET
       sourceIds: () => [],
     });
     await controller.resumeAvailableJob({
-      sources: ['google_web_serp'], requestKind: 'LATEST', fetchId: COMPLETED_ID,
+      sources: ['google_trends_bulk'], requestKind: 'LATEST', fetchId: COMPLETED_ID,
     });
 
     assert.equal(requests[0].path, '/api/v1/fetches');

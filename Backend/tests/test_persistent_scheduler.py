@@ -6,13 +6,21 @@ from pathlib import Path
 
 import httpx
 
-from app.demo_local import DemoFixtureAdapter
 from app.main import create_app
 from app.scheduling.persistent import PersistentScheduleStore, ScheduleBusyError, ScheduleWorker
 from app.settings import Settings
 from app.storage.fake import FakeStorage
 
 UTC = timezone.utc
+
+
+class SchedulerLifecycleFixture:
+    """Offline-only fixture used to verify scheduler shutdown with no jobs."""
+
+    __trendscout_offline_only__ = True
+
+    async def collect(self):
+        return "COMPLETED"
 
 
 class PersistentSchedulerTests(unittest.TestCase):
@@ -201,7 +209,7 @@ class PersistentSchedulerTests(unittest.TestCase):
                 "TREND_SCOUT_LOCK_PATH": str(Path(self.directory.name) / "run.lock"),
             })
             app = create_app(settings=settings, storage=FakeStorage(),
-                adapter_factory=DemoFixtureAdapter, scheduler_store=self.store)
+                adapter_factory=SchedulerLifecycleFixture, scheduler_store=self.store)
             async with app.router.lifespan_context(app):
                 self.assertTrue(app.state.scheduler_worker._task)
                 self.assertEqual(self.store.list(), [])

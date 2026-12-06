@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from app.analysis.canonical_url import canonical_url
 from app.analysis.keyword_identity import canonical_keyword_digest
 from app.discovery.assessment import (
     ASSESSMENT_ALGORITHM_VERSION,
@@ -26,7 +27,6 @@ from app.sources.catalog import (
     YOUTUBE_SOURCE_ID,
     source_capability,
 )
-from app.sources.serpapi.normalization import canonical_url
 
 _MAX_SOURCE_RESULTS = 32
 _MAX_CANDIDATES_SHOWN = 100
@@ -117,6 +117,49 @@ def _observation(source_id: str, record: dict, source_result: dict) -> tuple[Obs
         source_metric_unit = capability.metric_unit
         source_metric_value = approximate_views
         raw_source_keyword = record.get("article_original")
+    elif (source_id == GOOGLE_SOURCE_ID
+          and record.get("data_source") == "GOOGLE_TRENDS"
+          and record.get("transport_id") == "bigquery_rest_and_trends_rss"):
+        phrase = _text(record.get("canonical_keyword"))
+        document = _text(record.get("canonical_keyword_identity"))
+        if document != canonical_keyword_digest(phrase):
+            return ()
+        observation_week = record.get("observation_week")
+        if isinstance(observation_week, str):
+            observed = _timestamp(observation_week, allow_date=True)
+            scope = f"google-trends:US:bulk:{record.get('refresh_date', 'unknown')}"
+        elif isinstance(record.get("provider_data_at"), str):
+            observed = _timestamp(record["provider_data_at"])
+            scope = "google-trends:US:rss-limited-feed"
+        elif isinstance(record.get("google_trends_rss"), dict):
+            observed = fetched
+            scope = "google-trends:US:rss-limited-feed"
+        elif record.get("fetched_at"):
+            observed = fetched
+            scope = "google-trends:US:rss-limited-feed"
+        else:
+            return ()
+        market = "US_FILTER_ONLY"
+        raw_source_keyword = phrase
+        source_metrics = {
+            "data_source": "GOOGLE_TRENDS",
+            "provider_id": record.get("provider_id"),
+            "transport_id": record.get("transport_id"),
+            "region": "US",
+            "language_filter": "en",
+            "refresh_date": record.get("refresh_date"),
+            "observation_week": observation_week,
+            "google_trends_datasets": record.get("google_trends_datasets"),
+            "google_trends_rss": record.get("google_trends_rss"),
+            "trend_analyses": record.get("trend_analyses"),
+            "source_url": record.get("source_url"),
+        }
+        if (not isinstance(source_metrics["provider_id"], str)
+                or not isinstance(source_metrics["transport_id"], str)
+                or not isinstance(source_metrics["google_trends_datasets"], dict)
+                or (not source_metrics["google_trends_datasets"]
+                    and not isinstance(source_metrics["google_trends_rss"], dict))):
+            return ()
     elif source_id == GOOGLE_SOURCE_ID and record.get("data_source") == "GOOGLE_TRENDS":
         phrase = _text(record.get("canonical_keyword"))
         document = _text(record.get("canonical_keyword_identity"))
@@ -192,7 +235,28 @@ def _observation(source_id: str, record: dict, source_result: dict) -> tuple[Obs
         if not url.startswith("https://") or len(url) > 2048:
             return ()
     source_metrics = None
-    if source_id == GOOGLE_SOURCE_ID and record.get("data_source") == "GOOGLE_TRENDS":
+    if (source_id == GOOGLE_SOURCE_ID
+            and record.get("data_source") == "GOOGLE_TRENDS"
+            and record.get("transport_id") == "bigquery_rest_and_trends_rss"):
+        datasets = record.get("google_trends_datasets")
+        rss = record.get("google_trends_rss")
+        if (not isinstance(datasets, dict)
+                or not datasets and not isinstance(rss, dict)):
+            return ()
+        source_metrics = {
+            "data_source": "GOOGLE_TRENDS",
+            "provider_id": record.get("provider_id"),
+            "transport_id": record.get("transport_id"),
+            "region": "US",
+            "language_filter": "en",
+            "refresh_date": record.get("refresh_date"),
+            "observation_week": record.get("observation_week"),
+            "google_trends_datasets": datasets,
+            "google_trends_rss": rss,
+            "trend_analyses": record.get("trend_analyses"),
+            "source_url": record.get("source_url"),
+        }
+    elif source_id == GOOGLE_SOURCE_ID and record.get("data_source") == "GOOGLE_TRENDS":
         clusters = record.get("trend_clusters")
         if not isinstance(clusters, list) or len(clusters) > 5000:
             return ()

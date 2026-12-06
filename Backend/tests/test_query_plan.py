@@ -26,7 +26,7 @@ class QueryPlanTests(unittest.TestCase):
         self.assertEqual(first.fingerprint, second.fingerprint)
         self.assertEqual(len(first.fingerprint), 64)
         self.assertEqual(
-            first.fingerprint, "57f80bbd40ba13bed596f8f7e5fb30787f9cf5ea854cef32d9a4d5cf5713f5ac"
+            first.fingerprint, "d1fe07db7f06b9a25a4bdaaaa8be9ab969b439fd0966e78da1a735bab04be00d"
         )
         with self.assertRaisesRegex(ValueError, "Unsupported query plan"):
             get_query_plan("demo-us-en", 2)

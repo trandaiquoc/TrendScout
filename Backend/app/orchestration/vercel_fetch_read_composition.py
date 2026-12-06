@@ -22,12 +22,9 @@ from app.normal_wikimedia_live_policy import (
 from app.orchestration.distributed_public_fetch import DistributedPublicFetch
 from app.orchestration.firestore_shared_live_composition import _client_project_id
 from app.sources.catalog import (
-    BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SOURCE_ID,
 )
-from app.sources.youtube.policy import YOUTUBE_POLICY_VERSION
 from app.storage.firestore_atomic_state import FirestoreAtomicStateStore
 from app.storage.firestore_snapshot_blobs import (
     _WARM_COLLECTION_SNAPSHOT_READ_CACHE,
@@ -72,9 +69,9 @@ async def vercel_fetch_read_composition(
         rss_daily_budget=google.rss_daily_budget,
         rss_monthly_budget=google.rss_monthly_budget,
         fetch_starts_per_hour=google.fetch_starts_per_hour,
-        bing_enabled=google.paid_bing_approved,
+        bing_enabled=False,
         bing_daily_budget=google.bing_daily_budget,
-        youtube_enabled=True,
+        youtube_enabled=False,
     )
     state_store = FirestoreAtomicStateStore(client)
     admission = PublicAdmission(state_store, policy, state_key=GOOGLE_STATE_KEY)
@@ -105,14 +102,10 @@ async def vercel_fetch_read_composition(
         resolve_grant=resolve_grant,
         utcnow=utcnow,
         snapshot_blobs=snapshot_blobs,
-        source_order=tuple(source for source in (
-            GOOGLE_SOURCE_ID, BING_SOURCE_ID, WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID,
-        ) if source in policy.enabled_sources),
+        source_order=(GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID),
     )
 
-    processed_sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
-    if BING_SOURCE_ID in policy.enabled_sources:
-        processed_sources.add(BING_SOURCE_ID)
+    processed_sources = policy.enabled_sources
 
     def resolve_processing(now):
         return tuple(ProcessingGrant(
@@ -132,11 +125,6 @@ async def vercel_fetch_read_composition(
     facade.provider_free_composition = True
     facade.run_history_projection_available = False
     facade.run_history_projection = None
-    facade.youtube_capabilities = {
-        "policy_status": "APPROVED" if google.youtube_policy_approved else "DRAFT",
-        "policy_version": YOUTUBE_POLICY_VERSION,
-    }
-
     def prepare_for_shared_fetch():
         # Keep the legacy quota-preserving migration available without loading
         # the source adapter composition on the ordinary admission path.

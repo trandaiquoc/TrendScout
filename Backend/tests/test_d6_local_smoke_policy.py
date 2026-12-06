@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from app.jobs.public_admission import AdmissionDenied, PublicAdmission
 from app.local_smoke_policy import local_smoke_policy
-from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID
-from app.sources.live_gateway import GatewayError, SourceApproval, checked_source_approval
+from app.sources.catalog import BING_SOURCE_ID, WIKIMEDIA_SOURCE_ID
+from app.sources.gateway_contracts import GatewayError, SourceApproval, checked_source_approval
 from app.storage.local_smoke_store import LocalSmokeStore
 from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
 from app.storage.local_volatile_checkpoints import LocalVolatileCheckpoints
@@ -37,7 +37,7 @@ class LocalSmokePolicyTests(unittest.TestCase):
             policy = replace(local_smoke_policy(), enabled=True)
             runner = GuardedAttemptRunner(PublicAdmission(store, policy, state_key="local-test"))
             approval = SourceApproval(
-                GOOGLE_SOURCE_ID, policy.plan_fingerprint, now + timedelta(minutes=5),
+                WIKIMEDIA_SOURCE_ID, policy.plan_fingerprint, now + timedelta(minutes=5),
                 "local-policy", approval_id="local-approval", source_enabled=True,
                 global_enabled=True, usage_approved=True, retention_approved=True,
                 quota_approved=True, cost_approved=True, security_approved=True,
@@ -48,7 +48,7 @@ class LocalSmokePolicyTests(unittest.TestCase):
                 def current(self, _source):
                     return approval
 
-            args = (Approvals(), GOOGLE_SOURCE_ID, policy.plan_fingerprint, lambda: now)
+            args = (Approvals(), WIKIMEDIA_SOURCE_ID, policy.plan_fingerprint, lambda: now)
             self.assertEqual(checked_source_approval(*args, runner=runner), approval)
             volatile = LocalVolatileCheckpoints(store.store)
             volatile_runner = GuardedAttemptRunner(PublicAdmission(
@@ -69,7 +69,7 @@ class LocalSmokePolicyTests(unittest.TestCase):
                 def current(self, _source):
                     return production
             with self.assertRaises(GatewayError):
-                checked_source_approval(ProductionApprovals(), GOOGLE_SOURCE_ID,
+                checked_source_approval(ProductionApprovals(), WIKIMEDIA_SOURCE_ID,
                                         policy.plan_fingerprint, lambda: now, runner=runner)
             volatile.close()
 
@@ -121,7 +121,7 @@ class LocalSmokePolicyTests(unittest.TestCase):
         policy = local_smoke_policy()
         self.assertFalse(policy.enabled)
         self.assertEqual({name: pool.daily_requests for name, pool in policy.pools.items()},
-                         {"wikimedia": 1, "serpapi": 2, "youtube": 1})
+                         {"wikimedia": 1})
         self.assertEqual(policy.max_attempts, 1)
         self.assertTrue(all(pool.max_inflight == 1 for pool in policy.pools.values()))
         admission = PublicAdmission(MemoryStore(), policy, state_key="local-smoke")
@@ -142,13 +142,14 @@ class LocalSmokePolicyTests(unittest.TestCase):
             def reserve(control, source, attempt):
                 return control.reserve_attempt(job, "worker", fence, source_id=source,
                                                attempt_id=attempt, now=now)
-            self.assertEqual(reserve(first, GOOGLE_SOURCE_ID, "google-attempt-0001"), "NEW")
-            self.assertEqual(reserve(first, GOOGLE_SOURCE_ID, "google-attempt-0001"), "REPLAY")
-            first.settle_attempt(job, "worker", fence, attempt_id="google-attempt-0001", now=now)
+            self.assertEqual(reserve(first, WIKIMEDIA_SOURCE_ID, "wiki-attempt-0001"), "NEW")
+            self.assertEqual(reserve(first, WIKIMEDIA_SOURCE_ID, "wiki-attempt-0001"), "REPLAY")
+            first.settle_attempt(job, "worker", fence, attempt_id="wiki-attempt-0001", now=now)
             second = admission()
-            with self.assertRaisesRegex(AdmissionDenied, "SMOKE_SOURCE_LIMIT"):
-                reserve(second, GOOGLE_SOURCE_ID, "google-attempt-0002")
-            self.assertEqual(reserve(second, BING_SOURCE_ID, "bing-attempt-0001"), "NEW")
+            with self.assertRaisesRegex(AdmissionDenied, "QUOTA_EXHAUSTED"):
+                reserve(second, WIKIMEDIA_SOURCE_ID, "wiki-attempt-0002")
+            with self.assertRaises(AdmissionDenied):
+                reserve(second, BING_SOURCE_ID, "bing-attempt-0001")
 
     def test_concurrent_duplicate_source_reservations_allow_only_one(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -158,7 +159,9 @@ class LocalSmokePolicyTests(unittest.TestCase):
                 store = LocalSmokeStore(LocalSQLiteAtomicStateStore(path, environment_profile="test"))
                 def operation(state):
                     jobs = state.setdefault("jobs", {})
-                    jobs[str(index)] = {"receipts": {"receipt": {"source_id": GOOGLE_SOURCE_ID}}}
+                    jobs[str(index)] = {"receipts": {"receipt": {
+                        "source_id": WIKIMEDIA_SOURCE_ID,
+                    }}}
                     return state, "NEW"
                 try:
                     return store.transact("race", operation)

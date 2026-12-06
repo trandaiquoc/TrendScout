@@ -55,7 +55,7 @@ def latest_keywords(request: Request, q: str = Query(default='', max_length=100)
                     classification: Literal['all', 'CLASSIFIED', 'AMBIGUOUS', 'UNKNOWN', 'INELIGIBLE'] = 'all',
                     evidence: Literal['all', 'metric', 'algorithm', 'missing'] = 'all',
                     evidence_source: Literal['', 'wikimedia_pageviews_top_per_country',
-                        'google_trends', 'google_web_serp', 'bing_web_serp',
+                        'google_trends', 'google_trends_bulk', 'google_web_serp', 'bing_web_serp',
                         'youtube_video_search'] = '',
                     topic_category_id: str = Query(default='', max_length=100),
                     collection_ids: list[str] = Query(default=[]), source: str = Query(default='', max_length=100),

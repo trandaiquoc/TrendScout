@@ -19,7 +19,10 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.app_name, "TrendScout API")
         self.assertEqual(settings.environment_profile, "local")
         self.assertFalse(settings.read_only)
-        self.assertEqual(settings.enabled_source_ids, frozenset({WIKIMEDIA_SOURCE_ID}))
+        self.assertEqual(
+            settings.enabled_source_ids,
+            frozenset({WIKIMEDIA_SOURCE_ID, "google_trends_bulk"}),
+        )
         self.assertEqual(settings.query_plan_id, "demo-us-en")
         self.assertEqual(settings.query_plan_version, 1)
         self.assertEqual(settings.query_request_budget_per_source, 14)
@@ -228,6 +231,42 @@ class SettingsTests(unittest.TestCase):
         for environ in unsafe:
             with self.subTest(environ=environ), self.assertRaises(ValueError):
                 Settings.from_environment(environ)
+
+    def test_public_fetch_allows_explicit_local_postgres_live_runtime(self):
+        settings = Settings.from_environment({
+            "TREND_SCOUT_ENVIRONMENT": "local",
+            "TREND_SCOUT_RUN_MODE": "live",
+            "TREND_SCOUT_PUBLIC_FETCH_ENABLED": "true",
+            "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED": "true",
+            "DATABASE_URL": "postgresql://user:secret@pool.example.invalid/db",
+            "DATABASE_URL_UNPOOLED": "postgresql://user:secret@db.example.invalid/db",
+        })
+        self.assertTrue(settings.public_fetch_enabled)
+        self.assertTrue(settings.postgres_runtime_enabled)
+
+        unsafe = (
+            {
+                "VERCEL": "1",
+                "TREND_SCOUT_RUN_MODE": "live",
+                "TREND_SCOUT_PUBLIC_FETCH_ENABLED": "true",
+                "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED": "true",
+                "DATABASE_URL": "postgresql://user:secret@pool.example.invalid/db",
+                "DATABASE_URL_UNPOOLED": "postgresql://user:secret@db.example.invalid/db",
+            },
+            {
+                "TREND_SCOUT_ENVIRONMENT": "local",
+                "TREND_SCOUT_RUN_MODE": "live",
+                "TREND_SCOUT_PUBLIC_FETCH_ENABLED": "true",
+                "TREND_SCOUT_POSTGRES_RUNTIME_ENABLED": "true",
+                "TREND_SCOUT_READ_ONLY": "true",
+                "DATABASE_URL": "postgresql://user:secret@pool.example.invalid/db",
+                "DATABASE_URL_UNPOOLED": "postgresql://user:secret@db.example.invalid/db",
+            },
+        )
+        for environ in unsafe:
+            with self.subTest(profile=environ.get("VERCEL", environ.get("TREND_SCOUT_ENVIRONMENT"))):
+                with self.assertRaises(ValueError):
+                    Settings.from_environment(environ)
 
 
 class SettingsApiTests(unittest.IsolatedAsyncioTestCase):

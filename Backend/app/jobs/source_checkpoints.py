@@ -18,6 +18,7 @@ _RECORD_PATHS = (
     ("progress", "wikimedia_receipt", "result", "records"),
     ("progress", "wikimedia_history_records"),
     ("progress", "google_trends_receipt", "result", "records"),
+    ("progress", "google_bulk_receipt", "bigquery", "snapshot", "rows"),
     ("progress", "bing_receipt", "records"),
     ("progress", "collector", "records"),
     ("result", "records"),
@@ -286,96 +287,6 @@ class SourceCheckpointJournal:
             "expected_revision": expected_revision,
             "snapshot": snapshot,
         }])[source_id]
-
-    def seed_unclaimed_recovery(self, job_id, *, source_id, grant, now, snapshot,
-                                recovery_of_job_id, manifest_digest):
-        """Install revision 1 before a recovery job is first claimed."""
-        now = _utc(now)
-        self._authorize(source_id, grant, now)
-        if (not isinstance(job_id, str) or not job_id
-                or not isinstance(recovery_of_job_id, str) or not recovery_of_job_id
-                or not isinstance(manifest_digest, str) or len(manifest_digest) != 64
-                or any(char not in "0123456789abcdef" for char in manifest_digest)):
-            raise ValueError("validated recovery lineage is required")
-        if (not isinstance(snapshot, dict) or snapshot.get("schema") != 1
-                or snapshot.get("source_id") != source_id
-                or snapshot.get("data_mode") != grant.data_mode
-                or snapshot.get("plan_fingerprint") != self.admission.policy.plan_fingerprint):
-            raise ValueError("checkpoint snapshot scope is invalid")
-        _safe_payload(snapshot)
-        try:
-            encoded = json.dumps(snapshot, sort_keys=True, ensure_ascii=False,
-                                 allow_nan=False, separators=(",", ":")).encode("utf-8")
-        except (TypeError, ValueError, UnicodeError, RecursionError):
-            raise ValueError("checkpoint must be finite JSON") from None
-        snapshot_digest = hashlib.sha256(encoded).hexdigest()
-        snapshot_copy = json.loads(encoded)
-        snapshot_storage = "INLINE"
-        snapshot_ref = None
-        retain_until = min(
-            _utc(grant.expires_at),
-            now + timedelta(seconds=grant.max_retention_seconds),
-        )
-        if retain_until <= now:
-            raise AdmissionDenied("CHECKPOINT_RETENTION_EXPIRED")
-        if len(encoded) > _MAX_INLINE_CHECKPOINT_BYTES:
-            if self.snapshot_blobs is None:
-                raise AdmissionDenied("RECOVERY_CHECKPOINT_TOO_LARGE")
-            record_path = next((path for path in _RECORD_PATHS
-                                if isinstance(self._at_path(snapshot_copy, path), list)), None)
-            if record_path is None:
-                raise AdmissionDenied("RECOVERY_CHECKPOINT_TOO_LARGE")
-            records = self._at_path(snapshot_copy, record_path)
-            self._set_path(snapshot_copy, record_path, [])
-            shell = json.dumps(snapshot_copy, sort_keys=True, ensure_ascii=False,
-                               allow_nan=False, separators=(",", ":")).encode("utf-8")
-            if len(shell) > _MAX_INLINE_CHECKPOINT_BYTES:
-                raise AdmissionDenied("RECOVERY_CHECKPOINT_TOO_LARGE")
-            try:
-                snapshot_ref = {
-                    **self.snapshot_blobs.put(
-                        records, now=now, retain_until=retain_until,
-                    ),
-                    "path": list(record_path),
-                }
-            except Exception:
-                raise AdmissionDenied("RECOVERY_CHECKPOINT_STORAGE_UNAVAILABLE") from None
-            snapshot_storage = "EXTERNAL_RECORDS"
-
-        def operation(state):
-            job = state.get("jobs", {}).get(job_id)
-            metadata = job.get("request_metadata") if isinstance(job, dict) else None
-            if (not isinstance(job, dict) or job.get("job_id") != job_id
-                    or job.get("state") != "QUEUED" or job.get("owner") is not None
-                    or job.get("fence") != 0 or not isinstance(metadata, dict)
-                    or metadata.get("recovery_of_job_id") != recovery_of_job_id
-                    or metadata.get("candidate_manifest_digest") != manifest_digest
-                    or job.get("plan_fingerprint") != self.admission.policy.plan_fingerprint):
-                raise AdmissionDenied("RECOVERY_JOB_NOT_SEEDABLE")
-            checkpoints = job.setdefault("source_checkpoints", {})
-            existing = checkpoints.get(source_id)
-            if existing is not None:
-                try:
-                    self._validate_existing_entry(existing, source_id=source_id, grant=grant)
-                except AdmissionDenied:
-                    raise
-                if existing.get("digest") != snapshot_digest:
-                    raise AdmissionDenied("RECOVERY_CHECKPOINT_CONFLICT")
-                return existing["revision"]
-            checkpoints[source_id] = {
-                "policy_version": grant.policy_version,
-                "data_mode": grant.data_mode,
-                "revision": 1,
-                "created_at": now.isoformat(),
-                "retain_until": retain_until.isoformat(),
-                "digest": snapshot_digest,
-                "snapshot_storage": snapshot_storage,
-                "snapshot": snapshot_copy,
-                "snapshot_ref": snapshot_ref,
-            }
-            return 1
-
-        return self.admission._transaction(operation)
 
     def save_many(self, job_id, owner, fence, *, now, checkpoints):
         """Commit several terminal source receipts with one owned-state transaction."""

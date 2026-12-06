@@ -3,7 +3,6 @@
 import unittest
 
 from app.analysis.keyword_identity import canonical_keyword_digest, normalize_keyword_text
-from app.sources.google_trends.trending_now import normalize_keyword
 
 
 class KeywordIdentityTests(unittest.TestCase):
@@ -24,8 +23,8 @@ class KeywordIdentityTests(unittest.TestCase):
         self.assertNotEqual(canonical_keyword_digest("A/B"), canonical_keyword_digest("AB"))
 
     def test_google_trends_normalizer_uses_shared_identity(self):
-        _, first = normalize_keyword("Cafe\u0301 &amp; Coffee")
-        _, second = normalize_keyword("CAFÉ & Coffee")
+        _, first = normalize_keyword_text("Cafe\u0301 &amp; Coffee")
+        _, second = normalize_keyword_text("CAFÉ & Coffee")
         self.assertEqual(first, second)
 
     def test_invalid_control_text_is_rejected(self):

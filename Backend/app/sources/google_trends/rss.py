@@ -11,10 +11,10 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.analysis.keyword_identity import normalize_keyword_text
 from app.sources.catalog import GOOGLE_SOURCE_ID
-from app.sources.google_trends.trending_now import normalize_keyword
+from app.sources.google_trends.errors import GoogleTrendsError
 from app.sources.http_policy import HttpPolicy
-from app.sources.serpapi.errors import SerpApiError
 
 RSS_ENDPOINT = "https://trends.google.com/trending/rss?geo=US"
 RSS_SOURCE_URL = RSS_ENDPOINT
@@ -76,43 +76,44 @@ def parse_google_trends_rss(response: httpx.Response, *, fetched_at: datetime,
     if (not isinstance(response, httpx.Response) or not isinstance(fetched_at, datetime)
             or fetched_at.tzinfo is None or fetched_at.utcoffset() is None
             or data_mode not in {"LIVE", "SYNTHETIC"}):
-        raise SerpApiError("MALFORMED_RESPONSE")
+        raise GoogleTrendsError("MALFORMED_RESPONSE")
     if response.status_code == 429:
         raw = response.headers.get("Retry-After")
         delay = (HttpPolicy().parse_retry_after(raw, 0, fetched_at)
                  if raw is not None else 1.0)
         if delay > 31_536_000:
             delay = None
-        raise SerpApiError("RATE_LIMITED", status=429, retryable=delay is not None,
-                           retry_after=delay)
+        raise GoogleTrendsError("RATE_LIMITED", status=429, retryable=delay is not None,
+                                retry_after=delay)
     if response.status_code in {401, 403}:
-        raise SerpApiError("PERMISSION_DENIED", status=response.status_code)
+        raise GoogleTrendsError("PERMISSION_DENIED", status=response.status_code)
     if response.status_code >= 500:
-        raise SerpApiError("TRANSIENT_UPSTREAM_ERROR", status=response.status_code, retryable=True)
+        raise GoogleTrendsError("TRANSIENT_UPSTREAM_ERROR", status=response.status_code,
+                                retryable=True)
     if response.status_code != 200:
-        raise SerpApiError("PROVIDER_ERROR", status=response.status_code)
+        raise GoogleTrendsError("PROVIDER_ERROR", status=response.status_code)
     content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
     if content_type not in {"application/rss+xml", "application/xml", "text/xml"}:
-        raise SerpApiError("MALFORMED_RESPONSE", status=response.status_code)
+        raise GoogleTrendsError("MALFORMED_RESPONSE", status=response.status_code)
     body = response.content
     if (not body or b"<!doctype" in body.lower() or b"<!entity" in body.lower()):
-        raise SerpApiError("MALFORMED_RESPONSE", status=response.status_code)
+        raise GoogleTrendsError("MALFORMED_RESPONSE", status=response.status_code)
     try:
         root = ET.fromstring(body)
     except (ET.ParseError, ValueError, RecursionError):
-        raise SerpApiError("MALFORMED_RESPONSE", status=response.status_code) from None
+        raise GoogleTrendsError("MALFORMED_RESPONSE", status=response.status_code) from None
     if root.tag != "rss":
-        raise SerpApiError("MALFORMED_RESPONSE", status=response.status_code)
+        raise GoogleTrendsError("MALFORMED_RESPONSE", status=response.status_code)
     channels = root.findall("channel")
     if len(channels) != 1:
-        raise SerpApiError("MALFORMED_RESPONSE", status=response.status_code)
+        raise GoogleTrendsError("MALFORMED_RESPONSE", status=response.status_code)
     channel = channels[0]
     channel_link = _child_text(channel, "link")
     if channel_link:
         try:
             _safe_google_link(channel_link)
         except ValueError:
-            raise SerpApiError("MALFORMED_RESPONSE", status=response.status_code) from None
+            raise GoogleTrendsError("MALFORMED_RESPONSE", status=response.status_code) from None
     try:
         provider_data_at = _time(_child_text(channel, "lastBuildDate"))
     except ValueError:
@@ -123,7 +124,9 @@ def parse_google_trends_rss(response: httpx.Response, *, fetched_at: datetime,
     for item in items:
         try:
             raw_query = _child_text(item, "title")
-            query, identity = normalize_keyword(raw_query)
+            query, identity = normalize_keyword_text(raw_query)
+            if len(query) > 256:
+                raise ValueError("RSS keyword exceeds the bounded text contract")
             item_url = _safe_google_link(_child_text(item, "link"))
             if item_url is None:
                 raise ValueError("RSS item has no Google Trends link")

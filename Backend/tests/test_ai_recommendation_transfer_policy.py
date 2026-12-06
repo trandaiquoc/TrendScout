@@ -15,26 +15,30 @@ class UnusedStateStore:
         raise AssertionError("input projection must not write state")
 
 
-def test_google_trends_is_rejected_when_google_search_is_allowed():
+def test_google_and_bing_evidence_fail_closed_for_recommendation_transfer():
     assert not recommendation_evidence_allowed(GOOGLE_SOURCE_ID, {
         "data_source": "GOOGLE_TRENDS",
         "provider_id": "serpapi_google_trends_trending_now",
         "plan_id": "google-trending-now-us-en",
     })
     assert not recommendation_evidence_allowed(GOOGLE_SOURCE_ID, {
-        "provider_id": "serpapi_google_trends_interest_over_time",
+        "data_source": "GOOGLE_TRENDS",
+        "provider_id": "google_trends_public_bigquery",
     })
     assert not recommendation_evidence_allowed(GOOGLE_SOURCE_ID, {
         "data_source": "GOOGLE_SEARCH", "provider_id": "serpapi_google",
         "plan_id": "google-trending-now-us-en",
     })
     assert not recommendation_evidence_allowed(GOOGLE_SOURCE_ID, {})
-    assert recommendation_evidence_allowed(GOOGLE_SOURCE_ID, {
+    assert not recommendation_evidence_allowed(GOOGLE_SOURCE_ID, {
         "data_source": "GOOGLE_SEARCH", "provider_id": "serpapi_google",
+    })
+    assert not recommendation_evidence_allowed(BING_SOURCE_ID, {
+        "provider_id": "serpapi_bing", "verification_mode": "BING_SERP",
     })
 
 
-def test_recommendation_input_keeps_bing_serp_but_drops_google_trends_metrics():
+def test_recommendation_input_excludes_google_and_bing_until_transfer_is_approved():
     expiry = (NOW + timedelta(days=3)).isoformat()
     records = [{
         "id": "keyword-physical",
@@ -86,10 +90,6 @@ def test_recommendation_input_keeps_bing_serp_but_drops_google_trends_metrics():
         groups[0], now=NOW, allowed_sources=service._allowed_recommendation_sources,
     )
 
-    assert context["source_ids"] == [BING_SOURCE_ID]
-    assert context["evidence_ids"] == ["bing-serp"]
-    assert all(source["platform_id"] != "google_trends"
-               for source in context["source_evidence_profile"])
-    assert all(observation.get("value") != 2000
-               for source in context["source_evidence_profile"]
-               for observation in source.get("metric_observations", []))
+    assert context["source_ids"] == []
+    assert context["evidence_ids"] == []
+    assert context["source_evidence_profile"] == []

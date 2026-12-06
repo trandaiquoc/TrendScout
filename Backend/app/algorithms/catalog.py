@@ -1,11 +1,6 @@
 """Public machine-readable registry view; frontend must not own algorithm lists."""
 from dataclasses import asdict, dataclass, replace
 
-from app.algorithms.google_trends import (
-    INCREASE_METRIC,
-    INCREASE_UNIT,
-    GoogleTrendsIncreaseRank,
-)
 from app.algorithms.popularity import (
     ObservedPercentileRank,
     ObservedVolumeRanking,
@@ -85,22 +80,6 @@ PERSISTED_INPUT_ADAPTERS = (
         minimum_cohort_size=2,
         profile_id="wikimedia_us_country_snapshot",
         provider_id="wikimedia_aqs",
-    ),
-    PersistedInputAdapter(
-        adapter_id="google_trends_reported_increase_snapshot",
-        source_id="google_web_serp",
-        metric=INCREASE_METRIC,
-        unit=INCREASE_UNIT,
-        source_capabilities=("trending_snapshot", "provider_increase"),
-        runtime_capabilities=("snapshot_cohort", "input_digest", "evidence_lineage"),
-        max_history_days=0,
-        minimum_cohort_size=2,
-        profile_id="google_trends_us_en_24h",
-        provider_id="serpapi_google_trends_trending_now",
-        policy_requirements=(
-            "LIVE execution requires a valid source ProcessingGrant allowing derived metrics.",
-            "The current Google live policy denies application-derived metrics.",
-        ),
     ),
 )
 
@@ -262,8 +241,8 @@ def registry(scorer=score_trends):
     result = AlgorithmRegistry()
     legacy = WikimediaLegacy(scorer)
     legacy.metadata = replace(legacy.metadata, runtime_requirements=("legacy_result",))
-    for method in (legacy, GrowthRatio(), MedianBaseline(), GoogleTrendsIncreaseRank(),
-                   RobustZMad(), EWMA(), RollingMeanBaseline(), RelativeChange(),
+    for method in (legacy, GrowthRatio(), MedianBaseline(), RobustZMad(), EWMA(),
+                   RollingMeanBaseline(), RelativeChange(),
                    TheilSenSlope(), KendallTrend(), ObservedVolumeRanking(),
                    ObservedPercentileRank(), RelativeSourceRank()):
         result.register(method)

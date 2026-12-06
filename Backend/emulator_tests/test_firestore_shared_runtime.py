@@ -48,17 +48,12 @@ from app.orchestration.normal_google_live_composition import (  # noqa: E402
 )
 from app.settings import Settings  # noqa: E402
 from app.sources.catalog import (  # noqa: E402
-    BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SOURCE_ID,
     source_capability,
 )
 from app.sources.google_trends.rss import RSS_ENDPOINT, RSS_PARSER_VERSION  # noqa: E402
-from app.sources.google_trends.trending_now import (  # noqa: E402
-    TRENDING_NOW_PARSER_VERSION,
-)
-from app.sources.guarded_collector import CollectionLimits  # noqa: E402
+from app.sources.google_trends.bulk_handler import PARSER_VERSION  # noqa: E402
 from app.sources.query_plan import DEFAULT_QUERY_PLAN  # noqa: E402
 from app.storage.firestore_atomic_state import (  # noqa: E402
     CommitOutcomeUnknown,
@@ -203,12 +198,12 @@ class FirestoreSharedRuntimeEmulatorTests(unittest.TestCase):
         trends_scope = CacheScope(
             source_id=GOOGLE_SOURCE_ID,
             provider_id=source_capability(GOOGLE_SOURCE_ID).provider_id,
-            query="google-trends-trending-now:US:en:24h",
+            query="google-trends-bulk:US",
             plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
             market="US",
             language="en",
-            window="24h",
-            parser_version=TRENDING_NOW_PARSER_VERSION,
+            window="current-and-weekly-history",
+            parser_version=PARSER_VERSION,
             policy_version=GOOGLE_POLICY_VERSION,
         )
         owned_state_keys = (
@@ -259,7 +254,7 @@ class FirestoreSharedRuntimeEmulatorTests(unittest.TestCase):
             "TREND_SCOUT_PUBLIC_FETCH_ENABLED": "false",
             "WIKIMEDIA_USER_AGENT": "TrendScoutTest/1.0 (https://example.invalid/contact)",
         })
-        config = GoogleLiveSettings(rss_approved=True)
+        config = GoogleLiveSettings()
 
         class NoCredentials:
             def resolve(self, _reference):
@@ -295,7 +290,7 @@ class FirestoreSharedRuntimeEmulatorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             collection_store = CollectionStore(Path(directory) / "collections.sqlite")
             with (
-                patch("app.sources.live_gateway._is_approved_normal_google_state_store",
+                patch("app.sources.gateway_contracts._is_approved_normal_google_state_store",
                       side_effect=emulator_only_state_store),
                 patch.object(httpx.AsyncHTTPTransport,
                              "handle_async_request", fixture_transport),
@@ -541,7 +536,7 @@ class FirestoreSharedRuntimeEmulatorTests(unittest.TestCase):
             import sys
             from datetime import datetime
             from app.jobs.shared_cache import CacheGrant
-            from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID
+            from app.sources.catalog import GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID
             from app.sources.guarded_collector import CollectionLimits
             from app.sources.query_plan import DEFAULT_QUERY_PLAN
             from app.storage.firestore_emulator import create_guarded_emulator_client
@@ -568,18 +563,8 @@ class FirestoreSharedRuntimeEmulatorTests(unittest.TestCase):
             try:
                 cache = create_firestore_shared_cache(client, max_inline_bytes=256)
                 handlers = D5SourceHandlers(
-                    query_collectors={
-                        GOOGLE_SOURCE_ID: None,
-                        BING_SOURCE_ID: None,
-                        YOUTUBE_SOURCE_ID: None,
-                    },
                     wikimedia=None,
                     plan=DEFAULT_QUERY_PLAN,
-                    limits=CollectionLimits(
-                        max_queries=1,
-                        max_pages_per_query=1,
-                        max_requests=1,
-                    ),
                     shared_cache=cache,
                     resolve_cache_grant=lambda _source_id, _now: grant,
                     unavailable_mode="LIVE",
@@ -641,11 +626,8 @@ class FirestoreSharedRuntimeEmulatorTests(unittest.TestCase):
                     "record_count": 0}
 
         source_handlers = D5SourceHandlers(
-            query_collectors={GOOGLE_SOURCE_ID: None, BING_SOURCE_ID: None,
-                              YOUTUBE_SOURCE_ID: None},
             wikimedia=None,
             plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(max_queries=1, max_pages_per_query=1, max_requests=1),
             shared_cache=reader,
             resolve_cache_grant=lambda _source_id, _now: grant,
             unavailable_mode="LIVE",

@@ -31,9 +31,15 @@ function option(select, value, key, fallback = key) {
   const node = make('option', labels(key, fallback)); node.value = value; select.append(node); return node;
 }
 function safeEvidenceUrl(value) { try { const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password&&/^(?:[a-z0-9-]+\.)*(?:wikipedia|wikimedia|wiktionary|wikiquote|wikibooks|wikinews|wikisource|wikiversity|wikivoyage|wikidata|mediawiki|wikifunctions)\.org$/i.test(url.hostname)?url.href:null; } catch { return null; } }
-function sourceName(value) { const keys={wikimedia_pageviews_top_per_country:'source.name.wikimedia',youtube_video_search:'source.name.youtube',google_web_serp:'source.name.google',bing_web_serp:'source.name.bing'};return keys[value]?labels(keys[value],value):value||labels('common.unavailable','—'); }
+function sourceName(value) {
+  const keys = {
+    wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
+    google_trends_bulk: 'source.name.google-trends',
+  };
+  return keys[value] ? labels(keys[value], value)
+    : value || labels('common.unavailable', '—');
+}
 function safeGoogleTrendsUrl(value) { try { const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password&&url.hostname==='trends.google.com'?url.href:null; } catch { return null; } }
-function safeSerpResultUrl(value) { try { const url=new URL(value);const host=url.hostname.toLowerCase();return url.protocol==='https:'&&!url.username&&!url.password&&!url.port&&host.includes('.')&&!host.endsWith('.localhost')&&host!=='localhost'&&!/^\d+(?:\.\d+){3}$/.test(host)?url.href:null; } catch { return null; } }
 function googleTimestamp(value) { return value ? formatTimestamp(value, getLocale()) : labels('common.unavailable', 'â€”'); }
 function appendGoogleTrendDetails(inspector, evidence, detail) {
   if (evidence.data_source !== 'GOOGLE_TRENDS') return;
@@ -51,7 +57,7 @@ function appendGoogleTrendDetails(inspector, evidence, detail) {
     target.append(grid);
   };
   const modeKey = evidence.discovery_mode === 'RSS_LIMITED_DISCOVERY'
-    ? 'fetch.discovery.rss-limited' : 'fetch.discovery.trending-now';
+    ? 'fetch.discovery.rss-limited' : 'fetch.discovery.bulk-snapshot';
   addRows(panel, [
     ['workbench.google-discovery', labels(modeKey, evidence.discovery_mode || 'Unknown')],
     ['workbench.google-scope', labels('fetch.google-scope', 'US target, English')],
@@ -104,104 +110,6 @@ function appendGoogleTrendDetails(inspector, evidence, detail) {
     }, 'Showing {shown} of {total} groups; all groups remain in source evidence.'), 'fine-print'));
   }
   panel.append(clusterList);
-  const verification = evidence.serp_verification;
-  if (verification && typeof verification === 'object') {
-    const results = Array.isArray(verification.results) ? verification.results : [];
-    const verificationPanel = make('section', '', 'google-serp-verification');
-    verificationPanel.append(make('h3', labels('workbench.google-serp-title', 'Google Search verification')));
-    addRows(verificationPanel, [
-      ['workbench.google-serp-status', labels(`workbench.google-serp-status.${verification.status || 'UNKNOWN'}`, verification.status || 'Unknown')],
-      ['workbench.google-serp-query', verification.query || labels('common.unavailable', 'Unavailable')],
-      ['workbench.google-serp-result-count', Number.isInteger(verification.result_count)
-        ? number(verification.result_count) : labels('common.unavailable', 'Unavailable')],
-      ['workbench.google-serp-fetched-at', googleTimestamp(verification.fetched_at)],
-    ]);
-    const resultList = make('ol', '', 'google-serp-results');
-    results.slice(0, 10).forEach((result) => {
-      const item = make('li');
-      const url = safeSerpResultUrl(result.canonical_url);
-      if (url) {
-        const link = make('a', result.title || result.canonical_url);
-        link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; item.append(link);
-      } else {
-        item.append(make('span', result.title || labels('common.unavailable', 'Unavailable')));
-      }
-      if (Number.isInteger(result.provider_rank)) {
-        item.append(make('small', formatted('workbench.google-serp-rank', {
-          rank: number(result.provider_rank),
-        }, 'Provider result position {rank}; not search volume.')));
-      }
-      resultList.append(item);
-    });
-    if (results.length > 10) {
-      resultList.append(make('li', formatted('workbench.google-serp-limit', {
-        shown: number(10), total: number(results.length),
-      }, 'Showing {shown} of {total} results.'), 'fine-print'));
-    }
-    if (results.length) verificationPanel.append(resultList);
-    panel.append(verificationPanel);
-  }
-  const bingVerification = evidence.bing_verification;
-  if (bingVerification && typeof bingVerification === 'object') {
-    const results = Array.isArray(bingVerification.results) ? bingVerification.results : [];
-    const verificationPanel = make('section', '', 'bing-serp-verification');
-    verificationPanel.append(make('h3', labels('workbench.bing-serp-title', 'Bing Search verification')));
-    addRows(verificationPanel, [
-      ['workbench.bing-serp-status', labels(
-        `workbench.bing-serp-status.${bingVerification.status || 'UNKNOWN'}`,
-        bingVerification.status || 'Unknown',
-      )],
-      ['workbench.bing-serp-query', bingVerification.query || labels('common.unavailable', 'Unavailable')],
-      ['workbench.bing-serp-delivery', labels(
-        `fetch.delivery.${bingVerification.delivery_state || 'UNKNOWN'}`,
-        bingVerification.delivery_state || 'Unknown',
-      )],
-      ['workbench.bing-serp-result-count', Number.isInteger(bingVerification.result_count)
-        ? number(bingVerification.result_count) : labels('common.unavailable', 'Unavailable')],
-      ['workbench.bing-serp-provider-count', Number.isInteger(bingVerification.provider_result_count)
-        ? number(bingVerification.provider_result_count) : labels('common.unavailable', 'Unavailable')],
-      ['workbench.bing-serp-market', bingVerification.market || labels('common.unavailable', 'Unavailable')],
-      ['workbench.bing-serp-language', bingVerification.language || labels('common.unavailable', 'Unavailable')],
-      ['workbench.bing-serp-provider-time', googleTimestamp(bingVerification.provider_created_at)],
-      ['workbench.bing-serp-fetched-at', googleTimestamp(bingVerification.fetched_at)],
-      ['workbench.bing-serp-cache-state', results.find((result) => result?.cache_state)?.cache_state
-        || labels('common.unavailable', 'Unavailable')],
-    ]);
-    const resultList = make('ol', '', 'bing-serp-results');
-    results.slice(0, 10).forEach((result) => {
-      const item = make('li');
-      const url = safeSerpResultUrl(result.canonical_url);
-      if (url) {
-        const link = make('a', result.title || result.canonical_url);
-        link.href = url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        item.append(link);
-      } else {
-        item.append(make('span', result.title || labels('common.unavailable', 'Unavailable')));
-      }
-      if (typeof result.snippet === 'string' && result.snippet) {
-        item.append(make('p', result.snippet, 'fine-print'));
-      }
-      if (Number.isInteger(result.provider_rank)) {
-        item.append(make('small', formatted('workbench.bing-serp-rank', {
-          rank: number(result.provider_rank),
-        }, 'Bing result position {rank}; not search volume.')));
-      }
-      resultList.append(item);
-    });
-    if (results.length > 10) {
-      resultList.append(make('li', formatted('workbench.bing-serp-limit', {
-        shown: number(10), total: number(results.length),
-      }, 'Showing {shown} of {total} results.'), 'fine-print'));
-    }
-    if (results.length) verificationPanel.append(resultList);
-    if (Array.isArray(bingVerification.limitations) && bingVerification.limitations.length) {
-      verificationPanel.append(make('p', labels('workbench.bing-serp-limitations',
-        'Bing SERP rank is a localized result position, not search volume or customer demand.'), 'fine-print'));
-    }
-    panel.append(verificationPanel);
-  }
   inspector.append(panel);
 }
 function labelled(select, key, options, fallback = key) {
@@ -697,8 +605,21 @@ function renderTopHot(result) {
   statusNode.textContent=result.status==='UNAVAILABLE'
     ?labels('workbench.top-hot-unavailable','The saved ranking is unavailable.')
     :result.status==='AVAILABLE'
-    ?formatted('workbench.top-hot-support',{count:number(result.counts?.rankable_keywords??0)},'{count} comparable observations · ranked by observed volume')
+    ?formatted('workbench.top-hot-support',{count:number(result.counts?.analyzed_keywords??result.counts?.rankable_keywords??0)},'{count} keywords analyzed · source metrics kept separate')
     :labels('workbench.top-hot-insufficient','There is not enough comparable data to rank this Collection.');
+  const reasonLabels={
+    INSUFFICIENT_BASELINE:labels('workbench.top-hot-baseline-missing','Insufficient history'),
+    ZERO_OR_MISSING_BASELINE:labels('workbench.top-hot-zero-baseline','Zero or missing baseline'),
+    UNSUPPORTED_SOURCE_METRIC:labels('workbench.top-hot-unsupported-metric','Unsupported metric'),
+  };
+  const failedAnalyses=Object.entries(result.counts?.trend_ineligible_reasons||{})
+    .filter(([reason,count])=>typeof reason==='string'&&Number.isInteger(count)&&count>0);
+  if(failedAnalyses.length){
+    const summary=failedAnalyses.map(([reason,count])=>
+      `${reasonLabels[reason]||reason}: ${number(count)}`).join(' · ');
+    resultsNode.append(make('p',formatted('workbench.top-hot-insufficient-reasons',
+      {reasons:summary},'Trend classifications unavailable: {reasons}')));
+  }
   for(const cohort of Array.isArray(result.cohorts)?result.cohorts:[]){
     const section=make('section','','collection-top-hot-cohort');
     const scope=cohort.scope||{};
@@ -724,8 +645,47 @@ function renderTopHot(result) {
     }
     resultsNode.append(section);
   }
-  const baseline=make('p',labels('workbench.top-hot-baseline','Trend status: insufficient baseline. A single snapshot cannot show growth.'));
-  resultsNode.append(baseline);
+  for(const cohort of Array.isArray(result.hot_cohorts)?result.hot_cohorts:[]){
+    const section=make('section','','collection-top-hot-cohort');
+    const scope=cohort.scope||{};
+    section.append(make('h4',formatted('workbench.top-hot-hot-scope',
+      {source:sourceName(scope.source_id),metric:scope.metric,week:scope.observation_week},
+      '{source} · {metric} · {week}')));
+    const list=make('ol');
+    for(const item of Array.isArray(cohort.items)?cohort.items:[]){
+      const row=make('li');
+      row.append(make('strong',item.keyword||labels('common.unavailable','—')));
+      row.append(make('span',formatted('workbench.top-hot-popularity',
+        {percent:number((item.popularity_percentile||0)*100),score:number(item.trend_score)},
+        ' · popularity {percent}% · Trend Score {score}')));
+      if(item.explanation)row.append(make('p',item.explanation));
+      list.append(row);
+    }
+    if(!list.childElementCount)list.append(make('li',labels('workbench.top-hot-no-hot','No keyword met this source’s Hot rule.')));
+    section.append(list);resultsNode.append(section);
+  }
+  for(const cohort of Array.isArray(result.trend_cohorts)?result.trend_cohorts:[]){
+    const section=make('section','','collection-top-hot-cohort');
+    const scope=cohort.scope||{};
+    section.append(make('h4',formatted('workbench.top-hot-trend-scope',
+      {source:sourceName(scope.source_id),metric:scope.metric,week:scope.observation_week},
+      'Trend · {source} · {metric} · {week}')));
+    const list=make('ol');
+    for(const item of Array.isArray(cohort.items)?cohort.items:[]){
+      const row=make('li');
+      row.append(make('strong',item.keyword||labels('common.unavailable','—')));
+      row.append(make('span',formatted('workbench.top-hot-trend-score',
+        {state:item.state,score:number(item.trend_score),value:item.current_value==null?'—':number(item.current_value),unit:scope.unit||''},
+        ' · {state} · Trend Score {score} · current {value} {unit}')));
+      if(item.explanation)row.append(make('p',item.explanation));
+      if(Array.isArray(item.quality_flags)&&item.quality_flags.length)
+        row.append(make('small',item.quality_flags.join(' · ')));
+      list.append(row);
+    }
+    if(cohort.status==='NO_TRENDING_KEYWORDS')
+      list.append(make('li',labels('workbench.top-hot-no-trending','No rising, spike, or seasonal keywords met the trend rules.')));
+    section.append(list);resultsNode.append(section);
+  }
 }
 async function loadTopHot(){
   const panel=$('#collection-top-hot');if(!panel)return;
@@ -1090,7 +1050,7 @@ async function openDetail(id,trigger){const inspector=$('#workbench-detail');sta
   const decision=detail.user_decision;const decisionLabel=labels(`workbench.decision-${decision?.decision||'NONE'}`,decision?.decision||labels('workbench.no-decision','No decision recorded'));add(labels('workbench.source','Source'),sourceName(detail.source));add(labels('table.date','Observed'),date(detail.observed_at));add(labels('workbench.metric','Observed metric'),metricText);add(labels('workbench.classification','Classification'),labels(`classification.${detail.classification_status||'UNKNOWN'}`,detail.classification_status||'Unknown'));add(labels('workbench.assignment','Assignment'),renderCollectionMembershipLinks(detail));add(labels('workbench.decision','User decision'),[decisionLabel,decision?.reason].filter(Boolean).join(' · '));if(detail.user_feedback?.length)add(labels('workbench.feedback','User feedback'),detail.user_feedback.map(f=>[labels(`workbench.feedback-${f.action}`,f.action),f.name||labels('workbench.removed-collection','Deleted Collection'),date(f.created_at)].filter(Boolean).join(' · ')).join(' / '));
   const classificationDetails=make('details');classificationDetails.append(make('summary',labels('workbench.classification-evidence','Why this result')));const explanation=make('dl','','workbench-detail-grid');const addExplanation=(label,value)=>{const wrap=make('div');wrap.append(make('dt',label),make('dd',value??labels('common.unavailable','Unavailable')));explanation.append(wrap);};const status=detail.classification_status||'UNKNOWN';const evidenceText=(detail.classification_rule_evidence||[]).map(entry=>entry.matched_text||entry.description).filter(Boolean).join(' · ');const fallbackKey={CLASSIFIED:'workbench.explanation-classified',AMBIGUOUS:'workbench.explanation-ambiguous',UNKNOWN:'workbench.explanation-unknown',INELIGIBLE:'workbench.explanation-ineligible'}[status]||'workbench.explanation-unknown';addExplanation(labels('workbench.reason','Why this result'),evidenceText||labels(fallbackKey,'Saved evidence does not identify a topic. This keyword remains unassigned.'));const entityDescription=detail.classified_entity_description||detail.entity_description;const entityType=detail.classified_entity_type||detail.entity_type;addExplanation(labels('workbench.entity','About this subject'),[entityDescription,entityType&&entityType!=='unknown'?entityType:null].filter(Boolean).join(' · ')||labels('workbench.entity-context-missing','No entity details are available in the saved evidence.'));classificationDetails.append(explanation);
   if(detail.classification_reason)add(labels('workbench.classification','Classification reason'),labels(`classification-reason.${detail.classification_reason}`,detail.classification_reason));
-  const sourceUrl=detail.source==='google_web_serp'?safeGoogleTrendsUrl(detail.evidence?.source_url):safeEvidenceUrl(detail.evidence?.source_url||detail.entity_source_url);if(sourceUrl){const link=make('a',labels('workbench.open-source','Open source evidence'));link.href=sourceUrl;link.target='_blank';link.rel='noopener noreferrer';inspector.append(link);}
+  const sourceUrl=detail.source==='google_trends_bulk'?safeGoogleTrendsUrl(detail.evidence?.source_url):safeEvidenceUrl(detail.evidence?.source_url||detail.entity_source_url);if(sourceUrl){const link=make('a',labels('workbench.open-source','Open source evidence'));link.href=sourceUrl;link.target='_blank';link.rel='noopener noreferrer';inspector.append(link);}
   appendGoogleTrendDetails(inspector,evidenceData,detail);
   const evidence=make('details');evidence.append(make('summary',labels('workbench.raw-evidence','Source evidence')));const pre=make('pre');pre.textContent=JSON.stringify(detail.evidence||{},null,2);evidence.append(pre);inspector.append(fields,classificationDetails,evidence);
   const algorithm=make('details');algorithm.append(make('summary',labels('workbench.algorithm-evidence','Algorithm results')));const algorithmPre=make('pre');algorithmPre.textContent=JSON.stringify(detail.algorithm_results||[],null,2);algorithm.append(algorithmPre);inspector.append(algorithm);

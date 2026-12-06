@@ -28,26 +28,25 @@ def _policies_for_preflight(settings: GoogleLiveSettings):
         "fetch_starts_per_hour": settings.fetch_starts_per_hour,
         "bing_daily_budget": settings.bing_daily_budget,
     }
-    target_bing = settings.paid_bing_approved
     return {
-        "windows2_current": normal_google_live_policy(
-            **common, bing_enabled=target_bing, youtube_enabled=True
-        ),
-        "previous_without_bing": normal_google_live_policy(
-            **common, bing_enabled=False, youtube_enabled=True
-        ),
-        "previous_without_youtube": normal_google_live_policy(
-            **common, bing_enabled=target_bing, youtube_enabled=False
-        ),
-        "previous_without_bing_or_youtube": normal_google_live_policy(
+        "current_bulk_wikimedia": normal_google_live_policy(
             **common, bing_enabled=False, youtube_enabled=False
         ),
-        "previous_capacity_one_without_bing_or_youtube": normal_google_live_policy(
+        "legacy_youtube_source": normal_google_live_policy(
+            **common, bing_enabled=False, youtube_enabled=True
+        ),
+        "legacy_bing_source": normal_google_live_policy(
+            **common, bing_enabled=True, youtube_enabled=False
+        ),
+        "legacy_bing_and_youtube_sources": normal_google_live_policy(
+            **common, bing_enabled=True, youtube_enabled=True
+        ),
+        "legacy_capacity_one": normal_google_live_policy(
             **{**common, "fetch_starts_per_hour": 1},
             bing_enabled=False,
             youtube_enabled=False,
         ),
-        "legacy_low_budget_without_bing_or_youtube": normal_google_live_policy(
+        "legacy_low_budget": normal_google_live_policy(
             serpapi_daily_budget=10,
             serpapi_monthly_budget=10,
             rss_daily_budget=1,
@@ -86,9 +85,9 @@ def summarize_ledger(state: dict, policies: dict[str, object]) -> dict:
         "state_present": bool(state),
         "schema": state.get("schema"),
         "stored_policy_digest": stored_digest,
-        "windows2_current_policy_digest": digests["windows2_current"],
-        "matches_windows2_current_policy": (
-            stored_digest == digests["windows2_current"]
+        "current_policy_digest": digests["current_bulk_wikimedia"],
+        "matches_current_policy": (
+            stored_digest == digests["current_bulk_wikimedia"]
         ),
         "recognized_previous_policy_labels": matches,
         "operational_enabled": (

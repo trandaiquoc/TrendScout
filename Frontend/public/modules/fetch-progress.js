@@ -68,30 +68,3 @@ export function normalizeFetchProgress(value) {
     terminal: payload.terminal === true,
   };
 }
-
-/**
- * Keep YouTube's saved search phrase and provider counts as the Fetch summary.
- * Video records are intentionally excluded from this compact UI model.
- *
- * @param {unknown} value
- * @returns {null | {queries: Array<{query: string, accepted: number, rejected: number}>}}
- */
-export function normalizeYouTubeQuerySummary(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)
-      || !['SUCCESS', 'PARTIAL'].includes(value.status)) return null;
-
-  const coverage = value.coverage && typeof value.coverage === 'object'
-    && !Array.isArray(value.coverage) ? value.coverage : {};
-  const queries = Array.isArray(coverage.queries) ? coverage.queries : [];
-  return {
-    queries: queries.slice(0, 2).flatMap((query) => {
-      if (!query || typeof query !== 'object' || Array.isArray(query)
-          || typeof query.original_query !== 'string' || !query.original_query.trim()) return [];
-      return [{
-        query: query.original_query.trim(),
-        accepted: count(query.accepted) ?? 0,
-        rejected: count(query.rejected) ?? 0,
-      }];
-    }),
-  };
-}

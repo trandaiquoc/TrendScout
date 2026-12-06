@@ -1,7 +1,6 @@
 """Offline transactional contract tests for Firestore-backed shared cache blobs."""
 
 import asyncio
-import hashlib
 import os
 import tempfile
 import unittest
@@ -26,7 +25,6 @@ from app.orchestration.firestore_shared_live_composition import (
     create_firestore_shared_live_composition,
 )
 from app.orchestration.normal_google_live_composition import (
-    _shared_google_candidate_rows,
     normal_google_live_composition,
 )
 from app.orchestration.vercel_collection_read_composition import (
@@ -44,9 +42,6 @@ from app.sources.catalog import (
     YOUTUBE_SOURCE_ID,
     source_capability,
 )
-from app.sources.google_trends.handler import GoogleTrendsDiscoveryHandler
-from app.sources.google_trends.trending_now import TRENDING_NOW_PARSER_VERSION
-from app.sources.guarded_collector import CollectionLimits
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.wikimedia.live_gateway import WikimediaTopPageGateway
 from app.storage.firestore_atomic_state import FirestoreAtomicStateStore
@@ -56,7 +51,7 @@ from app.workers.d5_source_handlers import D5SourceHandlers
 from app.workers.guarded_attempt import GuardedAttemptRunner
 
 NOW = datetime(2026, 11, 17, 12, tzinfo=timezone.utc)
-SCOPE = CacheScope(GOOGLE_SOURCE_ID, "serpapi_google", "linen pants", "a" * 64,
+SCOPE = CacheScope(GOOGLE_SOURCE_ID, "google_trends_public_bigquery", "linen pants", "a" * 64,
                    "gl=us", "en", "7d", "v1", "policy-v1")
 GRANT = CacheGrant(GOOGLE_SOURCE_ID, "policy-v1", NOW + timedelta(days=1),
                    max_fresh_seconds=10, max_stale_seconds=20,
@@ -528,7 +523,7 @@ class FirestoreSharedCacheTests(unittest.TestCase):
             "INVALID_CACHE_RECORD",
         )
 
-        other_scope = CacheScope(GOOGLE_SOURCE_ID, "serpapi_google", "other query", "a" * 64,
+        other_scope = CacheScope(GOOGLE_SOURCE_ID, "google_trends_public_bigquery", "other query", "a" * 64,
                                  "gl=us", "en", "7d", "v1", "policy-v1")
         self.assertEqual(cache_b.get(other_scope, grant=GRANT, now=NOW)["reason"], "CACHE_MISS")
 
@@ -561,14 +556,14 @@ class FirestoreSharedCacheTests(unittest.TestCase):
                          ("REJECTED", "INVALID_CACHE_TIME"))
         self.assertEqual((store.reads, store.transactions), (2, 1))
 
-    def test_all_four_source_scopes_round_trip_without_cross_source_data(self):
+    def test_active_source_scopes_round_trip_without_cross_source_data(self):
         writer = create_firestore_shared_cache(self.client, max_inline_bytes=64)
         reader = create_firestore_shared_cache(self.client, max_inline_bytes=64)
-        source_ids = (WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID)
+        source_ids = (WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID)
         scopes = {}
         for source_id in source_ids:
             capability = source_capability(source_id)
-            grant = CacheGrant(source_id, "four-source-policy", NOW + timedelta(days=1),
+            grant = CacheGrant(source_id, "active-source-policy", NOW + timedelta(days=1),
                                max_fresh_seconds=600, max_stale_seconds=1200,
                                max_retention_seconds=1800, allowed=True)
             scope = CacheScope(
@@ -587,68 +582,13 @@ class FirestoreSharedCacheTests(unittest.TestCase):
         self.assertEqual(len({scope.key for scope in scopes.values()}), len(source_ids))
         for source_id, scope in scopes.items():
             result = reader.get(
-                scope, grant=CacheGrant(source_id, "four-source-policy", NOW + timedelta(days=1),
+                scope, grant=CacheGrant(source_id, "active-source-policy", NOW + timedelta(days=1),
                                         600, 1200, 1800, True),
                 now=NOW + timedelta(seconds=5),
             )
             self.assertEqual(result["status"], "CACHED")
             self.assertEqual(result["payload"]["source_id"], source_id)
 
-    def test_google_candidates_are_read_from_the_shared_source_cache(self):
-        cache = SharedCache(self.atomic, payload_blobs=self.blobs)
-        grant = CacheGrant(
-            GOOGLE_SOURCE_ID, "four-source-policy", NOW + timedelta(days=7),
-            max_fresh_seconds=3600, max_stale_seconds=7 * 86400,
-            max_retention_seconds=7 * 86400, allowed=True,
-        )
-        google_handler = GoogleTrendsDiscoveryHandler(
-            policy_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
-            utcnow=lambda: NOW,
-            cache=cache,
-            resolve_cache_grant=lambda source_id, _now: (
-                grant if source_id == GOOGLE_SOURCE_ID else None
-            ),
-            data_mode="LIVE",
-        )
-        scope, writer_grant = google_handler._cache_scope(None)
-        self.assertEqual(scope.query, "google-trends-trending-now:US:en:24h")
-        self.assertEqual(scope.parser_version, TRENDING_NOW_PARSER_VERSION)
-        self.assertIs(writer_grant, grant)
-        keyword = "embroidered linen shirt"
-        identity = hashlib.sha256(keyword.encode()).hexdigest()
-        record = {
-            "source_id": GOOGLE_SOURCE_ID,
-            "data_mode": "LIVE",
-            "plan_id": "google-trending-now-us-en",
-            "plan_version": 1,
-            "canonical_keyword": keyword,
-            "canonical_keyword_identity": identity,
-            "fetched_at": NOW.isoformat(),
-            "provider_data_at": NOW.isoformat(),
-            "trend_clusters": [{"active": True, "increase_percentage": 35,
-                                "categories": [{"name": "Home & Living"}]}],
-        }
-        cache.put(
-            scope, grant=grant, origin="LIVE",
-            payload={"status": "SUCCESS", "data_mode": "LIVE", "records": [record]},
-            fetched_at=NOW, now=NOW,
-        )
-
-        rows = _shared_google_candidate_rows(
-            cache, lambda source_id, _now: grant if source_id == GOOGLE_SOURCE_ID else None,
-            now=NOW + timedelta(seconds=1),
-        )
-
-        self.assertEqual(len(rows), 1)
-        from app.collections.store import keyword_identity
-        self.assertEqual(rows[0]["record_id"], keyword_identity({
-            **record, "project": "google_trends:US:en",
-        }, GOOGLE_SOURCE_ID))
-        self.assertEqual(rows[0]["canonical_keyword"], keyword)
-        self.assertEqual(rows[0]["source_id"], GOOGLE_SOURCE_ID)
-        self.assertEqual(rows[0]["data_mode"], "LIVE")
-        self.assertEqual(rows[0]["fetched_at"], NOW.isoformat())
-        self.assertEqual(rows[0]["evidence"]["fetched_at"], NOW.isoformat())
 
     def test_external_cache_missing_blob_is_unavailable(self):
         cache = SharedCache(self.atomic, payload_blobs=self.blobs, max_inline_bytes=32)
@@ -681,49 +621,9 @@ class FirestoreSharedCacheTests(unittest.TestCase):
                               fetched_at=NOW, now=NOW + timedelta(seconds=5))
         self.assertEqual(cache.get(SCOPE, grant=GRANT, now=NOW + timedelta(seconds=6))["payload"], payload)
 
-    def test_four_source_handler_returns_youtube_cache_before_provider_call(self):
-        source = YOUTUBE_SOURCE_ID
-        capability = source_capability(source)
-        cache_grant = CacheGrant(source, "youtube-cache-policy", NOW + timedelta(days=1),
-                                 max_fresh_seconds=600, max_stale_seconds=1200,
-                                 max_retention_seconds=1800, allowed=True)
-        scope = CacheScope(
-            source_id=source, provider_id=capability.provider_id,
-            query=DEFAULT_QUERY_PLAN.fingerprint,
-            plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
-            market=DEFAULT_QUERY_PLAN.market,
-            language=DEFAULT_QUERY_PLAN.language or "all",
-            window=DEFAULT_QUERY_PLAN.time_filter_rule,
-            parser_version=f"source-v{capability.capability_version}",
-            policy_version=cache_grant.policy_version,
-        )
-        payload = {"status": "SUCCESS", "data_mode": "LIVE", "records": [],
-                   "record_count": 0, "coverage": {"provider_request_count": 1}}
-        writer = create_firestore_shared_cache(self.client, max_inline_bytes=32)
-        writer.put(scope, grant=cache_grant, origin="LIVE", payload=payload,
-                   fetched_at=NOW, now=NOW)
-
-        cache = create_firestore_shared_cache(self.client, max_inline_bytes=32)
-        provider_calls = []
-
-        async def provider():
-            provider_calls.append("called")
-            return {"status": "SUCCESS", "data_mode": "LIVE", "records": [], "record_count": 0}
-
-        handlers = D5SourceHandlers(
-            query_collectors={GOOGLE_SOURCE_ID: None, BING_SOURCE_ID: None, source: None},
-            wikimedia=None, plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(max_queries=1, max_pages_per_query=1, max_requests=1),
-            shared_cache=cache, resolve_cache_grant=lambda _source, _now: cache_grant,
-            unavailable_mode="LIVE", utcnow=lambda: NOW + timedelta(seconds=5),
-        )
-        result = asyncio.run(handlers._with_cache(source, None, provider))
-        self.assertEqual(result["delivery_state"], "CACHED")
-        self.assertEqual(result["provider_request_count"], 0)
-        self.assertEqual(provider_calls, [])
 
     def test_successful_empty_results_are_cached_without_a_second_provider_call(self):
-        source_ids = (WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID)
+        source_ids = (WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID)
         grants = {
             source_id: CacheGrant(
                 source_id, "empty-result-cache-policy", NOW + timedelta(days=1),
@@ -734,11 +634,8 @@ class FirestoreSharedCacheTests(unittest.TestCase):
         }
         cache = create_firestore_shared_cache(self.client)
         handlers = D5SourceHandlers(
-            query_collectors={GOOGLE_SOURCE_ID: None, BING_SOURCE_ID: None,
-                              YOUTUBE_SOURCE_ID: None},
             wikimedia=None,
             plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(max_queries=1, max_pages_per_query=1, max_requests=1),
             shared_cache=cache,
             resolve_cache_grant=lambda source_id, _now: grants.get(source_id),
             unavailable_mode="LIVE",
@@ -817,7 +714,7 @@ class FirestoreSharedFetchIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.batch_gets, 1)
         self.assertEqual(client.document_gets, 0)
 
-    async def test_vercel_capabilities_expose_all_four_shared_live_sources(self):
+    async def test_vercel_capabilities_keep_fetch_disabled_and_hide_retired_sources(self):
         client = SharedRuntimeFakeClient()
         environment = {
             "VERCEL": "1",
@@ -831,13 +728,6 @@ class FirestoreSharedFetchIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "//iam.googleapis.com/projects/556422620769/locations/global/"
                 "workloadIdentityPools/trendscout-vercel/providers/vercel-production"
             ),
-            "TREND_SCOUT_GOOGLE_TRENDS_APPROVED": "true",
-            "TREND_SCOUT_GOOGLE_SERP_APPROVED": "true",
-            "TREND_SCOUT_BING_SERP_APPROVED": "true",
-            "TREND_SCOUT_SERPAPI_ACCOUNT_API_APPROVED": "true",
-            "TREND_SCOUT_YOUTUBE_LIVE_APPROVED": "true",
-            "SERPAPI_API_KEY": "test-serpapi-key",
-            "YOUTUBE_API_KEY": "test-youtube-api-key",
         }
         transaction_patchers = [
             patch("app.storage.firestore_atomic_state.firestore.transactional", fake_transactional),
@@ -874,38 +764,21 @@ class FirestoreSharedFetchIntegrationTests(unittest.IsolatedAsyncioTestCase):
             source["source_id"] for source in body["sources"]
             if source["enabled_for_current_operation"]
         }
-        self.assertEqual(enabled, {
-            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
-        })
         sources = {source["source_id"]: source for source in body["sources"]}
-        self.assertTrue(any(
-            "Vercel Shared LIVE" in limitation
-            for limitation in sources[GOOGLE_SOURCE_ID]["known_limitations"]
-        ))
-        self.assertFalse(any(
-            "Offline mock transport only" in limitation
-            for source_id in (GOOGLE_SOURCE_ID, BING_SOURCE_ID)
-            for limitation in sources[source_id]["known_limitations"]
-        ))
-        self.assertTrue(any(
-            "Provider quota status is unknown" in limitation
-            for limitation in sources[YOUTUBE_SOURCE_ID]["known_limitations"]
-        ))
+        self.assertFalse(body["public_fetch_enabled"])
+        self.assertEqual(enabled, set())
+        self.assertIn(WIKIMEDIA_SOURCE_ID, sources)
+        self.assertIn(GOOGLE_SOURCE_ID, sources)
+        self.assertNotIn(YOUTUBE_SOURCE_ID, sources)
+        self.assertNotIn(BING_SOURCE_ID, sources)
         self.assertEqual(client.batch_gets, 1)
         send_mock.assert_not_called()
 
-    async def test_vercel_shared_live_composes_all_sources_without_provider_calls(self):
+    async def test_vercel_shared_live_composes_active_sources_without_provider_calls(self):
         client = SharedRuntimeFakeClient()
         environment = {
             "VERCEL": "1",
             "VERCEL_ENV": "production",
-            "TREND_SCOUT_GOOGLE_TRENDS_APPROVED": "true",
-            "TREND_SCOUT_GOOGLE_SERP_APPROVED": "true",
-            "TREND_SCOUT_BING_SERP_APPROVED": "true",
-            "TREND_SCOUT_SERPAPI_ACCOUNT_API_APPROVED": "true",
-            "TREND_SCOUT_YOUTUBE_LIVE_APPROVED": "true",
-            "SERPAPI_API_KEY": "test-serpapi-key",
-            "YOUTUBE_API_KEY": "test-youtube-api-key",
         }
         transaction_patchers = [
             patch("app.storage.firestore_atomic_state.firestore.transactional", fake_transactional),
@@ -934,22 +807,13 @@ class FirestoreSharedFetchIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsInstance(facade.collection_service, CollectionService)
                 self.assertIsInstance(facade.collection_snapshot, FirestoreCollectionSnapshot)
                 self.assertEqual(facade.available_sources, frozenset({
-                    WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID,
-                    YOUTUBE_SOURCE_ID,
+                    WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID,
                 }))
                 self.assertEqual(facade.worker.source_order, (
-                    GOOGLE_SOURCE_ID, BING_SOURCE_ID,
-                    WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID,
+                    GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID,
                 ))
                 self.assertEqual(facade.google_capabilities["runtime_scope"],
                                  "VERCEL_SHARED_LIVE")
-                self.assertEqual(facade.google_capabilities["bing_serp_verification"],
-                                 "LIVE_CONFIGURED")
-                self.assertEqual(facade.youtube_capabilities["live_status"],
-                                 "LIVE_CONFIGURED")
-                self.assertEqual(facade.youtube_capabilities["live_host_status"],
-                                 "VERCEL_SHARED_RUNTIME")
-                self.assertEqual(facade.google_account_quota_state["status"], "NOT_CHECKED")
                 self.assertTrue(facade.owner_fresh_acceptance_once)
                 self.assertIsNone(facade.provider_retry_after_seconds)
                 self.assertIsNotNone(facade.journal.snapshot_blobs._read_cache)
@@ -995,9 +859,9 @@ class FirestoreSharedFetchIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertGreaterEqual(client.batch_gets, 1)
                 self.assertEqual(
                     facade.normal_google_live_sources,
-                    frozenset({WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, YOUTUBE_SOURCE_ID}),
+                    frozenset({WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}),
                 )
-                self.assertIsNone(facade.youtube_retention_cleanup)
+                self.assertIsNone(facade.local_retention_cleanup)
                 send_mock.assert_not_called()
 
     async def test_local_fetch_api_uses_shared_firestore_cache_and_charges_quota_once(self):
@@ -1023,7 +887,7 @@ class FirestoreSharedFetchIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         scope = CacheScope(
             source_id=GOOGLE_SOURCE_ID,
-            provider_id="serpapi_google",
+            provider_id="google_trends_public_bigquery",
             query="shared-fetch-integration",
             plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
             market="US",
@@ -1292,11 +1156,14 @@ class FirestoreSharedFetchIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(lambda: [patcher.stop() for patcher in reversed(transaction_patchers)])
 
             with patch.dict(os.environ, {"VERCEL": "1"}, clear=True):
-                async with vercel_wikimedia_live_composition(
+                async with vercel_shared_live_composition(
                     client,
                     user_agent="TrendScoutTest/0.1 (https://example.invalid/contact)",
                     utcnow=lambda: now[0],
                 ) as vercel:
+                    self.assertEqual(vercel.available_sources, frozenset({
+                        WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID,
+                    }))
                     accepted = vercel.submit(
                         "vercel-windows2-shared-cache-first",
                         source_ids=[WIKIMEDIA_SOURCE_ID],
@@ -1320,11 +1187,6 @@ class FirestoreSharedFetchIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     user_agent="TrendScoutTest/0.1 (https://example.invalid/contact)",
                     google_settings=replace(
                         GoogleLiveSettings(),
-                        trends_approved=True,
-                        serp_approved=True,
-                        bing_approved=True,
-                        policy_migration_approved=True,
-                        account_api_approved=True,
                     ),
                     credential_provider=NoCredentials(),
                     collection_store=collection_store,

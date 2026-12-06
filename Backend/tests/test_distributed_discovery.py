@@ -7,13 +7,13 @@ from datetime import datetime, timedelta, timezone
 from app.analysis.keyword_identity import canonical_keyword_digest
 from app.discovery.contracts import ProcessingGrant
 from app.discovery.source_results import discover_fetch_results
+from app.analysis.keyword_identity import normalize_keyword_text as normalize_keyword
 from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
-from app.sources.google_trends.trending_now import normalize_keyword
 
 NOW = datetime(2026, 11, 12, 12, tzinfo=timezone.utc)
 FETCHED = "2026-11-12T12:00:00+00:00"
@@ -41,15 +41,13 @@ def four_source_results():
             "data_source": "GOOGLE_TRENDS", "canonical_keyword": "QUIET luxury",
             "source_keyword_raw": "QUIET luxury",
             "canonical_keyword_identity": canonical_keyword_digest("QUIET luxury"),
-            "provider_id": "serpapi_google_trends_trending_now", "transport_id": "serpapi",
-            "discovery_mode": "SERPAPI_TRENDING_NOW", "region": "US", "language": "en",
-            "time_window_hours": 24,
-            "trend_clusters": [{
-                "trend_cluster_id": "trend-1", "started_at": "2026-11-12T11:00:00+00:00",
-                "search_volume": None, "search_volume_display": None,
-                "increase_percentage": None,
-            }],
-            "source_url": "https://trends.google.com/trending?geo=US&hl=en-US",
+            "provider_id": "google_trends_public_bigquery",
+            "transport_id": "bigquery_rest_and_trends_rss",
+            "region": "US", "language": "en", "refresh_date": "2026-11-12",
+            "observation_week": "2026-11-09",
+            "google_trends_datasets": {"top_terms": {"rank": 3, "score": 72}},
+            "google_trends_rss": None,
+            "source_url": "https://trends.google.com/trends/",
             "fetched_at": FETCHED,
             "evidence": [{"query": {"canonical_query": "fashion trend",
                                      "query_fingerprint": "a" * 64}}],
@@ -91,7 +89,7 @@ class DistributedDiscoveryTests(unittest.TestCase):
         self.assertEqual({item["classification"] for item in candidate["assessments"]},
                          {"INSUFFICIENT_EVIDENCE"})
         self.assertEqual({item["market_evidence"] for item in candidate["assessments"]}, {
-            "US_COUNTRY_SCOPED", "US_FILTER_ONLY",
+            "US_COUNTRY_SCOPED", "UNKNOWN",
         })
         self.assertTrue(all(item["source_url"].startswith("https://")
                             for item in candidate["evidence"] if item["source_url"]))
@@ -101,12 +99,15 @@ class DistributedDiscoveryTests(unittest.TestCase):
                          {"Quiet_luxury", "QUIET luxury"})
         google_evidence = next(item for item in candidate["evidence"]
                                if item["source_id"] == GOOGLE_SOURCE_ID)
-        self.assertEqual(google_evidence["observed_at"], "2026-11-12T11:00:00+00:00")
-        self.assertIsNone(google_evidence["source_metrics"]["trend_clusters"][0]["search_volume"])
-        self.assertEqual(google_evidence["source_metric_unit"], "provider-defined per cluster")
+        self.assertEqual(google_evidence["observed_at"], "2026-11-09T00:00:00+00:00")
+        self.assertEqual(google_evidence["source_metrics"]["google_trends_datasets"],
+                         {"top_terms": {"rank": 3, "score": 72}})
+        self.assertIsNone(google_evidence["source_metric_unit"])
         self.assertEqual(result["rejected_record_count"], 2)
         self.assertIn("YOUTUBE_KEYWORD_EXTRACTION_DISABLED", result["limitations"])
-        self.assertEqual({item["parser_version"] for item in candidate["evidence"]}, {"source-v1"})
+        self.assertEqual({item["parser_version"] for item in candidate["evidence"]}, {
+            "source-v1", "source-v2",
+        })
         self.assertEqual({item["algorithm_version"] for item in candidate["assessments"]},
                          {"sample-presence-v2"})
         self.assertEqual(result, discover_fetch_results(four_source_results(), now=NOW))
@@ -121,14 +122,13 @@ class DistributedDiscoveryTests(unittest.TestCase):
                 "canonical_keyword_identity": hashlib.sha256(
                     identity.encode("utf-8")
                 ).hexdigest(),
-                "provider_id": "serpapi_google_trends_trending_now",
-                "transport_id": "serpapi",
-                "discovery_mode": "SERPAPI_TRENDING_NOW",
-                "region": "US", "language": "en", "time_window_hours": 24,
+                "provider_id": "google_trends_public_bigquery",
+                "transport_id": "bigquery_rest_and_trends_rss",
+                "region": "US", "language": "en",
+                "google_trends_datasets": {"top_terms": {"rank": 1}},
+                "refresh_date": "2026-11-12", "observation_week": "2026-11-09",
                 "fetched_at": FETCHED,
                 "source_url": "https://trends.google.com/trending?geo=US&hl=en-US",
-                "trend_clusters": [{"trend_cluster_id": phrase,
-                                    "increase_percentage": 50}],
             })
         result = discover_fetch_results([{
             "source_id": GOOGLE_SOURCE_ID, "status": "SUCCESS",
@@ -154,7 +154,7 @@ class DistributedDiscoveryTests(unittest.TestCase):
         assessments = {item["source_id"]: item["market_evidence"]
                        for item in candidate["assessments"]}
         self.assertEqual(assessments[WIKIMEDIA_SOURCE_ID], "GLOBAL")
-        self.assertEqual(assessments[GOOGLE_SOURCE_ID], "US_FILTER_ONLY")
+        self.assertEqual(assessments[GOOGLE_SOURCE_ID], "UNKNOWN")
 
     def test_invalid_record_is_reported_without_erasing_other_evidence(self):
         sources = four_source_results()

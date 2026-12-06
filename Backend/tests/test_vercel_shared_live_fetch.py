@@ -184,8 +184,7 @@ class VercelCollectionReadCompositionTests(unittest.IsolatedAsyncioTestCase):
         @asynccontextmanager
         async def metadata_only_normal_runtime(**_kwargs):
             yield SimpleNamespace(
-                google_capabilities={}, youtube_capabilities={},
-                normal_youtube_live=False,
+                google_capabilities={},
             )
 
         with patch.dict("os.environ", {"VERCEL": "1", "VERCEL_ENV": "production"}), patch(
@@ -580,8 +579,7 @@ class VercelFetchReadCompositionTests(unittest.IsolatedAsyncioTestCase):
         google = SimpleNamespace(
             serpapi_daily_budget=1, serpapi_monthly_budget=1,
             rss_daily_budget=1, rss_monthly_budget=1,
-            fetch_starts_per_hour=1, paid_bing_approved=True,
-            bing_daily_budget=1, youtube_policy_approved=True,
+            fetch_starts_per_hour=1, bing_daily_budget=1,
         )
         projection = {"items": [], "has_more": False, "limit": 20}
         facade = SimpleNamespace()
@@ -1264,13 +1262,11 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         client_factory.assert_called_once_with("synthetic-test-token")
         self.assertTrue(client.closed)
 
-    async def test_all_four_approved_sources_can_be_submitted_together(self):
+    async def test_current_bulk_sources_can_be_submitted_together(self):
         app, events, _client, facade, _client_factory = self.app(enabled=True)
         sources = [
             WIKIMEDIA_SOURCE_ID,
             GOOGLE_SOURCE_ID,
-            BING_SOURCE_ID,
-            YOUTUBE_SOURCE_ID,
         ]
         facade.available_sources = frozenset(sources)
         facade.admission.policy.enabled_sources = facade.available_sources
@@ -1284,7 +1280,7 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
                     headers={
                         "Origin": "https://trend-scout.example",
                         "x-vercel-oidc-token": "synthetic-test-token",
-                        "Idempotency-Key": "vercel-four-sources-test-0001",
+                    "Idempotency-Key": "vercel-bulk-sources-test-0001",
                     },
                     json={"sources": sources},
                 )
@@ -1360,17 +1356,16 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(facade.terminal_projection_calls, 1)
                 self.assertEqual(facade.status_calls, 0)
 
-    async def test_idempotent_recovery_post_dispatches_a_new_vercel_worker(self):
+    async def test_idempotent_bulk_recovery_post_dispatches_a_new_vercel_worker(self):
         app, events, _client, facade, client_factory = self.app(enabled=True)
         client_factory.side_effect = lambda _token: _Client(events)
-        sources = [WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID]
+        sources = [WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID]
         facade.available_sources = frozenset(sources)
         facade.admission.policy.enabled_sources = facade.available_sources
         headers = {
             "Origin": "https://trend-scout.example",
             "x-vercel-oidc-token": "synthetic-test-token",
             "Idempotency-Key": "vercel-recovery-test-0001",
-            "X-YouTube-Policy-Version": "test-policy-v1",
         }
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(
@@ -1483,71 +1478,31 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["storage"]["status"], "AVAILABLE")
         self.assertEqual(response.json()["storage"]["keyword_records"], 0)
-        self.assertEqual(response.json()["embedding"]["model_load_status"], "LEGACY_CACHE_ONLY")
+        self.assertNotIn("embedding", response.json())
         self.assertIn("context_entered", events)
         self.assertIn("context_exited", events)
 
-    async def test_bing_only_request_never_adds_google_discovery(self):
+    async def test_retired_serp_and_video_sources_are_rejected(self):
         app, _events, _client, facade, _client_factory = self.app(enabled=True)
-        facade.available_sources = frozenset({
-            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
-        })
-        facade.admission.policy.enabled_sources = facade.available_sources
-        facade.data_mode = "LIVE"
-        facade.normal_bing_live = True
-        candidate_check = Mock(side_effect=AssertionError("route must not probe or schedule Google"))
-        facade.has_saved_google_candidates = candidate_check
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
                 base_url="https://trend-scout.example",
             ) as browser:
-                response = await browser.post(
-                    "/api/v1/fetches",
-                    headers={
-                        "Origin": "https://trend-scout.example",
-                        "x-vercel-oidc-token": "synthetic-test-token",
-                        "Idempotency-Key": "vercel-bing-auto-google-0001",
-                    },
-                    json={"sources": [BING_SOURCE_ID]},
-                )
+                responses = []
+                for index, source_id in enumerate((BING_SOURCE_ID, YOUTUBE_SOURCE_ID)):
+                    responses.append(await browser.post(
+                        "/api/v1/fetches",
+                        headers={
+                            "Origin": "https://trend-scout.example",
+                            "x-vercel-oidc-token": "synthetic-test-token",
+                            "Idempotency-Key": f"vercel-retired-source-{index:04d}",
+                        },
+                        json={"sources": [source_id]},
+                    ))
 
-        self.assertEqual(response.status_code, 202, response.text)
-        self.assertEqual(response.json()["requested_sources"], [BING_SOURCE_ID])
-        self.assertEqual(response.json()["sources"], [BING_SOURCE_ID])
-        self.assertEqual(facade.submitted_sources, [BING_SOURCE_ID])
-        candidate_check.assert_not_called()
-        self.assertTrue(facade.submitted_manual_source_refresh)
-
-    async def test_bing_only_request_reuses_saved_google_candidates(self):
-        app, _events, _client, facade, _client_factory = self.app(enabled=True)
-        facade.available_sources = frozenset({
-            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
-        })
-        facade.admission.policy.enabled_sources = facade.available_sources
-        facade.data_mode = "LIVE"
-        facade.normal_bing_live = True
-        facade.has_saved_google_candidates = lambda: True
-        async with app.router.lifespan_context(app):
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app),
-                base_url="https://trend-scout.example",
-            ) as browser:
-                response = await browser.post(
-                    "/api/v1/fetches",
-                    headers={
-                        "Origin": "https://trend-scout.example",
-                        "x-vercel-oidc-token": "synthetic-test-token",
-                        "Idempotency-Key": "vercel-bing-reuse-google-cache-0001",
-                    },
-                    json={"sources": [BING_SOURCE_ID]},
-                )
-
-        self.assertEqual(response.status_code, 202, response.text)
-        self.assertEqual(response.json()["requested_sources"], [BING_SOURCE_ID])
-        self.assertEqual(response.json()["sources"], [BING_SOURCE_ID])
-        self.assertEqual(facade.submitted_sources, [BING_SOURCE_ID])
-        self.assertTrue(facade.submitted_manual_source_refresh)
+        self.assertEqual([response.status_code for response in responses], [422, 422])
+        self.assertEqual(facade.submitted_keys, [])
 
     async def test_search_fetch_uses_platform_protection_without_browser_operator_token(self):
         app, _events, _client, facade, _client_factory = self.app(enabled=True)
@@ -1611,25 +1566,12 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_postgres_runtime_capabilities_separate_operation_from_acceptance(self):
         app, _events, _client, facade, _client_factory = self.app(enabled=True)
-        sources = {
-            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID,
-        }
+        sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
         facade.available_sources = frozenset(sources)
         facade.admission.policy.enabled_sources = facade.available_sources
         facade.firestore_shared_live = False
         facade.vercel_wikimedia_live = False
         facade.vercel_postgres_live = True
-        facade.normal_bing_live = True
-        facade.normal_youtube_live = True
-        facade.google_capabilities = {"bing_serp_verification": "LIVE_CONFIGURED"}
-        facade.youtube_capabilities = {
-            "approval_status": "APPROVED_FOR_VERCEL_POSTGRES_RUNTIME",
-            "live_status": "LIVE_CONFIGURED",
-            "configuration_status": "PRESENT",
-            "live_host_status": "VERCEL_POSTGRES_RUNTIME",
-            "runtime_mode": "VERCEL_OWNER_TRIGGERED",
-            "provider_quota_status": "UNKNOWN",
-        }
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
@@ -1643,17 +1585,9 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(response.json()["vercel_shared_live"])
         by_id = {source["source_id"]: source for source in response.json()["sources"]}
-        for source_id in (BING_SOURCE_ID, YOUTUBE_SOURCE_ID):
-            with self.subTest(source_id=source_id):
-                source = by_id[source_id]
-                self.assertTrue(source["enabled_for_current_operation"])
-                self.assertEqual(source["operational_readiness"], "AVAILABLE")
-                self.assertEqual(source["provider_quota_status"], "UNKNOWN")
-                self.assertEqual(source["production_readiness"], "NOT_APPROVED")
-        self.assertEqual(
-            by_id[YOUTUBE_SOURCE_ID]["approval_status"],
-            "APPROVED_FOR_VERCEL_POSTGRES_RUNTIME",
-        )
+        self.assertEqual(set(by_id), {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID})
+        self.assertNotIn(BING_SOURCE_ID, by_id)
+        self.assertNotIn(YOUTUBE_SOURCE_ID, by_id)
 
     async def test_existing_terminal_fetch_defers_collections_to_recovery_endpoint(self):
         app, events, _client, facade, _client_factory = self.app(enabled=True)
@@ -2047,7 +1981,7 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_expired_checkpoints_replay_only_retained_live_caches(self):
         app, events, _client, facade, _client_factory = self.app(enabled=True)
-        source_ids = [WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID]
+        source_ids = [WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID]
         facade.available_sources = frozenset(source_ids)
         facade.admission.policy.enabled_sources = facade.available_sources
         old_manifest = [
@@ -2055,10 +1989,6 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
              "delivery_state": "FRESH", "coverage": {}},
             {"source_id": GOOGLE_SOURCE_ID, "status": "UNAVAILABLE", "record_count": 0,
              "error_code": "NOT_YET_ELIGIBLE", "coverage": {}},
-            {"source_id": BING_SOURCE_ID, "status": "UNAVAILABLE", "record_count": 0,
-             "error_code": "NO_SAVED_CANDIDATE", "coverage": {}},
-            {"source_id": YOUTUBE_SOURCE_ID, "status": "PARTIAL", "record_count": 1,
-             "delivery_state": "FRESH", "coverage": {}},
         ]
         facade.history = lambda limit=20: [{
             **facade._history_item(), "source_manifest": old_manifest,
@@ -2086,13 +2016,6 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
                 "source_id": WIKIMEDIA_SOURCE_ID, "status": "SUCCESS", "data_mode": "LIVE",
                 "delivery_state": "CACHED", "record_count": 1,
                 "records": [{"title": "retained Wikimedia cache"}],
-                "provider_request_count": 0,
-                "coverage": {"cached_provider_request_count": 1},
-            },
-            YOUTUBE_SOURCE_ID: {
-                "source_id": YOUTUBE_SOURCE_ID, "status": "PARTIAL", "data_mode": "LIVE",
-                "delivery_state": "STALE_CACHE", "record_count": 1,
-                "records": [{"video_id": "retained YouTube cache"}],
                 "provider_request_count": 0,
                 "coverage": {"cached_provider_request_count": 1},
             },
@@ -2137,9 +2060,7 @@ class VercelSharedLiveFetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restored[WIKIMEDIA_SOURCE_ID]["records"][0]["title"],
                          "retained Wikimedia cache")
         self.assertEqual(restored[WIKIMEDIA_SOURCE_ID]["delivery_state"], "CACHED")
-        self.assertEqual(restored[YOUTUBE_SOURCE_ID]["delivery_state"], "STALE_CACHE")
         self.assertEqual(restored[GOOGLE_SOURCE_ID]["error_code"], "NOT_YET_ELIGIBLE")
-        self.assertEqual(restored[BING_SOURCE_ID]["error_code"], "NO_SAVED_CANDIDATE")
         self.assertTrue(all(source["data_mode"] == "LIVE" for source in restored.values()))
         self.assertNotIn("worker_finished", events)
         self.assertLess(events.index("collections_processed"), events.index("snapshot_saved"))

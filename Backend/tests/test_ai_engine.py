@@ -1645,20 +1645,15 @@ class AIServiceTests(unittest.TestCase):
         self.assertIn("youtube_video_search", capabilities["source_policy"]["restricted_sources"])
         self.assertNotIn("api_key", capabilities)
 
-    def test_public_serp_transfer_is_recommendation_only(self):
+    def test_google_and_bing_source_transfer_is_denied_for_both_ai_tasks(self):
         classification_sources = eligible_source_ids(PUBLIC_DATA, task="classification")
         recommendation_sources = eligible_source_ids(PUBLIC_DATA, task="recommendation")
         self.assertEqual(classification_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
-        self.assertEqual(recommendation_sources, frozenset({
-            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID,
-        }))
+        self.assertEqual(recommendation_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
         self.assertNotIn(YOUTUBE_SOURCE_ID, recommendation_sources)
         self.assertFalse(public_input_fields({GOOGLE_SOURCE_ID}, task="classification"))
-        recommendation_fields = public_input_fields(
-            {GOOGLE_SOURCE_ID, BING_SOURCE_ID}, task="recommendation",
-        )
-        self.assertIn("source_evidence_profile", recommendation_fields)
-        self.assertNotIn("measured_trend_signals", recommendation_fields)
+        self.assertFalse(public_input_fields({GOOGLE_SOURCE_ID}, task="recommendation"))
+        self.assertFalse(public_input_fields({BING_SOURCE_ID}, task="recommendation"))
 
         projected = project_public_data_payload({
             "keyword_id": "k-1", "keyword": "coffee",
@@ -1673,11 +1668,9 @@ class AIServiceTests(unittest.TestCase):
                 }],
             }],
         }, {GOOGLE_SOURCE_ID}, task="recommendation")
-        self.assertNotIn("measured_trend_signals", projected)
-        self.assertNotIn("raw_snippet", repr(projected))
-        self.assertIn("organic_result_position", repr(projected))
+        self.assertEqual(projected, {})
 
-    def test_serp_source_grants_do_not_expand_classification_runtime(self):
+    def test_google_and_bing_environment_grants_do_not_override_registry_denial(self):
         configured = AIConfig(
             enabled=True, collection_model=MODEL_ID, recommendation_model=MODEL_ID,
             allowed_sources=frozenset({WIKIMEDIA_SOURCE_ID}),
@@ -1691,13 +1684,11 @@ class AIServiceTests(unittest.TestCase):
         service = AIService(MemoryAtomicState(), config=configured, provider=FakeProvider(),
                             utcnow=lambda: NOW)
         self.assertEqual(service._allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
-        self.assertEqual(service._allowed_recommendation_sources, frozenset({
-            GOOGLE_SOURCE_ID, BING_SOURCE_ID,
-        }))
+        self.assertEqual(service._allowed_recommendation_sources, frozenset())
         self.assertFalse(service._source_allowed_for_item({
             "source": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
         }))
-        self.assertTrue(service._source_allowed_for_item({
+        self.assertFalse(service._source_allowed_for_item({
             "source": GOOGLE_SOURCE_ID, "data_mode": "LIVE",
         }, task="recommendation"))
 
@@ -1713,16 +1704,15 @@ class AIServiceTests(unittest.TestCase):
             "TRENDSCOUT_AI_RECOMMENDATION_TRANSFER_APPROVED_SOURCES": (
                 f"{WIKIMEDIA_SOURCE_ID},{GOOGLE_SOURCE_ID},{BING_SOURCE_ID}"
             ),
-            "TRENDSCOUT_AI_COLLECTION_MODEL": MODEL_ID,
             "GROQ_API_KEY": "present",
         })
         service = AIService(MemoryAtomicState(), config=configured, provider=FakeProvider(),
                             utcnow=lambda: NOW)
         self.assertEqual(service._allowed_sources, frozenset({WIKIMEDIA_SOURCE_ID}))
         self.assertEqual(service._allowed_recommendation_sources, frozenset({
-            WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID,
+            WIKIMEDIA_SOURCE_ID,
         }))
-        self.assertTrue(service._source_allowed_for_item({
+        self.assertFalse(service._source_allowed_for_item({
             "source": BING_SOURCE_ID, "data_mode": "LIVE",
         }, task="recommendation"))
 
@@ -1733,7 +1723,6 @@ class AIServiceTests(unittest.TestCase):
             "TRENDSCOUT_AI_TRANSFER_APPROVED_SOURCES": WIKIMEDIA_SOURCE_ID,
             "TRENDSCOUT_AI_RECOMMENDATION_ALLOWED_SOURCES": GOOGLE_SOURCE_ID,
             "TRENDSCOUT_AI_RECOMMENDATION_TRANSFER_APPROVED_SOURCES": "",
-            "TRENDSCOUT_AI_COLLECTION_MODEL": MODEL_ID,
             "GROQ_API_KEY": "present",
         })
         denied = AIService(MemoryAtomicState(), config=denied_config,
@@ -1800,19 +1789,21 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(service.capabilities()["application_budget"]["minute_used"],
                          55)
 
-    def test_obsolete_internal_quota_environment_does_not_gate_provider_usage(self):
+    def test_fixed_models_ignore_model_env_and_obsolete_quota_flags(self):
         configured = AIConfig.from_environment({
             "TRENDSCOUT_AI_ENABLED": "true",
             "TRENDSCOUT_AI_BOUNDED_UNKNOWN_QUOTA": "true",
             "TRENDSCOUT_AI_DATA_PROFILE": PUBLIC_DATA,
             "TRENDSCOUT_AI_ALLOWED_SOURCES": WIKIMEDIA_SOURCE_ID,
             "TRENDSCOUT_AI_TRANSFER_APPROVED_SOURCES": WIKIMEDIA_SOURCE_ID,
-            "TRENDSCOUT_AI_COLLECTION_MODEL": MODEL_ID,
-            "TRENDSCOUT_AI_RECOMMENDATION_MODEL": MODEL_ID,
+            "TRENDSCOUT_AI_COLLECTION_MODEL": "unapproved/model",
+            "TRENDSCOUT_AI_RECOMMENDATION_MODEL": "unapproved/model",
             "GROQ_API_KEY": "present",
         })
         self.assertIsNone(configured.config_error)
         self.assertEqual(configured.collection_model, MODEL_ID)
+        self.assertEqual(configured.recommendation_model, MODEL_ID)
+        self.assertEqual(configured.fallback_collection_model, "@cf/openai/gpt-oss-20b")
         self.assertTrue(configured.api_key_present)
 
     def test_exact_cross_source_keyword_is_one_prompt_group_and_fans_out_durable_ids(self):
@@ -1840,12 +1831,12 @@ class AIServiceTests(unittest.TestCase):
         self.assertLess(len(provider.calls[0]["messages"][1]["content"].encode("utf-8")), 48_000)
         self.assertNotIn("source_specific_results", repr(payload))
         group = next(item for item in payload["keywords"]
-                     if set(item["source_ids"]) == {WIKIMEDIA_SOURCE_ID, "google_web_serp"})
+                     if set(item["source_ids"]) == {WIKIMEDIA_SOURCE_ID})
         self.assertNotIn("durable_keyword_ids", group)
-        self.assertEqual(set(group["source_ids"]), {WIKIMEDIA_SOURCE_ID, "google_web_serp"})
+        self.assertEqual(set(group["source_ids"]), {WIKIMEDIA_SOURCE_ID})
         self.assertEqual(group["categories"], ["food"])
         self.assertEqual({item["keyword_id"] for item in result["assigned"]},
-                         {"wiki-cafe", "google-cafe", "wiki-cafe-different"})
+                         {"wiki-cafe", "wiki-cafe-different"})
 
     def test_same_phrase_with_distinct_entity_identities_stays_separate(self):
         groups = group_keyword_records([
@@ -1871,7 +1862,6 @@ class AIServiceTests(unittest.TestCase):
         configured = AIConfig.from_environment({
             "TRENDSCOUT_AI_ENABLED": "true",
             "TRENDSCOUT_AI_ALLOWED_SOURCES": WIKIMEDIA_SOURCE_ID,
-            "TRENDSCOUT_AI_COLLECTION_MODEL": MODEL_ID,
             "GROQ_API_KEY": "present",
         })
         self.assertEqual(configured.transfer_approved_sources, frozenset())
@@ -1887,7 +1877,6 @@ class AIServiceTests(unittest.TestCase):
             "TRENDSCOUT_AI_ENABLED": "true",
             "TRENDSCOUT_AI_ALLOWED_SOURCES": WIKIMEDIA_SOURCE_ID,
             "TRENDSCOUT_AI_TRANSFER_APPROVED_SOURCES": WIKIMEDIA_SOURCE_ID,
-            "TRENDSCOUT_AI_COLLECTION_MODEL": MODEL_ID,
             "GROQ_API_KEY": "present",
         })
         self.assertEqual(AIService(MemoryAtomicState(), config=approved,
@@ -1898,10 +1887,9 @@ class AIServiceTests(unittest.TestCase):
         configured = AIConfig.from_environment({
             "TRENDSCOUT_AI_DATA_PROFILE": "STRICT_PRIVATE",
             "TRENDSCOUT_AI_ALLOWED_SOURCES": (
-                WIKIMEDIA_SOURCE_ID + ",google_web_serp,bing_web_serp,youtube_video_search"),
+                WIKIMEDIA_SOURCE_ID + ",google_trends_bulk"),
             "TRENDSCOUT_AI_TRANSFER_APPROVED_SOURCES": (
-                WIKIMEDIA_SOURCE_ID + ",google_web_serp,bing_web_serp,youtube_video_search"),
-            "TRENDSCOUT_AI_COLLECTION_MODEL": MODEL_ID,
+                WIKIMEDIA_SOURCE_ID),
             "GROQ_API_KEY": "present",
         })
         service = AIService(MemoryAtomicState(), config=configured,
@@ -1909,7 +1897,8 @@ class AIServiceTests(unittest.TestCase):
         self.assertTrue(service._source_allowed_for_item({
             "source": WIKIMEDIA_SOURCE_ID, "data_mode": "LIVE",
         }))
-        for source_id in ("google_web_serp", "bing_web_serp", "youtube_video_search"):
+        for source_id in ("google_trends_bulk", "google_web_serp", "bing_web_serp",
+                          "youtube_video_search"):
             self.assertFalse(service._source_allowed_for_item({
                 "source": source_id, "data_mode": "LIVE",
             }))
@@ -2286,7 +2275,7 @@ class AIServiceTests(unittest.TestCase):
             "TRENDSCOUT_AI_ENABLED": "true", "TRENDSCOUT_AI_ALLOWED_SOURCES":
                 WIKIMEDIA_SOURCE_ID + "," + YOUTUBE_SOURCE_ID,
             "TRENDSCOUT_AI_TRANSFER_APPROVED_SOURCES": WIKIMEDIA_SOURCE_ID,
-            "TRENDSCOUT_AI_COLLECTION_MODEL": MODEL_ID, "GROQ_API_KEY": "present",
+            "GROQ_API_KEY": "present",
         })
         self.assertIsNone(configured.config_error)
         self.assertIn(YOUTUBE_SOURCE_ID, configured.allowed_sources)
@@ -2614,7 +2603,7 @@ class AIServiceTests(unittest.TestCase):
         state = service._transact(lambda current: (current, current))
         self.assertEqual(state["recommendations"][digest]["value"]["lineage"], cached["lineage"])
 
-    def test_recommendation_groups_cross_source_records_and_returns_durable_ids(self):
+    def test_recommendation_fails_closed_when_group_contains_unapproved_google_source(self):
         provider = FakeProvider([recommendation_response])
         sources = {WIKIMEDIA_SOURCE_ID, "google_web_serp"}
         service = AIService(MemoryAtomicState(), config=config(sources=sources),
@@ -2626,15 +2615,13 @@ class AIServiceTests(unittest.TestCase):
             {"id": "google-cafe", "keyword": "cafe\u0301 & tea", "normalized": "cafe\u0301 & tea",
              "source": "google_web_serp", "data_mode": "SYNTHETIC"},
         ])
-        result = service.recommend(
-            store, ["wiki-cafe", "google-cafe"], idempotency_key="recommend-cross-source",
-        )
-        self.assertEqual(result["status"], "COMPLETED")
-        payload = json.loads(provider.calls[0]["messages"][1]["content"])["keywords"]
-        self.assertEqual(len(payload), 1)
-        self.assertEqual(set(payload[0]["durable_keyword_ids"]), {"wiki-cafe", "google-cafe"})
-        self.assertEqual(set(result["recommendations"][0]["related_keyword_ids"]),
-                         {"wiki-cafe", "google-cafe"})
+        with self.assertRaises(AIExecutionError) as denied:
+            service.recommend(
+                store, ["wiki-cafe", "google-cafe"],
+                idempotency_key="recommend-cross-source",
+            )
+        self.assertEqual(denied.exception.code, "AI_POLICY_DENIED")
+        self.assertEqual(provider.calls, [])
 
     def test_recommendation_drops_google_trends_before_model_eligibility(self):
         sources = frozenset({WIKIMEDIA_SOURCE_ID, "google_web_serp"})
@@ -2681,20 +2668,13 @@ class AIServiceTests(unittest.TestCase):
         service = AIService(MemoryAtomicState(), config=ai_config,
                             provider=provider, utcnow=lambda: NOW)
 
-        result = service.recommend(
-            store, [product_id, film_id], idempotency_key="recommend-google-trends-denied",
-        )
-
-        self.assertEqual(result["status"], "COMPLETED")
-        self.assertEqual(result["recommendations"], [])
+        with self.assertRaises(AIExecutionError) as denied:
+            service.recommend(
+                store, [product_id, film_id],
+                idempotency_key="recommend-google-trends-denied",
+            )
+        self.assertEqual(denied.exception.code, "AI_POLICY_DENIED")
         self.assertEqual(provider.calls, [])
-        assessments = {item["keyword_id"]: item for item in result["candidate_assessments"]}
-        self.assertEqual(assessments[product_id]["status"], "POTENTIAL_PRODUCT_CATEGORY")
-        self.assertFalse(assessments[product_id]["policy_valid_evidence"])
-        self.assertFalse(assessments[product_id]["product_analysis_eligible"])
-        self.assertEqual(assessments[product_id]["analysis_reason_code"],
-                         "NO_POLICY_VALID_PRODUCT_ANALYSIS_EVIDENCE")
-        self.assertEqual(assessments[film_id]["status"], "NOT_PRODUCT_CANDIDATE")
 
     def test_recommendation_rejects_unknown_evidence_and_unapproved_sources(self):
         def unknown_evidence_response(messages):

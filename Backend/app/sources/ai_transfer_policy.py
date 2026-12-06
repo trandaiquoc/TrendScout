@@ -18,8 +18,8 @@ from app.sources.catalog import (
     YOUTUBE_SOURCE_ID,
 )
 
-AI_TRANSFER_POLICY_VERSION = "ai-transfer-policy-2026-12-04-v1"
-AI_RECOMMENDATION_TRANSFER_POLICY_VERSION = "ai-recommendation-transfer-policy-2026-12-05-v1"
+AI_TRANSFER_POLICY_VERSION = "ai-transfer-policy-2026-12-06-v2"
+AI_RECOMMENDATION_TRANSFER_POLICY_VERSION = "ai-recommendation-transfer-policy-2026-12-06-v2"
 
 
 @dataclass(frozen=True)
@@ -51,12 +51,6 @@ _PUBLIC_RECOMMENDATION_FIELDS = frozenset({
     "measured_trend_signals", "source_evidence_profile", "market_relevance",
     "multi_source_corroboration", "insufficient_evidence", "limitations", "evidence_ids",
     "evidence_coverage", "evidence_expiry", "product_research_hypothesis",
-})
-_SERP_RECOMMENDATION_FIELDS = frozenset({
-    "keyword_id", "durable_keyword_ids", "canonical_keyword_identity", "keyword",
-    "data_mode", "source_ids", "source_records", "source_evidence_profile",
-    "limitations", "evidence_ids", "evidence_coverage", "evidence_expiry",
-    "product_research_hypothesis",
 })
 _CHILD_FIELDS = MappingProxyType({
     "source_records": frozenset({
@@ -155,41 +149,41 @@ _POLICIES = (
     AITransferPolicy(
         source_id=GOOGLE_SOURCE_ID,
         public_data_allowed=False,
-        recommendation_public_data_allowed=True,
+        recommendation_public_data_allowed=False,
         strict_private_allowed=False,
         synthetic_demo_allowed=True,
         classification_fields=frozenset(),
-        recommendation_fields=_SERP_RECOMMENDATION_FIELDS,
+        recommendation_fields=frozenset(),
         child_fields=_CHILD_FIELDS,
-        retention="SerpApi states search data is retained for 31 days. TrendScout evidence retention remains capped at 7 days.",
-        provider_use="TrendScout owner authorized normalized SERP evidence for AI Product Analysis only. Search-engine rights for downstream AI transfer are not established by SerpApi's terms; keep payloads minimal and review provider/source terms.",
-        attribution="Preserve SerpApi and Google source IDs, result URLs, and retrieval lineage for traceability.",
+        retention="TrendScout evidence retention is capped at 7 days; provider terms require separate review.",
+        provider_use="AI transfer denied until rights for Google Trends, RSS, and any search data are documented.",
+        attribution="Preserve source identity and retrieval lineage for traceability.",
         references=(
+            "https://support.google.com/trends/answer/4365533?hl=en",
             "https://policies.google.com/terms?hl=en-US",
             "https://serpapi.com/legal",
         ),
         restrictions=(
-            "AI transfer is allowed only for Product Analysis, not classification or other AI tasks.",
-            "Google Search and Google Trends share this source ID; Google Trends is not eligible under this grant.",
-            "Do not transfer raw result pages, snippets, credentials, or unrelated user context.",
+            "Google Trends, RSS and historical score evidence are not approved for AI transfer.",
+            "Do not transfer raw provider data, credentials, or unrelated user context.",
         ),
     ),
     AITransferPolicy(
         source_id=BING_SOURCE_ID,
         public_data_allowed=False,
-        recommendation_public_data_allowed=True,
+        recommendation_public_data_allowed=False,
         strict_private_allowed=False,
         synthetic_demo_allowed=True,
         classification_fields=frozenset(),
-        recommendation_fields=_SERP_RECOMMENDATION_FIELDS,
+        recommendation_fields=frozenset(),
         child_fields=_CHILD_FIELDS,
-        retention="SerpApi states search data is retained for 31 days. TrendScout evidence retention remains capped at 7 days.",
-        provider_use="TrendScout owner authorized normalized SERP evidence for AI Product Analysis only. Search-engine rights for downstream AI transfer are not established by SerpApi's terms; keep payloads minimal and review provider/source terms.",
-        attribution="Preserve SerpApi and Bing source IDs, result URLs, and retrieval lineage for traceability.",
-        references=("https://serpapi.com/legal",),
+        retention="TrendScout evidence retention is capped at 7 days; provider terms require separate review.",
+        provider_use="AI transfer denied for legacy Bing SERP evidence and future Bing Webmaster data.",
+        attribution="Preserve source identity and retrieval lineage for traceability.",
+        references=("https://learn.microsoft.com/en-us/bingwebmaster/",),
         restrictions=(
-            "AI transfer is allowed only for Product Analysis, not classification or other AI tasks.",
-            "Do not transfer raw result pages, snippets, credentials, or unrelated user context.",
+            "Site-specific impressions are not platform-wide statistics or a market-popularity signal.",
+            "Do not transfer Bing data to AI until an explicit source right is documented.",
         ),
     ),
     AITransferPolicy(
@@ -266,26 +260,10 @@ def eligible_source_ids(profile: str, *, task: str = "classification") -> frozen
 
 
 def recommendation_evidence_allowed(source_id: str, query_scope: object) -> bool:
-    """Apply recommendation-only platform restrictions to shared source IDs.
-
-    Google Search and Google Trends currently share GOOGLE_SOURCE_ID. The
-    Product Analysis grant covers normalized Google Search SERP evidence only;
-    Google Trends evidence must fail closed even when that source ID is enabled.
-    """
-    if source_id != GOOGLE_SOURCE_ID:
-        return True
-    if not isinstance(query_scope, Mapping):
+    """Keep Google and Bing source transfer disabled until approval is explicit."""
+    if source_id in {GOOGLE_SOURCE_ID, BING_SOURCE_ID}:
         return False
-    provider_id = query_scope.get("provider_id")
-    data_source = query_scope.get("data_source")
-    if isinstance(data_source, str) and data_source.strip().upper() != "GOOGLE_SEARCH":
-        return False
-    plan_id = query_scope.get("plan_id")
-    discovery_mode = query_scope.get("discovery_mode")
-    if any(isinstance(value, str) and "trend" in value.strip().casefold()
-           for value in (plan_id, discovery_mode)):
-        return False
-    return provider_id == "serpapi_google"
+    return source_id in AI_TRANSFER_POLICIES and isinstance(query_scope, Mapping)
 
 
 def public_input_fields(source_ids, *, task: str) -> frozenset[str]:

@@ -1164,50 +1164,6 @@
       "revalidation_note_key": "sources.review.wikimedia_pageviews"
     },
     {
-      "source_id": "google_serp",
-      "category": "D. News, technology, open data và search",
-      "display_name": "Google Search",
-      "research_status": "LOCKED_RESEARCH_CANDIDATE",
-      "runtime_adapter": false,
-      "approval_status": "NOT_APPROVED",
-      "source_reference": "R; [SerpApi Google](https://serpapi.com/search-api), shared account với Bing; rank không là volume.",
-      "revalidated_on": "2026-11-14",
-      "revalidation_note": "This candidate shares the SerpApi provider with Bing. Pricing and search limits vary by plan; check current terms before any purchase. Account quota, usage rights, and approval are unverified.",
-      "revalidation_links": [
-        {
-          "label": "Google Search API",
-          "url": "https://serpapi.com/search-api"
-        },
-        {
-          "label": "Current pricing",
-          "url": "https://serpapi.com/pricing"
-        }
-      ],
-      "revalidation_note_key": "sources.review.google_serp"
-    },
-    {
-      "source_id": "bing_serp",
-      "category": "D. News, technology, open data và search",
-      "display_name": "Bing Search",
-      "research_status": "LOCKED_RESEARCH_CANDIDATE",
-      "runtime_adapter": false,
-      "approval_status": "NOT_APPROVED",
-      "source_reference": "R; [SerpApi Bing](https://serpapi.com/bing-search-api); không dùng API Bing Search cũ của Microsoft.",
-      "revalidated_on": "2026-11-14",
-      "revalidation_note": "This candidate shares the SerpApi provider with Google. Pricing and search limits vary by plan; check current terms before any purchase. Account quota, usage rights, and approval are unverified.",
-      "revalidation_links": [
-        {
-          "label": "Bing Search API",
-          "url": "https://serpapi.com/bing-search-api"
-        },
-        {
-          "label": "Current pricing",
-          "url": "https://serpapi.com/pricing"
-        }
-      ],
-      "revalidation_note_key": "sources.review.bing_serp"
-    },
-    {
       "source_id": "newsapi",
       "category": "D. News, technology, open data và search",
       "display_name": "News API",

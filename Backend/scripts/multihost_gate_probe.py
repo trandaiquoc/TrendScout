@@ -32,7 +32,7 @@ from app.jobs.multihost_probe import register_host
 from app.jobs.public_admission import AdmissionDenied, AdmissionPolicy, PoolLimit, PublicAdmission
 from app.jobs.source_checkpoints import CheckpointGrant
 from app.jobs.worker_runner import DistributedWorkerRunner
-from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID
+from app.sources.catalog import GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.storage.firestore_atomic_state import FirestoreAtomicStateStore
 
@@ -121,8 +121,11 @@ def _admission(store, run_id):
 
 def _quota_policy():
     return AdmissionPolicy(
-        enabled_sources=frozenset({GOOGLE_SOURCE_ID, BING_SOURCE_ID}),
-        pools={"serpapi": PoolLimit(1, 1, 1, 1, 1, max_inflight=2)},
+        enabled_sources=frozenset({GOOGLE_SOURCE_ID}),
+        pools={
+            "serpapi": PoolLimit(1, 1, 1, 1, 1, max_inflight=2),
+            "google_rss": PoolLimit(1, 1, 1, 1, 1, max_inflight=2),
+        },
         plan_fingerprint=DEFAULT_QUERY_PLAN.fingerprint,
         max_starts_per_window=5, window_seconds=3600, cooldown_seconds=0,
         lease_seconds=300, max_attempts=1, max_job_seconds=600,
@@ -199,11 +202,11 @@ def reserve_quota_probe(store, *, run_id, job_id, fence, host_id, machine_finger
     )
     admission = _quota_admission(store, run_id)
     attempt_id = f"d5-mh-quota-{run_id}-{host_id}"
-    source_id = GOOGLE_SOURCE_ID if host_id == expected_hosts[0] else BING_SOURCE_ID
+    source_id = GOOGLE_SOURCE_ID
     try:
         result = admission.reserve_attempt(
             job_id, "quota-probe-owner", fence, source_id=source_id,
-            attempt_id=attempt_id, now=now or _now(),
+            attempt_id=attempt_id, now=now or _now(), pool_name="google_rss",
         )
         status = result
     except AdmissionDenied as exc:
@@ -247,8 +250,8 @@ def inspect_quota_probe(store, run_id, job_id):
             created = datetime.fromisoformat(job["created_at"])
         except (KeyError, TypeError, ValueError):
             return state, None
-        daily_key = f"serpapi:day:{created.astimezone(timezone.utc):%Y-%m-%d}"
-        monthly_key = f"serpapi:month:{created.astimezone(timezone.utc):%Y-%m}"
+        daily_key = f"google_rss:day:{created.astimezone(timezone.utc):%Y-%m-%d}"
+        monthly_key = f"google_rss:month:{created.astimezone(timezone.utc):%Y-%m}"
         quota = state.get("quota", {})
         if not isinstance(quota, dict):
             return state, None

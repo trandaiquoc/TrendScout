@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Terms of Service for the TrendScout demonstration.">
   <link rel="canonical" href="https://trend-scout-mu.vercel.app/dashboard/terms.html">
-  <title>Terms of Service ? TrendScout</title>
+  <title>Terms of Service - TrendScout</title>
   <link rel="stylesheet" href="policy.css">
 </head>
 <body>
@@ -15,58 +15,52 @@
   </header>
   <main>
     <h1>Terms of Service</h1>
-    <p class="intro">These Terms govern use of the TrendScout demonstration at <a href="https://trend-scout-mu.vercel.app/dashboard/">https://trend-scout-mu.vercel.app/dashboard/</a>. The service is an exploratory demo, not a production analytics or recommendation service.</p>
-
+    <p class="intro">These Terms govern the exploratory TrendScout demonstration at <a href="https://trend-scout-mu.vercel.app/dashboard/">trend-scout-mu.vercel.app</a>. It is not a production market-research, sales-forecasting or investment service.</p>
     <dl class="policy-facts">
       <div><dt>Operator</dt><dd>Trần Đại Quốc</dd></div>
       <div><dt>Contact</dt><dd><a href="mailto:tdquoc02@gmail.com">tdquoc02@gmail.com</a></dd></div>
-      <div><dt>Effective date</dt><dd>2026-11-12</dd></div>
+      <div><dt>Effective date</dt><dd>2026-12-06</dd></div>
     </dl>
 
     <section>
       <h2>1. Demonstration service</h2>
-      <p>TrendScout helps users inspect candidate keywords and their source evidence. The hosted Vercel dashboard stores Shared LIVE Fetch and Collections data through the existing Firestore database; the older process-backed run-creation route is not used by Vercel Functions. A Fetch can run only for sources enabled by the operator and when the shared Firestore quota policy is valid. The current demo can select Wikimedia Pageviews, Google Trends/Search, Bing Search, and YouTube Search. Selecting Bing also runs the Google candidate step first; a fresh shared Google cache avoids another Google provider request. Publishing these static policy pages does not itself enable a provider or Fetch feature.</p>
-      <p>The demonstration may be unavailable, incomplete, changed, or discontinued. It has no user accounts and may use synthetic fixtures in offline mode.</p>
+      <p>TrendScout collects selected source evidence, applies explainable source-specific analysis, organizes keywords and may generate evidence-linked product hypotheses. Fetch is user-triggered and server policy controls source availability. Production LIVE persistence uses PostgreSQL. This service may be unavailable, incomplete, changed or discontinued.</p>
     </section>
 
     <section>
       <h2>2. Permitted use</h2>
-      <p>Use TrendScout lawfully and for evaluation. Do not bypass source approvals, consent checks, rate limits, retention controls, or other access protections. Do not disrupt a provider or service, or use source queries to collect personal information.</p>
-      <p>When a source is enabled, select only the sources you intend to fetch. Use the resulting data in accordance with applicable provider terms and do not treat provider content as unrestricted or as a standalone dataset.</p>
+      <p>Use the service lawfully and for evaluation. Do not bypass source approvals, quota controls, retention rules, access protections or provider restrictions. Do not use the service to collect personal information or disrupt a provider.</p>
+      <p>Use provider evidence in accordance with the provider's terms. Public access does not make provider data unrestricted or establish rights to redistribute it as a standalone dataset.</p>
     </section>
 
     <section>
-      <h2>3. Source evidence and limitations</h2>
-      <p>TrendScout displays provider-reported records, collection times, query scope, and application-generated summaries. Search-result position is not search volume, popularity, purchase intent, or proof of a trend. A US region or language filter does not prove that creators, authors, viewers, or readers are located in the United States.</p>
-      <p>Keyword candidates and any future indicators depend on the selected provider, its coverage, the sample, observation window, and the application's methods. They are exploratory evidence only. TrendScout does not guarantee accuracy, availability, future demand, or US market demand; do not rely on it as the sole basis for business, purchasing, or investment decisions.</p>
-      <p>YouTube records are currently excluded from keyword extraction, trend scoring, and product recommendations.</p>
+      <h2>3. Evidence and limitations</h2>
+      <p>Google Trends scores are relative interest indexes, not search-volume counts. RSS traffic buckets, provider rank, growth and Wikimedia pageviews are distinct measurements. Missing or censored observations are not zero. A US report scope does not establish US authorship, readership, viewership, purchase intent or demand.</p>
+      <p>Hot/Trend scores describe source-specific signals and do not establish commercial opportunity. Product recommendations are hypotheses and may be unavailable when evidence is insufficient. TrendScout does not guarantee accuracy, future demand, provider coverage, or any business outcome; do not rely on it as the sole basis for a business or investment decision.</p>
     </section>
 
     <section>
-      <h2>4. YouTube API Services</h2>
-      <p>YouTube access remains separately disabled unless the operator enables a supported runtime and satisfies its source approval and consent requirements. Before using a TrendScout feature that accesses YouTube API Services, you must accept the exact current TrendScout Privacy Policy and these Terms in the application.</p>
-      <p>When you use a TrendScout YouTube feature, you agree to the applicable <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a> and <a href="https://developers.google.com/youtube/terms/developer-policies/">YouTube Developer Policies</a>. Review the <a href="https://policies.google.com/privacy">Google Privacy Policy</a> and TrendScout <a href="https://trend-scout-mu.vercel.app/dashboard/privacy.html">Privacy Policy</a>.</p>
+      <h2>4. AI processing</h2>
+      <p>AI processing is limited by the server-side source-transfer policy and may be unavailable for a source. AI output does not replace measured metrics or algorithmic ranking. Do not submit credentials or confidential information through the service.</p>
     </section>
 
     <section>
       <h2>5. Data and deletion</h2>
-      <p>Provider information and browser storage are described in the <a href="https://trend-scout-mu.vercel.app/dashboard/privacy.html">Privacy Policy</a>. The operator-only deletion workflow applies only to supported TrendScout SQLite stores and verified requests. It does not delete information held by YouTube or another provider, browser local storage on your device, copies in backups, or external console logs.</p>
+      <p>Storage and retention practices are described in the <a href="https://trend-scout-mu.vercel.app/dashboard/privacy.html">Privacy Policy</a>. Provider observations are retained for up to seven days after collection when permitted. Requests to the operator do not delete information held by providers, the hosting platform or external backups.</p>
     </section>
 
     <section>
       <h2>6. Availability and changes</h2>
-      <p>No uptime, particular source coverage, trend accuracy, or long-term availability is promised. Do not treat a score, result rank, or sample as a guarantee of performance or commercial outcome.</p>
-      <p>When these Terms or the Privacy Policy materially change, the operator will update the published pages. A change affecting YouTube use requires an updated in-app policy version and renewed user acceptance before that feature is used.</p>
+      <p>No uptime, complete source coverage, trend accuracy or continuing availability is promised. The operator may change or discontinue the demonstration and will update the Privacy Policy when data practices materially change.</p>
     </section>
 
     <section>
       <h2>7. Governing law and disputes</h2>
-      <p>These Terms do not designate a governing-law jurisdiction or a separate dispute-resolution forum.</p>
-      <p>These Terms do not add a warranty, service-level, indemnity, or dispute-resolution commitment beyond the demonstration described here.</p>
+      <p>These Terms do not designate a governing-law jurisdiction or a separate dispute-resolution forum. They do not add an uptime, warranty, indemnity or service-level commitment.</p>
     </section>
 
     <footer>
-      <nav aria-label="Related documents"><a href="https://trend-scout-mu.vercel.app/dashboard/privacy.html">Privacy Policy</a> ? <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a> ? <a href="https://developers.google.com/youtube/terms/developer-policies/">YouTube Developer Policies</a></nav>
+      <nav aria-label="Related documents"><a href="https://trend-scout-mu.vercel.app/dashboard/privacy.html">Privacy Policy</a> · <a href="https://support.google.com/trends/answer/4365533">Google Trends data FAQ</a></nav>
     </footer>
   </main>
 </body>

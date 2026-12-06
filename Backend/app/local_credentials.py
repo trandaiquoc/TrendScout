@@ -13,8 +13,15 @@ from app.storage.local_file_security import (
     verify_private_file,
 )
 
-REFERENCES = frozenset({"YOUTUBE_API_KEY", "SERPAPI_API_KEY"})
+REFERENCES = frozenset({
+    "GOOGLE_BIGQUERY_CREDENTIALS_BASE64",
+    "GOOGLE_BIGQUERY_PROJECT_ID",
+})
 MAX_FILE_SIZE = 8192
+MAX_VALUE_LENGTHS = {
+    "GOOGLE_BIGQUERY_CREDENTIALS_BASE64": 7600,
+    "GOOGLE_BIGQUERY_PROJECT_ID": 256,
+}
 
 
 class InvalidCredentialConfig(ValueError):
@@ -85,7 +92,7 @@ class LocalCredentialProvider:
                             or value[-1] != value[0]):
                         raise InvalidCredentialConfig("Credential value format is invalid")
                     value = value[1:-1]
-                if value and (not 8 <= len(value) <= 256
+                if value and (not 8 <= len(value) <= MAX_VALUE_LENGTHS[name]
                               or any(ord(char) < 33 or ord(char) > 126 for char in value)):
                     raise InvalidCredentialConfig("Credential value format is invalid")
                 values[name] = value or None

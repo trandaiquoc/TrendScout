@@ -25,6 +25,7 @@ from app.retention.source_policy import (
 from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
+    LEGACY_GOOGLE_SERP_SOURCE_ID,
     SOURCE_CAPABILITIES,
     WIKIMEDIA_CONTEXT_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
@@ -208,7 +209,7 @@ def test_distinct_queries_keep_distinct_lineage_and_are_idempotent():
                for row in result["rows"])
 
 
-def test_bing_history_and_current_record_deduplicate_by_evidence_identity():
+def test_legacy_google_serp_lineage_remains_retention_traceable():
     verification = {
         "status": "VERIFIED",
         "provider_id": "serpapi_bing",
@@ -240,32 +241,60 @@ def test_bing_history_and_current_record_deduplicate_by_evidence_identity():
         "bing_verification_history": [verification],
     }
     result = build_source_evidence([{
-        "source_id": "google_web_serp",
+        "source_id": LEGACY_GOOGLE_SERP_SOURCE_ID,
         "status": "SUCCESS",
         "data_mode": "LIVE",
         "records": [google_record],
     }])
 
     bing_rows = [row for row in result["rows"] if row["source_id"] == BING_SOURCE_ID]
-    google_rows = [row for row in result["rows"] if row["source_id"] == "google_web_serp"]
-    assert len(google_rows) == 1
+    google_rows = [row for row in result["rows"]
+                   if row["source_id"] == LEGACY_GOOGLE_SERP_SOURCE_ID]
     assert len(bing_rows) == 1
-    expected_keyword = keyword_record(google_record, "google_web_serp", "LIVE")
-    assert bing_rows[0]["keyword_ids"] == (expected_keyword["id"],)
+    assert len(google_rows) == 1
+    assert google_rows[0]["source_display_name"] == "Google Search (historical SERP)"
     assert bing_rows[0]["query_scope"]["evidence_kind"] == "search_verification"
-    assert {tuple(entry["path"]) for entry in
-            bing_rows[0]["payload"]["retention_lineage"]["keyword_fields"]} == {
-        ("bing_verification_history", "0"), ("bing_verification",),
+
+
+def test_google_bulk_keyword_is_persisted_under_its_source_identity():
+    keyword = "portable solar generator"
+    identity = hashlib.sha256(keyword.encode("utf-8")).hexdigest()
+    raw = {
+        "source_id": GOOGLE_SOURCE_ID,
+        "data_source": "GOOGLE_TRENDS",
+        "canonical_keyword": keyword,
+        "canonical_keyword_identity": identity,
+        "provider_id": "google_trends_public_bigquery",
+        "transport_id": "bigquery_rest_and_trends_rss",
+        "source_url": "https://trends.google.com/trends/",
+        "fetched_at": "2026-11-26T12:00:00Z",
+        "refresh_date": "2026-11-26",
+        "observation_week": "2026-11-22",
+        "google_trends_datasets": {
+            "google_trends_top_terms": {
+                "historical_weekly_scores": [{
+                    "week": "2026-11-22", "mean_relative_interest": 25,
+                    "scored_dma_count": 180, "dma_count": 210,
+                }],
+                "current_dma_observations": [],
+            },
+        },
+        "trend_analyses": [],
+        "trend_clusters": [],
     }
-    assert google_rows[0]["payload"]["retention_lineage"]["keyword_fields"]
-    google_keyword = keyword_record(google_record, "google_web_serp", "LIVE")
-    persisted_fields = set(json.loads(google_keyword["evidence"]))
-    bing_fields = {"bing_verification", "bing_verification_history"}
-    assert persisted_fields - bing_fields <= {
-        entry["path"][0]
-        for entry in google_rows[0]["payload"]["retention_lineage"]["keyword_fields"]
-        if entry.get("column", "evidence") == "evidence" and entry["path"]
-    }
+
+    result = build_source_evidence([{
+        "source_id": GOOGLE_SOURCE_ID,
+        "status": "SUCCESS",
+        "data_mode": "LIVE",
+        "records": [raw],
+    }])
+
+    assert GOOGLE_SOURCE_ID == "google_trends_bulk"
+    assert result["untracked_record_count"] == 0
+    assert len(result["rows"]) == 1
+    assert result["rows"][0]["source_id"] == GOOGLE_SOURCE_ID
+    assert result["rows"][0]["query_scope"]["source_metric_name"] == "source_specific_trends"
 
 
 def test_collection_service_marks_missing_postgres_lineage_in_snapshot_quality():
@@ -331,10 +360,12 @@ def test_wikimedia_entity_context_is_indexed_as_provider_derived_lineage():
 
 def test_source_policy_registry_covers_catalog_and_keeps_the_stricter_deadline():
     catalog_source_ids = {item.source_id for item in SOURCE_CAPABILITIES}
-    assert catalog_source_ids == {
-        WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID, GOOGLE_SOURCE_ID, BING_SOURCE_ID,
-    }
-    for source_id in (*catalog_source_ids, WIKIMEDIA_CONTEXT_SOURCE_ID):
+    assert catalog_source_ids == {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
+    retained_source_ids = (
+        *catalog_source_ids, LEGACY_GOOGLE_SERP_SOURCE_ID, BING_SOURCE_ID,
+        YOUTUBE_SOURCE_ID, WIKIMEDIA_CONTEXT_SOURCE_ID,
+    )
+    for source_id in retained_source_ids:
         assert source_retention_policy(source_id).source_id == source_id
 
     collected = datetime(2026, 11, 26, 4, 0, tzinfo=timezone.utc)

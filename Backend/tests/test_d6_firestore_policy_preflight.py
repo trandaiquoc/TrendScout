@@ -14,13 +14,9 @@ from scripts.d6_firestore_policy_preflight import (
 
 
 class FirestorePolicyPreflightTests(unittest.TestCase):
-    def test_reports_target_and_recognized_previous_policy_without_ledger_values(self):
-        settings = GoogleLiveSettings(
-            bing_approved=True,
-            account_api_approved=True,
-        )
-        policies = _policies_for_preflight(settings)
-        previous = policies["previous_without_bing"]
+    def test_reports_current_and_recognized_legacy_policy_without_ledger_values(self):
+        policies = _policies_for_preflight(GoogleLiveSettings())
+        previous = policies["legacy_youtube_source"]
         previous_digest = PublicAdmission._policy_digest(previous)
         state = {
             "schema": 1,
@@ -37,8 +33,10 @@ class FirestorePolicyPreflightTests(unittest.TestCase):
         report = summarize_ledger(state, policies)
 
         self.assertEqual(report["state_key"], GOOGLE_STATE_KEY)
-        self.assertFalse(report["matches_windows2_current_policy"])
-        self.assertEqual(report["recognized_previous_policy_labels"], ["previous_without_bing"])
+        self.assertFalse(report["matches_current_policy"])
+        self.assertEqual(
+            report["recognized_previous_policy_labels"], ["legacy_youtube_source"]
+        )
         self.assertEqual(report["jobs_count"], 1)
         self.assertEqual(report["idempotency_keys_count"], 1)
         self.assertEqual(report["starts_count"], 1)
@@ -56,10 +54,10 @@ class FirestorePolicyPreflightTests(unittest.TestCase):
         )
 
         self.assertEqual(report["recognized_previous_policy_labels"], [])
-        self.assertFalse(report["matches_windows2_current_policy"])
+        self.assertFalse(report["matches_current_policy"])
         self.assertEqual(
-            report["windows2_current_policy_digest"],
-            PublicAdmission._policy_digest(policies["windows2_current"]),
+            report["current_policy_digest"],
+            PublicAdmission._policy_digest(policies["current_bulk_wikimedia"]),
         )
 
     def test_impersonation_failure_is_classified_without_leaking_error_detail(self):

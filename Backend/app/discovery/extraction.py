@@ -8,10 +8,10 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+from app.analysis.canonical_url import canonical_url
 from app.analysis.keyword_identity import canonical_keyword_digest, normalize_keyword_text
 from app.discovery.contracts import Candidate, Evidence, Observation, ProcessingGrant
 from app.sources.catalog import source_capability
-from app.sources.serpapi.normalization import canonical_url
 from app.taxonomy.registry import TAXONOMY_VERSION
 
 EXTRACTION_VERSION = "canonical-phrase-rules-v2"

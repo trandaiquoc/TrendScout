@@ -1,10 +1,13 @@
 """Versioned provider endpoints and capabilities; adapters remain source-specific."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 WIKIMEDIA_SOURCE_ID = "wikimedia_pageviews_top_per_country"
 YOUTUBE_SOURCE_ID = "youtube_video_search"
-GOOGLE_SOURCE_ID = "google_web_serp"
+LEGACY_GOOGLE_SERP_SOURCE_ID = "google_web_serp"
+# Fresh provider observations use a source identity that describes the bulk
+# Trends contract. Keep the former ID only for historical stored rows.
+GOOGLE_SOURCE_ID = "google_trends_bulk"
 BING_SOURCE_ID = "bing_web_serp"
 WIKIMEDIA_CONTEXT_SOURCE_ID = "wikimedia_entity_context"
 
@@ -45,7 +48,7 @@ class SourceCapability:
     policy_restricted_roles: tuple[str, ...] = ()
 
 
-SOURCE_CAPABILITIES = (
+_SOURCE_CATALOG = (
     SourceCapability(
         source_id=WIKIMEDIA_SOURCE_ID,
         display_name="Wikimedia Pageviews",
@@ -111,7 +114,7 @@ SOURCE_CAPABILITIES = (
             "TrendScout keyword extraction and derived metrics remain disabled; search results are source evidence only.",
             "US regionCode indicates viewability, not the residence of viewers or creators.",
         ),
-        credential_reference="YOUTUBE_API_KEY",
+        credential_reference=None,
         market="US regionCode filter; not author or viewer residence",
         language="en relevance filter",
         query_based=True,
@@ -127,39 +130,38 @@ SOURCE_CAPABILITIES = (
     ),
     SourceCapability(
         source_id=GOOGLE_SOURCE_ID,
-        display_name="Google Search",
+        display_name="Google Trends",
         icon="G",
-        provider_id="serpapi_google",
-        capability_version=1,
-        endpoint="https://serpapi.com/search.json",
-        method="GET",
-        readiness="PENDING_APPROVAL",
-        default_enabled=False,
-        adapter_status="IMPLEMENTED_OFFLINE_VERIFIED",
-        approval_status="PENDING_APPROVAL",
-        configuration_status="NOT_CONFIGURED",
+        provider_id="google_trends_public_bigquery",
+        capability_version=2,
+        endpoint="https://bigquery.googleapis.com/bigquery/v2/projects/{project}/queries",
+        method="POST",
+        readiness="IMPLEMENTED",
+        default_enabled=True,
+        adapter_status="IMPLEMENTED",
+        approval_status="PENDING_LIVE_ACCEPTANCE",
+        configuration_status="SERVER_SIDE_REQUIRED",
         live_verification_status="NOT_VERIFIED",
         local_live_verification_status="NOT_VERIFIED",
         production_readiness="NOT_APPROVED",
-        supported_data_modes=("SYNTHETIC", "LIVE"),
+        supported_data_modes=("LIVE",),
         known_limitations=(
-            "Offline mock transport only; live execution is not configured or enabled.",
-            "SERP position is not search volume or purchase demand.",
-            "Provider, terms, retention, and cost require approval.",
+            "BigQuery scores are relative interest indexes, not search volume or purchase intent.",
+            "Top and rising terms are censored per DMA; absence is not zero.",
+            "RSS is a limited current feed and has separate provider freshness.",
+            "DMA coverage and historical weeks vary by term; insufficient baselines stay unclassified.",
         ),
-        credential_reference="SERPAPI_API_KEY",
-        market="Google gl=us localization filter; not author or viewer residence",
-        language="Google hl=en interface/results filter",
-        query_based=True,
-        metric_name="result_rank",
-        metric_unit="ordinal result position",
-        metric_description="Position in the returned Google SERP sample",
-        capabilities=("query_search", "offset_pagination", "provider_sample"),
-        # Google Trends supplies an explicit canonical_keyword; SERP titles and
-        # snippets remain ineligible for extraction.
+        credential_reference="GOOGLE_BIGQUERY_CREDENTIALS_BASE64",
+        market="US DMA-scoped Google Trends signals; not proof of purchase demand",
+        language="en filter where provider supplies language",
+        query_based=False,
+        metric_name="relative_search_interest",
+        metric_unit="index_0_100",
+        metric_description="Provider relative interest index, kept separate from rank, growth and RSS traffic buckets",
+        capabilities=("bulk_snapshot", "weekly_history", "top_terms", "rising_terms", "dma_coverage", "limited_rss_feed"),
         keyword_extraction_modes=("DIRECT_KEYWORD",),
-        platform_id="google_search",
-        evidence_roles=("VERIFICATION",),
+        platform_id="google_trends",
+        evidence_roles=("TREND_SIGNAL",),
     ),
     SourceCapability(
         source_id=BING_SOURCE_ID,
@@ -183,7 +185,7 @@ SOURCE_CAPABILITIES = (
             "SERP position is not search volume or purchase demand.",
             "Provider, terms, retention, and cost require approval.",
         ),
-        credential_reference="SERPAPI_API_KEY",
+        credential_reference=None,
         market="Bing mkt=en-US localization filter; not author or viewer residence",
         language="en-US localization filter",
         query_based=True,
@@ -198,7 +200,61 @@ SOURCE_CAPABILITIES = (
     ),
 )
 
-_BY_SOURCE_ID = {item.source_id: item for item in SOURCE_CAPABILITIES}
+SOURCE_CAPABILITIES = tuple(
+    item for item in _SOURCE_CATALOG
+    if item.source_id in {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
+)
+
+_RETIRED_SOURCE_IDS = {LEGACY_GOOGLE_SERP_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID}
+_HISTORICAL_SOURCE_CAPABILITIES = tuple(
+    replace(
+        item,
+        readiness="RETIRED",
+        default_enabled=False,
+        adapter_status="RETIRED",
+        approval_status="RETIRED",
+        configuration_status="NOT_SUPPORTED",
+        live_verification_status="NOT_VERIFIED",
+        local_live_verification_status="NOT_VERIFIED",
+        production_readiness="NOT_APPROVED",
+        supported_data_modes=(),
+        known_limitations=(
+            "Legacy provider adapter is retired; this descriptor is retained only to read "
+            "historical source records.",
+            *item.known_limitations,
+        ),
+        credential_reference=None,
+    )
+    for item in _SOURCE_CATALOG if item.source_id in _RETIRED_SOURCE_IDS
+) + (replace(
+    next(item for item in _SOURCE_CATALOG if item.source_id == GOOGLE_SOURCE_ID),
+    source_id=LEGACY_GOOGLE_SERP_SOURCE_ID,
+    display_name="Google Search (historical SERP)",
+    provider_id="serpapi_google_legacy",
+    readiness="RETIRED",
+    default_enabled=False,
+    adapter_status="RETIRED",
+    approval_status="RETIRED",
+    configuration_status="NOT_SUPPORTED",
+    live_verification_status="NOT_VERIFIED",
+    local_live_verification_status="NOT_VERIFIED",
+    production_readiness="NOT_APPROVED",
+    endpoint="https://serpapi.com/search.json",
+    supported_data_modes=(),
+    known_limitations=("Legacy SERP records are historical evidence only.",),
+    credential_reference=None,
+    metric_name="result_rank",
+    metric_unit="ordinal result position",
+    metric_description="Position in the legacy Google SERP sample",
+    capabilities=("historical_records_only",),
+    keyword_extraction_modes=(),
+    platform_id="google_search_legacy",
+    evidence_roles=("HISTORICAL_ONLY",),
+),)
+_BY_SOURCE_ID = {
+    item.source_id: item
+    for item in (*SOURCE_CAPABILITIES, *_HISTORICAL_SOURCE_CAPABILITIES)
+}
 
 
 def source_capability(source_id: str) -> SourceCapability:

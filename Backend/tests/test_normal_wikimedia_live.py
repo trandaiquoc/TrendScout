@@ -25,8 +25,7 @@ from app.orchestration.normal_wikimedia_live_composition import _PersistentOneSe
 from app.scheduling.persistent import PersistentScheduleStore
 from app.settings import Settings
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID
-from app.sources.guarded_collector import CollectionLimits
-from app.sources.live_gateway import SourceApproval
+from app.sources.gateway_contracts import SourceApproval
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
 from app.sources.wikimedia.live_gateway import (
     WikimediaGatewayError,
@@ -117,11 +116,7 @@ class NormalWikimediaLiveTests(unittest.IsolatedAsyncioTestCase):
             source, "LIVE", POLICY_VERSION, now + timedelta(minutes=15), 600, True
         ) if source == WIKIMEDIA_SOURCE_ID else None
         self.handler = D5SourceHandlers(
-            query_collectors={"google_web_serp": None, "bing_web_serp": None,
-                              "youtube_video_search": None},
             wikimedia=self.gateway, plan=DEFAULT_QUERY_PLAN,
-            limits=CollectionLimits(max_queries=1, max_pages_per_query=1, max_requests=3,
-                max_retries_per_page=0, deadline_seconds=60, max_results=10),
             observation_date=lambda: self.day, shared_cache=self.cache,
             resolve_cache_grant=self.cache_grant, max_wikimedia_date_attempts=3,
             include_wikimedia_transport_metrics=True,

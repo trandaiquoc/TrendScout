@@ -19,10 +19,8 @@ from d6_wikimedia_synthetic_support import (
 
 from app.discovery.source_results import discover_fetch_results
 from app.sources.catalog import (
-    BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
-    YOUTUBE_SOURCE_ID,
 )
 from app.sources.wikimedia.adapter import _parse
 
@@ -118,7 +116,7 @@ class WikimediaSyntheticEndToEndTests(unittest.IsolatedAsyncioTestCase):
                          "the current parser preserves duplicate rows and does not reject them")
         self.assertIn("<img src=x onerror=alert(1)>", by_article)
 
-        for source_id in (GOOGLE_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID):
+        for source_id in (GOOGLE_SOURCE_ID,):
             self.assertEqual(sources[source_id]["status"], "UNAVAILABLE")
             self.assertEqual(sources[source_id]["record_count"], 0)
             self.assertEqual(sources[source_id]["records"], [])
