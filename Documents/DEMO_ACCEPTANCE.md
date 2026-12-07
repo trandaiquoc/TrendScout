@@ -2,7 +2,7 @@
 
 Cập nhật: 2026-12-07
 Nhánh: `main`
-Checkpoint Git hiện tại: `f2820675886bfa9bee16a5e335bfb8956516689d` trên `main` và `origin/main`. Production redeploy `dpl_HQdiQVhAu6pFRC3gPYz8RPABEsYJ` READY từ code commit `c3b10d26d59d1032ad4f4b2a6cb2c4927e494fd8`, alias `trend-scout-mu.vercel.app`; runtime đã đọc lại thành công với 15 ENV Production tối thiểu.
+Checkpoint code Production: `c3b10d26d59d1032ad4f4b2a6cb2c4927e494fd8`. Production redeploy `dpl_HQdiQVhAu6pFRC3gPYz8RPABEsYJ` READY từ commit này, alias `trend-scout-mu.vercel.app`; runtime đã đọc lại thành công với 15 ENV Production tối thiểu. Checkpoint tài liệu acceptance đang đồng bộ trên `main`/`origin/main`.
 Checkpoint ban đầu: `92a5396079de9c88bfbef28037b84c17938a4a29`
 Production deployment gần nhất: `dpl_HQdiQVhAu6pFRC3gPYz8RPABEsYJ`, redeploy cùng code `c3b10d26d59d1032ad4f4b2a6cb2c4927e494fd8`, alias `trend-scout-mu.vercel.app`. Root và capabilities trả HTTP 200; `VERCEL_POSTGRES_LIVE`, operational state `VERIFIED`, Fetch enabled. BigQuery quota admission đã được đọc từ PostgreSQL theo giao dịch chỉ đọc.
 
