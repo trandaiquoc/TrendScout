@@ -54,8 +54,9 @@ _INTERNAL_LEDGER_QUOTA_POOLS = frozenset({"google_rss"})
 
 
 class AdmissionDenied(Exception):
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, diagnostic: dict | None = None):
         self.code = code
+        self.diagnostic = diagnostic
         super().__init__(code)
 
 
@@ -2694,7 +2695,34 @@ class PublicAdmission:
             )
             if (self.enforce_quota_limits and (
                     monthly_exhausted or (daily_exhausted and not owner_fresh_acceptance))):
-                raise AdmissionDenied("QUOTA_EXHAUSTED")
+                blocked = []
+                for period, key, bucket, request_limit, cost_limit in (
+                    ("daily", daily_key, daily, limit.daily_requests,
+                     limit.daily_cost_units),
+                    ("monthly", monthly_key, monthly, limit.monthly_requests,
+                     limit.monthly_cost_units),
+                ):
+                    if period == "daily" and owner_fresh_acceptance:
+                        continue
+                    request_blocked = bucket["requests"] >= request_limit
+                    cost_blocked = bucket["cost"] + limit.cost_per_attempt > cost_limit
+                    if request_blocked or cost_blocked:
+                        blocked.append({
+                            "pool": pool,
+                            "period": period,
+                            "window": key,
+                            "requests_used": bucket["requests"],
+                            "requests_limit": request_limit,
+                            "cost_used": bucket["cost"],
+                            "cost_limit": cost_limit,
+                            "attempt_cost": limit.cost_per_attempt,
+                            "request_limit_reached": request_blocked,
+                            "cost_limit_exceeded": cost_blocked,
+                        })
+                raise AdmissionDenied(
+                    "QUOTA_EXHAUSTED",
+                    diagnostic={"source_id": source_id, "blocked_buckets": blocked},
+                )
             if allocation is not None and self.enforce_quota_limits:
                 allocation_daily_exhausted = (
                     allocation_daily["requests"] >= allocation.daily_requests

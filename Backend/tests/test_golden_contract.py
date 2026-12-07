@@ -5,8 +5,8 @@ import json
 import math
 import tempfile
 import unittest
-from datetime import date, datetime
 from dataclasses import replace
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -217,9 +217,11 @@ class StoredApiGoldenTests(unittest.IsolatedAsyncioTestCase):
 class PersistenceOrderTests(unittest.IsolatedAsyncioTestCase):
     async def test_completed_only_after_all_snapshot_and_result_shards_written(self):
         import asyncio
+
+        from test_runs import fixture
+
         from app.adapters.wikimedia import CollectionResult
         from app.models.observations import FetchStatus
-        from test_runs import fixture
 
         sample = fixture()
         days = []

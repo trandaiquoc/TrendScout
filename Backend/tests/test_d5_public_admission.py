@@ -442,12 +442,27 @@ class PublicAdmissionTests(unittest.TestCase):
         self.assertEqual(bigquery["daily"]["used"], 2)
         self.assertEqual(youtube["daily"]["used"], 2)
         self.assertEqual(bigquery["monthly"]["used"], 2)
-        with self.assertRaisesRegex(AdmissionDenied, "QUOTA_EXHAUSTED"):
+        with self.assertRaisesRegex(AdmissionDenied, "QUOTA_EXHAUSTED") as denied:
             admission.reserve_attempt(
                 fresh["job_id"], "fresh-worker", claim["fence"],
                 source_id=GOOGLE_SOURCE_ID,
                 attempt_id="fresh-google-monthly-block-0001", now=accepted_at,
             )
+        self.assertEqual(denied.exception.diagnostic, {
+            "source_id": GOOGLE_SOURCE_ID,
+            "blocked_buckets": [{
+                "pool": "google_bigquery",
+                "period": "monthly",
+                "window": "google_bigquery:month:2026-11",
+                "requests_used": 2,
+                "requests_limit": 2,
+                "cost_used": 2,
+                "cost_limit": 2,
+                "attempt_cost": 1,
+                "request_limit_reached": True,
+                "cost_limit_exceeded": True,
+            }],
+        })
 
     def test_independent_processes_coalesce_and_share_provider_budget(self):
         context = multiprocessing.get_context("spawn")

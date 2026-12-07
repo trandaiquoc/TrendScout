@@ -1,8 +1,14 @@
 """Source registration metadata; collection contracts remain backwards compatible."""
+
 from dataclasses import dataclass
 
-from app.adapters.base import CollectionSource, SourceAdapter
-from app.models.observations import CollectionResult
+from app.adapters.base import (
+    CollectionSource as CollectionSource,
+)
+from app.adapters.base import (
+    SourceAdapter as SourceAdapter,
+)
+from app.models.observations import CollectionResult as CollectionResult
 
 
 @dataclass(frozen=True)

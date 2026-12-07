@@ -1,15 +1,16 @@
 """Offline layered pipeline regression; synthetic observations only."""
+import unittest
 from dataclasses import replace
 from datetime import date
-import unittest
 from unittest.mock import patch
+
+from test_wikimedia_cleaning import row, snapshot
 
 from app.models.observations import FetchStatus
 from app.processing.contracts import PIPELINE_VERSION, ProcessingContext
-from app.processing.pipeline import exact_dedup, process_snapshot
+from app.processing.pipeline import exact_dedup
 from app.processing.wikimedia_cleaning import clean_snapshot
 from app.sources.wikimedia.cleaning_rules import RULE_VERSION
-from test_wikimedia_cleaning import row, snapshot
 
 
 class LayeredCleaningTests(unittest.TestCase):

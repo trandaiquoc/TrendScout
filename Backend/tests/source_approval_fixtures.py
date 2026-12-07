@@ -2,9 +2,10 @@
 
 from datetime import timedelta
 
+from test_d5_public_admission import NOW
+
 from app.sources.gateway_contracts import SourceApproval
 from app.sources.query_plan import DEFAULT_QUERY_PLAN
-from test_d5_public_admission import NOW
 
 
 class Approvals:

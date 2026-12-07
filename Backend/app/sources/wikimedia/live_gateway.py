@@ -7,16 +7,16 @@ from datetime import date, datetime, timedelta, timezone
 import httpx
 
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID, source_capability
+from app.sources.gateway_contracts import (
+    ApprovalProvider,
+    GatewayError,
+    checked_source_approval,
+)
 from app.sources.http_policy import (
     HttpDeadlineExceeded,
     HttpPolicy,
     HttpRequestFailure,
     HttpResponseTooLarge,
-)
-from app.sources.gateway_contracts import (
-    ApprovalProvider,
-    GatewayError,
-    checked_source_approval,
 )
 from app.sources.wikimedia.adapter import _parse
 from app.workers.guarded_attempt import GuardedAttemptRunner

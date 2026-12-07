@@ -1,9 +1,9 @@
 """Explainable Wikimedia pageview scoring; missing observations stay missing."""
 
+import math
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
-import math
 from statistics import median
 
 from app.adapters.wikimedia import SOURCE

@@ -1,7 +1,6 @@
 """Execute selected strategies independently; failure messages never expose input."""
 from app.algorithms.contracts import AlgorithmResult
 
-
 _INSUFFICIENT_REASONS = frozenset({
     'INSUFFICIENT_DATA', 'INSUFFICIENT_SAMPLES', 'INSUFFICIENT_COHORT',
     'MISSING_DAYS', 'MISSING_OR_PARTIAL_OBSERVATION', 'CENSORED_OR_MISSING',

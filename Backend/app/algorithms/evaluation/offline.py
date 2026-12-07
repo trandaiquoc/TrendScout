@@ -1,8 +1,8 @@
 """Strict offline evaluation. Labels are never passed to algorithm execution."""
-from collections import Counter
-from datetime import date, datetime, timedelta
 import json
 import math
+from collections import Counter
+from datetime import date, datetime, timedelta
 
 LABELS = {'POSITIVE', 'NEGATIVE', 'UNCERTAIN', 'NOT_REVIEWED'}
 # These are ranking policies, not comparable numerical scales.

@@ -1,9 +1,25 @@
 """Backward-compatible storage contracts; application ports live in app.ports."""
+
 from typing import Protocol
 
 from app.models.observations import DatasetSnapshot, PageObservation
 from app.ports.storage import (
-    AnalysisStorage, Record, RecordAlreadyExists, RecordKind, RecordNotFound, StorageError,
+    AnalysisStorage as AnalysisStorage,
+)
+from app.ports.storage import (
+    Record as Record,
+)
+from app.ports.storage import (
+    RecordAlreadyExists as RecordAlreadyExists,
+)
+from app.ports.storage import (
+    RecordKind as RecordKind,
+)
+from app.ports.storage import (
+    RecordNotFound as RecordNotFound,
+)
+from app.ports.storage import (
+    StorageError as StorageError,
 )
 
 

@@ -5,9 +5,9 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from app.analysis.keyword_identity import canonical_keyword_digest
+from app.analysis.keyword_identity import normalize_keyword_text as normalize_keyword
 from app.discovery.contracts import ProcessingGrant
 from app.discovery.source_results import discover_fetch_results
-from app.analysis.keyword_identity import normalize_keyword_text as normalize_keyword
 from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,

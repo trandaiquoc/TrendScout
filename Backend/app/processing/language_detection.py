@@ -1,7 +1,7 @@
 """Conservative offline lexical hints, not a calibrated language model."""
-from dataclasses import dataclass
 import re
 import unicodedata
+from dataclasses import dataclass
 
 VERSION = 'lexical-hints-v0.1'
 _EN = frozenset({'the','and','of','for','with','in','from','how','this','is'})

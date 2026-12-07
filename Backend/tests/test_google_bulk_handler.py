@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.algorithms.trend_state import ALGORITHM_VERSION as TREND_ALGORITHM_VERSION
+from app.jobs.public_admission import AdmissionDenied
 from app.jobs.shared_cache import CacheGrant, SharedCache, _safe_payload
 from app.sources.catalog import GOOGLE_SOURCE_ID
 from app.sources.gateway_contracts import GatewayError
@@ -81,6 +82,20 @@ class _FailedBigQueryRunner:
         )
 
 
+class _QuotaDeniedBigQueryRunner:
+    async def run(self, **_kwargs):
+        raise AdmissionDenied("QUOTA_EXHAUSTED", diagnostic={
+            "source_id": GOOGLE_SOURCE_ID,
+            "blocked_buckets": [{"pool": "google_bigquery", "period": "daily",
+                                 "window": "google_bigquery:day:2026-12-06",
+                                 "requests_used": 10, "requests_limit": 10,
+                                 "cost_used": 10, "cost_limit": 10,
+                                 "attempt_cost": 1,
+                                 "request_limit_reached": True,
+                                 "cost_limit_exceeded": True}],
+        })
+
+
 def create_handler(**kwargs):
     kwargs.setdefault("runner", _Runner())
     return GoogleTrendsBulkHandler(**kwargs)
@@ -129,6 +144,25 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failure["error_code"], "BIGQUERY_HTTP_403")
         self.assertEqual(failure["failure_reason"], "REQUEST_EXCEPTION")
         self.assertEqual(failure["exception_class"], "BigQueryError")
+
+    async def test_bigquery_quota_failure_exposes_blocking_internal_bucket(self):
+        handler = create_handler(
+            bigquery_adapter=_BigQuery(), rss_gateway=_RSS(),
+            runner=_QuotaDeniedBigQueryRunner(),
+        )
+
+        failure = await handler._fetch_bigquery(_Context())
+
+        self.assertEqual(failure["error_code"], "BIGQUERY_QUOTA_EXHAUSTED")
+        self.assertEqual(failure["provider_request_count"], 0)
+        self.assertEqual(failure["admission_diagnostic"]["blocked_buckets"][0], {
+            "pool": "google_bigquery", "period": "daily",
+            "window": "google_bigquery:day:2026-12-06",
+            "requests_used": 10, "requests_limit": 10,
+            "cost_used": 10, "cost_limit": 10,
+            "attempt_cost": 1, "request_limit_reached": True,
+            "cost_limit_exceeded": True,
+        })
 
     async def test_rss_failure_retains_safe_transport_diagnostics(self):
         result = await create_handler(

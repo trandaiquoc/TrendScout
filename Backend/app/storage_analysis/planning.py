@@ -1,7 +1,7 @@
 """Offline cost scenarios and identity design; no counters or cloud calls."""
-from dataclasses import asdict, dataclass
 import hashlib
 import json
+from dataclasses import asdict, dataclass
 
 MODEL_VERSION = 'storage-estimate-v1'
 

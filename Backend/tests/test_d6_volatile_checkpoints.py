@@ -4,11 +4,11 @@ import tempfile
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+
+from local_security_helpers import private_test_directory
 
 from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
 from app.storage.local_volatile_checkpoints import LocalVolatileCheckpoints
-from local_security_helpers import private_test_directory
 
 
 class VolatileCheckpointTests(unittest.TestCase):

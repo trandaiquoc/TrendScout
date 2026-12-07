@@ -220,8 +220,14 @@ class GoogleTrendsBulkHandler:
                 before_settle=save_receipt,
             )
         except AdmissionDenied as error:
-            return {"status": "FAILED", "error_code": f"BIGQUERY_{error.code}",
-                    "provider_request_count": 0, "snapshot": None}
+            failure = {"status": "FAILED", "error_code": f"BIGQUERY_{error.code}",
+                       "provider_request_count": 0, "snapshot": None}
+            diagnostic = error.diagnostic
+            if (isinstance(diagnostic, dict)
+                    and isinstance(diagnostic.get("source_id"), str)
+                    and isinstance(diagnostic.get("blocked_buckets"), list)):
+                failure["admission_diagnostic"] = diagnostic
+            return failure
         except Exception:
             return {"status": "FAILED", "error_code": "BIGQUERY_ADMISSION_FAILED",
                     "provider_request_count": 0, "snapshot": None}
@@ -642,6 +648,9 @@ def _bigquery_coverage(result, snapshot):
         for field in ("failure_phase", "failure_reason", "exception_class"):
             if isinstance(result.get(field), str):
                 failed[field] = result[field]
+        diagnostic = result.get("admission_diagnostic")
+        if isinstance(diagnostic, dict):
+            failed["admission_diagnostic"] = diagnostic
         return failed
     return {
         "status": "SUCCESS",

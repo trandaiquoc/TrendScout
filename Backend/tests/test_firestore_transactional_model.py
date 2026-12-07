@@ -1,7 +1,7 @@
 """Offline serialization contracts for the Firestore transaction adapter."""
 
-from datetime import datetime, timedelta, timezone
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from app.jobs.contracts import Job, Policy, State
 from app.jobs.fake import _identity as fake_identity

@@ -13,8 +13,6 @@ import ctypes
 import errno
 import os
 import resource
-import sys
-
 
 ALLOW = 0x7FFF0000
 ERRNO = 0x00050000

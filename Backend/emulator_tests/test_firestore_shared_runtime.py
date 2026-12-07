@@ -52,8 +52,8 @@ from app.sources.catalog import (  # noqa: E402
     WIKIMEDIA_SOURCE_ID,
     source_capability,
 )
-from app.sources.google_trends.rss import RSS_ENDPOINT, RSS_PARSER_VERSION  # noqa: E402
 from app.sources.google_trends.bulk_handler import PARSER_VERSION  # noqa: E402
+from app.sources.google_trends.rss import RSS_ENDPOINT, RSS_PARSER_VERSION  # noqa: E402
 from app.sources.query_plan import DEFAULT_QUERY_PLAN  # noqa: E402
 from app.storage.firestore_atomic_state import (  # noqa: E402
     CommitOutcomeUnknown,

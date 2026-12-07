@@ -6,8 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.storage.local_process_lock import LocalProcessLock
 from local_security_helpers import private_test_directory
+
+from app.storage.local_process_lock import LocalProcessLock
 
 
 class LocalProcessLockTests(unittest.TestCase):

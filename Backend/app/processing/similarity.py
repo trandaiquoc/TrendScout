@@ -1,8 +1,8 @@
 """Bounded candidate-only token Jaccard; never merges records."""
-from collections import defaultdict
-from dataclasses import dataclass
 import re
 import unicodedata
+from collections import defaultdict
+from dataclasses import dataclass
 
 VERSION = 'token-jaccard-v0.1'
 

@@ -1,14 +1,19 @@
 """Deterministic processing stages; source-specific rules are injected."""
+import re
+import unicodedata
 from collections import Counter
 from dataclasses import replace
 from datetime import date, datetime
-import re
-import unicodedata
 from urllib.parse import unquote_to_bytes
 
 from app.models.observations import DatasetSnapshot, FetchStatus, PageObservation
-from app.processing.contracts import (CleaningReport, CleaningResult, ProcessingContext,
-                                      RejectedRecord, StageResult)
+from app.processing.contracts import (
+    CleaningReport,
+    CleaningResult,
+    ProcessingContext,
+    RejectedRecord,
+    StageResult,
+)
 
 
 def schema_validation(row, context):

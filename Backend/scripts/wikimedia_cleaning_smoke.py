@@ -1,6 +1,7 @@
 """Live read-only collection and cleaning report; no Firestore writes."""
 
 import asyncio
+
 from app.adapters.wikimedia import WikimediaAdapter
 from app.processing.wikimedia_cleaning import clean_snapshot
 

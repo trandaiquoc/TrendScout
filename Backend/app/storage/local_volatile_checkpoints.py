@@ -8,8 +8,8 @@ import threading
 from copy import deepcopy
 from datetime import datetime, timezone
 
-from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
 from app.storage.local_process_lock import LocalProcessLock
+from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
 
 
 class LocalVolatileCheckpoints:

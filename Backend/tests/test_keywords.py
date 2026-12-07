@@ -5,7 +5,12 @@ from datetime import date, datetime, timezone
 import httpx
 
 from app.adapters.wikimedia import WikimediaAdapter
-from app.analysis.keywords import CLASSIFICATION_VERSION, extract_keyword, extract_keywords, filter_keywords
+from app.analysis.keywords import (
+    CLASSIFICATION_VERSION,
+    extract_keyword,
+    extract_keywords,
+    filter_keywords,
+)
 from app.models.observations import PageObservation
 from app.processing.wikimedia_cleaning import clean_snapshot
 

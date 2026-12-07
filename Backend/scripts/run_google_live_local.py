@@ -34,13 +34,13 @@ if _postgres_runtime_enabled_for_launcher.strip().lower() in {"1", "true", "yes"
 def _create_firestore_shared_live_client(*, refresh_credentials=False):
     """Create the pinned local demo client only from keyless SA impersonation ADC."""
     import google.auth
+    from app.storage.vercel_identity import VERCEL_IMPERSONATED_SERVICE_ACCOUNT
     from google.auth import impersonated_credentials
     from google.cloud import firestore
 
     from app.orchestration.firestore_shared_live_composition import (
         PRODUCTION_FIRESTORE_PROJECT_ID,
     )
-    from app.storage.vercel_identity import VERCEL_IMPERSONATED_SERVICE_ACCOUNT
 
     credentials, _ = google.auth.default(
         scopes=("https://www.googleapis.com/auth/datastore",)
