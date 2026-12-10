@@ -2120,6 +2120,29 @@ class AIServiceTests(unittest.TestCase):
         self.assertNotIn(store.raw_payload, json.dumps(payload))
         self.assertNotIn("Outdoor equipment", json.dumps(payload))
 
+    def test_public_recommendation_survives_projection_without_expiry_field(self):
+        provider = FakeProvider([recommendation_response])
+        service = AIService(
+            MemoryAtomicState(),
+            config=public_data_config(),
+            provider=provider,
+            utcnow=lambda: NOW,
+        )
+        store = FakeCollectionStore()
+        # Google source projection excludes this internal field, while retaining
+        # the provider-approved payload. Exercise that exact projection outcome.
+        def projection_without_expiry(value, _source_ids, *, task):
+            assert task == "recommendation"
+            return {key: item for key, item in value.items() if key != "evidence_expiry"}
+
+        with patch("app.ai.runtime.project_public_data_payload", projection_without_expiry):
+            result = service.recommend(
+                store, ["keyword-1"], idempotency_key="public-google-expiry",
+            )
+
+        self.assertTrue(result.get("job_id"))
+        self.assertIn(result["status"], {"COMPLETED", "POLICY_DENIED"})
+
     def test_public_demo_requires_attested_synthetic_store_and_never_reads_live_records(self):
         schema = "ts_test_ai_demo_0123456789abcdef"
         public_config = AIConfig(

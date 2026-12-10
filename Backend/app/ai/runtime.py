@@ -2895,12 +2895,14 @@ class AIService:
                 ),
             }
         if self.config.data_profile == PUBLIC_DATA:
+            # Keep expiry metadata for TrendScout's cache lifetime calculation.
+            # Source projection may intentionally omit it from the provider payload.
+            evidence_expiry = {key: value for item in safe_context
+                               for key, value in item.get("evidence_expiry", {}).items()}
             safe_context = [project_public_data_payload(
                 item, item.get("source_ids", []), task="recommendation",
             ) if item.get("source_ids") else item for item in safe_context]
         evidence_ids = {value for item in safe_context for value in item["evidence_ids"]}
-        evidence_expiry = {key: value for item in safe_context
-                           for key, value in item["evidence_expiry"].items()}
         if not evidence_ids:
             raise AIExecutionError("AI_POLICY_DENIED", status="POLICY_DENIED")
         result_expiry = self._result_expiry(
