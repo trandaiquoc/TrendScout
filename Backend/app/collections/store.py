@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import unicodedata
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from app.collections.analysis_storage import SQLiteAlgorithmAnalysisSession
@@ -2388,7 +2389,88 @@ def saved_source_record(record: dict) -> dict:
 
 
 def keyword_record(record: dict, source: str, data_mode: str, *, snapshot_status="SUCCESS") -> dict | None:
-    from app.sources.catalog import GOOGLE_SOURCE_ID, LEGACY_GOOGLE_SERP_SOURCE_ID
+    from app.sources.catalog import (
+        GOOGLE_SOURCE_ID,
+        LEGACY_GOOGLE_SERP_SOURCE_ID,
+        YOUTUBE_TRENDS_SOURCE_ID,
+    )
+
+    if source == YOUTUBE_TRENDS_SOURCE_ID:
+        from app.analysis.keyword_identity import normalize_keyword_text
+
+        try:
+            title, identity = normalize_keyword_text(record.get("canonical_keyword"))
+            fetched = record.get("fetched_at")
+            fetched_dt = datetime.fromisoformat(fetched.replace("Z", "+00:00"))
+            period = record.get("observation_period")
+            observations = record.get("youtube_search_queries")
+            if (data_mode != "LIVE" or fetched_dt.tzinfo is None
+                    or fetched_dt.utcoffset() is None or not isinstance(period, dict)
+                    or not isinstance(period.get("start"), str)
+                    or not isinstance(period.get("end"), str)
+                    or not isinstance(observations, dict)
+                    or not any(observations.get(section) is not None
+                               for section in ("top", "rising"))
+                    or record.get("property") != "YOUTUBE_SEARCH"
+                    or record.get("geography") != "US"
+                    or record.get("provider_id") != "google_trends_explore_csv"
+                    or record.get("delivery_mode") != "OFFICIAL_CSV_IMPORT"):
+                return None
+            for value in (period["start"], period["end"], record.get("observation_date")):
+                date.fromisoformat(value)
+            if record["observation_date"] != period["end"]:
+                return None
+            if (record.get("language_scope") not in {
+                    "unknown", "English requested; provider language unfiltered"
+            } or not isinstance(record.get("csv_sha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", record["csv_sha256"])):
+                return None
+            project = "google_trends:youtube_search:US"
+            stable = keyword_identity({**record, "canonical_keyword": title,
+                                      "project": project}, source)
+            if stable is None:
+                return None
+            evidence = {
+                "data_source": "GOOGLE_TRENDS_YOUTUBE_SEARCH",
+                "provider_id": record["provider_id"],
+                "property": record["property"],
+                "geography": record["geography"],
+                "language_scope": record["language_scope"],
+                "observation_period": period,
+                "observation_date": record["observation_date"],
+                "fetched_at": fetched_dt.astimezone(timezone.utc).isoformat(),
+                "delivery_mode": record["delivery_mode"],
+                "automatic_fetch": False,
+                "csv_sha256": record["csv_sha256"],
+                "top": observations.get("top"),
+                "rising": observations.get("rising"),
+                "trend_analysis": record.get("trend_analysis"),
+                "metric_definition": {
+                    "top": "Provider relative search interest (0-100), not absolute search volume",
+                    "rising": "Provider growth percentage versus the preceding equal-length period; Breakout is qualitative",
+                },
+                "snapshot_status": snapshot_status,
+            }
+            encoded = json.dumps(evidence, ensure_ascii=False, sort_keys=True,
+                                 allow_nan=False, separators=(",", ":"))
+            stable = keyword_identity({**record, "canonical_keyword": title,
+                                       "project": project}, source)
+            return {
+                "id": stable,
+                "keyword": title,
+                "normalized": identity,
+                "source": source,
+                "project": project,
+                "observed_at": period["end"],
+                "data_mode": data_mode,
+                "evidence": encoded,
+                "context": (
+                    "YouTube Search (Google Trends), US; official CSV import. "
+                    "Provider query language is unfiltered and historical baseline is unavailable."
+                ),
+            }
+        except (AttributeError, TypeError, ValueError, UnicodeError, OverflowError):
+            return None
 
     if (source in {GOOGLE_SOURCE_ID, LEGACY_GOOGLE_SERP_SOURCE_ID}
             and record.get("data_source") == "GOOGLE_TRENDS"):

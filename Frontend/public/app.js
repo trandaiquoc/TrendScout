@@ -374,6 +374,76 @@ function renderDashboardProviderGrowth(result) {
   }
 }
 
+async function renderDashboardYouTubeTrends() {
+  const meta = $('#dashboard-youtube-trends-meta');
+  const topRoot = $('#dashboard-youtube-top');
+  const risingRoot = $('#dashboard-youtube-rising');
+  if (!meta || !topRoot || !risingRoot) return;
+  topRoot.replaceChildren();
+  risingRoot.replaceChildren();
+  meta.textContent = t('common.loading');
+  try {
+    const response = await getJson('/api/v1/youtube-trends/imports/latest', { locale: getLocale() });
+    const item = response?.item;
+    if (!item) {
+      meta.textContent = t('youtube.no-import');
+      topRoot.append(element('li', t('analysis.no-data'), 'analysis-state--empty'));
+      risingRoot.append(element('li', t('analysis.no-data'), 'analysis-state--empty'));
+      return;
+    }
+    if (!item || item.delivery_mode !== 'OFFICIAL_CSV_IMPORT' || item.automatic_fetch !== false) {
+      throw new Error(t('youtube.readback-error'));
+    }
+    const period = item.observation_period || {};
+    const fetched = item.fetched_at ? timestamp(item.fetched_at) : t('common.unavailable');
+    const coverage = item.coverage || {};
+    meta.textContent = t('youtube.meta', {
+      geography: item.geography || t('common.unavailable'),
+      start: period.start || t('common.unavailable'),
+      end: period.end || t('common.unavailable'),
+      freshness: fetched,
+      top: number(coverage.top_rows),
+      rising: number(coverage.rising_rows),
+      language: item.language_scope === 'English requested; provider language unfiltered'
+        ? t('youtube.english-unfiltered') : t('youtube.language-unknown'),
+    });
+    const renderRows = (root, rows, section) => {
+      const values = (Array.isArray(rows) ? [...rows] : [])
+        .sort((left, right) => (left?.[section]?.provider_rank ?? Number.MAX_SAFE_INTEGER)
+          - (right?.[section]?.provider_rank ?? Number.MAX_SAFE_INTEGER))
+        .slice(0, 8);
+      if (!values.length) {
+        root.append(element('li', t('analysis.no-data'), 'analysis-state--empty'));
+        return;
+      }
+      for (const row of values) {
+        const value = section === 'top'
+          ? (Number.isInteger(row.top?.relative_search_interest)
+            ? t('youtube.top-evidence', {
+              rank: number(row.top.provider_rank),
+              value: number(row.top.relative_search_interest),
+            })
+            : t('common.unavailable'))
+          : row.rising?.breakout === true
+            ? t('youtube.rising-breakout', { rank: number(row.rising.provider_rank) })
+            : Number.isFinite(row.rising?.provider_growth_percent)
+              ? t('youtube.rising-evidence', {
+                rank: number(row.rising.provider_rank),
+                value: (row.rising.provider_growth_percent > 0 ? '+' : '')
+                  + number(row.rising.provider_growth_percent),
+              }) : t('common.unavailable');
+        root.append(element('li', (row.query || t('common.unavailable')) + ' · ' + value));
+      }
+    };
+    renderRows(topRoot, item.queries?.filter((row) => row.top), 'top');
+    renderRows(risingRoot, item.queries?.filter((row) => row.rising), 'rising');
+  } catch {
+    meta.textContent = t('youtube.readback-error');
+    topRoot.append(element('li', t('youtube.readback-error'), 'analysis-state--empty'));
+    risingRoot.append(element('li', t('youtube.readback-error'), 'analysis-state--empty'));
+  }
+}
+
 function renderDashboardNewKeywords(summary) {
   const count = $('#dashboard-new-keywords-count');
   const root = $('#dashboard-new-keywords');
@@ -412,6 +482,7 @@ function evidenceSourceKey(source, evidence) {
       wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
       google_trends_bulk: 'source.name.google-trends',
       google_trends: 'source.name.google-trends',
+      google_trends_youtube_search: 'source.name.youtube-trends',
   })[source];
 }
 
@@ -607,8 +678,11 @@ async function loadDashboardBootstrap() {
     }
     renderDashboardNewKeywords(data.new_keywords);
     renderDatasetFilterAvailability();
-    if (data.item) renderPersistedDataset(data.item);
+    if (data.item) {
+      renderPersistedDataset(data.item);
+    }
     else renderAnalysisSourceVolume(null);
+    void renderDashboardYouTubeTrends();
     if (state.activeRoute?.tab !== 'analysis') {
       await loadAnalytics(data.analytics, { includeDetails: false });
     }
@@ -672,6 +746,7 @@ function localizedSourceName(id) {
   const keys = {
     wikimedia_pageviews_top_per_country: 'source.name.wikimedia',
     google_trends_bulk: 'source.name.google-trends',
+    google_trends_youtube_search: 'source.name.youtube-trends',
   };
   return keys[id] ? t(keys[id]) : String(id || t('common.unavailable')).replaceAll('_', ' ');
 }
@@ -2176,9 +2251,26 @@ function renderRows(items) {
         : item.classification_status === 'INELIGIBLE'
           ? t('dataset.non-topic') : t(item.eligible === 0 ? 'dataset.excluded' : 'dataset.unassigned');
     appendCell(row, category, '', t('table.category'));
-    const evidence = item.current_views_ceil != null
+    const youtube = item.source === 'google_trends_youtube_search'
+      ? (item.evidence && typeof item.evidence === 'object' ? item.evidence : {}) : null;
+    const youtubeMetrics = youtube ? [
+      Number.isInteger(youtube.top?.relative_search_interest)
+        ? t('youtube.top-evidence', {
+          rank: number(youtube.top.provider_rank),
+          value: number(youtube.top.relative_search_interest),
+        }) : null,
+      youtube.rising?.breakout === true
+        ? t('youtube.rising-breakout', { rank: number(youtube.rising.provider_rank) })
+        : Number.isFinite(youtube.rising?.provider_growth_percent)
+          ? t('youtube.rising-evidence', {
+            rank: number(youtube.rising.provider_rank),
+            value: (youtube.rising.provider_growth_percent > 0 ? '+' : '')
+              + number(youtube.rising.provider_growth_percent),
+          }) : null,
+    ].filter(Boolean).join(' · ') : '';
+    const evidence = youtubeMetrics || (item.current_views_ceil != null
       ? t('table.views-evidence', { value: number(item.current_views_ceil), rank: item.provider_rank ?? '—' })
-      : item.score == null ? t('table.no-comparable-evidence') : number(item.score) + ' / 100';
+      : item.score == null ? t('table.no-comparable-evidence') : number(item.score) + ' / 100');
     appendCell(row, evidence, 'score-cell', t('table.evidence'));
     appendCell(row, date(item.observation_date), '', t('table.date'));
     const status = item.status || '—';
@@ -2223,7 +2315,11 @@ function renderDatasetSourceOptions() {
   if (!select) return;
   const selected = state.datasetSource;
   select.replaceChildren(new Option(t('dataset.source-all'), ''));
-  const sources = Array.isArray(state.capabilities?.sources) ? state.capabilities.sources : [];
+  const sources = [
+    ...(Array.isArray(state.capabilities?.sources) ? state.capabilities.sources : []),
+    ...(Array.isArray(state.capabilities?.manual_import_sources)
+      ? state.capabilities.manual_import_sources : []),
+  ];
   const listedIds = new Set();
   for (const source of sources) {
     const sourceId = source?.source_id;
@@ -2623,7 +2719,9 @@ async function loadKeywords(preloadedResult = null) {
           observation_date: item.observed_at?.slice(0, 10),
           score: null,
           status: item.eligible === 0 ? 'EXCLUDED' : 'INSUFFICIENT_DATA',
-          current_views_ceil: primary.views_ceil ?? primary.approximate_views ?? null,
+          current_views_ceil: item.source === 'google_trends_youtube_search'
+            ? (evidence.top?.relative_search_interest ?? null)
+            : primary.views_ceil ?? primary.approximate_views ?? null,
           provider_rank: primary.provider_rank ?? null,
         };
       });
@@ -2845,6 +2943,31 @@ function renderPersistedKeywordDetail(detail) {
   $('#detail-subtitle').textContent = [sourceLabel, detail.project,
     observationDateLabel(detail.observed_at)].filter(Boolean).join(' · ');
   const metrics = [];
+  if (detail.source === 'google_trends_youtube_search') {
+    if (Number.isInteger(evidence.top?.relative_search_interest)) {
+      metrics.push(t('youtube.top-evidence', {
+        rank: number(evidence.top.provider_rank),
+        value: number(evidence.top.relative_search_interest),
+      }));
+    }
+    if (evidence.rising?.breakout === true) {
+      metrics.push(t('youtube.rising-breakout', { rank: number(evidence.rising.provider_rank) }));
+    }
+    else if (Number.isFinite(evidence.rising?.provider_growth_percent)) {
+      const growth = evidence.rising.provider_growth_percent;
+      metrics.push(t('youtube.rising-evidence', {
+        rank: number(evidence.rising.provider_rank),
+        value: (growth > 0 ? '+' : '') + number(growth),
+      }));
+    }
+    const period = evidence.observation_period || {};
+    detailField(content, t('youtube.scope'), [
+      evidence.geography,
+      period.start && period.end ? period.start + ' — ' + period.end : null,
+      evidence.language_scope === 'English requested; provider language unfiltered'
+        ? t('youtube.english-unfiltered') : t('youtube.language-unknown'),
+    ].filter(Boolean).join(' · ') || t('common.unavailable'), true);
+  }
   if (Number.isFinite(evidence.views_ceil)) metrics.push(t('detail.metric-pageviews', { value: number(evidence.views_ceil) }));
   if (Number.isFinite(evidence.approximate_views)) metrics.push(t('detail.metric-approximate-views', { value: number(evidence.approximate_views) }));
   if (Number.isInteger(evidence.provider_rank)) metrics.push(t('detail.metric-provider-rank', { value: number(evidence.provider_rank) }));

@@ -13,6 +13,7 @@ ALGORITHM_VERSION = "5"
 MICROSOFT_ADS_SOURCE_ID = "microsoft_advertising_search_network"
 MICROSOFT_ADS_METRIC = "monthly_search_count"
 MICROSOFT_ADS_UNIT = "searches_per_month"
+YOUTUBE_TRENDS_SOURCE_ID = "google_trends_youtube_search"
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,9 @@ METRIC_PROFILES = {
                       "index_0_100", 7, "index"),
     ("google_trends_youtube_related", "relative_search_interest", "index_0_100"):
         MetricProfile("google_trends_youtube_related", "relative_search_interest",
+                      "index_0_100", 7, "index"),
+    (YOUTUBE_TRENDS_SOURCE_ID, "relative_search_interest", "index_0_100"):
+        MetricProfile(YOUTUBE_TRENDS_SOURCE_ID, "relative_search_interest",
                       "index_0_100", 7, "index"),
     ("wikimedia_pageviews_top_per_country", "pageviews",
      "approx_pageviews_upper_bound"):
@@ -279,6 +283,61 @@ def classify_microsoft_ads_record(record, *, cohort_records=None):
         observations=observations,
         cohort_observations=peers,
     )
+
+
+def classify_youtube_search_import(records, *, observation_period_end):
+    """Apply v5 cohort popularity to Top rows; preserve Rising growth separately.
+
+    One imported period cannot support historical Trend state. Rising records
+    remain provider evidence and are not coerced into relative-interest values.
+    """
+    if not isinstance(records, (list, tuple)) or len(records) > 500:
+        return {}
+    try:
+        period_end = date.fromisoformat(observation_period_end)
+    except (TypeError, ValueError):
+        return {}
+    observations = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        if record.get("source_id") != YOUTUBE_TRENDS_SOURCE_ID:
+            continue
+        if record.get("property") != "YOUTUBE_SEARCH" or record.get("geography") != "US":
+            continue
+        if record.get("observation_date") != period_end.isoformat():
+            continue
+        keyword = record.get("canonical_keyword")
+        metrics = record.get("youtube_search_queries")
+        top = metrics.get("top") if isinstance(metrics, dict) else None
+        value = top.get("relative_search_interest") if isinstance(top, dict) else None
+        rank = top.get("provider_rank") if isinstance(top, dict) else None
+        if (not isinstance(keyword, str) or not keyword.strip()
+                or type(value) is not int or not 0 <= value <= 100
+                or type(rank) is not int or rank < 1):
+            continue
+        observations.append({
+            "source_id": YOUTUBE_TRENDS_SOURCE_ID,
+            "metric": "relative_search_interest",
+            "unit": "index_0_100",
+            "date": period_end,
+            "geography": "US",
+            "keyword": keyword.strip(),
+            "value": value,
+        })
+    result = {}
+    for item in observations:
+        result[item["keyword"]] = classify_trend(
+            source_id=YOUTUBE_TRENDS_SOURCE_ID,
+            keyword=item["keyword"],
+            metric="relative_search_interest",
+            unit="index_0_100",
+            analysis_date=period_end,
+            observations=[item],
+            cohort_observations=observations,
+            top_list_censored=True,
+        )
+    return result
 
 
 def _microsoft_ads_trend_observations(records):

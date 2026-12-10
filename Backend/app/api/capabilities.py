@@ -10,7 +10,13 @@ from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.collections.postgres_reads import CollectionReadError
 from app.ports.storage import StorageError
-from app.sources.catalog import GOOGLE_SOURCE_ID, SOURCE_CAPABILITIES, WIKIMEDIA_SOURCE_ID
+from app.sources.catalog import (
+    GOOGLE_SOURCE_ID,
+    MANUAL_IMPORT_SOURCE_CAPABILITIES,
+    SOURCE_CAPABILITIES,
+    WIKIMEDIA_SOURCE_ID,
+    YOUTUBE_TRENDS_SOURCE_ID,
+)
 from app.sources.query_plan import get_query_plan
 
 router = APIRouter()
@@ -106,7 +112,7 @@ def _saved_source_activity(request):
         return {}
 
     latest = {}
-    active_ids = {GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID}
+    active_ids = {GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID, YOUTUBE_TRENDS_SOURCE_ID}
     for row in rows:
         try:
             manifest = json.loads(row["source_manifest"])
@@ -141,6 +147,16 @@ def _saved_source_activity(request):
                 "observation_start": row["observation_start"],
                 "observation_end": row["observation_end"],
             }
+            if source_id == YOUTUBE_TRENDS_SOURCE_ID:
+                for key in (
+                    "delivery_mode", "property", "geography", "language_scope",
+                    "observation_period", "csv_sha256", "coverage",
+                ):
+                    value = source.get(key)
+                    if value is not None:
+                        activity[key] = value
+                activity["automatic_fetch"] = False
+                activity["delivery_state"] = "IMPORTED"
             delivery_state = source.get("delivery_state")
             if delivery_state in {"FRESH", "CACHED", "STALE_CACHE", "NOT_ELIGIBLE"}:
                 activity["delivery_state"] = delivery_state
@@ -492,5 +508,40 @@ async def capabilities(request: Request, response: Response):
                 else (block_reason or "SOURCE_NOT_ALLOWED"),
             }
             for item in SOURCE_CAPABILITIES
+        ],
+        "manual_import_sources": [
+            {
+                "source_id": item.source_id,
+                "display_name": item.display_name,
+                "icon": item.icon,
+                "provider_id": item.provider_id,
+                "category": "relative_search_interest",
+                "documentation_url": item.endpoint,
+                "quota": {"status": "UNKNOWN", "remaining": None, "total": None, "reset_at": None},
+                "adapter_status": item.adapter_status,
+                "approval_status": item.approval_status,
+                "configuration_status": item.configuration_status,
+                "live_verification_status": item.live_verification_status,
+                "local_live_verification_status": item.local_live_verification_status,
+                "production_readiness": item.production_readiness,
+                "operational_readiness": "IMPORT_ONLY",
+                "operational_readiness_reason": "MANUAL_IMPORT_NOT_FETCHABLE",
+                "supported_data_modes": list(item.supported_data_modes),
+                "query_based": item.query_based,
+                "metric": {
+                    "name": item.metric_name,
+                    "unit": item.metric_unit,
+                    "meaning": item.metric_description,
+                },
+                "market_scope": item.market,
+                "language_scope": item.language,
+                "known_limitations": _source_known_limitations(
+                    item, vercel_shared_live=vercel_shared_live
+                ),
+                "enabled_for_current_operation": False,
+                "last_saved_fetch": saved_activity.get(item.source_id),
+                "disabled_reason": "MANUAL_IMPORT_NOT_FETCHABLE",
+            }
+            for item in MANUAL_IMPORT_SOURCE_CAPABILITIES
         ],
     }

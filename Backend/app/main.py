@@ -30,6 +30,7 @@ from app.api.fetches import router as fetches_router
 from app.api.health import router as health_router
 from app.api.runs import router as runs_router
 from app.api.scheduler import router as scheduler_router
+from app.api.youtube_trends import router as youtube_trends_router
 from app.collections.entity_context import WikimediaEntityContextResolver
 from app.composition import build_run_service
 from app.local_live_guard import LocalLiveGuard
@@ -117,6 +118,7 @@ def _is_vercel_shared_live_request(settings, method, path, *, enabled):
     return (
         method == "POST" and path == "/api/v1/fetches"
         or method == "POST" and _is_vercel_fetch_collections_recovery(path)
+        or method == "POST" and path == "/api/v1/youtube-trends/imports"
         or method == "GET" and (
             path.startswith("/api/v1/fetches/")
             or path == "/api/v1/runs/history"
@@ -126,6 +128,7 @@ def _is_vercel_shared_live_request(settings, method, path, *, enabled):
             or path == "/api/v1/capabilities"
             or path.startswith("/api/v1/ai/")
             or path == "/api/v1/runtime"
+            or path.startswith("/api/v1/youtube-trends/imports/")
             # The Collections workbench reads keyword rows through these
             # legacy dataset routes. They must share its request-scoped
             # Firestore-backed CollectionService instead of the empty Vercel
@@ -158,9 +161,11 @@ def _vercel_postgres_lightweight_read_request(method, path):
             "/api/v1/dashboard/bootstrap",
             "/api/v1/datasets/latest",
             "/api/v1/datasets/latest/keywords",
+            "/api/v1/youtube-trends/imports/",
         }
         or path.startswith("/api/v1/collections/")
         or path.startswith("/api/v1/datasets/latest/keywords/")
+        or path.startswith("/api/v1/youtube-trends/imports/")
         or path == "/api/v1/ai/product-ideas"
     )
 
@@ -1079,6 +1084,7 @@ def create_app(
     application.include_router(collections_router, prefix="/api/v1")
     application.include_router(dashboard_router, prefix="/api/v1")
     application.include_router(datasets_router, prefix="/api/v1")
+    application.include_router(youtube_trends_router, prefix="/api/v1")
     if settings.environment_profile == "vercel":
         # Add last so this pure ASGI middleware wraps FastAPI's request middleware
         # and remains active through Starlette BackgroundTasks execution.

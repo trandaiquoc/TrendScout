@@ -19,6 +19,7 @@ from app.sources.catalog import (
     WIKIMEDIA_CONTEXT_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
+    YOUTUBE_TRENDS_SOURCE_ID,
 )
 
 SOURCE_RETENTION_POLICY_VERSION = "source-retention-2026-11-26-v1"
@@ -74,6 +75,13 @@ _SOURCE_POLICIES = MappingProxyType({
         review_status="partial",
         scope=("Microsoft Advertising Ad Insight monthly keyword demand; provider retention terms "
                "require review before LIVE use. Application retention remains seven days."),
+    ),
+    YOUTUBE_TRENDS_SOURCE_ID: SourceRetentionPolicy(
+        source_id=YOUTUBE_TRENDS_SOURCE_ID,
+        provider_max_age_days=None,
+        review_status="partial",
+        scope=("Google Trends Explore YouTube Search CSV; provider-specific data retention "
+               "terms require review. TrendScout application retention remains seven days."),
     ),
     LEGACY_GOOGLE_SERP_SOURCE_ID: SourceRetentionPolicy(
         source_id=LEGACY_GOOGLE_SERP_SOURCE_ID,

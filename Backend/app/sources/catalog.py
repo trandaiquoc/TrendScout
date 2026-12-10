@@ -10,6 +10,7 @@ LEGACY_GOOGLE_SERP_SOURCE_ID = "google_web_serp"
 GOOGLE_SOURCE_ID = "google_trends_bulk"
 BING_SOURCE_ID = "bing_web_serp"
 MICROSOFT_ADS_SOURCE_ID = "microsoft_advertising_search_network"
+YOUTUBE_TRENDS_SOURCE_ID = "google_trends_youtube_search"
 WIKIMEDIA_CONTEXT_SOURCE_ID = "wikimedia_entity_context"
 
 DEFAULT_WIKIMEDIA_USER_AGENT = "TrendScout/0.1 (https://github.com/trandaiquoc/TrendScout)"
@@ -216,6 +217,46 @@ _SOURCE_CATALOG = (
         evidence_roles=("TREND_SIGNAL",),
     ),
     SourceCapability(
+        source_id=YOUTUBE_TRENDS_SOURCE_ID,
+        display_name="YouTube Search (Google Trends)",
+        icon="▶",
+        provider_id="google_trends_explore_csv",
+        capability_version=1,
+        endpoint="https://trends.google.com/trends/explore",
+        method="IMPORT",
+        readiness="PARTIAL",
+        default_enabled=False,
+        adapter_status="OFFICIAL_CSV_IMPORT",
+        approval_status="PENDING_AUTOMATED_SOURCE_VERIFICATION",
+        configuration_status="MANUAL_IMPORT",
+        live_verification_status="IMPORT_ONLY",
+        local_live_verification_status="OFFICIAL_EXPORT_VERIFIED",
+        production_readiness="NOT_READY",
+        supported_data_modes=("LIVE",),
+        known_limitations=(
+            "CSV imports are user-triggered imports, never automatic LIVE Fetches.",
+            "Google Trends Explore's CSV does not embed property, geography, or observation dates; these are declared at import.",
+            "Explore does not filter query language; English cannot be asserted from US geography or interface language.",
+            "Top relative interest and Rising provider growth are separate metrics; neither is absolute search volume.",
+            "A single imported period has no historical baseline; computed trend state remains insufficient.",
+            "Google Trends API Alpha access and YouTube Search property support remain unverified.",
+        ),
+        credential_reference=None,
+        market="United States geography selected in Google Trends Explore; not proof of US users or audience",
+        language="Unfiltered by provider; imported query language is unknown",
+        query_based=False,
+        metric_name="relative_search_interest",
+        metric_unit="index_0_100",
+        metric_description=(
+            "Provider relative search interest for Top rows; Rising growth percentage and Breakout are stored separately"
+        ),
+        capabilities=("official_csv_import", "top_queries", "rising_queries", "breakout_indicator"),
+        keyword_extraction_modes=("DIRECT_KEYWORD",),
+        platform_id="youtube_search",
+        evidence_roles=("TREND_SIGNAL",),
+        independence_domain="google_trends_youtube_search",
+    ),
+    SourceCapability(
         source_id=BING_SOURCE_ID,
         display_name="Bing Search",
         icon="B",
@@ -252,9 +293,15 @@ _SOURCE_CATALOG = (
     ),
 )
 
+MANUAL_IMPORT_SOURCE_CAPABILITIES = tuple(
+    item for item in _SOURCE_CATALOG if item.method == "IMPORT"
+)
+
 SOURCE_CAPABILITIES = tuple(
     item for item in _SOURCE_CATALOG
-    if item.source_id in {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, MICROSOFT_ADS_SOURCE_ID}
+    if item.source_id in {
+        WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, MICROSOFT_ADS_SOURCE_ID,
+    }
 )
 
 _RETIRED_SOURCE_IDS = {LEGACY_GOOGLE_SERP_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID}
@@ -305,7 +352,11 @@ _HISTORICAL_SOURCE_CAPABILITIES = tuple(
 ),)
 _BY_SOURCE_ID = {
     item.source_id: item
-    for item in (*SOURCE_CAPABILITIES, *_HISTORICAL_SOURCE_CAPABILITIES)
+    for item in (
+        *SOURCE_CAPABILITIES,
+        *MANUAL_IMPORT_SOURCE_CAPABILITIES,
+        *_HISTORICAL_SOURCE_CAPABILITIES,
+    )
 }
 
 

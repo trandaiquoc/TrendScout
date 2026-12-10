@@ -38,13 +38,14 @@ _ENTITY_CONTEXT_COLUMNS = (
 )
 
 _SCOPE_FIELDS = (
-    "access", "canonical_keyword_identity", "context_version", "country_scope",
+    "access", "canonical_keyword_identity", "context_version", "country_scope", "geography",
     "data_source", "discovery_mode", "entity_id", "entity_type", "is_disambiguation",
     "is_main_page", "is_main_page_known", "language", "market", "method",
     "observation_date", "observation_week", "page_id", "page_language", "page_namespace",
     "plan_id",
     "plan_version", "project", "provider_id", "query", "redirected_from", "region",
     "refresh_date", "regionCode", "source_metric_name", "source_metric_unit", "source_url", "status",
+    "property", "language_scope", "observation_period", "csv_sha256", "delivery_mode",
     "time_window_hours", "title", "transport_id",
     "verification_mode",
 )
@@ -52,6 +53,7 @@ _OBSERVATION_FIELDS = (
     "observed_at", "observation_date", "provider_data_at", "provider_created_at",
 )
 _GEOGRAPHY_FIELDS = {
+    "geography": "provider_geography_selection",
     "country_scope": "observation_geography",
     "region": "provider_region_filter",
     "regionCode": "provider_region_filter",

@@ -8,6 +8,7 @@ const ACTIVE_FETCH_SOURCE_IDS = new Set([
   'wikimedia_pageviews_top_per_country',
   'google_trends_bulk',
 ]);
+const MANUAL_IMPORT_SOURCE_IDS = new Set(['google_trends_youtube_search']);
 
 function storageOrNull(storage) {
   if (storage !== undefined) return storage;
@@ -302,8 +303,14 @@ function scheduleTimestamp(value, timezone) {
 
 export function renderSourceCapabilities(capabilities, translate, { stale = false } = {}) {
   sourceCapabilitiesStale = stale === true;
-  const descriptors = new Map((Array.isArray(capabilities?.sources) ? capabilities.sources : [])
-    .filter((source) => ACTIVE_FETCH_SOURCE_IDS.has(source?.source_id))
+  const allSources = [
+    ...(Array.isArray(capabilities?.sources) ? capabilities.sources : []),
+    ...(Array.isArray(capabilities?.manual_import_sources)
+      ? capabilities.manual_import_sources : []),
+  ];
+  const descriptors = new Map(allSources
+    .filter((source) => ACTIVE_FETCH_SOURCE_IDS.has(source?.source_id)
+      || MANUAL_IMPORT_SOURCE_IDS.has(source?.source_id))
     .map((source) => [source.source_id, source]));
   const readySourceIds = new Set(enabledFetchSourceIds(capabilities));
   sourceDescriptors = descriptors;
@@ -542,6 +549,22 @@ export function showSourceDetail(sourceId, translate = (key) => key) {
       ? saved.delivery_state : null;
     capabilityRow(rows, translate('source.latest-delivery'),
       delivered ? translate(`fetch.delivery.${delivered}`) : translate('common.unavailable'));
+  }
+  if (sourceId === 'google_trends_youtube_search') {
+    capabilityRow(rows, translate('sources.import-mode'),
+      translate('sources.official-csv-import'));
+    capabilityRow(rows, translate('sources.geography'), saved.geography || translate('common.unavailable'));
+    capabilityRow(rows, translate('sources.observation-period'),
+      saved.observation_period?.start && saved.observation_period?.end
+        ? saved.observation_period.start + ' — ' + saved.observation_period.end
+        : translate('common.unavailable'));
+    const coverage = saved.coverage || {};
+    capabilityRow(rows, translate('sources.top-coverage'),
+      Number.isInteger(coverage.top_rows) ? String(coverage.top_rows) : translate('common.unavailable'));
+    capabilityRow(rows, translate('sources.rising-coverage'),
+      Number.isInteger(coverage.rising_rows) ? String(coverage.rising_rows) : translate('common.unavailable'));
+    capabilityRow(rows, translate('sources.freshness'),
+      saved.fetched_at ? scheduleTimestamp(saved.fetched_at) : translate('common.unavailable'));
   }
   const recordCount = Number.isInteger(saved.record_count) && saved.record_count >= 0
     ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(saved.record_count)
