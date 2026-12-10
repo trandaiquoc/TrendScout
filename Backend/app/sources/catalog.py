@@ -9,6 +9,7 @@ LEGACY_GOOGLE_SERP_SOURCE_ID = "google_web_serp"
 # Trends contract. Keep the former ID only for historical stored rows.
 GOOGLE_SOURCE_ID = "google_trends_bulk"
 BING_SOURCE_ID = "bing_web_serp"
+MICROSOFT_ADS_SOURCE_ID = "microsoft_advertising_search_network"
 WIKIMEDIA_CONTEXT_SOURCE_ID = "wikimedia_entity_context"
 
 DEFAULT_WIKIMEDIA_USER_AGENT = "TrendScout/0.1 (https://github.com/trandaiquoc/TrendScout)"
@@ -164,6 +165,57 @@ _SOURCE_CATALOG = (
         evidence_roles=("TREND_SIGNAL",),
     ),
     SourceCapability(
+        source_id=MICROSOFT_ADS_SOURCE_ID,
+        display_name="Microsoft Advertising Search Network",
+        icon="M",
+        provider_id="microsoft_ads_ad_insight",
+        capability_version=1,
+        endpoint=(
+            "https://adinsight.api.bingads.microsoft.com/AdInsight/v13/KeywordIdeas/Query"
+        ),
+        method="POST",
+        readiness="BLOCKED_EXTERNAL",
+        default_enabled=False,
+        adapter_status="IMPLEMENTED_OFFLINE_VERIFIED",
+        approval_status="BLOCKED_EXTERNAL",
+        configuration_status="NOT_CONFIGURED",
+        live_verification_status="NOT_VERIFIED",
+        local_live_verification_status="OFFLINE_CONTRACT_VERIFIED",
+        production_readiness="NOT_READY",
+        supported_data_modes=("LIVE",),
+        known_limitations=(
+            "Seed-based keyword discovery only; this is not a global Bing Top/Rising feed.",
+            "Search counts are monthly absolute volume, not daily data or Google relative interest.",
+            "OwnedAndOperatedOnly covers Microsoft-owned properties and selected traffic, not Bing alone.",
+            "A permissioned Microsoft Advertising account and OAuth/developer credentials are required.",
+            "Provider API quota and billing conditions have not been verified for an existing account.",
+        ),
+        credential_reference=(
+            "MICROSOFT_ADS_OAUTH_CLIENT_ID, MICROSOFT_ADS_OAUTH_CLIENT_SECRET, "
+            "MICROSOFT_ADS_REFRESH_TOKEN, MICROSOFT_ADS_DEVELOPER_TOKEN, "
+            "MICROSOFT_ADS_CUSTOMER_ID, MICROSOFT_ADS_ACCOUNT_ID, "
+            "MICROSOFT_ADS_US_LOCATION_ID"
+        ),
+        market="US location filter; Microsoft owned-and-operated search network, not Bing-only",
+        language="English filter",
+        query_based=True,
+        metric_name="monthly_search_count",
+        metric_unit="searches_per_month",
+        metric_description=(
+            "Provider-reported absolute monthly search count for seed-derived keyword ideas"
+        ),
+        capabilities=(
+            "bounded_seed_batch",
+            "historical_monthly_search_counts",
+            "us_location_filter",
+            "english_language_filter",
+            "microsoft_owned_and_operated_network",
+        ),
+        keyword_extraction_modes=("DIRECT_KEYWORD",),
+        platform_id="microsoft_advertising_search_network",
+        evidence_roles=("TREND_SIGNAL",),
+    ),
+    SourceCapability(
         source_id=BING_SOURCE_ID,
         display_name="Bing Search",
         icon="B",
@@ -202,7 +254,7 @@ _SOURCE_CATALOG = (
 
 SOURCE_CAPABILITIES = tuple(
     item for item in _SOURCE_CATALOG
-    if item.source_id in {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
+    if item.source_id in {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, MICROSOFT_ADS_SOURCE_ID}
 )
 
 _RETIRED_SOURCE_IDS = {LEGACY_GOOGLE_SERP_SOURCE_ID, BING_SOURCE_ID, YOUTUBE_SOURCE_ID}

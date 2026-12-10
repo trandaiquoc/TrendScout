@@ -121,6 +121,9 @@ class SourceCatalogTests(unittest.TestCase):
         expected = {
             WIKIMEDIA_SOURCE_ID: ("wikimedia_aqs", "IMPLEMENTED", True),
             GOOGLE_SOURCE_ID: ("google_trends_public_bigquery", "IMPLEMENTED", True),
+            "microsoft_advertising_search_network": (
+                "microsoft_ads_ad_insight", "BLOCKED_EXTERNAL", False,
+            ),
         }
 
         self.assertEqual({item.source_id for item in SOURCE_CAPABILITIES}, set(expected))
@@ -248,6 +251,10 @@ class SourceCatalogTests(unittest.TestCase):
         self.assertNotIn(WIKIMEDIA_SOURCE_ID, settings.enabled_source_ids)
         with self.assertRaisesRegex(ValueError, "Unsupported source"):
             registry.create(WIKIMEDIA_SOURCE_ID)
+
+    def test_microsoft_ads_remains_blocked_until_provider_credentials_are_available(self):
+        with self.assertRaisesRegex(ValueError, "not approved and implemented"):
+            Settings.from_environment({"TREND_SCOUT_SOURCE_MICROSOFT_ADS_ENABLED": "true"})
 
     def test_unknown_capability_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unsupported source"):

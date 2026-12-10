@@ -10,6 +10,9 @@ from typing import Any
 
 ALGORITHM_ID = "source-trend-state"
 ALGORITHM_VERSION = "5"
+MICROSOFT_ADS_SOURCE_ID = "microsoft_advertising_search_network"
+MICROSOFT_ADS_METRIC = "monthly_search_count"
+MICROSOFT_ADS_UNIT = "searches_per_month"
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,7 @@ class MetricProfile:
     hot_percentile: float = 0.8
     minimum_history: int = 8
     minimum_seasonal_history: int = 104
+    cadence_months: int | None = None
 
 
 METRIC_PROFILES = {
@@ -38,6 +42,13 @@ METRIC_PROFILES = {
      "approx_pageviews_upper_bound"):
         MetricProfile("wikimedia_pageviews_top_per_country", "pageviews",
                       "approx_pageviews_upper_bound", 1, "volume"),
+    ("microsoft_advertising_search_network", "monthly_search_count",
+     "searches_per_month"):
+        MetricProfile(
+            "microsoft_advertising_search_network", "monthly_search_count",
+            "searches_per_month", 0, "volume", minimum_history=8,
+            cadence_months=1,
+        ),
 }
 
 
@@ -85,8 +96,10 @@ def classify_trend(
         "cohort_size": cohort_count,
         "popularity_percentile": popularity_percentile,
     }
-    expected_dates = [analysis_date - timedelta(days=profile.cadence_days * offset)
-                      for offset in range(profile.minimum_history - 1, -1, -1)]
+    expected_dates = [
+        _expected_observation_date(analysis_date, profile, offset)
+        for offset in range(profile.minimum_history - 1, -1, -1)
+    ]
     recent = [values.get(day) for day in expected_dates]
     if any(value is None for value in recent):
         result = _insufficient(
@@ -103,7 +116,9 @@ def classify_trend(
             result["labels"] = ("INSUFFICIENT_BASELINE", "HOT")
         result["explanation"] = _hot_explanation(
             hot, hot_score, cohort_count, top_list_censored,
-            "Trend state remains unavailable because the weekly baseline is incomplete.",
+            ("Trend state remains unavailable because the monthly baseline is incomplete."
+             if profile.cadence_months is not None else
+             "Trend state remains unavailable because the weekly baseline is incomplete."),
         )
         return result
 
@@ -215,7 +230,8 @@ def classify_trend(
         "current_value": latest_value,
         "analysis_date": analysis_date.isoformat(),
         "observation_window": {
-            "cadence_days": profile.cadence_days,
+            "cadence_days": profile.cadence_days or None,
+            "cadence_months": profile.cadence_months,
             "baseline_start": expected_dates[0].isoformat(),
             "baseline_end": expected_dates[3].isoformat(),
             "recent_start": expected_dates[4].isoformat(),
@@ -242,6 +258,74 @@ def classify_trend(
             hot_score, cohort_count, top_list_censored,
         ),
     }
+
+
+def classify_microsoft_ads_record(record, *, cohort_records=None):
+    """Classify a Microsoft Ads record using only its monthly count history."""
+    observations = _microsoft_ads_trend_observations([record])
+    if not observations:
+        return _insufficient(
+            "INVALID_MICROSOFT_ADS_HISTORY", MICROSOFT_ADS_SOURCE_ID,
+            MICROSOFT_ADS_METRIC, MICROSOFT_ADS_UNIT,
+        )
+    current = observations[0]
+    peers = _microsoft_ads_trend_observations(cohort_records or [record])
+    return classify_trend(
+        source_id=MICROSOFT_ADS_SOURCE_ID,
+        keyword=current["keyword"],
+        metric=MICROSOFT_ADS_METRIC,
+        unit=MICROSOFT_ADS_UNIT,
+        analysis_date=current["date"],
+        observations=observations,
+        cohort_observations=peers,
+    )
+
+
+def _microsoft_ads_trend_observations(records):
+    rows = []
+    if not isinstance(records, list):
+        return rows
+    for record in records:
+        if (not isinstance(record, dict)
+                or record.get("source") != MICROSOFT_ADS_SOURCE_ID
+                or record.get("data_source") != "MICROSOFT_ADS_AD_INSIGHT"
+                or record.get("country_scope") != "US"
+                or record.get("network_scope") != "OwnedAndOperatedOnly"
+                or record.get("metric_name") != MICROSOFT_ADS_METRIC
+                or record.get("metric_unit") != MICROSOFT_ADS_UNIT):
+            continue
+        keyword = record.get("canonical_keyword")
+        history = record.get("monthly_observations")
+        if (not isinstance(keyword, str) or not keyword.strip()
+                or not isinstance(history, list) or not 1 <= len(history) <= 12):
+            continue
+        try:
+            latest = date.fromisoformat(record.get("observation_month"))
+        except (TypeError, ValueError):
+            continue
+        if latest.day != 1:
+            continue
+        valid_rows = []
+        for offset, item in enumerate(history):
+            month_index = latest.year * 12 + latest.month - 1 - offset
+            expected = date(month_index // 12, month_index % 12 + 1, 1)
+            if (not isinstance(item, dict)
+                    or item.get("observation_month") != expected.isoformat()
+                    or type(item.get("value")) is not int
+                    or item["value"] < 0):
+                break
+            valid_rows.append({
+                "source_id": MICROSOFT_ADS_SOURCE_ID,
+                "metric": MICROSOFT_ADS_METRIC,
+                "unit": MICROSOFT_ADS_UNIT,
+                "date": expected,
+                "geography": "US:OwnedAndOperatedOnly",
+                "keyword": keyword.strip(),
+                "value": item["value"],
+            })
+        else:
+            rows.extend(valid_rows)
+    return rows
 
 
 def classify_google_bulk_records(records, *, observation_week, dma_population):
@@ -391,7 +475,7 @@ def _normalize(observations, profile, analysis_date):
             except ValueError:
                 continue
         if (type(observed) is not date or observed > analysis_date
-                or (analysis_date - observed).days % profile.cadence_days != 0):
+                or not _matches_observation_cadence(observed, analysis_date, profile)):
             continue
         geography = row.get("geography")
         if not isinstance(geography, str) or not geography:
@@ -429,6 +513,24 @@ def _normalize(observations, profile, analysis_date):
     for observed, count in geography_count_override.items():
         expected[observed].update(f"__aggregate_geo_{index}" for index in range(count - 1))
     return values, duplicates, conflicts, expected, missing_values
+
+
+def _matches_observation_cadence(observed, analysis_date, profile):
+    if profile.cadence_months is not None:
+        if observed.day != 1 or analysis_date.day != 1:
+            return False
+        month_distance = ((analysis_date.year - observed.year) * 12
+                          + analysis_date.month - observed.month)
+        return month_distance >= 0 and month_distance % profile.cadence_months == 0
+    return ((analysis_date - observed).days % profile.cadence_days == 0)
+
+
+def _expected_observation_date(analysis_date, profile, offset):
+    if profile.cadence_months is not None:
+        month_index = analysis_date.year * 12 + analysis_date.month - 1
+        month_index -= profile.cadence_months * offset
+        return date(month_index // 12, month_index % 12 + 1, 1)
+    return analysis_date - timedelta(days=profile.cadence_days * offset)
 
 
 def _popularity(keyword, current, cohort_observations, profile, analysis_date,

@@ -15,6 +15,7 @@ from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     LEGACY_GOOGLE_SERP_SOURCE_ID,
+    MICROSOFT_ADS_SOURCE_ID,
     WIKIMEDIA_CONTEXT_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
@@ -66,6 +67,13 @@ _SOURCE_POLICIES = MappingProxyType({
         provider_max_age_days=None,
         review_status="partial",
         scope="Google Trends BigQuery relative-interest and RSS terms require continued review; application retention remains seven days.",
+    ),
+    MICROSOFT_ADS_SOURCE_ID: SourceRetentionPolicy(
+        source_id=MICROSOFT_ADS_SOURCE_ID,
+        provider_max_age_days=None,
+        review_status="partial",
+        scope=("Microsoft Advertising Ad Insight monthly keyword demand; provider retention terms "
+               "require review before LIVE use. Application retention remains seven days."),
     ),
     LEGACY_GOOGLE_SERP_SOURCE_ID: SourceRetentionPolicy(
         source_id=LEGACY_GOOGLE_SERP_SOURCE_ID,

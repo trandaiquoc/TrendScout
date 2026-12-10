@@ -1,0 +1,1 @@
+"""Microsoft Advertising source adapters."""

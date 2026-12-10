@@ -23,6 +23,7 @@ from app.retention.source_policy import effective_source_retention_deadline
 from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
+    MICROSOFT_ADS_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
     source_capability,
@@ -117,6 +118,75 @@ def _observation(source_id: str, record: dict, source_result: dict) -> tuple[Obs
         source_metric_unit = capability.metric_unit
         source_metric_value = approximate_views
         raw_source_keyword = record.get("article_original")
+    elif source_id == MICROSOFT_ADS_SOURCE_ID:
+        phrase = _text(record.get("canonical_keyword"))
+        document = _text(record.get("source_record_id"))
+        metric_name = record.get("metric_name")
+        metric_unit = record.get("metric_unit")
+        network = record.get("network_scope")
+        monthly = record.get("monthly_observations")
+        observation_month = record.get("observation_month")
+        if (record.get("source") != MICROSOFT_ADS_SOURCE_ID
+                or record.get("data_source") != "MICROSOFT_ADS_AD_INSIGHT"
+                or record.get("provider_id") != capability.provider_id
+                or record.get("transport_id") != "get_keyword_ideas_rest_v13"
+                or record.get("country_scope") != "US"
+                or record.get("language_filter") != "English"
+                or record.get("market_evidence") != "US_FILTER_ONLY"
+                or network != "OwnedAndOperatedOnly"
+                or metric_name != capability.metric_name
+                or metric_unit != capability.metric_unit
+                or not isinstance(monthly, list) or not 1 <= len(monthly) <= 12
+                or not isinstance(monthly[0], dict)):
+            return ()
+        try:
+            latest_month = date.fromisoformat(observation_month)
+            observed = _timestamp(record.get("observed_at"))
+        except (TypeError, ValueError):
+            return ()
+        if (latest_month.day != 1
+                or observed != datetime.combine(latest_month, time.min, timezone.utc)
+                or record.get("metric_value") != monthly[0].get("value")
+                or record.get("scope") != "microsoft-ads:US:English:OwnedAndOperatedOnly"):
+            return ()
+        for offset, item in enumerate(monthly):
+            month_index = latest_month.year * 12 + latest_month.month - 1 - offset
+            expected_month = date(month_index // 12, month_index % 12 + 1, 1)
+            if (not isinstance(item, dict) or item.get("observation_month") != expected_month.isoformat()
+                    or type(item.get("value")) is not int or item["value"] < 0):
+                return ()
+        query_seeds = record.get("seed_queries")
+        quality_flags = record.get("quality_flags", [])
+        if (not isinstance(query_seeds, list) or not 1 <= len(query_seeds) <= 50
+                or any(not isinstance(seed, str) or not seed.strip() or len(seed) > 100
+                       for seed in query_seeds)
+                or not isinstance(quality_flags, list)
+                or any(not isinstance(flag, str) or not flag or len(flag) > 64
+                       for flag in quality_flags)):
+            return ()
+        if (not isinstance(document, str) or len(document) != 64
+                or any(character not in "0123456789abcdef" for character in document)):
+            return ()
+        market = "US_FILTER_ONLY"
+        scope = _text(record.get("scope"))
+        raw_source_keyword = phrase
+        source_metric_name = metric_name
+        source_metric_unit = metric_unit
+        source_metric_value = record.get("metric_value")
+        source_metrics = {
+            "data_source": "MICROSOFT_ADS_AD_INSIGHT",
+            "provider_id": capability.provider_id,
+            "transport_id": "get_keyword_ideas_rest_v13",
+            "country_code": "US",
+            "language": "English",
+            "network_scope": network,
+            "metric": metric_name,
+            "unit": metric_unit,
+            "monthly_observations": monthly,
+            "quality_flags": quality_flags,
+            "seed_queries": query_seeds,
+            "source_url": record.get("source_url"),
+        }
     elif (source_id == GOOGLE_SOURCE_ID
           and record.get("data_source") == "GOOGLE_TRENDS"
           and record.get("transport_id") == "bigquery_rest_and_trends_rss"):
@@ -234,7 +304,8 @@ def _observation(source_id: str, record: dict, source_result: dict) -> tuple[Obs
             return ()
         if not url.startswith("https://") or len(url) > 2048:
             return ()
-    source_metrics = None
+    if source_id != MICROSOFT_ADS_SOURCE_ID:
+        source_metrics = None
     if (source_id == GOOGLE_SOURCE_ID
             and record.get("data_source") == "GOOGLE_TRENDS"
             and record.get("transport_id") == "bigquery_rest_and_trends_rss"):
@@ -293,7 +364,8 @@ def _observation(source_id: str, record: dict, source_result: dict) -> tuple[Obs
         query_evidence=query_evidence, market_evidence=market,
         data_mode=mode, parser_version=version,
         extraction_mode=extraction_mode,
-        language="und" if mode == "LIVE" else "en",
+        language=("en" if source_id == MICROSOFT_ADS_SOURCE_ID
+                  else "und" if mode == "LIVE" else "en"),
         source_url=url, delivery_mode=delivery,
         article=(_text(record.get("article_original")) or phrase
                  if source_id == WIKIMEDIA_SOURCE_ID else None),
