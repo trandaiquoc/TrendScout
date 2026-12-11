@@ -26,6 +26,7 @@ from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
     LEGACY_GOOGLE_SERP_SOURCE_ID,
+    MICROSOFT_ADS_SOURCE_ID,
     SOURCE_CAPABILITIES,
     WIKIMEDIA_CONTEXT_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
@@ -360,7 +361,9 @@ def test_wikimedia_entity_context_is_indexed_as_provider_derived_lineage():
 
 def test_source_policy_registry_covers_catalog_and_keeps_the_stricter_deadline():
     catalog_source_ids = {item.source_id for item in SOURCE_CAPABILITIES}
-    assert catalog_source_ids == {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
+    assert catalog_source_ids == {
+        WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, MICROSOFT_ADS_SOURCE_ID,
+    }
     retained_source_ids = (
         *catalog_source_ids, LEGACY_GOOGLE_SERP_SOURCE_ID, BING_SOURCE_ID,
         YOUTUBE_SOURCE_ID, WIKIMEDIA_CONTEXT_SOURCE_ID,

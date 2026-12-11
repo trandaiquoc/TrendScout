@@ -89,7 +89,11 @@ class OfflineWikimediaPipeline:
             if (
                 current.http_status is None
                 and current.error
-                and ("Timeout" in current.error or "Error" in current.error)
+                and (
+                    current.error in {"HttpRequestFailure", "HttpDeadlineExceeded"}
+                    or "Timeout" in current.error
+                    or "Error" in current.error
+                )
             ):
                 raise RefreshError(ErrorCode.RETRYABLE_SOURCE_ERROR)
             raise RefreshError(ErrorCode.INVALID_SOURCE_DATA)

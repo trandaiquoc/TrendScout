@@ -20,6 +20,7 @@ from d6_wikimedia_synthetic_support import (
 from app.discovery.source_results import discover_fetch_results
 from app.sources.catalog import (
     GOOGLE_SOURCE_ID,
+    MICROSOFT_ADS_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
 )
 from app.sources.wikimedia.adapter import _parse
@@ -59,7 +60,16 @@ class WikimediaSyntheticEndToEndTests(unittest.IsolatedAsyncioTestCase):
         capability_body = capabilities.json()
         self.assertTrue(capability_body["fetch_enabled"])
         self.assertEqual(capability_body["data_mode"], "SYNTHETIC")
-        self.assertEqual({row["source_id"] for row in capability_body["sources"]}, SOURCE_IDS)
+        self.assertEqual(
+            {row["source_id"] for row in capability_body["sources"]},
+            SOURCE_IDS | {MICROSOFT_ADS_SOURCE_ID},
+        )
+        microsoft_ads = next(
+            row for row in capability_body["sources"]
+            if row["source_id"] == MICROSOFT_ADS_SOURCE_ID
+        )
+        self.assertFalse(microsoft_ads["enabled_for_current_operation"])
+        self.assertEqual(microsoft_ads["operational_readiness"], "BLOCKED")
         self.assertNotIn("YOUTUBE_API_KEY", json.dumps(capability_body))
         self.assertNotIn("SERPAPI_API_KEY", json.dumps(capability_body))
         self.assertEqual(self.app.state.d6_2_3_mock_request_counts[WIKIMEDIA_SOURCE_ID], 0)

@@ -24,6 +24,7 @@ from app.settings import Settings
 from app.sources.catalog import (
     BING_SOURCE_ID,
     GOOGLE_SOURCE_ID,
+    MICROSOFT_ADS_SOURCE_ID,
     WIKIMEDIA_SOURCE_ID,
     YOUTUBE_SOURCE_ID,
 )
@@ -124,8 +125,14 @@ class PublicFetchApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(value["query_plan"]["id"], "demo-us-en")
         self.assertEqual(
             {source["source_id"] for source in value["sources"]},
-            {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID},
+            {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID, MICROSOFT_ADS_SOURCE_ID},
         )
+        microsoft_ads = next(
+            source for source in value["sources"]
+            if source["source_id"] == MICROSOFT_ADS_SOURCE_ID
+        )
+        self.assertFalse(microsoft_ads["enabled_for_current_operation"])
+        self.assertEqual(microsoft_ads["operational_readiness"], "BLOCKED")
         sources = {source["source_id"]: source for source in value["sources"]}
         self.assertEqual(sources[WIKIMEDIA_SOURCE_ID]["adapter_status"], "IMPLEMENTED")
         self.assertEqual(sources[WIKIMEDIA_SOURCE_ID]["live_verification_status"], "LOCAL_LIVE_VERIFIED")
@@ -313,7 +320,7 @@ class PublicFetchApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_distributed_worker_facade_is_exposed_only_as_local_synthetic_fetch(self):
         state_path = str(Path(self.tmp.name) / "distributed.sqlite")
-        # The API seam accepts only a fully declared four-source synthetic worker.
+        # The API seam accepts only the enabled Google and Wikimedia synthetic sources.
         # This fixture exercises the route and retained result projection;
         # source adapters are independently covered through MockTransport tests.
         service = distributed_fixture_service(state_path)

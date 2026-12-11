@@ -57,7 +57,6 @@ from app.scheduling.worker import ScheduleWorker
 from app.settings import Settings
 from app.sources.catalog import (
     GOOGLE_SOURCE_ID,
-    SOURCE_CAPABILITIES,
     WIKIMEDIA_SOURCE_ID,
 )
 
@@ -680,7 +679,7 @@ def create_app(
                 distributed_public_fetch, "normal_google_live_sources", ()
             ))
         else:
-            expected_sources = {item.source_id for item in SOURCE_CAPABILITIES}
+            expected_sources = set(settings.enabled_source_ids)
         if (not isinstance(distributed_public_fetch, DistributedPublicFetch)
                 or settings.environment_profile not in {"local", "test"}
                 or read_only

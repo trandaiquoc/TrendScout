@@ -25,8 +25,10 @@ class QueryPlanTests(unittest.TestCase):
 
         self.assertEqual(first.fingerprint, second.fingerprint)
         self.assertEqual(len(first.fingerprint), 64)
+        # The catalog now includes Microsoft Ads, so its provider ID is part
+        # of this plan's existing provider-catalog fingerprint.
         self.assertEqual(
-            first.fingerprint, "d1fe07db7f06b9a25a4bdaaaa8be9ab969b439fd0966e78da1a735bab04be00d"
+            first.fingerprint, "d1ea7a3d899840480c552414552f541192b0d3691908cb008cb1af5d4c7f4dbe"
         )
         with self.assertRaisesRegex(ValueError, "Unsupported query plan"):
             get_query_plan("demo-us-en", 2)
