@@ -1,6 +1,7 @@
 import { createWorkspace, openWorkspace, pickWorkspaceDirectory, workspaceCapabilities } from './workspace-storage.js';
 import { exportWorkspaceRecords, importWorkspaceRecords, parseWorkspaceImport } from './workspace-transfer.js';
 import { replayWorkspaceV5 } from './workspace-v5.js';
+import { importOfficialYoutubeTrendsCsv, looksLikeOfficialYoutubeTrendsCsv } from './workspace-youtube-import.js';
 import { getLocale, t } from './i18n.js';
 
 let activeWorkspace = null;
@@ -11,9 +12,11 @@ function render(status, error = false) {
   const hasWorkspace = Boolean(activeWorkspace);
   const importButton = document.querySelector('#workspace-import');
   const exportButton = document.querySelector('#workspace-export');
+  const youtubeScope = document.querySelector('#workspace-youtube-scope');
   const v5Fields = document.querySelector('#workspace-v5-fields');
   if (importButton) importButton.disabled = !hasWorkspace;
   if (exportButton) exportButton.disabled = !hasWorkspace;
+  if (youtubeScope) youtubeScope.disabled = !hasWorkspace;
   if (v5Fields) v5Fields.disabled = !hasWorkspace || activeWorkspace.recovery.invalid_generations.length > 0;
   node.textContent = status;
   node.classList.toggle('workspace-status--error', error);
@@ -23,7 +26,8 @@ function render(status, error = false) {
 }
 
 function localizedError(error) {
-  const key = `workspace.error.${error?.code || 'UNKNOWN'}`;
+  const code = error?.code || error?.body?.detail?.code || error?.body?.code || 'UNKNOWN';
+  const key = `workspace.error.${code}`;
   const message = t(key);
   return message === key ? t('workspace.error.UNKNOWN') : message;
 }
@@ -98,8 +102,26 @@ export function initializeWorkspaceManager() {
     if (!file || !activeWorkspace) return;
     importButton.disabled = true;
     try {
+      let result;
+      const csvText = file.name.toLowerCase().endsWith('.csv') ? await file.text() : '';
+      if (csvText && looksLikeOfficialYoutubeTrendsCsv(csvText)) {
+        const language_scope = document.querySelector('#workspace-youtube-language').value;
+        const parsed = await importOfficialYoutubeTrendsCsv(activeWorkspace.root, file, {
+          period_start: document.querySelector('#workspace-youtube-start').value,
+          period_end: document.querySelector('#workspace-youtube-end').value,
+          language_scope,
+        }, { locale: getLocale() });
+        result = parsed.persisted;
+        activeWorkspace = await openWorkspace(activeWorkspace.root);
+        render(t('workspace.youtube-import-complete', {
+          count: parsed.parsed.query_count,
+          top: parsed.parsed.top_row_count,
+          rising: parsed.parsed.rising_row_count,
+        }));
+        return;
+      }
       const parsed = await parseWorkspaceImport(file);
-      const result = await importWorkspaceRecords(activeWorkspace.root, parsed);
+      result = await importWorkspaceRecords(activeWorkspace.root, parsed);
       activeWorkspace = await openWorkspace(activeWorkspace.root);
       render(t('workspace.import-complete', {
         imported: result.imported_count, unchanged: result.unchanged_count,

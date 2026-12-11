@@ -77,6 +77,50 @@ def test_stateless_algorithm_endpoint_rejects_extra_fields_and_oversized_series(
     assert oversized.status_code == 422
 
 
+def test_official_youtube_csv_import_uses_existing_parser_and_returns_workspace_records():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.state.settings = SimpleNamespace(environment_profile="test")
+    csv_text = "Category: all\nTOP\nzero,0\nterm,25\nRISING\nterm,+50%\nnew query,Breakout\n"
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post("/api/v1/stateless/imports/youtube-trends-csv", json={
+            "csv_text": csv_text,
+            "period_start": "2026-12-04",
+            "period_end": "2026-12-10",
+            "language_scope": "unknown",
+        })
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "PARSED"
+    assert payload["storage"] == "NONE"
+    assert payload["automatic_fetch"] is False
+    assert payload["query_count"] == 3
+    records = {item["keyword"]: item for item in payload["records"]}
+    assert records["zero"]["top"]["relative_search_interest"] == 0
+    assert records["term"]["rising"]["provider_growth_percent"] == 50
+    assert records["new query"]["rising"]["breakout"] is True
+    assert len({item["id"] for item in payload["records"]}) == 3
+    assert not hasattr(app.state, "collection_service")
+
+
+def test_official_youtube_csv_import_rejects_invalid_scope_and_never_persists():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.state.settings = SimpleNamespace(environment_profile="test")
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post("/api/v1/stateless/imports/youtube-trends-csv", json={
+            "csv_text": "TOP\nterm,20\nRISING\nterm,+10%\n",
+            "period_start": "2026-12-04",
+            "period_end": "2026-12-10",
+            "language_scope": "unknown",
+            "database_path": "../invalid",
+        })
+
+    assert response.status_code == 422
+    assert not hasattr(app.state, "collection_service")
+
+
 def test_application_starts_without_database_environment_for_stateless_runtime():
     app = create_app(settings=Settings.from_environment({}))
     with TestClient(app, base_url="http://localhost") as client:

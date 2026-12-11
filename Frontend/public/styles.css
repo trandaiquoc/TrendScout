@@ -433,6 +433,10 @@ button:disabled { cursor: not-allowed; }
 #workspace-status.workspace-status--error { color: var(--danger, #a32929); }
 .workspace-manager-actions { display: flex; flex: 0 0 auto; gap: 8px; }
 .workspace-manager-actions .button { min-height: 34px; padding: 6px 10px; font-size: .78rem; }
+.workspace-import-scope { display: flex; flex-wrap: wrap; gap: .5rem; max-width: 100%; border: 1px solid var(--border); border-radius: .5rem; padding: .45rem .65rem; }
+.workspace-import-scope legend { color: var(--muted); font-size: .78rem; }
+.workspace-import-scope label { display: grid; gap: .2rem; color: var(--muted); font-size: .75rem; }
+.workspace-import-scope input, .workspace-import-scope select { max-width: 12rem; }
 .workspace-export-format { display: grid; align-content: center; gap: 2px; color: var(--muted); font-size: .65rem; }
 .workspace-export-format select { min-height: 30px; padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: var(--ink); }
 @media (max-width: 700px) {

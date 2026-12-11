@@ -80,6 +80,15 @@
           <button id="workspace-create" class="button button-secondary" type="button" data-i18n="workspace.create"></button>
           <button id="workspace-open" class="button button-secondary" type="button" data-i18n="workspace.open"></button>
           <button id="workspace-import" class="button button-secondary" type="button" data-i18n="workspace.import" disabled></button>
+          <fieldset id="workspace-youtube-scope" class="workspace-import-scope" disabled>
+            <legend data-i18n="workspace.youtube-scope"></legend>
+            <label><span data-i18n="workspace.youtube-start"></span><input id="workspace-youtube-start" type="date"></label>
+            <label><span data-i18n="workspace.youtube-end"></span><input id="workspace-youtube-end" type="date"></label>
+            <label><span data-i18n="workspace.youtube-language"></span><select id="workspace-youtube-language">
+              <option value="unknown" data-i18n="workspace.youtube-language-unknown"></option>
+              <option value="English requested; provider language unfiltered" data-i18n="workspace.youtube-language-unfiltered"></option>
+            </select></label>
+          </fieldset>
           <label class="workspace-export-format"><span data-i18n="workspace.export-format"></span><select id="workspace-export-format">
             <option value="ZIP" data-i18n="workspace.format-zip"></option>
             <option value="JSON" data-i18n="workspace.format-json"></option>
