@@ -22,7 +22,11 @@ from app.algorithms.strategies import (
     WikimediaLegacy,
 )
 from app.composition import algorithm_engine
-from app.sources.catalog import GOOGLE_SOURCE_ID, SOURCE_CAPABILITIES
+from app.sources.catalog import (
+    GOOGLE_SOURCE_ID,
+    MICROSOFT_ADS_SOURCE_ID,
+    SOURCE_CAPABILITIES,
+)
 
 DAY = date(2026,1,8)
 SCOPE = Scope(SOURCE,'US','all-access','en.wikipedia','Example',METRIC,UNIT)
@@ -235,7 +239,7 @@ with patch.object(socket.socket, 'connect', side_effect=AssertionError('network'
                         if item['algorithm_id'] == 'relative-source-rank')
         self.assertEqual(relative['execution']['sources'], ())
         self.assertEqual({item['source_id'] for item in relative['sources']},
-                         {SOURCE, GOOGLE_SOURCE_ID})
+                         {SOURCE, GOOGLE_SOURCE_ID, MICROSOFT_ADS_SOURCE_ID})
         self.assertTrue(all(item['status'] == 'INCOMPATIBLE'
                             for item in relative['sources']))
         theil = next(item for item in response['algorithms'] if item['algorithm_id'] == 'theil-sen-slope')
