@@ -18,8 +18,10 @@ import { initializeReports } from './modules/reports.js';
 import { pathForView, resolveLocation } from './modules/router.js';
 import { createSourceMark } from './modules/source-brand.js';
 import { currentWorkspace, initializeWorkspaceManager } from './modules/workspace-manager.js';
-import { initializeWorkspaceCollections } from './modules/workspace-collections.js';
+import { initializeWorkspaceCollections, readWorkspaceCollections } from './modules/workspace-collections.js';
 import { summarizeWorkspace } from './modules/workspace-dashboard.js';
+import { queryWorkspaceKeywords } from './modules/workspace-keywords.js';
+import { queryWorkspaceRecords } from './modules/workspace-storage.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -770,6 +772,7 @@ async function loadDashboardBootstrap() {
 
 function loadDashboardView() {
   const workspace = currentWorkspace();
+  state.workspaceMode = Boolean(workspace);
   if (workspace) {
     return summarizeWorkspace(workspace.root).then((summary) => {
       const classifiedCount = summary.keywords.filter((item) =>
@@ -803,6 +806,7 @@ function loadDashboardView() {
       })));
       renderDashboardIndustryDistribution([]);
       renderWorkspaceYoutubeTrends(summary.keywords);
+      renderDatasetFilterAvailability();
       const notice = $('#dashboard-cache-state');
       if (notice) {
         notice.hidden = false;
@@ -810,7 +814,8 @@ function loadDashboardView() {
           ? `Workspace cục bộ · ${summary.youtube_import_count} lần import YouTube · ${summary.algorithm_result_count} kết quả v5 đã lưu · ${summary.report_count} report.`
           : `Local workspace · ${summary.youtube_import_count} YouTube imports · ${summary.algorithm_result_count} saved v5 results · ${summary.report_count} reports.`;
       }
-      void loadDashboardHighlights();
+      if (state.activeNav === 'keywords') void loadKeywords();
+      else void loadDashboardHighlights();
       return;
     }).catch((error) => {
       setNotice('#keyword-notice', getErrorMessage(error, 'error.keyword-fetch'), 'error');
@@ -2443,7 +2448,7 @@ function renderRows(items) {
     button.setAttribute('aria-label', t('table.open-detail', {
       name: item.display_keyword || item.canonical_keyword || t('common.keyword'),
     }));
-    button.disabled = !state.dataRunId && !state.persistedDatasetAvailable;
+    button.disabled = !state.dataRunId && !state.persistedDatasetAvailable && state.workspaceMode !== true;
     if (button.disabled) button.title = t('table.detail-unavailable');
     button.addEventListener('click', () => openDetail(item.keyword_id || item.id));
     action.append(button);
@@ -2496,7 +2501,7 @@ function renderDatasetSourceOptions() {
 }
 
 function renderDatasetFilterAvailability() {
-  const unavailable = !state.persistedDatasetAvailable;
+  const unavailable = !state.persistedDatasetAvailable && state.workspaceMode !== true;
   $$('#keyword-advanced-filter-toggle select, #keyword-advanced-filter-toggle input, #keyword-filter-reset')
     .forEach((control) => { control.disabled = unavailable; });
   const note = $('#keyword-filter-availability');
@@ -2599,7 +2604,7 @@ function applyOverviewDatasetFilters() {
 function updateKeywordBulkUi() {
   const toolbar = $('#keyword-bulk-toolbar');
   if (!toolbar) return;
-  toolbar.hidden = !state.persistedDatasetAvailable;
+  toolbar.hidden = !state.persistedDatasetAvailable || state.workspaceMode === true;
   const count = state.selectAllFiltered ? state.latestKeywordTotal : state.selectedKeywordIds.size;
   const hasSelection = Number.isInteger(count) && count > 0;
   const selectionCount = $('#keyword-selection-count');
@@ -2640,6 +2645,13 @@ function renderCollectionFilters() {
 }
 
 async function loadCollectionFilters() {
+  if (currentWorkspace()) {
+    const data = await readWorkspaceCollections(currentWorkspace().root);
+    state.collections = data.collections;
+    state.collectionsLoaded = true;
+    renderCollectionFilters();
+    return;
+  }
   if (state.collectionsLoaded) {
     renderCollectionFilters();
     void loadTopicCategories();
@@ -2666,6 +2678,12 @@ async function loadCollectionFilters() {
 }
 
 async function loadTopicCategories() {
+  if (currentWorkspace()) {
+    state.topicCategories = [];
+    state.topicCategoriesLoaded = true;
+    renderTopicCategoryOptions();
+    return;
+  }
   if (state.topicCategoriesLoaded) return;
   if (topicCategoriesPromise) return topicCategoriesPromise;
   topicCategoriesPromise = (async () => {
@@ -2860,6 +2878,77 @@ function showEmpty(title, detail) {
 async function loadKeywords(preloadedResult = null) {
   if (!datasetFiltersAreValid()) return;
   $('#candidate-coverage-note').hidden = true;
+  const workspace = currentWorkspace();
+  state.workspaceMode = Boolean(workspace);
+  for (const value of ['views', 'rank']) {
+    const option = $('#sort option[value="' + value + '"]');
+    if (option) option.disabled = Boolean(workspace);
+  }
+  if (workspace) {
+    if (['views', 'rank'].includes(state.sort)) {
+      state.sort = 'recent';
+      $('#sort').value = 'recent';
+    }
+    const sequence = ++state.keywordSequence;
+    try {
+      const result = await queryWorkspaceKeywords(workspace.root, {
+        query: state.query,
+        state: $('#keyword-state-filter')?.value || 'all',
+        source: state.datasetSource,
+        classification: state.datasetClassification,
+        evidence: state.datasetEvidence,
+        date_from: state.datasetDateFrom,
+        date_to: state.datasetDateTo,
+        topic_category_id: state.datasetTopicCategoryId,
+        collection_ids: [...new Set([...state.collectionFilters, state.datasetCategoryId].filter(Boolean))],
+        sort: state.sort,
+        limit: state.limit,
+        offset: state.offset,
+      });
+      if (sequence !== state.keywordSequence || currentWorkspace()?.root !== workspace.root) return;
+      const rows = result.items.map((item) => ({
+        ...item,
+        keyword_id: item.id,
+        display_keyword: item.keyword,
+        canonical_keyword: item.keyword,
+        source: item.source_id,
+        project: [item.provider_id, item.property, item.geography].filter(Boolean).join(' · '),
+        observation_date: item.observation_date || item.observed_at?.slice(0, 10),
+        status: 'INSUFFICIENT_DATA',
+        current_views_ceil: item.source_id === 'google_trends_youtube_search'
+          ? (item.evidence?.top?.relative_search_interest ?? null)
+          : item.evidence?.views_ceil ?? item.evidence?.approximate_views ?? null,
+        provider_rank: item.evidence?.top?.provider_rank ?? item.evidence?.provider_rank ?? null,
+      }));
+      renderRows(rows);
+      state.next = result.next_offset;
+      state.latestKeywordTotal = result.total;
+      setKeywordResultCount(number(result.total));
+      $('#pagination-info').textContent = result.total ? t('table.range', {
+        start: number(state.offset + 1), end: number(state.offset + rows.length), total: number(result.total),
+      }) : t('table.zero-results');
+      $('#prev').disabled = state.offset === 0;
+      $('#next').disabled = result.next_offset == null;
+      if (!rows.length) showEmpty(t('keywords.empty-title'), t('keywords.page-empty'));
+      else $('#empty').hidden = true;
+      setNotice('#keyword-notice', getLocale() === 'vi'
+        ? 'Đọc record workspace cục bộ; metric và phạm vi nguồn được giữ nguyên.'
+        : 'Reading local workspace records; source metrics and scope are preserved.');
+      if (state.pendingKeywordId) {
+        const target = result.items.find((item) => item.id === state.pendingKeywordId);
+        if (target) {
+          state.pendingKeywordId = '';
+          void openDetail(target.id);
+        }
+      }
+    } catch (error) {
+      if (sequence === state.keywordSequence) {
+        renderRows([]);
+        setNotice('#keyword-notice', getErrorMessage(error, 'error.keyword-fetch'), 'error');
+      }
+    }
+    return;
+  }
   if (state.persistedDatasetAvailable && !state.dataRunId) {
     const sequence = ++state.keywordSequence;
     try {
@@ -3195,6 +3284,44 @@ function renderPersistedKeywordDetail(detail) {
 }
 
 async function openDetail(id) {
+  const workspace = currentWorkspace();
+  if (workspace) {
+    const sequence = ++state.detailSequence;
+    const dialog = $('#detail-dialog');
+    const content = $('#detail-content');
+    state.detail = null;
+    $('#detail-title').textContent = t('detail.loading');
+    $('#detail-subtitle').textContent = '';
+    content.replaceChildren();
+    if (!dialog.open) dialog.showModal();
+    try {
+      let record = null;
+      let after_id = null;
+      do {
+        const page = await queryWorkspaceRecords(workspace.root, { type: 'keyword', limit: 500, after_id });
+        record = page.items.find((item) => item.id === id) || record;
+        after_id = page.next_after_id;
+      } while (after_id !== null && !record);
+      if (!record) throw new Error('WORKSPACE_KEYWORD_NOT_FOUND');
+      if (sequence !== state.detailSequence || !dialog.open || currentWorkspace()?.root !== workspace.root) return;
+      state.detail = {
+        ...record,
+        display_keyword: record.keyword,
+        canonical_keyword: record.keyword,
+        source: record.source_id,
+        project: [record.provider_id, record.property].filter(Boolean).join(' · '),
+        observed_at: record.observation_date || record.observed_at,
+        __persistedKeyword: true,
+      };
+      renderDetail(state.detail);
+    } catch (error) {
+      if (sequence === state.detailSequence && dialog.open) {
+        $('#detail-title').textContent = t('detail.load-error');
+        detailField(content, t('detail.load-error'), error?.message || t('common.unavailable'), true);
+      }
+    }
+    return;
+  }
   if (!/^[a-f0-9]{64}$/i.test(id || '')) {
     return;
   }
