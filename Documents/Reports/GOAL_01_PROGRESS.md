@@ -2,10 +2,12 @@
 
 **Goal:** File-Based Storage Migration & Local Application
 **Baseline SHA:** `3814910d1ae67a9688a96d8eaa05f3e2cec68625` (`docs: add G3 external diagnostics`)
-**Current checkpoint SHA:** `c0795bc` (`feat: persist official YouTube CSV imports in workspace`); Collection integration is the next uncommitted group
-**Working branch:** `codex/goal01-file-storage`, tracking the checkpoint branch on `origin`
-**Last Git audit:** `2026-12-11`; baseline `3814910d1ae67a9688a96d8eaa05f3e2cec68625` matched `origin/main` before work. The P01 audit is committed separately; owner edit in `Documents/DEMO_ACCEPTANCE.md` remains preserved and unstaged.
+**Current checkpoint SHA:** `bab3989e8c50cab30115b8a9b6268d3974e482c5` (`feat: add file-backed workspace collections`)
+**Working branch:** `codex/goal01-file-storage`, pushed to `origin/codex/goal01-file-storage`; 4 commits ahead of `origin/main`, 0 behind at the last fetch
+**Last Git audit:** `2026-12-11`; baseline `3814910d1ae67a9688a96d8eaa05f3e2cec68625` matched `origin/main` before work. P01 is committed separately; owner edit in `Documents/DEMO_ACCEPTANCE.md` remains preserved and unstaged.
 **Progress:** **3%**. Formula: sum the fixed weight of gates whose full acceptance criteria have evidence and are `PASS`; all other statuses score 0. The matrix below totals 100%. Gate weights will not change during this Goal.
+
+**Acceptance checkpoint report:** [GOAL_01_FILE_STORAGE_ACCEPTANCE.md](GOAL_01_FILE_STORAGE_ACCEPTANCE.md). It records the current partial status and does not declare Goal 01 complete.
 
 ## Acceptance Matrix
 
