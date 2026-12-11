@@ -107,6 +107,11 @@ class WikimediaTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snap.fetch_status, FetchStatus.FETCH_ERROR)
         self.assertIsNone(snap.item_count)
 
+    async def test_oversized_source_response_is_rejected_without_retrying_the_body(self):
+        snap, rows = await self.run_day(lambda req: httpx.Response(200, content=b"x" * 2_000_001))
+        self.assertEqual((snap.fetch_status, snap.request_count, rows), (FetchStatus.FETCH_ERROR, 1, []))
+        self.assertIn("HttpResponseTooLarge", snap.error)
+
     async def test_429_retry_after_and_too_long(self):
         count = 0
         def handler(req):

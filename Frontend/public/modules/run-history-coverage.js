@@ -104,6 +104,8 @@ export function extractRunSourceCoverage(item) {
         ? coverage.query_scopes.filter(value => typeof value === 'string') : [],
       marketFilter: typeof coverage.market_filter === 'string' ? coverage.market_filter : null,
       languageFilter: typeof coverage.language_filter === 'string' ? coverage.language_filter : null,
+      metric: typeof coverage.metric === 'string' ? coverage.metric : null,
+      unit: typeof coverage.unit === 'string' ? coverage.unit : null,
     };
     const diagnostic = failureDiagnostic(sourceId, coverage);
     if (diagnostic) sourceCoverage.failureDiagnostic = diagnostic;

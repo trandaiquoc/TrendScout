@@ -1,7 +1,8 @@
 """Bounded compute APIs that accept all user data with each request."""
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
+from ipaddress import ip_address
 from math import isfinite
 from typing import Any
 
@@ -10,10 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from app.algorithms.trend_state import classify_trend, classify_youtube_search_import
 from app.api.fetches import validate_public_request_origin
+from app.sources.catalog import WIKIMEDIA_SOURCE_ID
 from app.sources.google_trends.youtube_csv import (
     YoutubeTrendsCsvError,
     parse_explore_csv,
 )
+from app.sources.wikimedia.adapter import WikimediaAdapter
 
 router = APIRouter()
 
@@ -81,6 +84,12 @@ class YoutubeTrendsCsvImportRequest(BaseModel):
         if len(value.encode("utf-8")) > 1_000_000:
             raise ValueError("csv_text exceeds 1 MB")
         return value
+
+
+class WikimediaDailyFetchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    observation_date: date
 
 
 @router.post("/stateless/algorithms/source-trend-state")
@@ -181,4 +190,128 @@ def parse_youtube_trends_csv(
         "rising_row_count": parsed["rising_row_count"],
         "records": records,
         "storage": "NONE",
+    }
+
+
+@router.post("/stateless/sources/wikimedia/daily")
+async def fetch_wikimedia_daily(payload: WikimediaDailyFetchRequest, request: Request) -> dict[str, Any]:
+    """Fetch one bounded Wikimedia US top-page snapshot without server persistence."""
+    settings = request.app.state.settings
+    profile = settings.environment_profile
+    if profile == "local":
+        try:
+            is_loopback = ip_address(request.client.host).is_loopback
+        except (AttributeError, ValueError):
+            is_loopback = False
+        if not is_loopback:
+            raise HTTPException(404, {"code": "LOCAL_SOURCE_FETCH_ONLY"})
+    elif profile != "test":
+        raise HTTPException(404, {"code": "LOCAL_SOURCE_FETCH_ONLY"})
+    validate_public_request_origin(request, profile)
+    if settings.run_mode != "live":
+        raise HTTPException(409, {"code": "LIVE_FETCH_DISABLED_FOR_RUN_MODE"})
+    if WIKIMEDIA_SOURCE_ID not in settings.enabled_source_ids:
+        raise HTTPException(409, {"code": "SOURCE_DISABLED"})
+    today_utc = datetime.now(timezone.utc).date()
+    if not today_utc - timedelta(days=7) <= payload.observation_date < today_utc:
+        raise HTTPException(422, {"code": "OBSERVATION_DATE_OUT_OF_RANGE"})
+
+    factory = getattr(request.app.state, "wikimedia_adapter_factory", WikimediaAdapter)
+    adapter = factory(settings=settings)
+    started_at = datetime.now(timezone.utc).isoformat()
+    snapshot, observations = await adapter.fetch_day(payload.observation_date)
+    data_mode = getattr(adapter, "data_mode", "LIVE")
+    if data_mode not in {"LIVE", "SYNTHETIC"}:
+        raise HTTPException(502, {"code": "SOURCE_DATA_MODE_INVALID"})
+    if len(observations) > 2000:
+        raise HTTPException(502, {"code": "SOURCE_RESULT_LIMIT_EXCEEDED"})
+
+    provider_id = settings.provider_ids[WIKIMEDIA_SOURCE_ID]
+    fetched_at = snapshot.fetched_at.isoformat()
+    keywords = []
+    source_observations = []
+    for item in observations:
+        identity = sha256(
+            f"{WIKIMEDIA_SOURCE_ID}\n{payload.observation_date}\n{item.project}\n{item.article_original}".encode("utf-8"),
+        ).hexdigest()[:32]
+        keyword_id = f"wikimedia-{identity}"
+        observation_id = f"wikimedia-observation-{identity}"
+        keywords.append({
+            "type": "keyword", "id": keyword_id,
+            "keyword": item.canonical_keyword or item.article_display,
+            "source_id": WIKIMEDIA_SOURCE_ID, "provider_id": provider_id,
+            "geography": "US", "observation_date": payload.observation_date.isoformat(),
+            "collected_at": fetched_at,
+            "evidence": {
+                "metric": "views_ceil", "unit": "approx_pageviews_upper_bound",
+                "value": item.views_ceil, "provider_rank": item.provider_rank,
+                "top_list_censored": True,
+            },
+            "source_observation_id": observation_id,
+            "source_url": item.source_url,
+            "quality_flags": list(item.quality_flags),
+        })
+        source_observations.append({
+            "type": "source_observation", "id": observation_id,
+            "source_id": WIKIMEDIA_SOURCE_ID, "provider_id": provider_id,
+            "keyword_id": keyword_id, "geography": "US",
+            "observation_date": payload.observation_date.isoformat(),
+            "collected_at": fetched_at, "project": item.project,
+            "article": item.article_original, "metric": "views_ceil",
+            "unit": "approx_pageviews_upper_bound", "value": item.views_ceil,
+            "provider_rank": item.provider_rank, "source_url": item.source_url,
+            "quality_flags": list(item.quality_flags),
+        })
+
+    fetch_id = sha256(
+        f"{WIKIMEDIA_SOURCE_ID}\n{payload.observation_date}\n{fetched_at}".encode("utf-8"),
+    ).hexdigest()[:32]
+    for record in keywords:
+        record["fetch_id"] = fetch_id
+    for record in source_observations:
+        record["fetch_id"] = fetch_id
+    snapshot_id = f"wikimedia-snapshot-{fetch_id}"
+    source_snapshot = {
+        "type": "source_snapshot", "id": snapshot_id,
+        "source_id": WIKIMEDIA_SOURCE_ID, "provider_id": provider_id,
+        "data_mode": data_mode,
+        "geography": "US", "access": snapshot.access,
+        "observation_date": snapshot.observation_date.isoformat(),
+        "collected_at": fetched_at, "fetch_status": snapshot.fetch_status.value,
+        "http_status": snapshot.http_status, "item_count": snapshot.item_count,
+        "rejected_count": snapshot.rejected_count, "request_count": snapshot.request_count,
+        "request_url": snapshot.request_url,
+        "metric": "views_ceil", "unit": "approx_pageviews_upper_bound",
+        "top_list_censored": True,
+    }
+    fetch_run = {
+        "type": "fetch_run", "id": fetch_id,
+        "fetch_id": fetch_id, "run_type": "FETCH", "sources": [WIKIMEDIA_SOURCE_ID],
+        "source_ids": [WIKIMEDIA_SOURCE_ID], "status": snapshot.fetch_status.value,
+        "outcome_status": snapshot.fetch_status.value, "data_mode": data_mode, "mode": data_mode,
+        "run_at": fetched_at, "started_at": started_at, "completed_at": fetched_at,
+        "observation_date": payload.observation_date.isoformat(),
+        "observation_start": payload.observation_date.isoformat(),
+        "observation_end": payload.observation_date.isoformat(),
+        "available": snapshot.item_count, "processed": len(keywords),
+        "received_record_count": snapshot.item_count, "retained_record_count": len(keywords),
+        "rejected_record_count": snapshot.rejected_count,
+        "record_count": len(keywords), "request_count": snapshot.request_count,
+        "source_manifest": [{
+            "source_id": WIKIMEDIA_SOURCE_ID, "status": snapshot.fetch_status.value,
+            "record_count": len(keywords),
+            "coverage": {
+                "provider_returned_records": snapshot.item_count,
+                "accepted_records": len(keywords) if snapshot.item_count is not None else None,
+                "rejected_records": snapshot.rejected_count,
+                "provider_request_count": snapshot.request_count, "source_fetched_at": fetched_at,
+                "metric": "views_ceil", "unit": "approx_pageviews_upper_bound",
+            },
+        }],
+        "source_snapshot_ids": [snapshot_id],
+    }
+    return {
+        "status": snapshot.fetch_status.value, "data_mode": data_mode, "fetch_run": fetch_run,
+        "source_snapshot": source_snapshot, "keywords": keywords,
+        "source_observations": source_observations, "storage": "NONE",
     }

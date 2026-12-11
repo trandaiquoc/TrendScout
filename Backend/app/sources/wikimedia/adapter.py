@@ -20,7 +20,7 @@ from app.models.observations import (
 from app.settings import Settings
 from app.sources.base import SourceMetadata
 from app.sources.catalog import DEFAULT_WIKIMEDIA_USER_AGENT, WIKIMEDIA_SOURCE_ID, source_capability
-from app.sources.http_policy import HttpDeadlineExceeded, HttpPolicy
+from app.sources.http_policy import HttpDeadlineExceeded, HttpPolicy, HttpResponseTooLarge
 
 SOURCE = WIKIMEDIA_SOURCE_ID
 BASE_URL = source_capability(SOURCE).endpoint
@@ -44,6 +44,7 @@ METADATA = SourceMetadata(
 )
 _PROJECT = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\Z")
 _WIKIMEDIA_DOMAINS = frozenset({"wikipedia", "wikimedia", "wiktionary", "wikiquote", "wikibooks", "wikinews", "wikisource", "wikiversity", "wikivoyage", "wikidata", "mediawiki", "wikifunctions"})
+_MAX_RESPONSE_BYTES = 2_000_000
 
 
 def observation_status(snapshot: DatasetSnapshot, observations: list[PageObservation], project: str, article: str) -> ObservationStatus:
@@ -165,11 +166,15 @@ class WikimediaAdapter:
             attempts += 1
             status_code = None
             try:
-                response = await self.http_policy.get(
+                response = await self.http_policy.get_bounded(
                     client,
                     url,
                     headers={"User-Agent": self.user_agent, "Accept": "application/json"},
+                    max_response_bytes=_MAX_RESPONSE_BYTES,
                 )
+            except HttpResponseTooLarge as exc:
+                error = type(exc).__name__
+                break
             except (httpx.RequestError, HttpDeadlineExceeded) as exc:
                 error = type(exc).__name__
                 if attempts <= self.max_retries:

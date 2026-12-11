@@ -16,7 +16,7 @@ Có entry point thử nghiệm riêng, không compose các legacy database store
 .\.venv\Scripts\python.exe -m uvicorn app.local_workspace_main:app --host 127.0.0.1 --port 8001 --workers 1
 ```
 
-Entry point này phục vụ `Frontend/public`, SPA routes và API stateless v5/YouTube CSV. Nó không expose legacy Collections/Fetch/AI/Product/Reports APIs; các luồng đó tiếp tục được migrate sang workspace. Chạy entry point này không làm đổi `app.main:app`, Vercel entrypoint hoặc cấu hình nguồn.
+Entry point này phục vụ `Frontend/public`, SPA routes, API stateless v5/YouTube CSV và một thao tác Fetch Wikimedia daily top-pages có giới hạn ngày. Wikimedia adapter chỉ gọi endpoint catalog cố định khi owner bấm Fetch trong runtime `local` gắn loopback; route bị ẩn ở production/Vercel profile. Response nguồn bị giới hạn 2 MB và adapter không retry body quá lớn. API trả snapshot/keyword records, không persist phía server. Browser commit receipt, pageviews và provenance vào workspace; Run History đọc receipt và source lineage từ cùng workspace. Đây là metric pageviews xấp xỉ, không phải search volume. Legacy Fetch orchestration/checkpoints, Google Trends bulk/RSS, AI/Product generation, Reports và các API khác chưa được nối vào local runtime. Chạy entry point này không làm đổi `app.main:app`, Vercel entrypoint hoặc cấu hình nguồn.
 
 ## Hợp đồng nguồn
 

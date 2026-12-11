@@ -85,6 +85,8 @@ test('uses provider coverage and preserves explicit zero counts', () => {
     queryScopes: [],
     marketFilter: null,
     languageFilter: null,
+    metric: null,
+    unit: null,
   });
 });
 
@@ -139,6 +141,8 @@ test('keeps unavailable source coverage unknown and uses stored aggregate only a
     queryScopes: [],
     marketFilter: null,
     languageFilter: null,
+    metric: null,
+    unit: null,
   });
 });
 
@@ -187,6 +191,8 @@ test('extracts Google bulk and RSS coverage without blending provider counts', (
     queryScopes: [],
     marketFilter: null,
     languageFilter: null,
+    metric: null,
+    unit: null,
   });
 });
 

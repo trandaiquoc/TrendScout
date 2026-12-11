@@ -437,6 +437,8 @@ button:disabled { cursor: not-allowed; }
 .workspace-import-scope legend { color: var(--muted); font-size: .78rem; }
 .workspace-import-scope label { display: grid; gap: .2rem; color: var(--muted); font-size: .75rem; }
 .workspace-import-scope input, .workspace-import-scope select { max-width: 12rem; }
+.workspace-fetch-scope { display: grid; gap: .2rem; color: var(--muted); font-size: .75rem; }
+.workspace-fetch-scope input { max-width: 12rem; }
 .workspace-collection-form, .workspace-collection-actions, .workspace-collection-paging { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .75rem 0; }
 .workspace-collection-form input, .workspace-collection-actions input, #workbench-root > input[type="search"] { min-width: min(18rem, 100%); }
 .workspace-keyword-list { display: grid; gap: .35rem; margin: .75rem 0; }

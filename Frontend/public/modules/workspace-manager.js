@@ -1,6 +1,7 @@
 import { createWorkspace, openWorkspace, pickWorkspaceDirectory, workspaceCapabilities } from './workspace-storage.js';
 import { exportWorkspaceRecords, importWorkspaceRecords, parseWorkspaceImport } from './workspace-transfer.js';
 import { replayWorkspaceV5 } from './workspace-v5.js';
+import { fetchWikimediaIntoWorkspace } from './workspace-fetch.js';
 import { importOfficialYoutubeTrendsCsv, looksLikeOfficialYoutubeTrendsCsv } from './workspace-youtube-import.js';
 import { getLocale, t } from './i18n.js';
 
@@ -14,10 +15,12 @@ function render(status, error = false) {
   const exportButton = document.querySelector('#workspace-export');
   const youtubeScope = document.querySelector('#workspace-youtube-scope');
   const v5Fields = document.querySelector('#workspace-v5-fields');
+  const fetchButton = document.querySelector('#workspace-fetch-wikimedia');
   if (importButton) importButton.disabled = !hasWorkspace;
   if (exportButton) exportButton.disabled = !hasWorkspace;
   if (youtubeScope) youtubeScope.disabled = !hasWorkspace;
   if (v5Fields) v5Fields.disabled = !hasWorkspace || activeWorkspace.recovery.invalid_generations.length > 0;
+  if (fetchButton) fetchButton.disabled = !hasWorkspace || activeWorkspace.recovery.invalid_generations.length > 0;
   node.textContent = status;
   node.classList.toggle('workspace-status--error', error);
   document.dispatchEvent(new CustomEvent('trendscout:workspace', {
@@ -58,12 +61,22 @@ export function initializeWorkspaceManager() {
   const exportButton = document.querySelector('#workspace-export');
   const fileInput = document.querySelector('#workspace-import-file');
   const v5Form = document.querySelector('#workspace-v5-form');
+  const fetchButton = document.querySelector('#workspace-fetch-wikimedia');
+  const fetchDate = document.querySelector('#workspace-wikimedia-date');
+  if (fetchDate) {
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const oldest = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+    fetchDate.value ||= yesterday;
+    fetchDate.min = oldest;
+    fetchDate.max = yesterday;
+  }
   const capabilities = workspaceCapabilities();
   if (!capabilities.persistent_local_workspace) {
     createButton.disabled = true;
     openButton.disabled = true;
     importButton.disabled = true;
     exportButton.disabled = true;
+    if (fetchButton) fetchButton.disabled = true;
     render(t('workspace.unsupported'));
     return;
   }
@@ -159,6 +172,25 @@ export function initializeWorkspaceManager() {
       render(localizedError(error), true);
     } finally {
       exportButton.disabled = !activeWorkspace;
+    }
+  });
+
+  if (fetchButton) fetchButton.addEventListener('click', async () => {
+    if (!activeWorkspace) return;
+    const dateInput = document.querySelector('#workspace-wikimedia-date');
+    const status = document.querySelector('#workspace-status');
+    fetchButton.disabled = true;
+    try {
+      const result = await fetchWikimediaIntoWorkspace(activeWorkspace.root, dateInput.value);
+      activeWorkspace = await openWorkspace(activeWorkspace.root);
+      const summary = `${result.status} · ${result.keyword_count} ${t('workspace.fetch-keyword-count')}`;
+      render(t('workspace.fetch-complete', {
+        summary, date: result.observation_date, mode: result.data_mode,
+      }), result.status === 'FETCH_ERROR');
+    } catch (error) {
+      render(localizedError(error), true);
+    } finally {
+      fetchButton.disabled = !activeWorkspace || activeWorkspace.recovery.invalid_generations.length > 0;
     }
   });
 

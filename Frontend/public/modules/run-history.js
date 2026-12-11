@@ -2,6 +2,8 @@ import { getJson } from './api.js';
 import { getLocale, t } from './i18n.js';
 import { formatDate, formatNumber, formatTimestamp } from './format.js';
 import { extractRunSourceCoverage } from './run-history-coverage.js';
+import { currentWorkspace } from './workspace-manager.js';
+import { listWorkspaceRunHistory, readWorkspaceRunDetail } from './workspace-run-history.js';
 
 const $ = (selector) => document.querySelector(selector);
 const number = (value) => formatNumber(value, getLocale());
@@ -57,7 +59,12 @@ async function loadRunHistory({ append = false } = {}) {
   const status = $('#run-history-status')?.value || '';
   if (q) params.set('q', q); if (status) params.set('status', status);
   try {
-    const data = await getJson('/api/v1/runs/history?' + params.toString(), { locale: getLocale() });
+    const workspace = currentWorkspace();
+    const data = workspace
+      ? await listWorkspaceRunHistory(workspace.root, {
+        query: q, status, offset: append ? state.runHistoryOffset : 0, limit: 20,
+      })
+      : await getJson('/api/v1/runs/history?' + params.toString(), { locale: getLocale() });
     if (sequence !== listSequence) return;
     if (!append) root.replaceChildren();
     const headers=[t('runs.date'),t('runs.type'),t('runs.sources'),t('runs.status'),t('runs.records'),t('runs.duration'),t('runs.mode'),t('runs.outcome'),t('runs.actions')];
@@ -68,7 +75,7 @@ async function loadRunHistory({ append = false } = {}) {
       const wrap=element('div',null,'table-wrap');
       thead.append(tr); table.append(thead,element('tbody')); wrap.append(table); root.append(wrap);
     }
-    if (!append && data.history_truncated) root.append(element('p', t('runs.history-limited'), 'fine-print'));
+    if (!append && !workspace && data.history_truncated) root.append(element('p', t('runs.history-limited'), 'fine-print'));
     else if (!append && data.manual_history_status === 'PARTIAL') root.append(element('p', t('runs.manual-history-partial'), 'fine-print'));
     else if (!append && data.manual_history_status === 'LOCAL_LEDGER_ONLY') root.append(element('p', t('runs.manual-history-unavailable'), 'fine-print'));
     else if (!append && data.manual_history_status === 'CURSOR_UNAVAILABLE') root.append(element('p', t('runs.manual-history-cursor-unavailable'), 'fine-print'));
@@ -154,6 +161,7 @@ function renderRunHistoryDetail(item, errorMessage = null) {
       source.deliveryState ? `${t('runs.source-delivery')}: ${t(`fetch.delivery.${source.deliveryState}`)}` : null,
       source.cacheFreshness ? `${t('fetch.source-freshness', { state: t(`fetch.delivery.${source.cacheFreshness}`) })}` : null,
       source.sourceFetchedAt ? `${t('runs.source-observation-time')}: ${timestamp(source.sourceFetchedAt)}` : null,
+      source.metric ? `${t('runs.metric')}: ${source.metric}${source.unit ? ` (${source.unit})` : ''}` : null,
       source.cacheDeliveryAt ? `${t('runs.cache-delivery-time')}: ${timestamp(source.cacheDeliveryAt)}` : null,
       source.nextEligibleAt ? `${t('runs.source-next-refresh')}: ${timestamp(source.nextEligibleAt)}` : null,
       sourceError ? `${t('runs.source-error')}: ${sourceError}` : null,
@@ -240,7 +248,10 @@ async function loadRunHistoryDetail(fetchId, trigger) {
   const loading=element('p',t('common.loading')); loading.setAttribute('role','status');
   root.replaceChildren(title,loading); root.setAttribute('aria-labelledby',title.id); root.focus();
   try {
-    const response=await getJson('/api/v1/runs/history/'+encodeURIComponent(fetchId),{locale:getLocale()});
+    const workspace = currentWorkspace();
+    const response = workspace
+      ? { item: await readWorkspaceRunDetail(workspace.root, fetchId) }
+      : await getJson('/api/v1/runs/history/'+encodeURIComponent(fetchId),{locale:getLocale()});
     if(sequence!==state.runHistoryDetailSequence||root.hidden)return;
     state.runHistoryDetailItem=response.item || {};
     renderRunHistoryDetail(state.runHistoryDetailItem);
