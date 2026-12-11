@@ -17,7 +17,8 @@ import { initializeRunHistory } from './modules/run-history.js';
 import { initializeReports } from './modules/reports.js';
 import { pathForView, resolveLocation } from './modules/router.js';
 import { createSourceMark } from './modules/source-brand.js';
-import { initializeWorkspaceManager } from './modules/workspace-manager.js';
+import { currentWorkspace, initializeWorkspaceManager } from './modules/workspace-manager.js';
+import { initializeWorkspaceCollections } from './modules/workspace-collections.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -25,6 +26,8 @@ const WIKIMEDIA_SOURCE_ID = 'wikimedia_pageviews_top_per_country';
 const GOOGLE_SOURCE_ID = 'google_trends_bulk';
 const activeStatuses = new Set(['QUEUED', 'FETCHING', 'NORMALIZING', 'ANALYZING', 'PERSISTING']);
 let keywordWorkbenchPromise = null;
+let workspaceCollections = null;
+let workspaceCollectionsActive = false;
 let productLibrary = null;
 let productLibraryPromise = null;
 const state = {
@@ -3258,6 +3261,20 @@ function updateNavigationLabels() {
 }
 
 async function loadCollections({ appendInbox = false } = {}) {
+  const activeWorkspace = currentWorkspace();
+  if (activeWorkspace) {
+    $('#collection-create').hidden = true;
+    if (!workspaceCollections) {
+      workspaceCollections = initializeWorkspaceCollections($('#workbench-root'), currentWorkspace);
+    }
+    workspaceCollectionsActive = true;
+    await workspaceCollections.refresh();
+    state.collections = workspaceCollections.items();
+    state.collectionsLoaded = true;
+    renderCollectionFilters();
+    return;
+  }
+  $('#collection-create').hidden = false;
   if (!keywordWorkbenchPromise) {
     keywordWorkbenchPromise = import('./modules/keyword-workbench.js')
       .then(({ initializeKeywordWorkbench }) => initializeKeywordWorkbench())
@@ -3267,6 +3284,8 @@ async function loadCollections({ appendInbox = false } = {}) {
       });
   }
   const workbench = await keywordWorkbenchPromise;
+  if (workspaceCollectionsActive && typeof workbench.rebuild === 'function') workbench.rebuild();
+  workspaceCollectionsActive = false;
   await workbench.refresh();
   state.collections = workbench.items();
   state.collectionsLoaded = true;
@@ -3869,6 +3888,9 @@ function bindEvents() {
 }
 
 initializeLocale();
+document.addEventListener('trendscout:workspace', () => {
+  if (state.activeNav === 'collections') void loadCollections();
+});
 initializeWorkspaceManager();
 initializeTheme();
 initializeSettingsTabs();

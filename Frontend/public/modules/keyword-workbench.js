@@ -1145,5 +1145,5 @@ export function initializeKeywordWorkbench() {
   });
   window.addEventListener('popstate', syncLocationFilters);
   document.addEventListener('trendscout:route', syncLocationFilters);
-  return { refresh, items: () => state.items };
+  return { refresh, items: () => state.items, rebuild: build };
 }

@@ -10,7 +10,14 @@ const response = {
   property: 'YOUTUBE_SEARCH', geography: 'US', language_scope: 'unknown',
   observation_period: { start: '2026-12-04', end: '2026-12-10' },
   csv_sha256: hash, query_count: 1, top_row_count: 1, rising_row_count: 1,
-  records: [{ type: 'youtube_query', id: 'b'.repeat(32), keyword: 'term', delivery_state: 'IMPORTED' }],
+  records: [{ type: 'youtube_query', id: 'b'.repeat(32), keyword: 'term', delivery_state: 'IMPORTED',
+    source_id: 'google_trends_youtube_search', provider_id: 'google_trends_explore_csv',
+    property: 'YOUTUBE_SEARCH', geography: 'US', language_scope: 'unknown',
+    observation_period: { start: '2026-12-04', end: '2026-12-10' }, observation_date: '2026-12-10',
+    delivery_mode: 'OFFICIAL_CSV_IMPORT', csv_sha256: hash, source_url: 'https://trends.google.com/trends/explore',
+    top: { relative_search_interest: 25, provider_rank: 1 },
+    rising: { provider_growth_percent: 50, provider_rank: 1 },
+    metric_definitions: { top: 'relative interest, not search volume', rising: 'provider reported change' } }],
 };
 const file = { name: 'youtube-trends.csv', size: new TextEncoder().encode(content).length, text: async () => content };
 
@@ -32,15 +39,17 @@ test('official YouTube import calls the stateless parser and persists readback-v
       assert.equal(parsed.file_sha256, hash);
       assert.equal(parsed.records[0].delivery_state, 'IMPORTED');
       assert.equal(parsed.records[0].imported_at, undefined);
-      assert.equal(parsed.records[1].type, 'youtube_import');
-      assert.equal(parsed.records[1].imported_at, '2026-12-11T12:00:00.000Z');
-      return { readback_verified: true, imported_count: 2, unchanged_count: 0 };
+      assert.equal(parsed.records[1].type, 'keyword');
+      assert.equal(parsed.records[1].evidence.top.relative_search_interest, 25);
+      assert.equal(parsed.records[2].type, 'youtube_import');
+      assert.equal(parsed.records[2].imported_at, '2026-12-11T12:00:00.000Z');
+      return { readback_verified: true, imported_count: 3, unchanged_count: 0 };
     },
   });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].path, '/api/v1/stateless/imports/youtube-trends-csv');
   assert.equal(calls[0].options.body.period_start, '2026-12-04');
-  assert.equal(result.persisted.imported_count, 2);
+  assert.equal(result.persisted.imported_count, 3);
   assert.match(result.import_id, /^[a-f0-9]{32}$/);
 });
 
@@ -54,8 +63,8 @@ test('repeat import keeps its original receipt time and accepts idempotent readb
     persist: async (_root, parsed) => {
       receipt = parsed.records.find(record => record.type === 'youtube_import');
       const repeated = receipt.imported_at === '2026-12-11T12:00:00.000Z';
-      return { readback_verified: true, imported_count: repeated ? 0 : 2,
-        unchanged_count: repeated ? 2 : 0 };
+      return { readback_verified: true, imported_count: repeated ? 0 : 3,
+        unchanged_count: repeated ? 3 : 0 };
     },
   });
   const first = await importOnce('2026-12-11T12:00:00.000Z');

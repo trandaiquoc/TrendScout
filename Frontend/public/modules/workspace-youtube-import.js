@@ -53,8 +53,33 @@ export async function importOfficialYoutubeTrendsCsv(root, file, scope, {
     after_id = page.next_after_id;
   } while (after_id !== null && !existingImport);
   const importedAt = existingImport?.imported_at || now().toISOString();
+  const keywordRecords = parsed.records.map(record => ({
+    type: 'keyword',
+    id: `youtube-${record.id}`,
+    keyword: record.keyword,
+    source_id: record.source_id,
+    provider_id: record.provider_id,
+    property: record.property,
+    geography: record.geography,
+    language_scope: record.language_scope,
+    observation_period: record.observation_period,
+    observation_date: record.observation_date,
+    data_mode: 'LIVE',
+    delivery_state: 'IMPORTED',
+    delivery_mode: record.delivery_mode,
+    automatic_fetch: false,
+    csv_sha256: record.csv_sha256,
+    source_url: record.source_url,
+    evidence: {
+      top: record.top,
+      rising: record.rising,
+      trend_analysis: record.trend_analysis,
+      metric_definitions: record.metric_definitions,
+    },
+  }));
   const records = [
     ...parsed.records,
+    ...keywordRecords,
     {
       type: 'youtube_import',
       id: importId,
@@ -73,6 +98,7 @@ export async function importOfficialYoutubeTrendsCsv(root, file, scope, {
       rising_row_count: parsed.rising_row_count,
       imported_at: importedAt,
       query_record_ids: parsed.records.map(record => record.id),
+      keyword_record_ids: keywordRecords.map(record => record.id),
     },
   ];
   const persisted = await persist(root, {

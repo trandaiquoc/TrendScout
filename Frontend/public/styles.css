@@ -437,6 +437,12 @@ button:disabled { cursor: not-allowed; }
 .workspace-import-scope legend { color: var(--muted); font-size: .78rem; }
 .workspace-import-scope label { display: grid; gap: .2rem; color: var(--muted); font-size: .75rem; }
 .workspace-import-scope input, .workspace-import-scope select { max-width: 12rem; }
+.workspace-collection-form, .workspace-collection-actions, .workspace-collection-paging { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .75rem 0; }
+.workspace-collection-form input, .workspace-collection-actions input, #workbench-root > input[type="search"] { min-width: min(18rem, 100%); }
+.workspace-keyword-list { display: grid; gap: .35rem; margin: .75rem 0; }
+.workspace-keyword-row { display: flex; align-items: center; gap: .55rem; padding: .55rem .7rem; border: 1px solid var(--border); border-radius: .45rem; }
+.workspace-keyword-row small { margin-inline-start: auto; color: var(--muted); }
+.workspace-collection-paging { justify-content: space-between; }
 .workspace-export-format { display: grid; align-content: center; gap: 2px; color: var(--muted); font-size: .65rem; }
 .workspace-export-format select { min-height: 30px; padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: var(--ink); }
 @media (max-width: 700px) {
