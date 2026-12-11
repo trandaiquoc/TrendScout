@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { webcrypto } from 'node:crypto';
+import { commitWorkspaceRecords, createWorkspace } from '../public/modules/workspace-storage.js';
+import { summarizeWorkspace } from '../public/modules/workspace-dashboard.js';
+
+class MemoryFile {
+  constructor() { this.kind = 'file'; this.value = ''; }
+  async getFile() { return { text: async () => this.value }; }
+  async createWritable() {
+    let value = '';
+    return { write: async chunk => { value += chunk; }, close: async () => { this.value = value; }, abort: async () => {} };
+  }
+}
+class MemoryDirectory {
+  constructor() { this.kind = 'directory'; this.items = new Map(); }
+  async getDirectoryHandle(name, { create = false } = {}) {
+    let item = this.items.get(name);
+    if (!item && create) { item = new MemoryDirectory(); this.items.set(name, item); }
+    if (!(item instanceof MemoryDirectory)) throw Object.assign(new Error('missing directory'), { name: 'NotFoundError' });
+    return item;
+  }
+  async getFileHandle(name, { create = false } = {}) {
+    let item = this.items.get(name);
+    if (!item && create) { item = new MemoryFile(); this.items.set(name, item); }
+    if (!(item instanceof MemoryFile)) throw Object.assign(new Error('missing file'), { name: 'NotFoundError' });
+    return item;
+  }
+  async *entries() { yield* this.items.entries(); }
+}
+
+test('workspace dashboard summarizes saved records without treating source metrics as interchangeable', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root);
+  await commitWorkspaceRecords(root, {
+    operation_id: webcrypto.randomUUID().replaceAll('-', ''),
+    puts: [
+      { type: 'keyword', id: 'kw-a', keyword: 'ceramic travel mug', source_id: 'google_trends_youtube_search',
+        evidence: { top: { relative_search_interest: 82 }, rising: { growth: 'Breakout' } } },
+      { type: 'keyword', id: 'kw-b', keyword: 'camping lantern', source_id: 'wikimedia_pageviews_top_per_country',
+        classification_status: 'CLASSIFIED' },
+      { type: 'youtube_import', id: 'import-a', query_count: 1 },
+      { type: 'algorithm_result', id: 'v5-a', result: { state: 'RISING' } },
+      { type: 'collection', id: 'collection-a', name: 'Outdoor' },
+      { type: 'collection_membership', id: 'member-a', collection_id: 'collection-a', keyword_id: 'kw-b' },
+      { type: 'product_idea', id: 'idea-a', display: { product_name: 'Portable camp lantern' } },
+      { type: 'report', id: 'report-a', status: 'SAVED' },
+    ],
+  });
+
+  const summary = await summarizeWorkspace(root);
+  assert.equal(summary.keyword_count, 2);
+  assert.equal(summary.youtube_import_count, 1);
+  assert.equal(summary.algorithm_result_count, 1);
+  assert.equal(summary.collection_count, 1);
+  assert.equal(summary.membership_count, 1);
+  assert.equal(summary.product_idea_count, 1);
+  assert.equal(summary.report_count, 1);
+  assert.deepEqual(summary.source_counts, [
+    { source_id: 'google_trends_youtube_search', records: 1 },
+    { source_id: 'wikimedia_pageviews_top_per_country', records: 1 },
+  ]);
+  assert.equal(summary.keywords[0].evidence.top.relative_search_interest, 82);
+  assert.equal(summary.keywords[0].evidence.rising.growth, 'Breakout');
+});
