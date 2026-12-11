@@ -1,6 +1,11 @@
 import { getJson, requestJson } from './api.js';
 import { formatTimestamp } from './format.js';
 import { getLocale, t } from './i18n.js';
+import { currentWorkspace } from './workspace-manager.js';
+import {
+  addWorkspaceProductReference, deleteWorkspaceProductIdea, deleteWorkspaceProductReference,
+  listWorkspaceProductIdeas, updateWorkspaceProductIdea, updateWorkspaceProductReference,
+} from './workspace-products.js';
 
 const $ = (selector) => document.querySelector(selector);
 const create = (tag, value = '', className = '') => {
@@ -75,7 +80,9 @@ export function initializeProductLibrary() {
   async function patchIdea(item, updates, statusNode) {
     if (statusNode) statusNode.textContent = label('product-library.saving', 'Saving…');
     try {
-      await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}`, {
+      const workspace = currentWorkspace();
+      if (workspace) await updateWorkspaceProductIdea(workspace.root, item.id, updates);
+      else await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}`, {
         method: 'PATCH', body: updates, locale: getLocale(),
       });
       if (statusNode) statusNode.textContent = label('product-library.saved', 'Saved');
@@ -145,7 +152,9 @@ export function initializeProductLibrary() {
         fields.price = fields.price === '' ? null : Number(fields.price);
         fields.currency = fields.currency.trim().toUpperCase();
         try {
-          await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}/references/${encodeURIComponent(reference.id)}`, {
+          const workspace = currentWorkspace();
+          if (workspace) await updateWorkspaceProductReference(workspace.root, item.id, reference.id, fields);
+          else await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}/references/${encodeURIComponent(reference.id)}`, {
             method: 'PATCH', body: fields, locale: getLocale(),
           });
           await load();
@@ -174,7 +183,9 @@ export function initializeProductLibrary() {
       remove.addEventListener('click', async () => {
         if (!window.confirm(label('product-library.reference.confirm-remove', 'Remove this marketplace reference?'))) return;
         try {
-          await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}/references/${encodeURIComponent(reference.id)}`, { method: 'DELETE', locale: getLocale() });
+          const workspace = currentWorkspace();
+          if (workspace) await deleteWorkspaceProductReference(workspace.root, item.id, reference.id);
+          else await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}/references/${encodeURIComponent(reference.id)}`, { method: 'DELETE', locale: getLocale() });
           await load();
         } catch (error) { errorStatus.textContent = error?.message || label('product-library.reference-error', 'Could not remove reference.'); }
       });
@@ -205,7 +216,9 @@ export function initializeProductLibrary() {
       body.price = body.price === '' ? null : Number(body.price);
       body.currency = body.currency.trim().toUpperCase();
       try {
-        await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}/references`, { method: 'POST', body, locale: getLocale() });
+        const workspace = currentWorkspace();
+        if (workspace) await addWorkspaceProductReference(workspace.root, item.id, body);
+        else await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}/references`, { method: 'POST', body, locale: getLocale() });
         await load();
       } catch (error) { errorStatus.textContent = error?.message || label('product-library.reference-error', 'Could not add reference.'); }
     });
@@ -353,7 +366,9 @@ export function initializeProductLibrary() {
   async function removeIdea(item) {
     const message = $('#product-library-status-message');
     try {
-      await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}`, { method: 'DELETE', locale: getLocale() });
+      const workspace = currentWorkspace();
+      if (workspace) await deleteWorkspaceProductIdea(workspace.root, item.id);
+      else await requestJson(`/api/v1/ai/product-ideas/${encodeURIComponent(item.id)}`, { method: 'DELETE', locale: getLocale() });
       state.selectedIds.delete(item.id);
       if (message) message.textContent = label('product-library.deleted', 'Saved idea removed.');
       await load();
@@ -378,7 +393,15 @@ export function initializeProductLibrary() {
     const offset = append ? state.nextOffset ?? 0 : 0;
     if (!append) $('#product-library-status-message').textContent = label('product-library.loading', 'Loading saved ideas…');
     try {
-      const result = await getJson(`/api/v1/ai/product-ideas?${requestParams(offset)}`, { locale: getLocale() });
+      const workspace = currentWorkspace();
+      const params = requestParams(offset);
+      const result = workspace
+        ? await listWorkspaceProductIdeas(workspace.root, {
+          query: $('#product-library-search')?.value.trim() || '',
+          favorite: Boolean($('#product-library-favorites')?.checked),
+          idea_id: params.get('idea_id') || '', limit: 50, offset,
+        })
+        : await getJson(`/api/v1/ai/product-ideas?${params}`, { locale: getLocale() });
       if (sequence !== state.sequence) return;
       state.items = append ? [...state.items, ...(result.items || [])] : (result.items || []);
       state.nextOffset = result.next_offset ?? null;
@@ -388,6 +411,7 @@ export function initializeProductLibrary() {
       if (sequence !== state.sequence) return;
       const code = error?.body?.detail?.code || error?.body?.code;
       const unavailable = code === 'LOCAL_ROUTE_NOT_ALLOWED'
+        || code === 'LOCAL_WORKSPACE_ROUTE_NOT_FOUND'
         || code === 'AI_STORAGE_UNAVAILABLE';
       const messageText = unavailable
         ? label('product-library.unavailable', 'Saved product ideas are unavailable in this runtime.')
