@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
+import test from 'node:test';
+import {
+  WorkspaceError, commitWorkspaceRecords, createWorkspace, openWorkspace,
+  queryWorkspaceRecords, workspaceCapabilities,
+} from '../public/modules/workspace-storage.js';
+
+class MemoryFile {
+  constructor() { this.value = ''; this.kind = 'file'; }
+  async getFile() { return { text: async () => this.value }; }
+  async createWritable() {
+    let value = '';
+    return {
+      write: async data => { value += data; },
+      close: async () => { this.value = value; },
+      abort: async () => {},
+    };
+  }
+}
+
+class MemoryDirectory {
+  constructor() { this.kind = 'directory'; this.entriesMap = new Map(); }
+  async getDirectoryHandle(name, { create = false } = {}) {
+    let entry = this.entriesMap.get(name);
+    if (!entry && create) { entry = new MemoryDirectory(); this.entriesMap.set(name, entry); }
+    if (!(entry instanceof MemoryDirectory)) throw Object.assign(new Error('Not found'), { name: 'NotFoundError' });
+    return entry;
+  }
+  async getFileHandle(name, { create = false } = {}) {
+    let entry = this.entriesMap.get(name);
+    if (!entry && create) { entry = new MemoryFile(); this.entriesMap.set(name, entry); }
+    if (!(entry instanceof MemoryFile)) throw Object.assign(new Error('Not found'), { name: 'NotFoundError' });
+    return entry;
+  }
+  async *entries() { yield* this.entriesMap.entries(); }
+}
+
+const lockManager = { request: (_name, _options, callback) => callback() };
+const cryptoImpl = { subtle: webcrypto.subtle, randomUUID: () => webcrypto.randomUUID() };
+const lockOptions = { lockManager };
+const envelope = (root, overrides = {}) => ({ root, cryptoImpl, ...lockOptions, ...overrides });
+
+test('workspace capabilities distinguish picker support from persistent prerequisites', () => {
+  assert.equal(workspaceCapabilities({ isSecureContext: true, showDirectoryPicker() {}, lockManager, cryptoImpl }).persistent_local_workspace, true);
+  assert.equal(workspaceCapabilities({ isSecureContext: true, showDirectoryPicker() {}, lockManager: null, cryptoImpl }).reason, 'CONCURRENCY_CONTROL_UNAVAILABLE');
+});
+
+test('workspace creation refuses a non-empty folder without modifying it', async () => {
+  const root = new MemoryDirectory();
+  const file = await root.getFileHandle('owner-notes.txt', { create: true });
+  file.value = 'preserve';
+  await assert.rejects(createWorkspace(root, { cryptoImpl, ...lockOptions }), error => error.code === 'WORKSPACE_DIRECTORY_NOT_EMPTY');
+  assert.deepEqual([...root.entriesMap.keys()], ['owner-notes.txt']);
+  assert.equal(file.value, 'preserve');
+});
+
+test('workspace records commit with verified readback and survive reopening', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  const result = await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'k-1', fetched_at: '2026-12-11T12:00:00Z', value: 0 }],
+    operation_id: '1'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  assert.equal(result.status, 'COMMITTED');
+  assert.equal(result.readback_verified, true);
+  assert.equal((await openWorkspace(root, { cryptoImpl })).generation_id, result.generation_id);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items, [
+    { type: 'keyword', id: 'k-1', fetched_at: '2026-12-11T12:00:00Z', value: 0 },
+  ]);
+});
+
+test('same operation retry is idempotent and key reuse with different content is rejected', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  const input = { puts: [{ type: 'keyword', id: 'k-1', value: 'first' }], operation_id: '2'.repeat(32), ...lockOptions, cryptoImpl };
+  const first = await commitWorkspaceRecords(root, input);
+  const retry = await commitWorkspaceRecords(root, input);
+  assert.equal(retry.status, 'ALREADY_COMMITTED');
+  assert.equal(retry.generation_id, first.generation_id);
+  await assert.rejects(
+    commitWorkspaceRecords(root, { ...input, puts: [{ type: 'keyword', id: 'k-1', value: 'changed' }] }),
+    error => error instanceof WorkspaceError && error.code === 'IDEMPOTENCY_KEY_REUSED',
+  );
+  assert.equal((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items.length, 1);
+});
+
+test('batch rejects duplicate and conflicting identities before publishing a generation', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  await assert.rejects(commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'same' }, { type: 'keyword', id: 'same' }],
+    operation_id: '3'.repeat(32), ...lockOptions, cryptoImpl,
+  }), error => error.code === 'DUPLICATE_RECORD_IDENTITY');
+  assert.equal((await openWorkspace(root, { cryptoImpl })).generation_id, null);
+});
+
+test('workspace rejects credential-like fields instead of serializing secrets', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  await assert.rejects(commitWorkspaceRecords(root, {
+    puts: [{ type: 'config', id: 'unsafe', provider: { refresh_token: 'never-store-this' } }],
+    operation_id: '8'.repeat(32), ...lockOptions, cryptoImpl,
+  }), error => error.code === 'CREDENTIAL_FIELD_FORBIDDEN');
+  assert.equal((await openWorkspace(root, { cryptoImpl })).generation_id, null);
+});
+
+test('workspace rejects invalid dates and non-JSON numeric values', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  await assert.rejects(commitWorkspaceRecords(root, {
+    puts: [{ type: 'observation', id: 'bad-date', date: '2026-99-99' }],
+    operation_id: 'd'.repeat(32), ...lockOptions, cryptoImpl,
+  }), error => error.code === 'RECORD_DATE_INVALID');
+  await assert.rejects(commitWorkspaceRecords(root, {
+    puts: [{ type: 'observation', id: 'bad-value', value: Number.NaN }],
+    operation_id: 'e'.repeat(32), ...lockOptions, cryptoImpl,
+  }), error => error.code === 'RECORD_NUMBER_INVALID');
+  assert.equal((await openWorkspace(root, { cryptoImpl })).generation_id, null);
+});
+
+test('pagination is deterministic and delete is represented by a new generation', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  await commitWorkspaceRecords(root, {
+    puts: ['a', 'b', 'c'].map(id => ({ type: 'keyword', id, value: id })),
+    operation_id: '4'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  const first = await queryWorkspaceRecords(root, { type: 'keyword', limit: 2, cryptoImpl });
+  assert.deepEqual(first.items.map(item => item.id), ['a', 'b']);
+  assert.equal(first.next_after_id, 'b');
+  await commitWorkspaceRecords(root, {
+    deletes: [{ type: 'keyword', id: 'b' }], operation_id: '5'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items.map(item => item.id), ['a', 'c']);
+});
+
+test('checksum damage is reported, preserves files, and blocks later writes', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  const committed = await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'safe', value: 'preserved' }],
+    operation_id: '6'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  const commits = await root.getDirectoryHandle('commits');
+  const marker = await commits.getFileHandle(`${committed.generation_id}.json`);
+  marker.value = '{"generation_id":"' + committed.generation_id + '","manifest_sha256":"' + '0'.repeat(64) + '"}';
+  const opened = await openWorkspace(root, { cryptoImpl });
+  assert.equal(opened.recovery.invalid_generations[0].code, 'GENERATION_CHECKSUM_MISMATCH');
+  assert.ok(root.entriesMap.has('records'));
+  await assert.rejects(queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl }), error => error.code === 'WORKSPACE_RECOVERY_REQUIRED');
+  await assert.rejects(commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'new' }], operation_id: '7'.repeat(32), ...lockOptions, cryptoImpl,
+  }), error => error.code === 'WORKSPACE_RECOVERY_REQUIRED');
+  assert.ok(await commits.getFileHandle(`${committed.generation_id}.json`));
+});

@@ -6,6 +6,12 @@ Main views: Overview, Keywords, Collections, Product Recommendations and Sources
 
 Fetch readiness comes from the backend's PostgreSQL operational state. No browser credential input or source API key is required. Gate evidence and current limitations are in [Demo Acceptance](../Documents/DEMO_ACCEPTANCE.md).
 
+## Local workspace migration (in progress)
+
+The dashboard now offers a browser folder workspace in secure Chrome/Edge contexts. It stores versioned records in files, uses commit markers and SHA-256 readback, and supports JSON, JSONL, CSV and ZIP record transfer. The ZIP backup has a manifest and per-file hashes; restore is logical record restore into the selected workspace. The Algorithm v5 replay panel sends only the selected bounded observation series to a same-origin stateless compute endpoint and stores the returned result in the selected folder.
+
+This is an incremental migration, not a database-free replacement for the existing app yet. Existing Fetch, Dashboard, Collections, AI, Product Ideas and Reports routes still use the legacy API/storage composition. ZIP archive tests run against an in-memory filesystem; native browser folder E2E and crash recovery have not been accepted. See [Goal 01 progress](../Documents/Reports/GOAL_01_PROGRESS.md). Reopen the folder after browser restart; no browser handle or workspace data is stored in browser databases.
+
 ## Structure
 
 - `public/index.html`: application shell and routes.

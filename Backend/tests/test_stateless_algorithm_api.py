@@ -1,0 +1,92 @@
+"""Stateless replay tests use the existing v5 unit-test series as input."""
+
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api.stateless import router
+from app.main import create_app
+from app.settings import Settings
+
+
+def _observations(values, latest=date(2026, 11, 29)):
+    start = latest - timedelta(days=7 * (len(values) - 1))
+    return [{
+        "source_id": "google_trends_top_terms",
+        "metric": "relative_search_interest",
+        "unit": "index_0_100",
+        "date": (start + timedelta(days=7 * index)).isoformat(),
+        "geography": "DMA-1",
+        "value": value,
+    } for index, value in enumerate(values)]
+
+
+def test_stateless_algorithm_endpoint_reuses_v5_and_never_looks_up_storage():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.state.settings = SimpleNamespace(environment_profile="test")
+
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post("/api/v1/stateless/algorithms/source-trend-state", json={
+            "source_id": "google_trends_top_terms",
+            "keyword": "running belt",
+            "metric": "relative_search_interest",
+            "unit": "index_0_100",
+            "analysis_date": "2026-11-29",
+            "observations": _observations([10, 10, 10, 10, 15, 15, 15, 15]),
+            "cohort_observations": [{
+                "source_id": "google_trends_top_terms",
+                "metric": "relative_search_interest",
+                "unit": "index_0_100",
+                "date": "2026-11-29",
+                "geography": "DMA-1",
+                "value": value,
+                "keyword": keyword,
+            } for keyword, value in (("running belt", 40), ("walking pad", 20), ("foam roller", 10))],
+            "top_list_censored": True,
+        })
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "COMPLETED"
+    assert payload["storage"] == "NONE"
+    assert payload["algorithm_id"] == "source-trend-state"
+    assert payload["algorithm_version"] == "5"
+    assert payload["result"]["state"] == "RISING"
+    assert payload["result"]["change_metric"] == "relative_interest_point_change"
+    assert not hasattr(app.state, "collection_service")
+
+
+def test_stateless_algorithm_endpoint_rejects_extra_fields_and_oversized_series():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.state.settings = SimpleNamespace(environment_profile="test")
+    base = {
+        "source_id": "google_trends_top_terms", "keyword": "term",
+        "metric": "relative_search_interest", "unit": "index_0_100",
+        "analysis_date": "2026-11-29", "observations": _observations([10] * 8),
+    }
+    with TestClient(app) as client:
+        extra = client.post("/api/v1/stateless/algorithms/source-trend-state", json={**base, "path": "../outside"})
+        oversized = client.post("/api/v1/stateless/algorithms/source-trend-state", json={
+            **base, "observations": _observations([10] * 2049),
+        })
+    assert extra.status_code == 422
+    assert oversized.status_code == 422
+
+
+def test_application_starts_without_database_environment_for_stateless_runtime():
+    app = create_app(settings=Settings.from_environment({}))
+    with TestClient(app, base_url="http://localhost") as client:
+        health = client.get("/api/health")
+        algorithm = client.post("/api/v1/stateless/algorithms/source-trend-state", json={
+            "source_id": "google_trends_top_terms", "keyword": "term",
+            "metric": "relative_search_interest", "unit": "index_0_100",
+            "analysis_date": "2026-11-29", "observations": _observations([10] * 8),
+        })
+    assert health.status_code == 200
+    assert algorithm.status_code == 200
+    assert algorithm.json()["storage"] == "NONE"
+    assert app.state.postgres_analysis_storage is None

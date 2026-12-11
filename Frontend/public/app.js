@@ -17,6 +17,7 @@ import { initializeRunHistory } from './modules/run-history.js';
 import { initializeReports } from './modules/reports.js';
 import { pathForView, resolveLocation } from './modules/router.js';
 import { createSourceMark } from './modules/source-brand.js';
+import { initializeWorkspaceManager } from './modules/workspace-manager.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -3868,6 +3869,7 @@ function bindEvents() {
 }
 
 initializeLocale();
+initializeWorkspaceManager();
 initializeTheme();
 initializeSettingsTabs();
 initializeScheduleForm();

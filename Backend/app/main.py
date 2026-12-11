@@ -30,6 +30,7 @@ from app.api.fetches import router as fetches_router
 from app.api.health import router as health_router
 from app.api.runs import router as runs_router
 from app.api.scheduler import router as scheduler_router
+from app.api.stateless import router as stateless_router
 from app.api.youtube_trends import router as youtube_trends_router
 from app.collections.entity_context import WikimediaEntityContextResolver
 from app.composition import build_run_service
@@ -1080,6 +1081,7 @@ def create_app(
     application.include_router(algorithms_router, prefix="/api/v1")
     application.include_router(analytics_router, prefix="/api/v1")
     application.include_router(scheduler_router, prefix="/api/v1")
+    application.include_router(stateless_router, prefix="/api/v1")
     application.include_router(fetches_router, prefix="/api/v1")
     application.include_router(collections_router, prefix="/api/v1")
     application.include_router(dashboard_router, prefix="/api/v1")

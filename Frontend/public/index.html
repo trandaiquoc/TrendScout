@@ -71,6 +71,41 @@
         </div>
       </header>
 
+      <section class="workspace-manager" aria-labelledby="workspace-heading">
+        <div class="workspace-manager-copy">
+          <strong id="workspace-heading" data-i18n="workspace.title"></strong>
+          <span id="workspace-status" role="status" aria-live="polite" data-i18n="workspace.status-empty"></span>
+        </div>
+        <div class="workspace-manager-actions">
+          <button id="workspace-create" class="button button-secondary" type="button" data-i18n="workspace.create"></button>
+          <button id="workspace-open" class="button button-secondary" type="button" data-i18n="workspace.open"></button>
+          <button id="workspace-import" class="button button-secondary" type="button" data-i18n="workspace.import" disabled></button>
+          <label class="workspace-export-format"><span data-i18n="workspace.export-format"></span><select id="workspace-export-format">
+            <option value="ZIP" data-i18n="workspace.format-zip"></option>
+            <option value="JSON" data-i18n="workspace.format-json"></option>
+            <option value="JSONL" data-i18n="workspace.format-jsonl"></option>
+            <option value="CSV" data-i18n="workspace.format-csv"></option>
+          </select></label>
+          <button id="workspace-export" class="button button-secondary" type="button" data-i18n="workspace.export" disabled></button>
+          <input id="workspace-import-file" type="file" accept=".json,.jsonl,.csv,.zip,application/json,text/csv,application/x-ndjson,application/zip" hidden>
+        </div>
+      </section>
+      <details class="workspace-v5" id="workspace-v5">
+        <summary data-i18n="workspace.v5.summary"></summary>
+        <p data-i18n="workspace.v5.description"></p>
+        <form id="workspace-v5-form">
+          <fieldset id="workspace-v5-fields" disabled>
+            <label><span data-i18n="workspace.v5.keyword"></span><input name="keyword" maxlength="256" required></label>
+            <label><span data-i18n="workspace.v5.source"></span><input name="source_id" maxlength="100" required></label>
+            <label><span data-i18n="workspace.v5.metric"></span><input name="metric" maxlength="100" required></label>
+            <label><span data-i18n="workspace.v5.unit"></span><input name="unit" maxlength="100" required></label>
+            <label><span data-i18n="workspace.v5.analysis-date"></span><input name="analysis_date" type="date" required></label>
+            <label class="workspace-v5-censored"><input name="top_list_censored" type="checkbox"><span data-i18n="workspace.v5.top-list-censored"></span></label>
+            <button id="workspace-v5-run" class="button button-primary" type="submit" data-i18n="workspace.v5.run"></button>
+          </fieldset>
+        </form>
+      </details>
+
       <div class="content">
         <div id="backend-status-banner" class="notice notice--warning" role="status" aria-live="polite" hidden></div>
         <div id="global-notice" class="notice notice--warning" role="status" aria-live="polite" hidden></div>

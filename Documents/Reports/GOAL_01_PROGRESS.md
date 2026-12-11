@@ -1,0 +1,82 @@
+# TrendScout Goal 01 — Progress Checkpoint
+
+**Goal:** File-Based Storage Migration & Local Application
+**Baseline SHA:** `3814910d1ae67a9688a96d8eaa05f3e2cec68625` (`docs: add G3 external diagnostics`)
+**Current checkpoint SHA:** baseline `3814910d1ae67a9688a96d8eaa05f3e2cec68625`; current Goal 01 work is uncommitted
+**Working branch:** `codex/goal01-file-storage` (local, based on `origin/main`)
+**Last Git audit:** `2026-12-11`; `HEAD == origin/main`, 0 ahead / 0 behind before creating the work branch. No staged changes. Existing owner edit in `Documents/DEMO_ACCEPTANCE.md` and untracked `Documents/Reports/P01_API_SOURCE_CAPABILITY_AUDIT.md` were preserved.
+**Progress:** **3%**. Formula: sum the fixed weight of gates whose full acceptance criteria have evidence and are `PASS`; all other statuses score 0. The matrix below totals 100%. Gate weights will not change during this Goal.
+
+## Acceptance Matrix
+
+| Gate | Weight | Status | Evidence / remaining work |
+|---|---:|---|---|
+| G01 Git and baseline | 3% | PASS | Fetched `origin`; baseline matches owner checkpoint; no staged changes or branch divergence; created isolated working branch; owner-local files preserved. Matrix and weights recorded here. |
+| G02 Storage architecture | 8% | PENDING | Browser-side generation/commit-marker contract exists with SHA-256, pagination, readback, duplicate identity checks, and operation-idempotency. Cross-process coordination, common business-module contract and active workflow integration are missing; no gate credit yet. |
+| G03 Workspace Manager | 8% | PENDING | Create/open/switch folder UI, capability detection, permission request/recheck, manifest validation and recovery status are implemented. Local static UI renders, but the native picker in the available in-app tab returned cancellation and the Chrome native window could not be controlled; real folder and permission-revocation checks remain. |
+| G04 Persistence | 8% | PENDING | No end-to-end file workspace persistence/readback/restart evidence. |
+| G05 Integrity and recovery | 8% | PENDING | Generation writes publish the commit marker last; manifests and records are read back and checksummed; incomplete/corrupt generations are reported and writes blocked. Recovery/rebuild, crash injection, permission revocation, disk-full, and cross-process tests remain. |
+| G06 Import/export | 8% | PENDING | JSON/JSONL/CSV import, JSON/JSONL/CSV/ZIP export, bounded ZIP STORE writer, STORE/DEFLATE reader, manifest/schema validation, per-file SHA-256, CRC/path/duplicate/encryption checks, cross-workspace logical restore, collision prevention, idempotent retry and readback have focused tests. Actual browser file selection, interrupted-import resume UX, stable-ID/checksum comparisons for every business record family and restart verification remain; YouTube parser is not yet redirected. |
+| G07 Fetch integration | 10% | PENDING | Existing Fetch still uses server runtime stores/receipts; no selected-folder Fetch, checkpoint/continuation, or success-after-workspace-readback path. |
+| G08 Algorithm v5 | 6% | PENDING | Added workspace replay using the unchanged v5 function through a stateless API; browser-side test verifies selected input scope and persisted result shape. Existing `test_trend_state.py` and endpoint tests passed. No real folder replay against existing golden corpus or browser integration evidence yet. |
+| G09 Collections | 6% | PENDING | Current CollectionStore has SQLite/PostgreSQL implementations and Vercel Firestore request contexts; file persistence/readback/restart not implemented. |
+| G10 AI | 6% | PENDING | Provider contracts exist; job and result persistence remain tied to database-backed runtime composition. No file-backed AI replay evidence. |
+| G11 Product Ideas and Reports | 6% | PENDING | Current products/reports consume saved Collection/AI services; file persistence and roundtrip not verified. |
+| G12 Dashboard | 6% | PENDING | New local area can import/export records and replay v5, but the existing Dashboard, Collections, AI, Products, Reports, and their data screens remain API/legacy-store backed and are not scoped to the selected workspace. |
+| G13 Stateless compatibility | 7% | PENDING | Added one bounded compute-only v5 endpoint and verified application startup with an empty settings environment. Full active workflow contracts, Vercel-like no-persistent-filesystem test and secrets/security checks remain. |
+| G14 Legacy independence | 5% | PENDING | Verified the app startup and stateless compute route with empty database environment, but existing business workflows still use legacy database stores. Preserve all legacy data and recovery tools. |
+| G15 Final regression | 5% | PENDING | Run full backend/frontend suites, algorithm golden, browser E2E, security, lint and database-free startup only after implementation stabilizes. |
+
+## Architecture Audit — Current Code
+
+| Business module | Current storage consumer | Current implementation | File-based replacement direction |
+|---|---|---|---|
+| Fetch and source ingestion | `DistributedPublicFetch`, public admission, source handlers, fetch/run APIs | Google LIVE composition selects PostgreSQL, local SQLite, or Firestore; source payload/checkpoints and admission state have separate stores. Wikimedia has an independent guarded live path. | Keep source adapters and normalization. Browser owns workspace commit; stateless backend returns validated results. Persist provider-permitted normalized snapshots and fetch receipts in source/date partitions. |
+| Run history and algorithm results | `AnalysisStorage` port, `runs` and `algorithms` APIs | PostgreSQL analysis storage in live runtime; offline fake storage for synthetic tests; desktop RunService storage is server-local. | Versioned run metadata plus bounded result shards under run ID; query index for pagination. Preserve current API/result schema and v5 output. |
+| Source snapshots/evidence | Dataset and source evidence APIs; Collection lineage | PostgreSQL datasets/rows, Firestore snapshot/payload paths, SQLite snapshot blobs, CSV importer hard-requires PostgreSQL. | Provider-specific normalized records and manifests; reuse CSV parser but replace persistence boundary and keep `IMPORTED` distinct from automatic `LIVE` Fetch. |
+| Algorithm v5 | Algorithm registry/runner and Collection analysis session | Core calculations are reusable; algorithm-backed Collection persistence is implemented via SQLite/Postgres sessions. | Reuse scoring and golden fixtures unchanged; replace analysis session persistence and keep metric cohorts/provenance intact. |
+| Collections and keyword workbench | `CollectionService`, `CollectionStore`, source lineage APIs | `CollectionStore` is SQLite local; Vercel uses PostgreSQL or request-scoped Firestore; separate Postgres repository. | Per-workspace keyword/collection records and derived indexes, atomic membership writes, stable identity, migration/import manifests. |
+| AI and AI jobs | AI runtime/provider, collection service, job APIs | Provider contracts and validation are reusable; runtime AI state is Postgres atomic state or database-backed Collection store. | Keep credentials server-side; browser submits selected evidence to stateless AI endpoint and commits validated result/job receipt to workspace after readback. |
+| Product Ideas and reports | AI results, product eligibility, report/dashboard APIs | Derived from Collection evidence and stored database rows. | Persist versioned hypotheses and report metadata/content as derived workspace records linked to source evidence, without inventing demand. |
+| Scheduler/jobs | schedule APIs, workers, admission/checkpoint stores | SQLite persistent scheduler locally, Postgres scheduler in DB runtime; Firestore/PG atomic state for hosted paths. | Workspace-local journal/checkpoints with single-writer lock; explicitly disallow unattended service writes to a browser folder unless browser is active and permission is valid. |
+| Dashboard | native HTML/JS modules call `/api/v1/*` | API/readiness depends on Postgres or Vercel shared state; local-only settings persist in browser localStorage. | Workspace Manager becomes the scoped data boundary; static UI reads validated workspace indexes and uses stateless API for compute/fetch, then commits and reads back. |
+| Import/export and backup | YouTube CSV parser/import route; legacy database migration tools | CSV parse validates semantics but `persist_explore_csv` requires PostgreSQL. SQLite backup tools support legacy review/migration, not the target workspace. | General import adapters write to isolated staging, report full/partial/rejected counts, validate archive paths/sizes/checksums, then commit a new generation. Preserve legacy migration tools. |
+| Deployment/runtime | `main.py`, `Backend/vercel.json`, Vercel composition | Local process plus API; Vercel routes use stateless functions but user data is supplied through PostgreSQL/Firestore. | Browser-selected storage in Chrome/Edge; backend remains stateless and does not receive local paths or persist user workspace data. No production rollout in this Goal. |
+
+### Reuse / refactor / replace / legacy-only
+
+- **REUSE:** source adapters, normalization/quality checks, algorithm v5 formulas/catalog/golden fixtures, AI provider schemas/structured validation, Collections business rules and stable identity logic, YouTube CSV parser, API request/response validation.
+- **REFACTOR:** `AnalysisStorage`, `CollectionStore`, AI/job state ports, fetch receipts/checkpoint commits, scheduler persistence, workspace-scoped dashboard APIs, CSV persistence adapter.
+- **REPLACE:** runtime PostgreSQL/Firestore/SQLite persistence for active business workflows with file workspace commits owned by the browser; current workspace-boundary/localStorage behavior is not a durable data store.
+- **LEGACY_ONLY (preserve):** PostgreSQL/Prisma/Firestore connectors and migration/recovery/backup comparison code, until a separate owner-approved P02 cleanup. No legacy DB restore or migration has been performed by this Goal.
+- **NOT VERIFIED:** browser-native folder permission across restart, complete browser File System Access atomicity, production-like cross-origin stateless flow, filesystem behavior across OSes, and any Vercel Production compatibility. No claim of PASS before evidence.
+
+### Algorithm v5 invariants to preserve
+
+- Keep source/provider, metric/unit, cadence, geography, observation window and data mode as distinct cohort dimensions; never combine incompatible measurements into one numeric series.
+- Preserve source-provided rank/gain separately from computed popularity/trend state; keep missing baseline, insufficient coverage, partial/stale and not-observed distinct from zero.
+- Preserve score/state thresholds, median/MAD spike handling, seasonality support window, tie-breaking/sorting, taxonomy IDs, record identity and output rounding exactly as current golden fixtures define.
+- Persist algorithm name/version, dataset identity, input evidence references and run identity with derived results so file replay remains explainable.
+
+## Risks and Checkpoint Notes
+
+- Current active architecture is not file-first: `Backend/app/main.py` selects PostgreSQL for runtime analysis/Collections/AI/scheduling, Vercel uses request-scoped Firestore or PostgreSQL composition, and local coordination/scheduler/Collections use SQLite. SQLite is explicitly disallowed by the target and cannot serve as an interim substitute.
+- The browser is static HTML/CSS/JavaScript with API-driven screens. An incremental File System Access workspace manager now exists, but the primary screens remain API-driven. Bridging a browser `FileSystemDirectoryHandle` directly into the Python server is not possible; persistence ownership must stay in browser code, with compute APIs receiving bounded inputs and returning structured outputs.
+- Production-side database is blocked according to current `Documents/DEMO_ACCEPTANCE.md`, but Goal 01 must not wait for recovery. Legacy database data has not been migrated; its recovery status stays separate from the new workspace acceptance.
+- Push policy: work remains on `codex/goal01-file-storage`. Before pushing any checkpoint, inspect GitHub/Vercel branch deployment settings and actions. Do not include the existing owner edit to `Documents/DEMO_ACCEPTANCE.md` in implementation commits without reviewing ownership/content; preserve it as-is unless a Goal change specifically requires updating it.
+
+## Current implementation evidence (not gate completion)
+
+- Added `Frontend/public/modules/workspace-storage.js` and `workspace-manager.js`, wired into `Frontend/public/app.js` and the dashboard shell. Browser storage uses a workspace manifest, per-record files, immutable generation manifests, a final commit marker, SHA-256 validation/readback, Web Locks, deterministic pagination, duplicate/conflict rejection, and same-operation retry detection. Workspace manifests reject unknown and credential-like fields before export.
+- Corrupt committed generations are surfaced in the manager and block query/write operations. Uncommitted generation manifests are reported without deleting files. Workspace handles remain in memory; the user must reopen a folder after a browser restart.
+- Added `POST /api/v1/stateless/algorithms/source-trend-state`; it invokes existing algorithm v5, accepts bounded structured input, rejects unknown fields, and performs no storage lookup/write. `workspace-v5.js` sends scoped imported observations to that API and persists the derived result with its input record IDs. The endpoint is not a replacement for active Fetch or the existing dashboard algorithms/Collections workflows.
+- Added `workspace-transfer.js` and import/export controls for JSON, JSONL, CSV, and ZIP; import rejects conflicting identity overwrites, checks duplicate bodies and credential-like fields, reports partial batch failures, and confirms commit readback. ZIP archives contain a validated workspace manifest, logical records grouped as JSONL, backup manifest and SHA-256 checksums. Restore merges records into a selected workspace without overwriting conflicting identities; it does not clone historical generations. ZIP parsing rejects path traversal, CRC/hash mismatch, duplicate paths, encrypted/data-descriptor entries and unexpected manifest content. A focused test verifies export refuses unknown manifest fields that could carry credentials.
+- Focused frontend selection passed 23 tests (workspace storage/transfer/v5 and router), 0 skipped. Backend stateless endpoint/startup and v5 regression selection passed 31, 0 skipped. `node --check` passed for changed browser modules. Ruff passed for changed backend files. `git diff --check` passed before the latest manifest hardening; rerun after edits.
+- A local static-browser inspection confirmed the manager controls render and the unsupported backend safely leaves Fetch disabled. The native folder picker was not opened; this is not browser folder, persistence-after-restart, or business workflow evidence.
+- A second local static-browser inspection confirmed that import/export buttons remain disabled until a workspace is selected and the v5 replay disclosure renders. The in-app browser returned `WORKSPACE_SELECTION_CANCELLED` on picker invocation; the native Chrome window was not controllable. Native directory selection and file import were not run, so this does not satisfy browser E2E.
+- The v5 browser-client test uses a stubbed same-origin HTTP response for the compute call; Python endpoint tests invoke the real v5 function. This split test does not constitute LIVE source data or browser E2E evidence.
+- Current uncommitted work does not change Python backend persistence. PostgreSQL/Firestore/SQLite consumers remain active; therefore G02, G03, G04, G05, G06, G07, G08, G09, G10, G11, G12, G13, G14, and G15 are not PASS based on this work.
+
+## Next Executable Task
+
+Integrate the first real business workflow end-to-end so it reads and writes the active browser workspace through the new contract, with database-free compute/API boundaries and verified persistence. Then convert the remaining active business workflows without changing algorithm v5 behavior. Run the expanded ZIP security tests and implement native browser-folder verification against a disposable test directory; complete remaining business integration, security, regression and runtime checks before marking any remaining gates PASS.

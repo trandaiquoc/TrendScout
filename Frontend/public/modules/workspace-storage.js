@@ -1,0 +1,535 @@
+const WORKSPACE_SCHEMA = 'trendscout.workspace.v1';
+const GENERATION_SCHEMA = 'trendscout.generation.v1';
+const MAX_RECORD_BYTES = 1024 * 1024;
+const MAX_BATCH_BYTES = 8 * 1024 * 1024;
+const RECORD_TYPE = /^[a-z][a-z0-9_-]{0,47}$/;
+const RECORD_ID = /^[A-Za-z0-9._~-]{1,128}$/;
+const GENERATION_ID = /^[a-f0-9]{32}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const FORBIDDEN_CREDENTIAL_FIELD = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|client[_-]?secret|connection[_-]?string|authorization|private[_-]?key)/i;
+
+export class WorkspaceError extends Error {
+  constructor(code, message = code) {
+    super(message);
+    this.name = 'WorkspaceError';
+    this.code = code;
+  }
+}
+
+function object(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (!object(value)) return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stableValue(value[key])]));
+}
+
+function stableJson(value) {
+  return JSON.stringify(stableValue(value));
+}
+
+function hasCredentialField(value, depth = 0) {
+  if (depth > 32) throw new WorkspaceError('RECORD_NESTING_TOO_DEEP');
+  if (Array.isArray(value)) return value.some((item) => hasCredentialField(item, depth + 1));
+  if (!object(value)) return false;
+  return Object.entries(value).some(([key, item]) =>
+    FORBIDDEN_CREDENTIAL_FIELD.test(key) || hasCredentialField(item, depth + 1));
+}
+
+function validateSerializable(value, active = new Set(), depth = 0) {
+  if (depth > 32) throw new WorkspaceError('RECORD_NESTING_TOO_DEEP');
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new WorkspaceError('RECORD_NUMBER_INVALID');
+    return;
+  }
+  if (Array.isArray(value)) {
+    if (active.has(value)) throw new WorkspaceError('RECORD_CYCLE_INVALID');
+    active.add(value);
+    value.forEach(item => validateSerializable(item, active, depth + 1));
+    active.delete(value);
+    return;
+  }
+  if (!object(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+    throw new WorkspaceError('RECORD_VALUE_INVALID');
+  }
+  if (active.has(value)) throw new WorkspaceError('RECORD_CYCLE_INVALID');
+  active.add(value);
+  for (const item of Object.values(value)) validateSerializable(item, active, depth + 1);
+  active.delete(value);
+}
+
+function bytesOf(value) {
+  return new TextEncoder().encode(typeof value === 'string' ? value : stableJson(value));
+}
+
+async function sha256(bytes, cryptoImpl = globalThis.crypto) {
+  if (!cryptoImpl?.subtle?.digest) throw new WorkspaceError('CRYPTO_UNAVAILABLE');
+  const digest = await cryptoImpl.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function readText(directory, name, { optional = false } = {}) {
+  let file;
+  try {
+    file = await directory.getFileHandle(name, { create: false });
+  } catch (error) {
+    if (optional && (error?.name === 'NotFoundError' || error?.code === 'ENOENT')) return null;
+    throw error;
+  }
+  return (await file.getFile()).text();
+}
+
+async function writeText(directory, name, text) {
+  const file = await directory.getFileHandle(name, { create: true });
+  const writable = await file.createWritable({ keepExistingData: false });
+  try {
+    await writable.write(text);
+    await writable.close();
+  } catch (error) {
+    try { await writable.abort(); } catch (_) { /* preserve the original write failure */ }
+    throw error;
+  }
+}
+
+async function readJson(directory, name, options) {
+  const text = await readText(directory, name, options);
+  if (text === null) return null;
+  try {
+    return JSON.parse(text);
+  } catch (_) {
+    throw new WorkspaceError('INVALID_JSON', `Workspace file ${name} is not valid JSON`);
+  }
+}
+
+function validateWorkspaceManifest(manifest) {
+  if (!object(manifest) || manifest.schema !== WORKSPACE_SCHEMA
+      || typeof manifest.workspace_id !== 'string' || !/^[a-f0-9]{32}$/.test(manifest.workspace_id)
+      || typeof manifest.name !== 'string' || !manifest.name.trim() || manifest.name.length > 120
+      || typeof manifest.created_at !== 'string' || !Number.isFinite(Date.parse(manifest.created_at))
+      || manifest.app_version !== '1'
+      || Object.keys(manifest).some(key => !['schema', 'workspace_id', 'name', 'created_at', 'app_version'].includes(key))
+      || hasCredentialField(manifest)) {
+    throw new WorkspaceError('WORKSPACE_MANIFEST_INVALID');
+  }
+  return manifest;
+}
+
+function validateGeneration(manifest, workspaceId) {
+  if (!object(manifest) || manifest.schema !== GENERATION_SCHEMA
+      || manifest.workspace_id !== workspaceId
+      || !GENERATION_ID.test(manifest.generation_id)
+      || (manifest.parent_generation_id !== null
+        && !GENERATION_ID.test(manifest.parent_generation_id))
+      || !Number.isFinite(Date.parse(manifest.committed_at))
+      || !Array.isArray(manifest.operations)
+      || !Number.isInteger(manifest.record_count) || manifest.record_count < 0
+      || !GENERATION_ID.test(manifest.operation_id || '')
+      || !/^[a-f0-9]{64}$/.test(manifest.request_sha256 || '')) {
+    throw new WorkspaceError('GENERATION_MANIFEST_INVALID');
+  }
+  const identities = new Set();
+  for (const operation of manifest.operations) {
+    if (!object(operation) || !['put', 'delete'].includes(operation.action)
+        || !RECORD_TYPE.test(operation.record_type) || !RECORD_ID.test(operation.record_id)) {
+      throw new WorkspaceError('GENERATION_OPERATION_INVALID');
+    }
+    const identity = `${operation.record_type}\u0000${operation.record_id}`;
+    if (identities.has(identity)) throw new WorkspaceError('GENERATION_DUPLICATE_OPERATION');
+    identities.add(identity);
+    if (operation.action === 'put'
+        && (typeof operation.path !== 'string' || operation.path.startsWith('/')
+          || operation.path.split('/').some((part) => !part || part === '.' || part === '..')
+          || operation.path.split('/').length !== 4
+          || operation.path.split('/')[0] !== 'records'
+          || operation.path.split('/')[1] !== operation.record_type
+          || !/^(?:\d{4}-\d{2}-\d{2}|undated)$/.test(operation.path.split('/')[2])
+          || operation.path.split('/')[3] !== `${operation.record_id}.${manifest.generation_id}.json`
+          || !/^[a-f0-9]{64}$/.test(operation.sha256)
+          || !Number.isInteger(operation.byte_length) || operation.byte_length < 0
+          || operation.byte_length > MAX_RECORD_BYTES)) {
+      throw new WorkspaceError('GENERATION_OPERATION_INVALID');
+    }
+  }
+  return manifest;
+}
+
+async function ensureLayout(root) {
+  const generations = await root.getDirectoryHandle('generations', { create: true });
+  const records = await root.getDirectoryHandle('records', { create: true });
+  const commits = await root.getDirectoryHandle('commits', { create: true });
+  return { generations, records, commits };
+}
+
+function isNotFound(error) {
+  return error?.name === 'NotFoundError' || error?.code === 'ENOENT';
+}
+
+async function readCommittedGeneration(layout, generationId, workspaceId, cryptoImpl) {
+  const marker = await readJson(layout.commits, `${generationId}.json`, { optional: true });
+  if (!marker) return null;
+  if (!object(marker) || marker.generation_id !== generationId
+      || !/^[a-f0-9]{64}$/.test(marker.manifest_sha256)) {
+    throw new WorkspaceError('COMMIT_MARKER_INVALID');
+  }
+  const text = await readText(layout.generations, `${generationId}.json`);
+  const manifestBytes = bytesOf(text);
+  if (await sha256(manifestBytes, cryptoImpl) !== marker.manifest_sha256) {
+    throw new WorkspaceError('GENERATION_CHECKSUM_MISMATCH');
+  }
+  const manifest = validateGeneration(JSON.parse(text), workspaceId);
+  if (manifest.generation_id !== generationId) throw new WorkspaceError('GENERATION_ID_MISMATCH');
+  return manifest;
+}
+
+async function listCommitted(layout, workspaceId, cryptoImpl) {
+  const committed = new Map();
+  const invalid = [];
+  for await (const [name, entry] of layout.commits.entries()) {
+    if (entry.kind !== 'file' || !/^[a-f0-9]{32}\.json$/.test(name)) continue;
+    const id = name.slice(0, -5);
+    try {
+      const generation = await readCommittedGeneration(layout, id, workspaceId, cryptoImpl);
+      if (generation) committed.set(id, generation);
+    } catch (error) {
+      invalid.push({ generation_id: id, code: error instanceof WorkspaceError ? error.code : 'GENERATION_READ_FAILED' });
+    }
+  }
+  const staged = [];
+  for await (const [name, entry] of layout.generations.entries()) {
+    if (entry.kind !== 'file' || !/^[a-f0-9]{32}\.json$/.test(name)) continue;
+    const id = name.slice(0, -5);
+    if (!committed.has(id) && !invalid.some((item) => item.generation_id === id)) staged.push(id);
+  }
+  return { committed, invalid, staged };
+}
+
+function currentGeneration(committed) {
+  if (!committed.size) return null;
+  const parents = new Set([...committed.values()].map((item) => item.parent_generation_id).filter(Boolean));
+  const heads = [...committed.keys()].filter((id) => !parents.has(id));
+  if (heads.length !== 1) throw new WorkspaceError('WORKSPACE_BRANCH_CONFLICT');
+  const head = heads[0];
+  const visited = new Set();
+  let cursor = head;
+  while (cursor) {
+    if (visited.has(cursor)) throw new WorkspaceError('GENERATION_CYCLE');
+    visited.add(cursor);
+    const generation = committed.get(cursor);
+    if (!generation) throw new WorkspaceError('GENERATION_PARENT_MISSING');
+    cursor = generation.parent_generation_id;
+  }
+  if (visited.size !== committed.size) throw new WorkspaceError('GENERATION_ORPHAN_FOUND');
+  return head;
+}
+
+async function inspect(root, cryptoImpl) {
+  const workspaceManifest = validateWorkspaceManifest(await readJson(root, 'workspace.json'));
+  const layout = await ensureLayout(root);
+  const { committed, invalid, staged } = await listCommitted(layout, workspaceManifest.workspace_id, cryptoImpl);
+  const generationId = currentGeneration(committed);
+  return {
+    workspace: workspaceManifest,
+    layout,
+    committed,
+    generation_id: generationId,
+    generation_count: committed.size,
+    recovery: { invalid_generations: invalid, uncommitted_generations: staged },
+  };
+}
+
+async function withWorkspaceLock(workspaceId, operation, lockManager) {
+  if (!lockManager?.request) throw new WorkspaceError('CONCURRENCY_CONTROL_UNAVAILABLE');
+  return lockManager.request(`trendscout-workspace-${workspaceId}`, { mode: 'exclusive' }, operation);
+}
+
+export function workspaceCapabilities({ isSecureContext = globalThis.isSecureContext,
+  showDirectoryPicker = globalThis.showDirectoryPicker,
+  lockManager = globalThis.navigator?.locks,
+  cryptoImpl = globalThis.crypto } = {}) {
+  const supported = isSecureContext === true && typeof showDirectoryPicker === 'function';
+  return {
+    supported,
+    persistent_local_workspace: supported && Boolean(lockManager?.request && cryptoImpl?.subtle?.digest),
+    reason: !isSecureContext ? 'SECURE_CONTEXT_REQUIRED'
+      : typeof showDirectoryPicker !== 'function' ? 'DIRECTORY_PICKER_UNAVAILABLE'
+        : !lockManager?.request ? 'CONCURRENCY_CONTROL_UNAVAILABLE'
+          : !cryptoImpl?.subtle?.digest ? 'CRYPTO_UNAVAILABLE' : null,
+  };
+}
+
+export async function createWorkspace(root, { name = 'TrendScout Workspace', now = new Date(),
+  cryptoImpl = globalThis.crypto, lockManager = globalThis.navigator?.locks } = {}) {
+  if (!root?.getDirectoryHandle || !root?.getFileHandle) throw new WorkspaceError('DIRECTORY_HANDLE_REQUIRED');
+  await assertPermission(root, 'readwrite');
+  if (typeof name !== 'string' || !name.trim() || name.length > 120) throw new WorkspaceError('WORKSPACE_NAME_INVALID');
+  return withWorkspaceLock(`create-${root.name || 'unnamed'}`, async () => {
+    const existing = await readJson(root, 'workspace.json', { optional: true });
+    if (existing) throw new WorkspaceError('WORKSPACE_ALREADY_EXISTS');
+    for await (const _entry of root.entries()) {
+      throw new WorkspaceError('WORKSPACE_DIRECTORY_NOT_EMPTY');
+    }
+    const workspace = {
+      schema: WORKSPACE_SCHEMA,
+      workspace_id: cryptoImpl.randomUUID().replaceAll('-', ''),
+      name: name.trim(),
+      created_at: now.toISOString(),
+      app_version: '1',
+    };
+    validateWorkspaceManifest(workspace);
+    await writeText(root, 'workspace.json', stableJson(workspace));
+    const checked = validateWorkspaceManifest(await readJson(root, 'workspace.json'));
+    if (checked.workspace_id !== workspace.workspace_id) throw new WorkspaceError('WORKSPACE_READBACK_FAILED');
+    await ensureLayout(root);
+    return openWorkspace(root, { cryptoImpl });
+  }, lockManager);
+}
+
+export async function openWorkspace(root, { cryptoImpl = globalThis.crypto } = {}) {
+  if (!root?.getDirectoryHandle || !root?.getFileHandle) throw new WorkspaceError('DIRECTORY_HANDLE_REQUIRED');
+  await assertPermission(root, 'readwrite');
+  const state = await inspect(root, cryptoImpl);
+  return Object.freeze({
+    name: state.workspace.name,
+    workspace_id: state.workspace.workspace_id,
+    generation_id: state.generation_id,
+    generation_count: state.generation_count,
+    recovery: state.recovery,
+    root,
+  });
+}
+
+async function assertPermission(root, mode) {
+  if (typeof root.queryPermission !== 'function') return;
+  let permission;
+  try { permission = await root.queryPermission({ mode }); }
+  catch (_) { throw new WorkspaceError('WORKSPACE_PERMISSION_CHECK_FAILED'); }
+  if (permission !== 'granted') throw new WorkspaceError('WORKSPACE_PERMISSION_DENIED');
+}
+
+function assertRecoverable(state) {
+  if (state.recovery.invalid_generations.length) throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED');
+}
+
+function validRecord(record) {
+  if (!object(record) || !RECORD_TYPE.test(record.type) || !RECORD_ID.test(record.id)) {
+    throw new WorkspaceError('RECORD_IDENTITY_INVALID');
+  }
+  validateSerializable(record);
+  if (hasCredentialField(record)) throw new WorkspaceError('CREDENTIAL_FIELD_FORBIDDEN');
+  const recordDate = record.date ?? record.observation_date ?? record.fetched_at?.slice?.(0, 10);
+  let partitionDate = 'undated';
+  if (recordDate !== undefined && recordDate !== null) {
+    const parsedDate = typeof recordDate === 'string' && DAY.test(recordDate)
+      ? new Date(`${recordDate}T00:00:00Z`) : null;
+    if (!parsedDate || !Number.isFinite(parsedDate.valueOf())
+        || parsedDate.toISOString().slice(0, 10) !== recordDate) {
+      throw new WorkspaceError('RECORD_DATE_INVALID');
+    }
+    partitionDate = recordDate;
+  }
+  const encoded = bytesOf(record);
+  if (encoded.byteLength > MAX_RECORD_BYTES) throw new WorkspaceError('RECORD_TOO_LARGE');
+  return { record, partitionDate, encoded };
+}
+
+async function latestChain(state) {
+  const chain = [];
+  let id = state.generation_id;
+  while (id) {
+    const generation = state.committed.get(id);
+    if (!generation) throw new WorkspaceError('GENERATION_PARENT_MISSING');
+    chain.push(generation);
+    id = generation.parent_generation_id;
+  }
+  return chain.reverse();
+}
+
+export async function commitWorkspaceRecords(root, { puts = [], deletes = [], operation_id,
+  now = new Date(), cryptoImpl = globalThis.crypto, lockManager = globalThis.navigator?.locks } = {}) {
+  if (!Array.isArray(puts) || !Array.isArray(deletes) || !GENERATION_ID.test(operation_id || '')) {
+    throw new WorkspaceError('COMMIT_REQUEST_INVALID');
+  }
+  await assertPermission(root, 'readwrite');
+  return withWorkspaceLock((await readJson(root, 'workspace.json'))?.workspace_id, async () => {
+    const state = await inspect(root, cryptoImpl);
+    assertRecoverable(state);
+    const chain = await latestChain(state);
+    const request = { puts: puts.map(stableValue), deletes: deletes.map(stableValue) };
+    const requestHash = await sha256(bytesOf(request), cryptoImpl);
+    const previous = chain.find((generation) => generation.operation_id === operation_id);
+    if (previous) {
+      if (previous.request_sha256 !== requestHash) throw new WorkspaceError('IDEMPOTENCY_KEY_REUSED');
+      return {
+        status: 'ALREADY_COMMITTED', generation_id: previous.generation_id,
+        operation_id, record_count: previous.record_count,
+        persisted_count: previous.operations.filter((item) => item.action === 'put').length,
+        deleted_count: previous.operations.filter((item) => item.action === 'delete').length,
+        readback_verified: true,
+      };
+    }
+    const visible = new Map();
+    for (const generation of chain) {
+      for (const operation of generation.operations) {
+        const key = `${operation.record_type}\u0000${operation.record_id}`;
+        if (operation.action === 'delete') visible.delete(key);
+        else visible.set(key, operation);
+      }
+    }
+
+    const inputBytes = puts.reduce((total, item) => total + bytesOf(item).byteLength, 0);
+    if (inputBytes > MAX_BATCH_BYTES || puts.length + deletes.length > 1000) {
+      throw new WorkspaceError('COMMIT_BATCH_TOO_LARGE');
+    }
+    const identities = new Set();
+    for (const item of puts) {
+      if (!object(item) || !RECORD_TYPE.test(item.type || '') || !RECORD_ID.test(item.id || '')) {
+        throw new WorkspaceError('RECORD_IDENTITY_INVALID');
+      }
+      const key = `${item.type}\u0000${item.id}`;
+      if (identities.has(key)) throw new WorkspaceError('DUPLICATE_RECORD_IDENTITY');
+      identities.add(key);
+    }
+    for (const item of deletes) {
+      if (!object(item) || !RECORD_TYPE.test(item.type || '') || !RECORD_ID.test(item.id || '')) {
+        throw new WorkspaceError('RECORD_IDENTITY_INVALID');
+      }
+      const key = `${item.type}\u0000${item.id}`;
+      if (identities.has(key)) throw new WorkspaceError('CONFLICTING_RECORD_OPERATIONS');
+      identities.add(key);
+    }
+    const generationId = cryptoImpl.randomUUID().replaceAll('-', '');
+    const operations = [];
+    const nextVisible = new Map(visible);
+    for (const value of puts) {
+      const { record, partitionDate, encoded } = validRecord(value);
+      const hash = await sha256(encoded, cryptoImpl);
+      const typeDir = await state.layout.records.getDirectoryHandle(record.type, { create: true });
+      const dateDir = await typeDir.getDirectoryHandle(partitionDate, { create: true });
+      const fileName = `${record.id}.${generationId}.json`;
+      await writeText(dateDir, fileName, new TextDecoder().decode(encoded));
+      const readback = bytesOf(await readText(dateDir, fileName));
+      if (await sha256(readback, cryptoImpl) !== hash) throw new WorkspaceError('RECORD_READBACK_FAILED');
+      const operation = {
+        action: 'put', type: 'record', record_type: record.type, record_id: record.id,
+        path: `records/${record.type}/${partitionDate}/${fileName}`,
+        sha256: hash, byte_length: encoded.byteLength,
+      };
+      operations.push(operation);
+      nextVisible.set(`${record.type}\u0000${record.id}`, operation);
+    }
+    for (const value of deletes) {
+      if (!object(value) || !RECORD_TYPE.test(value.type) || !RECORD_ID.test(value.id)) {
+        throw new WorkspaceError('RECORD_IDENTITY_INVALID');
+      }
+      operations.push({ action: 'delete', type: 'record', record_type: value.type, record_id: value.id });
+      nextVisible.delete(`${value.type}\u0000${value.id}`);
+    }
+
+    const generation = {
+      schema: GENERATION_SCHEMA,
+      workspace_id: state.workspace.workspace_id,
+      generation_id: generationId,
+      parent_generation_id: state.generation_id,
+      operation_id,
+      request_sha256: requestHash,
+      committed_at: now.toISOString(),
+      record_count: nextVisible.size,
+      operations,
+    };
+    validateGeneration(generation, state.workspace.workspace_id);
+    const generationText = stableJson(generation);
+    await writeText(state.layout.generations, `${generationId}.json`, generationText);
+    const manifestReadback = await readText(state.layout.generations, `${generationId}.json`);
+    if (manifestReadback !== generationText) throw new WorkspaceError('GENERATION_READBACK_FAILED');
+    const marker = { generation_id: generationId, manifest_sha256: await sha256(bytesOf(generationText), cryptoImpl) };
+    await writeText(state.layout.commits, `${generationId}.json`, stableJson(marker));
+    const reopened = await inspect(root, cryptoImpl);
+    if (reopened.generation_id !== generationId) throw new WorkspaceError('COMMIT_READBACK_FAILED');
+    return {
+      status: 'COMMITTED',
+      generation_id: generationId,
+      operation_id,
+      record_count: nextVisible.size,
+      persisted_count: puts.length,
+      deleted_count: deletes.length,
+      readback_verified: true,
+    };
+  }, lockManager);
+}
+
+function resolveRecordPath(root, relative) {
+  const parts = relative.split('/');
+  if (parts.length !== 4 || parts[0] !== 'records' || parts.some((part) => !part || part === '.' || part === '..')) {
+    throw new WorkspaceError('RECORD_PATH_INVALID');
+  }
+  return parts;
+}
+
+async function loadRecord(root, operation, cryptoImpl) {
+  const parts = resolveRecordPath(root, operation.path);
+  const recordsDir = await root.getDirectoryHandle('records');
+  const typeDir = await recordsDir.getDirectoryHandle(parts[1]);
+  const dateDir = await typeDir.getDirectoryHandle(parts[2]);
+  const bytes = bytesOf(await readText(dateDir, parts[3]));
+  if (bytes.byteLength !== operation.byte_length || await sha256(bytes, cryptoImpl) !== operation.sha256) {
+    throw new WorkspaceError('RECORD_CHECKSUM_MISMATCH');
+  }
+  let record;
+  try { record = JSON.parse(new TextDecoder().decode(bytes)); }
+  catch (_) { throw new WorkspaceError('RECORD_JSON_INVALID'); }
+  if (record.type !== operation.record_type || record.id !== operation.record_id) {
+    throw new WorkspaceError('RECORD_IDENTITY_MISMATCH');
+  }
+  validateSerializable(record);
+  if (hasCredentialField(record)) throw new WorkspaceError('CREDENTIAL_FIELD_FORBIDDEN');
+  return record;
+}
+
+export async function queryWorkspaceRecords(root, { type, limit = 100, after_id = null,
+  cryptoImpl = globalThis.crypto } = {}) {
+  if (!RECORD_TYPE.test(type || '') || !Number.isInteger(limit) || limit < 1 || limit > 1000
+      || (after_id !== null && !RECORD_ID.test(after_id))) {
+    throw new WorkspaceError('QUERY_INVALID');
+  }
+  await assertPermission(root, 'read');
+  const state = await inspect(root, cryptoImpl);
+  const latest = new Map();
+  for (const generation of await latestChain(state)) {
+    for (const operation of generation.operations) {
+      if (operation.record_type !== type) continue;
+      const key = `${operation.record_type}\u0000${operation.record_id}`;
+      if (operation.action === 'delete') latest.delete(key);
+      else latest.set(key, operation);
+    }
+  }
+  assertRecoverable(state);
+  const operations = [...latest.values()].sort((a, b) => a.record_id < b.record_id ? -1 : a.record_id > b.record_id ? 1 : 0)
+    .filter((item) => after_id === null || item.record_id > after_id);
+  const page = operations.slice(0, limit);
+  const items = [];
+  for (const operation of page) items.push(await loadRecord(root, operation, cryptoImpl));
+  return {
+    items,
+    next_after_id: operations.length > limit ? page.at(-1).record_id : null,
+    total: latest.size,
+    generation_id: state.generation_id,
+  };
+}
+
+export async function pickWorkspaceDirectory({ mode = 'readwrite', showPicker = globalThis.showDirectoryPicker } = {}) {
+  const capabilities = workspaceCapabilities({ showDirectoryPicker });
+  if (!capabilities.persistent_local_workspace) throw new WorkspaceError(capabilities.reason || 'WORKSPACE_UNAVAILABLE');
+  try {
+    const root = await showPicker({ mode, id: 'trendscout-workspace' });
+    const permission = await root.requestPermission({ mode });
+    if (permission !== 'granted') throw new WorkspaceError('WORKSPACE_PERMISSION_DENIED');
+    return root;
+  } catch (error) {
+    if (error instanceof WorkspaceError) throw error;
+    if (error?.name === 'AbortError') throw new WorkspaceError('WORKSPACE_SELECTION_CANCELLED');
+    throw new WorkspaceError('WORKSPACE_SELECTION_FAILED');
+  }
+}
