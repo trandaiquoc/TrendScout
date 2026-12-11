@@ -1,6 +1,6 @@
 # TrendScout Goal 01 — File-Based Storage Acceptance
 
-**Status: NOT COMPLETE — 3% (G01 only).** This is a checkpoint report, not a completion declaration. Local Google/Wikimedia Fetch and Google operational admission/checkpoint state now have a file-backed path, but AI creation/classification, Reports, analytics and other business routes remain incomplete; native browser folder E2E remains pending.
+**Status: NOT COMPLETE — 3% (G01 only).** This is a checkpoint report, not a completion declaration. Local Google/Wikimedia Fetch and Google operational admission/checkpoint state have file-backed paths. A real Chrome folder was opened, one explicitly synthetic record survived page reload, a valid ZIP was downloaded and duplicate restore was exercised in the same workspace. AI creation/classification, Reports, analytics, independent-workspace restore, recovery and other business routes remain incomplete.
 
 ## 1. Executive summary
 
@@ -12,7 +12,7 @@ No credentials were requested or read, no provider API was called LIVE, no legac
 
 - Baseline: `3814910d1ae67a9688a96d8eaa05f3e2cec68625` (`docs: add G3 external diagnostics`), matched `origin/main` at the initial fetch.
 - Implementation checkpoint: `5768c84` (`feat: add local Wikimedia Fetch workspace flow`); Product Ideas checkpoint `0188fd4`; database-free entrypoint checkpoint `06cfdd6`; the preceding Keywords integration was `3fd9f1b98e2810e1c3461871bdfeb8ee037a8a17`.
-- Pushed branch: `codex/goal01-file-storage`, based on `origin/main`; latest remote checkpoint at audit was `46bbf495b74f2f7bad21612d5d152703f68a2df0`. The current local-only checkpoint is recorded by commit message `feat: add file-backed local fetch workspace`. Vercel deployment history shows pushes to this branch create `READY` deployments with `target=null` (Preview); latest Preview is `dpl_6XKKhfbeMKj65WpsXqucHPHHAmS3`. Main deployments are `target=production`. This checkpoint is committed locally but will not be pushed while deployment is prohibited, because this branch is not non-deploying.
+- Previously pushed checkpoint branch: `codex/goal01-file-storage`, based on `origin/main`; latest remote checkpoint is `46bbf495b74f2f7bad21612d5d152703f68a2df0`. The implementation checkpoint is `df431d08f132c3a08230fff7f1a567aff1c64e32`; this report update is a follow-on local commit. Neither has been pushed. Vercel history shows pushes to this branch create `READY` Preview deployments (`target=null`); main deploys Production. Push remains withheld to avoid triggering Preview deployment.
 - P01 preservation commit: `5fec845`; workspace foundation: `8b31fbc`; YouTube CSV local import: `c0795bc`; Collections: `bab3989`.
 - Production/main was not updated. Vercel inspection confirmed `main` deployments are Production and the checkpoint branch creates Preview deployments on push. The repository Pages workflow is manual (`workflow_dispatch`). No Vercel deployment action was used.
 - `Documents/DEMO_ACCEPTANCE.md` has a pre-existing owner edit and was not staged. The P01 report was committed without content changes.
@@ -54,7 +54,7 @@ Known limitations: no cross-process or cross-origin directory lock; no compactio
 
 The manager exposes create-in-empty-folder, open/switch, generic import, export, and a bounded v5 replay panel. Import/export/v5 controls remain disabled without an active workspace. It requests read/write permission and rechecks it on browser focus. Creating a workspace refuses to write into a non-empty directory.
 
-Automated tests use an in-memory File System Access implementation. Static UI inspection verified controls render. Clicking the picker in the available in-app browser returned a cancellation result; the native Chrome window could not be controlled. Therefore no actual directory was selected and no real-browser restart, revocation, disk-full or permission flow is accepted.
+The real Chrome native picker was used to open the user-selected `C:\Users\tdquo\Downloads\New folder`; the workspace reopened after page reload and retained the synthetic record. Permission revocation/recovery, disk-full and crash behavior remain unaccepted.
 
 ## 6. Integrity and recovery
 
@@ -74,7 +74,7 @@ ZIP export writes STORE entries with `workspace.json`, `backup_manifest.json` an
 
 The official YouTube Explore CSV path reuses `parse_explore_csv` and `classify_youtube_search_import`. It requires an explicitly declared US observation period and language limitation, preserves Top relative interest separately from Rising provider growth, returns deterministic query/keyword records and a stable import receipt, marks `delivery_state=IMPORTED` and `automatic_fetch=false`, then browser-commits and reads back. This is manual CSV import, not automatic Fetch or a new LIVE provider call.
 
-Not accepted: native browser file chooser, crash-resumed import UX, every existing business record family, actual workspace-to-workspace Chrome roundtrip, and full record/provenance/snapshot/AI/product/report parity.
+Not accepted: permission-loss recovery, crash-resumed import UX, independent-workspace Chrome restore, every existing business record family, and full record/provenance/snapshot/AI/product/report parity.
 
 ## 8. Business integration status
 
@@ -102,7 +102,7 @@ The local workspace entrypoint does not compose PostgreSQL, Prisma, SQLite or Fi
 - Latest Full Backend: **1,269 passed, 10 failed, 87 skipped, 1,005 subtests passed**. Failures: one algorithm catalog expectation excludes Microsoft Ads; four Wikimedia synthetic app-composition fixtures reject test injection in `create_app`; two public Fetch catalog/facade expectations; one query-plan fingerprint drift; one source-lineage catalog expectation excludes Microsoft Ads; one refresh integration test fails with `InvalidTransition` after its timeout subtest. This failure set matches the previously recorded checkpoint. The new targeted file-store/migration/composition/local-app suite passed 21/21. Full-suite failures are not waived or counted PASS.
 - Full Frontend: **149 passed, 0 failed, 0 skipped**. Ruff passed for changed Python files. Changed workspace JavaScript modules were syntax-checked as part of the Frontend suite; `git diff --check` passes. Git emitted only LF/CRLF conversion warnings on Windows.
 - Performance/memory/read-index benchmarks were not run. No SLA or throughput claim is made.
-- Codex Chrome DevTools used the Chrome instance the user started. An isolated page loaded `/products` from the updated `127.0.0.1:8124` local app; capability reported `BROWSER_FILE_WORKSPACE`, `database_dependency=NONE`, and `fetch.available=false` because both providers were disabled for testing. The user selected `C:\Users\tdquo\Downloads\New folder` as a real workspace. Importing one fixture labeled `SYNTHETIC` wrote one keyword record, one generation and one commit marker; the UI reported 1 imported record and direct filesystem readback confirmed the record ID and mode. After page reload, reopening the same folder showed one committed generation and the Keywords view displayed the saved record. The UI reported creating a ZIP backup with one record, but no ZIP artifact was found in Downloads; browser download and restore remain unverified. No Fetch/provider call occurred; existing Vercel tabs were not modified.
+- Codex Chrome DevTools used the user-started Chrome instance. The local app reported `BROWSER_FILE_WORKSPACE`, `database_dependency=NONE`, and `fetch.available=false` with both source flags disabled. The user selected `C:\Users\tdquo\Downloads\New folder`; one explicitly `SYNTHETIC` JSONL record was committed into the real folder as one record file, generation and commit marker. After page reload and folder reopen, the Keywords route displayed the saved record. Two ZIP downloads were found under `.tmp` names; both were valid archives with passing CRCs. Importing a copy into the same workspace reported 0 new and 1 duplicate retained, with its one committed generation unchanged. This does not prove independent-workspace restore or full ZIP parity. No provider request occurred and the Vercel tabs were not modified.
 
 ## 11. Acceptance matrix
 
@@ -110,13 +110,13 @@ Progress is the sum of weights for gates whose **entire** criteria have evidence
 
 | Gate | Weight | Status | Evidence / remaining acceptance |
 |---|---:|---|---|
-| G01 Git and baseline | 3% | PASS | Safe fetch/baseline; P01 preserved in separate commit; owner modification unstaged; branch checkpoint pushed; matrix and weights recorded. |
+| G01 Git and baseline | 3% | PASS | Safe fetch/baseline; P01 preserved in a separate commit; owner modification remains unstaged; isolated branch and acceptance weights recorded. Latest implementation commit is local and ahead of remote; push is withheld because pushing this branch creates a Preview deployment.
 | G02 Storage architecture | 8% | PENDING | Browser workspace and bounded private operational-file adapter exist, with process locks, atomic replacement and readback. Full business contracts, compaction/indexing and end-to-end native folder persistence remain. |
 | G03 Workspace Manager | 8% | PENDING | Real Chrome folder selection/open, manifest creation and reopen after page reload verified. Permission revocation and permission-loss recovery remain. |
 | G04 Persistence | 8% | PENDING | One real-folder synthetic import committed/read back; after page reload, reopening the folder showed the record in the Keywords view. Crash recovery and permission tests remain. |
 | G05 Integrity and recovery | 8% | PENDING | Hashes, commit markers, duplicate protection and corruption detection tested; crash recovery and real filesystem failure tests absent. |
-| G06 Import/export | 8% | PENDING | Real Chrome imported one synthetic JSONL record and verified readback. The UI reported generating a ZIP backup, but no saved archive artifact was found; browser ZIP restore, interruption recovery, full family parity and cross-device restore remain unverified. |
-| G07 Fetch integration | 10% | PENDING | Local-only path now composes Google Trends BigQuery/RSS and Wikimedia with guarded submit/status, existing admission/checkpoint policy and file-backed operational state. Browser commits distinct source metrics/receipts/snapshots/observations. Native folder E2E, restart recovery and provider LIVE verification remain. |
+| G06 Import/export | 8% | PENDING | Focused workspace storage/transfer tests pass 16/16. Chrome ZIP exports were valid `.tmp` downloads with CRCs passing; same-workspace ZIP restore reported 0 new and 1 duplicate retained, leaving the single record/generation unchanged. Independent-workspace restore, complete record-family parity and interruption recovery remain unverified. |
+| G07 Fetch integration | 10% | PENDING | Local-only path composes Google Trends BigQuery/RSS and Wikimedia with guarded submit/status, existing admission/checkpoint policy and file-backed operational state. Browser commit of returned data uses the selected folder, but no Fetch job was run in the real folder; source errors, restart recovery and provider LIVE verification remain unaccepted.
 | G08 Algorithm v5 | 6% | PENDING | Formula/golden focused tests and stateless replay contract pass; full workspace/browser business replay not accepted. |
 | G09 Collections | 6% | PENDING | Basic local CRUD/membership tests pass; full existing Collection behavior and browser/restart/import/export E2E absent. |
 | G10 AI | 6% | PENDING | AI workflow/jobs/results remain legacy database backed. |
@@ -130,12 +130,12 @@ Progress is the sum of weights for gates whose **entire** criteria have evidence
 ## 12. Blockers, risks and owner decisions
 
 1. Active Fetch and most existing business routes still depend on legacy stores; this is the main implementation gap, not a missing API credential.
-2. Native folder-picker automation was unavailable in this environment. A real Chrome/Edge disposable-folder E2E is still required; current in-memory tests cannot close G03/G04/G06/G15.
+2. The Chrome folder picker was operated successfully and a synthetic record survived page reload; permission revocation, interrupted-write recovery and independent-workspace ZIP restore remain to be exercised.
 3. Full backend suite has the ten failures listed above. Four fail during the existing synthetic `create_app` injection guard; one refresh timeout test ends in an invalid job transition. Remaining failures include source catalog/fingerprint expectations. G15 remains blocked until the suite and skipped gates are resolved.
 4. Crash recovery, directory index/compaction and scale/performance are unverified.
 5. No Goal 02 provider LIVE verification and no Goal 03 Production deployment were attempted.
 
-No new product-policy decision is required to continue implementing the already stated Goal. The one remaining verification that may need owner participation is operating the actual native folder chooser against a disposable test directory if a controllable Chrome/Edge session remains unavailable. No API account or credential configuration is requested.
+No new product-policy decision or credential configuration is required to continue. A second empty folder may need to be selected in Chrome if its native picker cannot be automated, to verify independent-workspace ZIP restore.
 
 ## 13. ENV and dependency items to audit in P02
 
@@ -151,4 +151,4 @@ This section is a P02 handoff list, not an instruction to configure or remove va
 
 ## 14. Final status and next executable work
 
-**Final status for this checkpoint: GOAL 01 INCOMPLETE; progress 3%.** Product Ideas saved-library operations and Google Trends/Wikimedia local Fetch are partially file-backed; AI creation/classification and Reports remain incomplete. The local Google operational SQLite state has been copied read-only to private files; its source remains untouched and in place. Next work is native browser folder/restart/import-export/security acceptance, AI/jobs and Reports migration, remaining Dashboard workflows, and resolving full Backend regression failures. Do not start Goal 02 or Goal 03 as part of this checkpoint.
+**Final status for this checkpoint: GOAL 01 INCOMPLETE; progress 3%.** Product Ideas saved-library operations and Google Trends/Wikimedia local Fetch are partially file-backed; AI creation/classification and Reports remain incomplete. The local Google operational SQLite state was copied read-only to private files; its source remains untouched and in place. Next work is permission-loss/recovery acceptance, independent-workspace ZIP restore, AI/jobs and Reports migration, remaining Dashboard workflows, and resolving full Backend regression failures. Do not start Goal 02 or Goal 03 as part of this checkpoint.
