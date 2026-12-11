@@ -23,6 +23,17 @@ Dùng Python 3.12 trên Windows. Script sau tạo môi trường backend theo de
 
 Local LIVE runner chỉ bind `127.0.0.1` với một worker. Dashboard mặc định tại `http://127.0.0.1:8000/dashboard/`; đặt `TREND_SCOUT_DEMO_PORT` để chọn cổng khác. Nút Fetch chỉ bật khi PostgreSQL, quota evidence và nguồn được bật vượt qua kiểm tra fail-closed.
 
+### Local file workspace (incremental)
+
+Entry point riêng phục vụ static UI và các stateless compute/import routes, không khởi tạo PostgreSQL, SQLite hay Firestore:
+
+```powershell
+Set-Location Backend
+.\.venv\Scripts\python.exe -m uvicorn app.local_workspace_main:app --host 127.0.0.1 --port 8001 --workers 1
+```
+
+Mở `http://127.0.0.1:8001/`, chọn workspace folder trong Chrome/Edge rồi dùng các luồng local đã migrate. Entry point này hiện chưa có Fetch, AI jobs, Product Ideas/Reports server workflows, analytics đầy đủ hay Fetch History; các route legacy trả 404 và không được fallback vào database. Đây là đường chạy Goal 01 đang tiếp tục hoàn thiện, không đổi entry point Production hoặc runner demo hiện tại.
+
 Credentials chỉ được đặt trong `.env` gốc không theo dõi bởi Git hoặc secret store của môi trường triển khai. Dùng `.env.example` để xem tên biến. Không dán hoặc ghi giá trị secret vào log.
 
 ## Kiểm tra

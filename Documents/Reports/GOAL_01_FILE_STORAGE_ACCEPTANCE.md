@@ -11,7 +11,7 @@ No credentials were requested or read, no provider API was called LIVE, no legac
 ## 2. Baseline and checkpoint
 
 - Baseline: `3814910d1ae67a9688a96d8eaa05f3e2cec68625` (`docs: add G3 external diagnostics`), matched `origin/main` at the initial fetch.
-- Implementation checkpoint: `3fd9f1b98e2810e1c3461871bdfeb8ee037a8a17` (`feat: read keywords from local workspace`); the preceding Overview integration was `6b69f3e49907cc026fec89e2b8599e2e6f6da080`.
+- Implementation checkpoint: `6e40602d5cc6c5cfc93c21b8e71ba441dec1b27f` (`feat: add database-free local workspace runtime`); the preceding Keywords integration was `3fd9f1b98e2810e1c3461871bdfeb8ee037a8a17`.
 - Pushed branch: `codex/goal01-file-storage`, based on `origin/main`; the prior report checkpoint was pushed. This implementation checkpoint and updated reports are staged for the next safe checkpoint push.
 - P01 preservation commit: `5fec845`; workspace foundation: `8b31fbc`; YouTube CSV local import: `c0795bc`; Collections: `bab3989`.
 - Production/main was not updated. The existing Vercel Git integration uses `main` for Production; the repository Pages workflow is manual (`workflow_dispatch`).
@@ -82,20 +82,20 @@ Not accepted: native browser file chooser, crash-resumed import UX, every existi
 - **Keywords/evidence:** YouTube CSV import produces stable `keyword` and `youtube_query` records with source, property, geography, period, CSV digest and separate Top/Rising metrics. Existing keyword screens are not all bound to this workspace.
 - **Algorithm v5:** a bounded browser replay selects imported observations, sends only the selected scope to `POST /api/v1/stateless/algorithms/source-trend-state`, stores algorithm/version/input IDs/hash and verifies readback. Existing formula and thresholds were not changed. Golden regression passes in focused tests, but real-folder browser replay and full business integration are pending.
 - **Collections:** basic local CRUD, case-insensitive duplicate-name prevention, keyword search/pagination, membership add/remove and collection delete cascade. Deleting a collection preserves its keyword/source evidence. Existing AI classification, suggestions, reconciliation, bulk operations, Top Hot, and full historic semantics remain on legacy routes.
-- **AI classification/jobs:** not migrated. Provider contracts, structured output validation, job status/checkpoint and result persistence remain legacy-backed.
-- **Product Ideas/Reports:** not migrated; no local creation/review/readback/export path yet.
-- **Dashboard/Fetch history/other screens:** not workspace scoped and still use legacy APIs. No mock LIVE figures were introduced.
+- **AI classification/jobs:** not migrated. Provider contracts, structured output validation, job status/checkpoint and result persistence remain legacy-backed. The local-only entrypoint does not expose these legacy routes.
+- **Product Ideas/Reports:** not migrated; no local creation/review/readback/export path yet. The local-only entrypoint does not expose their legacy routes.
+- **Dashboard/Fetch history/other screens:** Overview and Keywords are workspace-scoped in the browser; analytics, Sources status, Fetch History and remaining screens are not. No mock LIVE figures were introduced.
 
 ## 9. Stateless compatibility and legacy database
 
-`POST /api/v1/stateless/algorithms/source-trend-state` and `POST /api/v1/stateless/imports/youtube-trends-csv` validate bounded inputs and return `storage: NONE`; both are covered by TestClient contracts. Application startup plus stateless algorithm call was checked with `Settings.from_environment({})`. The browser sends no local path and no API secret. No Vercel Production deployment or Production E2E was performed.
+`POST /api/v1/stateless/algorithms/source-trend-state` and `POST /api/v1/stateless/imports/youtube-trends-csv` validate bounded inputs and return `storage: NONE`; both are covered by TestClient contracts. New `app.local_workspace_main:app` serves static UI and these stateless routes without composing legacy stores. TestClient and actual loopback HTTP smoke used an empty injected Settings environment: UI/assets returned 200, Algorithm v5 returned `COMPLETED`/`storage=NONE`, and an unimplemented legacy Collections API returned 404. No database client or legacy route is added by this entrypoint. The browser sends no local path and no API secret. No Vercel Production deployment or Production E2E was performed.
 
-The new workspace tests do not need PostgreSQL, Prisma, SQLite or Firestore. However, the application’s existing routes and runtime composition still use those stores, so **new runtime database independence is not accepted**. No legacy data migration, restore, deletion or database reset was performed. Legacy data recovery remains a separate, unperformed task.
+The local workspace entrypoint and its stateless routes do not need PostgreSQL, Prisma, SQLite or Firestore. However, this entrypoint still lacks Fetch, AI jobs, Product Ideas/Reports, analytics/history and other existing business workflows; the existing primary app composition still uses legacy stores. Therefore **full new-runtime database independence is not accepted**. No legacy data migration, restore, deletion or database reset was performed. Legacy data recovery remains a separate, unperformed task.
 
 ## 10. Tests and performance evidence
 
 - Full Frontend after the workspace Overview and Keywords read paths: **141 passed, 0 failed, 0 skipped** (`node --test tests/*.test.mjs`).
-- Focused Backend: **64 passed, 46 subtests passed, 0 skipped** across stateless endpoint, Algorithm v5, YouTube CSV, workspace UI and workspace security tests.
+- Focused Backend: **64 passed, 46 subtests passed, 0 skipped** across stateless endpoint, Algorithm v5, YouTube CSV, workspace UI and workspace security tests. Added local entrypoint + stateless-route selection: **7 passed, 0 skipped**; the separate loopback HTTP smoke returned home/assets 200, v5 `COMPLETED`/`NONE`, and legacy Collections 404. Ruff passed for the new local app/test.
 - Full Backend: **1,244 passed, 9 failed, 87 skipped, 1,006 subtests passed**. Failures: one algorithm/source catalog expectation that excludes Microsoft Ads; four Wikimedia synthetic app-composition fixture failures; two public Fetch catalog/fixture expectations; one query-plan fingerprint drift; one source-lineage catalog expectation that excludes Microsoft Ads. The implicated source catalog, query plan and fixture files were unchanged by this Goal 01 branch. These failures still block final regression acceptance; they are not waived or counted PASS.
 - Changed Python files: Ruff passed. Changed workspace JavaScript modules: `node --check` passed. `git diff --check` passed for committed code; Git emitted only LF/CRLF conversion warnings on Windows.
 - Performance/memory/read-index benchmarks were not run. No SLA or throughput claim is made.
@@ -119,8 +119,8 @@ Progress is the sum of weights for gates whose **entire** criteria have evidence
 | G10 AI | 6% | PENDING | AI workflow/jobs/results remain legacy database backed. |
 | G11 Product Ideas and Reports | 6% | PENDING | Workflows remain legacy database backed. |
 | G12 Dashboard | 6% | PENDING | Workspace Overview reads saved records, separates YouTube Top relative interest from Rising provider growth, and avoids legacy dashboard bootstrap while a folder is selected. Keywords now reads local records, supports bounded query/filter/paging/detail and disables cross-source views/rank sorting. Other aggregate panels, AI, Products, Reports and Fetch History still use legacy APIs; native browser folder and restart evidence remain. |
-| G13 Stateless compatibility | 7% | PENDING | Two stateless contracts and empty-env startup pass; full workflow boundaries and Vercel-like/browser verification remain. |
-| G14 Legacy independence | 5% | PENDING | Legacy data preserved; active existing routes still need database stores, so independence not achieved. |
+| G13 Stateless compatibility | 7% | PENDING | Local-only entrypoint serves UI and stateless v5/CSV routes without DB composition; loopback smoke passed. Browser folder E2E, Vercel-like/no-persistent-filesystem and secrets/security verification remain. |
+| G14 Legacy independence | 5% | PENDING | Empty-environment local entrypoint starts without database stores and legacy Collection API is unavailable there; Fetch, AI, Products/Reports and remaining views are not yet migrated into this runtime. Legacy data remains preserved. |
 | G15 Final regression | 5% | BLOCKED | Full Backend has 9 failures and 87 skipped; browser E2E/security/performance acceptance remains. |
 | **Total** | **100%** | **3% complete** | Only G01 contributes. |
 

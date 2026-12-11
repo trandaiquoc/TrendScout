@@ -8,6 +8,16 @@ Tạo môi trường đã khóa từ thư mục gốc bằng `setup.ps1`, sau đ
 
 Ứng dụng không gọi provider khi khởi động. Một lần Fetch nhận snapshot nguồn đã chọn và chuẩn hóa kết quả đã lưu. Thuật toán, Collections, Top Hot và AI phải replay bằng chứng đã lưu, không gọi provider lần nữa. Credentials ở server.
 
+## Local file workspace (in progress)
+
+Có entry point thử nghiệm riêng, không compose các legacy database stores:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.local_workspace_main:app --host 127.0.0.1 --port 8001 --workers 1
+```
+
+Entry point này phục vụ `Frontend/public`, SPA routes và API stateless v5/YouTube CSV. Nó không expose legacy Collections/Fetch/AI/Product/Reports APIs; các luồng đó tiếp tục được migrate sang workspace. Chạy entry point này không làm đổi `app.main:app`, Vercel entrypoint hoặc cấu hình nguồn.
+
 ## Hợp đồng nguồn
 
 - Google Trends BigQuery dùng partition mới nhất đã xác minh và SQL có điều kiện ngày cho bảng `top_terms` và `top_rising_terms`. Giữ relative interest, rank, khoảng percent gain, độ phủ DMA, lịch sử, refresh date và observation week. Google Trends RSS có freshness và traffic bucket riêng.
