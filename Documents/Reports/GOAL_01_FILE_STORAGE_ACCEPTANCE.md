@@ -4,15 +4,15 @@
 
 ## 1. Executive summary
 
-The branch adds a browser folder workspace with a versioned file layout, commit generations, checksum verification, JSON/JSONL/CSV/ZIP transfer, a bounded stateless Algorithm v5 replay endpoint, an official YouTube Search Trends CSV import path that reuses the existing parser/classifier, and basic file-backed Collections CRUD. This work has not replaced the existing application runtime: Fetch, Dashboard, most Keywords, AI, Product Ideas, Reports, scheduler/jobs and several Collections behaviors still use database-backed APIs.
+The branch adds a browser folder workspace with a versioned file layout, commit generations, checksum verification, JSON/JSONL/CSV/ZIP transfer, a bounded stateless Algorithm v5 replay endpoint, an official YouTube Search Trends CSV import path that reuses the existing parser/classifier, basic file-backed Collections CRUD, and a workspace-backed Overview summary. This work has not replaced the existing application runtime: Fetch, Dashboard analytics panels, most Keywords, AI, Product Ideas, Reports, scheduler/jobs and several Collections behaviors still use database-backed APIs.
 
 No credentials were requested or read, no provider API was called LIVE, no legacy database was changed, and no deployment was initiated. P01 is preserved and committed. The owner modification to `Documents/DEMO_ACCEPTANCE.md` remains local and unstaged.
 
 ## 2. Baseline and checkpoint
 
 - Baseline: `3814910d1ae67a9688a96d8eaa05f3e2cec68625` (`docs: add G3 external diagnostics`), matched `origin/main` at the initial fetch.
-- Implementation checkpoint: `bab3989e8c50cab30115b8a9b6268d3974e482c5` (`feat: add file-backed workspace collections`).
-- Pushed branch: `codex/goal01-file-storage`, based on `origin/main`; last pre-push fetch showed four commits ahead and zero behind. The branch push succeeded.
+- Implementation checkpoint: `6b69f3e49907cc026fec89e2b8599e2e6f6da080` (`feat: scope dashboard overview to local workspace`); the immediately preceding Collections commit was `bab3989e8c50cab30115b8a9b6268d3974e482c5`.
+- Pushed branch: `codex/goal01-file-storage`, based on `origin/main`; the prior report checkpoint was pushed. The latest Dashboard code commit is staged for the next safe checkpoint push.
 - P01 preservation commit: `5fec845`; workspace foundation: `8b31fbc`; YouTube CSV local import: `c0795bc`; Collections: `bab3989`.
 - Production/main was not updated. The existing Vercel Git integration uses `main` for Production; the repository Pages workflow is manual (`workflow_dispatch`).
 - `Documents/DEMO_ACCEPTANCE.md` has a pre-existing owner edit and was not staged. The P01 report was committed without content changes.
@@ -31,7 +31,7 @@ No credentials were requested or read, no provider API was called LIVE, no legac
 | Collections | Existing CollectionService/SQLite/PostgreSQL/Firestore plus browser file view | Basic file-backed create/read/update/delete, keyword filter/page and membership; advanced behaviors remain legacy |
 | AI/jobs | Existing provider registry, validators, database job/result state | Not migrated to file-backed workflow |
 | Product Ideas/Reports | Existing API and database materialization | Not migrated |
-| Dashboard/Keywords/History | Existing API reads | Mostly legacy; not consistently scoped to current folder |
+| Dashboard/Keywords/History | Workspace Overview reads saved workspace summary; remaining aggregate and view data uses existing API reads | Overview's keyword, Collection, membership, saved algorithm result, Product Idea, report and import counts are folder-scoped; Keywords, AI, Products, Reports and Fetch History are not |
 | Scheduler/continuation | Existing SQLite/PostgreSQL/Firestore state | Not migrated; browser workspace has no unattended worker |
 | Import/export | Existing YouTube parser plus new general transfer | JSON/JSONL/CSV/ZIP files; ZIP restore is logical record merge, not generation-history clone |
 
@@ -94,7 +94,7 @@ The new workspace tests do not need PostgreSQL, Prisma, SQLite or Firestore. How
 
 ## 10. Tests and performance evidence
 
-- Full Frontend: **139 passed, 0 failed, 0 skipped** (`node --test tests/*.test.mjs`).
+- Full Frontend after the workspace Overview read path: **140 passed, 0 failed, 0 skipped** (`node --test tests/*.test.mjs`).
 - Focused Backend: **64 passed, 46 subtests passed, 0 skipped** across stateless endpoint, Algorithm v5, YouTube CSV, workspace UI and workspace security tests.
 - Full Backend: **1,244 passed, 9 failed, 87 skipped, 1,006 subtests passed**. Failures: one algorithm/source catalog expectation that excludes Microsoft Ads; four Wikimedia synthetic app-composition fixture failures; two public Fetch catalog/fixture expectations; one query-plan fingerprint drift; one source-lineage catalog expectation that excludes Microsoft Ads. The implicated source catalog, query plan and fixture files were unchanged by this Goal 01 branch. These failures still block final regression acceptance; they are not waived or counted PASS.
 - Changed Python files: Ruff passed. Changed workspace JavaScript modules: `node --check` passed. `git diff --check` passed for committed code; Git emitted only LF/CRLF conversion warnings on Windows.
@@ -118,7 +118,7 @@ Progress is the sum of weights for gates whose **entire** criteria have evidence
 | G09 Collections | 6% | PENDING | Basic local CRUD/membership tests pass; full existing Collection behavior and browser/restart/import/export E2E absent. |
 | G10 AI | 6% | PENDING | AI workflow/jobs/results remain legacy database backed. |
 | G11 Product Ideas and Reports | 6% | PENDING | Workflows remain legacy database backed. |
-| G12 Dashboard | 6% | PENDING | Only manager, v5 panel and basic Collections are workspace scoped; other views still use APIs. |
+| G12 Dashboard | 6% | PENDING | Workspace Overview reads saved records, separates YouTube Top relative interest from Rising provider growth, and avoids legacy dashboard bootstrap while a folder is selected. Other aggregate panels, Keywords, AI, Products, Reports and Fetch History still use legacy APIs; native browser folder and restart evidence remain. |
 | G13 Stateless compatibility | 7% | PENDING | Two stateless contracts and empty-env startup pass; full workflow boundaries and Vercel-like/browser verification remain. |
 | G14 Legacy independence | 5% | PENDING | Legacy data preserved; active existing routes still need database stores, so independence not achieved. |
 | G15 Final regression | 5% | BLOCKED | Full Backend has 9 failures and 87 skipped; browser E2E/security/performance acceptance remains. |
@@ -148,4 +148,4 @@ This section is a P02 handoff list, not an instruction to configure or remove va
 
 ## 14. Final status and next executable work
 
-**Final status for this checkpoint: GOAL 01 INCOMPLETE; progress 3%.** The pushed branch is resumable on another machine. The next work is: bind remaining keyword/evidence views to the workspace; move source Fetch output, statuses and checkpoints to browser-owned commits using stateless processing boundaries; migrate full Collections and AI/job workflows; migrate Product Ideas/Reports and Dashboard; then run actual folder, restart, import/export, security, algorithm golden and full regression acceptance. Do not start Goal 02 or Goal 03 as part of this checkpoint.
+**Final status for this checkpoint: GOAL 01 INCOMPLETE; progress 3%.** The latest code checkpoint is committed locally and will be pushed with the updated checkpoint reports. The workspace Overview read path is partial; G12 remains pending. The next work is: bind remaining keyword/evidence views to the workspace; move source Fetch output, statuses and checkpoints to browser-owned commits using stateless processing boundaries; migrate full Collections and AI/job workflows; migrate Product Ideas/Reports and remaining Dashboard; then run actual folder, restart, import/export, security, algorithm golden and full regression acceptance. Do not start Goal 02 or Goal 03 as part of this checkpoint.
