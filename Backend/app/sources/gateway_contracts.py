@@ -122,8 +122,13 @@ def checked_source_approval(approvals, source_id, plan_fingerprint, clock, *, ru
                 GOOGLE_POLICY_VERSION,
                 normal_google_live_policy,
             )
-            from app.storage.postgres_atomic_state import PostgresAtomicStateStore
             store = runner.admission.store if isinstance(runner, GuardedAttemptRunner) else None
+            from app.storage.file_atomic_state import FileAtomicStateStore
+            if type(store) is FileAtomicStateStore:
+                allow_extended_job_lifetime = False
+            else:
+                from app.storage.postgres_atomic_state import PostgresAtomicStateStore
+                allow_extended_job_lifetime = type(store) is PostgresAtomicStateStore
             valid = (not os.environ.get("VERCEL")
                     and source_id in {GOOGLE_SOURCE_ID, BING_SOURCE_ID,
                                       WIKIMEDIA_SOURCE_ID, YOUTUBE_SOURCE_ID}
@@ -133,9 +138,7 @@ def checked_source_approval(approvals, source_id, plan_fingerprint, clock, *, ru
                      and _is_approved_normal_google_state_store(store)
                      and _matches_bounded_google_local_policy(
                          runner.admission.policy, normal_google_live_policy,
-                         allow_extended_job_lifetime=(
-                             type(store) is PostgresAtomicStateStore
-                         ),
+                         allow_extended_job_lifetime=allow_extended_job_lifetime,
                      )
                      and source_id in runner.admission.policy.enabled_sources)
         elif valid and approval.scope == "VERCEL_SHARED_LIVE_WIKIMEDIA":
@@ -183,7 +186,11 @@ def checked_source_approval(approvals, source_id, plan_fingerprint, clock, *, ru
 
 
 def _is_approved_normal_google_state_store(store):
-    """Allow the local policy on SQLite, configured PostgreSQL, or pinned Firestore."""
+    """Allow the local policy on private files, SQLite, PostgreSQL, or pinned Firestore."""
+    from app.storage.file_atomic_state import FileAtomicStateStore
+
+    if type(store) is FileAtomicStateStore:
+        return store.data_mode == "LIVE"
     from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
 
     if type(store) is LocalSQLiteAtomicStateStore:

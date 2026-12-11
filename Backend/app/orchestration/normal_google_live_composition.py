@@ -1,4 +1,4 @@
-"""Local multi-source LIVE composition with SQLite default and Firestore opt-in."""
+"""Google/Wikimedia LIVE composition for legacy SQLite, Vercel, or local files."""
 
 from __future__ import annotations
 
@@ -52,8 +52,6 @@ from app.sources.youtube.retention import (
     purge_expired_youtube_checkpoints,
 )
 from app.storage.local_file_security import secure_private_directory
-from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
-from app.storage.local_sqlite_snapshot_blobs import LocalSQLiteSnapshotBlobs
 from app.workers.d5_source_handlers import D5SourceHandlers
 from app.workers.guarded_attempt import GuardedAttemptRunner
 
@@ -134,6 +132,7 @@ def _prepare_postgres_runtime(environment, schema, *, capability_metadata_reques
 async def normal_google_live_composition(*, user_agent,
                                          utcnow=lambda: datetime.now(timezone.utc),
                                          state_directory=None,
+                                         file_state_directory=None,
                                          google_settings: GoogleLiveSettings | None = None,
                                          credential_provider=None,
                                          collection_store=None,
@@ -161,6 +160,11 @@ async def normal_google_live_composition(*, user_agent,
                 and not (vercel_shared_live or vercel_postgres_runtime
                          or postgres_environment is not None and not vercel_environment))
             or (postgres_environment is not None and not isinstance(postgres_environment, dict))
+            or (file_state_directory is not None
+                and (not isinstance(file_state_directory, (str, os.PathLike))
+                     or state_directory is not None or shared_firestore_client is not None
+                     or postgres_environment is not None or vercel_shared_live
+                     or vercel_postgres_runtime or vercel_environment is not None))
             or not isinstance(postgres_schema, str)):
         raise ValueError("explicit Google LIVE runtime and valid configuration required")
     uses_postgres = postgres_environment is not None
@@ -186,11 +190,12 @@ async def normal_google_live_composition(*, user_agent,
         collection_store = PostgresCollectionStore(
             postgres_environment, schema=postgres_schema, data_mode_scope="LIVE"
         )
-    elif collection_store is None and not vercel_shared_live:
+    elif collection_store is None and not vercel_shared_live and file_state_directory is None:
         from app.collections.store import CollectionStore
         collection_store = CollectionStore.local()
 
     uses_firestore = shared_firestore_client is not None
+    uses_file_state = file_state_directory is not None
     retention_store = None
     if uses_firestore:
         from app.orchestration.firestore_shared_live_composition import _client_project_id
@@ -226,14 +231,26 @@ async def normal_google_live_composition(*, user_agent,
             preserve_expired=preserve_expired_data,
         )
     else:
-        directory = Path(state_directory) if state_directory is not None else (
-            Path.home() / ".local" / "state" / "trendscout" / GOOGLE_STATE_KEY
-        )
-        secure_private_directory(directory)
-        store = LocalSQLiteAtomicStateStore.for_local_live(directory / "state.sqlite")
-        snapshot_blobs = LocalSQLiteSnapshotBlobs(
-            store, preserve_expired=preserve_expired_data
-        )
+        if uses_file_state:
+            from app.storage.file_atomic_state import FileAtomicStateStore
+            from app.storage.file_snapshot_blobs import FileSnapshotBlobs
+
+            store = FileAtomicStateStore.for_local_live(file_state_directory)
+            snapshot_blobs = FileSnapshotBlobs(
+                store, preserve_expired=preserve_expired_data,
+            )
+        else:
+            from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
+            from app.storage.local_sqlite_snapshot_blobs import LocalSQLiteSnapshotBlobs
+
+            directory = Path(state_directory) if state_directory is not None else (
+                Path.home() / ".local" / "state" / "trendscout" / GOOGLE_STATE_KEY
+            )
+            secure_private_directory(directory)
+            store = LocalSQLiteAtomicStateStore.for_local_live(directory / "state.sqlite")
+            snapshot_blobs = LocalSQLiteSnapshotBlobs(
+                store, preserve_expired=preserve_expired_data
+            )
         if not preserve_expired_data:
             snapshot_blobs.purge_expired(now=utcnow())
     policy = normal_google_live_policy(fetch_starts_per_hour=config.fetch_starts_per_hour)
@@ -547,8 +564,8 @@ async def normal_google_live_composition(*, user_agent,
     runner = GuardedAttemptRunner(admission, clock=utcnow)
     cache = SharedCache(
         store,
-        payload_blobs=snapshot_blobs if uses_firestore or uses_postgres else None,
-        max_inline_bytes=500_000 if uses_firestore or uses_postgres else None,
+        payload_blobs=snapshot_blobs if uses_firestore or uses_postgres or uses_file_state else None,
+        max_inline_bytes=500_000 if uses_firestore or uses_postgres or uses_file_state else None,
         monotonic_read_clock=vercel_shared_live or uses_postgres,
     )
     youtube_cache_scope = CacheScope(
@@ -577,7 +594,7 @@ async def normal_google_live_composition(*, user_agent,
         cache_deleted = purge_expired_youtube_cache(
             cache, youtube_cache_scope, youtube_cache_grant_at(now), now=now
         )
-        if uses_firestore:
+        if uses_firestore or uses_file_state:
             return {
                 "cache_entries": int(cache_deleted),
                 "expired_blobs": int(snapshot_blobs.purge_expired(now=now)),

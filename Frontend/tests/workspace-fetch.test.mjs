@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createWorkspace, queryWorkspaceRecords } from '../public/modules/workspace-storage.js';
-import { fetchWikimediaIntoWorkspace } from '../public/modules/workspace-fetch.js';
+import { createWorkspace, queryWorkspaceRecords, WorkspaceError } from '../public/modules/workspace-storage.js';
+import { readWorkspaceRunDetail } from '../public/modules/workspace-run-history.js';
+import { persistWorkspaceFetchResult } from '../public/modules/workspace-fetch.js';
 
 class MemoryFile {
   constructor() { this.kind = 'file'; this.value = ''; }
@@ -11,6 +12,7 @@ class MemoryFile {
     return { write: async chunk => { value += chunk; }, close: async () => { this.value = value; }, abort: async () => {} };
   }
 }
+
 class MemoryDirectory {
   constructor() { this.kind = 'directory'; this.items = new Map(); }
   async getDirectoryHandle(name, { create = false } = {}) {
@@ -28,45 +30,89 @@ class MemoryDirectory {
   async *entries() { yield* this.items.entries(); }
 }
 
-test('workspace fetch saves synthetic fixture output with source metrics and readback', async () => {
+function syntheticFetchResult() {
+  return {
+    status: 'PARTIAL', data_mode: 'SYNTHETIC', terminal: true,
+    completed_at: '2026-12-11T00:00:00Z',
+    sources: [
+      {
+        source_id: 'google_trends_bulk', status: 'SUCCESS', data_mode: 'SYNTHETIC',
+        record_count: 1, provider_request_count: 1,
+        coverage: { providers: { google_trends_rss: { status: 'SUCCESS' } } },
+        records: [{
+          canonical_keyword: 'Reusable bags', canonical_keyword_identity: 'reuse-bags-hash',
+          fetched_at: '2026-12-11T00:00:00Z', refresh_date: '2026-12-10',
+          observation_week: '2026-12-07', provider_ids: ['google_trends_public_bigquery', 'google_trends_rss'],
+          google_trends_datasets: {
+            google_trends_top_terms: {
+              latest_observation_week: '2026-12-07',
+              historical_weekly_scores: [{ week: '2026-12-07', mean_relative_interest: 48.5 }],
+              current_dma_observations: [{ dma_id: '501', score: 52, rank: 3, percent_gain: 24 }],
+            },
+          },
+          trend_clusters: [{ trend_cluster_id: 'rss-1', rss_published_at: '2026-12-10T12:00:00Z',
+            search_volume_display: '5K+', source_item_url: 'https://trends.google.com/trending/explore?geo=US' }],
+        }],
+      },
+      {
+        source_id: 'wikimedia_pageviews_top_per_country', status: 'SUCCESS', data_mode: 'SYNTHETIC',
+        record_count: 1, provider_request_count: 1,
+        coverage: { source_coverage: 'TOP_PER_COUNTRY_DAILY_LIST' },
+        records: [{ canonical_keyword: 'Reusable Bags', observation_date: '2026-12-09',
+          fetched_at: '2026-12-11T00:00:00Z', article_display: 'Reusable Bags',
+          article_original: 'Reusable_Bags', project: 'en.wikipedia', views_ceil: 1234,
+          provider_rank: 2, source_url: 'https://en.wikipedia.org/wiki/Reusable_Bags',
+          quality_flags: ['TOP_LIST_ONLY', 'VIEWS_APPROXIMATE'] }],
+      },
+    ],
+  };
+}
+
+test('workspace Fetch persists separate Google Trends and Wikimedia evidence from SYNTHETIC fixture', async () => {
   const root = new MemoryDirectory(); await createWorkspace(root);
-  const day = '2026-12-10';
-  const fixture = {
-    status: 'SUCCESS', data_mode: 'SYNTHETIC', storage: 'NONE',
-    fetch_run: { type: 'fetch_run', id: 'f'.repeat(32), data_mode: 'SYNTHETIC', status: 'SUCCESS' },
-    source_snapshot: { type: 'source_snapshot', id: `wikimedia-snapshot-${'f'.repeat(32)}`, data_mode: 'SYNTHETIC' },
-    keywords: [{ type: 'keyword', id: 'wikimedia-term', keyword: 'Term', source_id: 'wikimedia_pageviews_top_per_country',
-      observation_date: day, evidence: { metric: 'views_ceil', unit: 'approx_pageviews_upper_bound', value: 20 } }],
-    source_observations: [{ type: 'source_observation', id: 'wikimedia-observation-term', keyword_id: 'wikimedia-term' }],
-  };
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (url, request) => {
-    assert.equal(url, '/api/v1/stateless/sources/wikimedia/daily');
-    assert.equal(JSON.parse(request.body).observation_date, day);
-    return new Response(JSON.stringify(fixture), { status: 200, headers: { 'content-type': 'application/json' } });
-  };
-  try {
-    const result = await fetchWikimediaIntoWorkspace(root, day);
-    assert.equal(result.data_mode, 'SYNTHETIC');
-    assert.equal(result.keyword_count, 1);
-    assert.equal(result.committed.readback_verified, true);
-    const saved = await queryWorkspaceRecords(root, { type: 'keyword' });
-    assert.equal(saved.items[0].evidence.value, 20);
-    assert.equal((await queryWorkspaceRecords(root, { type: 'fetch_run' })).items[0].data_mode, 'SYNTHETIC');
-  } finally { globalThis.fetch = originalFetch; }
+  const result = await persistWorkspaceFetchResult(root, syntheticFetchResult(), 'f'.repeat(32), '2026-12-11T00:00:00Z');
+
+  assert.equal(result.data_mode, 'SYNTHETIC');
+  assert.equal(result.stored_record_count, 2);
+  const runs = await queryWorkspaceRecords(root, { type: 'fetch_run' });
+  assert.equal(runs.total, 1);
+  assert.equal(runs.items[0].status, 'PARTIAL');
+  const observations = (await queryWorkspaceRecords(root, { type: 'source_observation' })).items;
+  assert.ok(observations.some(item => item.metric === 'relative_search_interest'
+    && item.unit === 'index_0_100' && item.value === 48.5));
+  assert.ok(observations.some(item => item.metric === 'relative_search_interest'
+    && item.geography === 'DMA:501' && item.increase_percentage === 24));
+  assert.ok(observations.some(item => item.metric === 'approx_traffic_bucket'
+    && item.value === null && item.provider_display_value === '5K+'));
+  assert.ok(observations.some(item => item.metric === 'views_ceil'
+    && item.unit === 'approx_pageviews_upper_bound' && item.value === 1234));
+  const detail = await readWorkspaceRunDetail(root, 'f'.repeat(32));
+  assert.deepEqual(detail.source_snapshots.map(item => item.source_id).sort(), [
+    'google_trends_bulk', 'wikimedia_pageviews_top_per_country',
+  ]);
+  assert.equal(detail.source_observations.length, observations.length);
 });
 
-test('workspace fetch rejects malformed or inconsistent provider responses before committing', async () => {
+test('workspace Fetch preserves source failure status without inventing records', async () => {
   const root = new MemoryDirectory(); await createWorkspace(root);
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({
-    status: 'SUCCESS', data_mode: 'LIVE', storage: 'NONE',
-    fetch_run: { type: 'fetch_run', id: 'a'.repeat(32), data_mode: 'SYNTHETIC' },
-    source_snapshot: { type: 'source_snapshot', id: 'snapshot', data_mode: 'LIVE' },
-    keywords: [], source_observations: [],
-  }), { status: 200, headers: { 'content-type': 'application/json' } });
-  try {
-    await assert.rejects(fetchWikimediaIntoWorkspace(root, '2026-12-10'), error => error.code === 'WORKSPACE_FETCH_SCOPE_MISMATCH');
-    assert.equal((await queryWorkspaceRecords(root, { type: 'fetch_run' })).total, 0);
-  } finally { globalThis.fetch = originalFetch; }
+  const result = {
+    status: 'FAILED', data_mode: 'SYNTHETIC', terminal: true,
+    sources: [{ source_id: 'google_trends_bulk', status: 'FAILED', data_mode: 'SYNTHETIC',
+      error_code: 'FIXTURE_FAILURE', record_count: 0, records: [], coverage: {} }],
+  };
+  await persistWorkspaceFetchResult(root, result, 'e'.repeat(32), '2026-12-11T00:00:00Z');
+  const run = (await queryWorkspaceRecords(root, { type: 'fetch_run' })).items[0];
+  const snapshots = await queryWorkspaceRecords(root, { type: 'source_snapshot' });
+  assert.equal(run.status, 'FAILED');
+  assert.equal(run.source_manifest[0].error_code, 'FIXTURE_FAILURE');
+  assert.equal(snapshots.items[0].fetch_status, 'FAILED');
+  assert.equal((await queryWorkspaceRecords(root, { type: 'keyword' })).total, 0);
+});
+
+test('workspace Fetch rejects a missing response with a typed workspace error', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  await assert.rejects(
+    persistWorkspaceFetchResult(root, null, 'd'.repeat(32), '2026-12-11T00:00:00Z'),
+    error => error instanceof WorkspaceError && error.code === 'WORKSPACE_FETCH_RESPONSE_INVALID',
+  );
 });

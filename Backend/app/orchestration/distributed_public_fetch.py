@@ -259,9 +259,14 @@ class DistributedPublicFetch:
                 GOOGLE_SOURCE_ID,
                 WIKIMEDIA_SOURCE_ID,
             )
-            from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
-            from app.storage.postgres_atomic_state import PostgresAtomicStateStore
+            from app.storage.file_atomic_state import FileAtomicStateStore
             pools = admission.policy.pools
+            local_state = type(admission.store) is FileAtomicStateStore
+            if local_state:
+                postgres_state = False
+            else:
+                from app.storage.postgres_atomic_state import PostgresAtomicStateStore
+                postgres_state = type(admission.store) is PostgresAtomicStateStore
             try:
                 expected = normal_google_live_policy(
                     bigquery_daily_fetches=pools["google_bigquery"].daily_requests,
@@ -273,13 +278,14 @@ class DistributedPublicFetch:
                 # PostgreSQL LIVE composition extends the durable lease
                 # window to cover sequential source slices. Validate against
                 # that same policy shape in the facade.
-                if type(admission.store) is PostgresAtomicStateStore:
+                if postgres_state:
                     expected = replace(expected, max_job_seconds=600)
             except (KeyError, TypeError, ValueError):
                 expected = None
             expected_sources = {WIKIMEDIA_SOURCE_ID, GOOGLE_SOURCE_ID}
-            local_state = type(admission.store) is LocalSQLiteAtomicStateStore
-            postgres_state = type(admission.store) is PostgresAtomicStateStore
+            if not local_state:
+                from app.storage.local_sqlite_atomic_state import LocalSQLiteAtomicStateStore
+                local_state = type(admission.store) is LocalSQLiteAtomicStateStore
             self.postgres_live = postgres_state
             if postgres_state:
                 self.postgres_live_state_ready = False

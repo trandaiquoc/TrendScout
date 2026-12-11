@@ -1,11 +1,13 @@
 import { createWorkspace, openWorkspace, pickWorkspaceDirectory, workspaceCapabilities } from './workspace-storage.js';
 import { exportWorkspaceRecords, importWorkspaceRecords, parseWorkspaceImport } from './workspace-transfer.js';
 import { replayWorkspaceV5 } from './workspace-v5.js';
-import { fetchWikimediaIntoWorkspace } from './workspace-fetch.js';
+import { fetchSourcesIntoWorkspace } from './workspace-fetch.js';
 import { importOfficialYoutubeTrendsCsv, looksLikeOfficialYoutubeTrendsCsv } from './workspace-youtube-import.js';
+import { requestJson } from './api.js';
 import { getLocale, t } from './i18n.js';
 
 let activeWorkspace = null;
+let workspaceFetchAvailable = false;
 
 function render(status, error = false) {
   const node = document.querySelector('#workspace-status');
@@ -20,7 +22,8 @@ function render(status, error = false) {
   if (exportButton) exportButton.disabled = !hasWorkspace;
   if (youtubeScope) youtubeScope.disabled = !hasWorkspace;
   if (v5Fields) v5Fields.disabled = !hasWorkspace || activeWorkspace.recovery.invalid_generations.length > 0;
-  if (fetchButton) fetchButton.disabled = !hasWorkspace || activeWorkspace.recovery.invalid_generations.length > 0;
+  if (fetchButton) fetchButton.disabled = !hasWorkspace || !workspaceFetchAvailable
+    || activeWorkspace.recovery.invalid_generations.length > 0;
   node.textContent = status;
   node.classList.toggle('workspace-status--error', error);
   document.dispatchEvent(new CustomEvent('trendscout:workspace', {
@@ -62,14 +65,6 @@ export function initializeWorkspaceManager() {
   const fileInput = document.querySelector('#workspace-import-file');
   const v5Form = document.querySelector('#workspace-v5-form');
   const fetchButton = document.querySelector('#workspace-fetch-wikimedia');
-  const fetchDate = document.querySelector('#workspace-wikimedia-date');
-  if (fetchDate) {
-    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-    const oldest = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
-    fetchDate.value ||= yesterday;
-    fetchDate.min = oldest;
-    fetchDate.max = yesterday;
-  }
   const capabilities = workspaceCapabilities();
   if (!capabilities.persistent_local_workspace) {
     createButton.disabled = true;
@@ -80,6 +75,18 @@ export function initializeWorkspaceManager() {
     render(t('workspace.unsupported'));
     return;
   }
+
+  requestJson('/api/v1/local-workspace/capabilities', { locale: getLocale(), timeoutMs: 5000 })
+    .then(result => {
+      workspaceFetchAvailable = result?.fetch?.available === true
+        && result.storage === 'BROWSER_FILE_WORKSPACE'
+        && result.database_dependency === 'NONE';
+      if (activeWorkspace) renderCurrent();
+    })
+    .catch(() => {
+      workspaceFetchAvailable = false;
+      if (activeWorkspace) renderCurrent();
+    });
 
   createButton.addEventListener('click', async () => {
     createButton.disabled = true;
@@ -177,20 +184,19 @@ export function initializeWorkspaceManager() {
 
   if (fetchButton) fetchButton.addEventListener('click', async () => {
     if (!activeWorkspace) return;
-    const dateInput = document.querySelector('#workspace-wikimedia-date');
-    const status = document.querySelector('#workspace-status');
     fetchButton.disabled = true;
     try {
-      const result = await fetchWikimediaIntoWorkspace(activeWorkspace.root, dateInput.value);
+      const result = await fetchSourcesIntoWorkspace(activeWorkspace.root, { locale: getLocale() });
       activeWorkspace = await openWorkspace(activeWorkspace.root);
-      const summary = `${result.status} · ${result.keyword_count} ${t('workspace.fetch-keyword-count')}`;
+      const summary = `${result.status} · ${result.stored_record_count} ${t('workspace.fetch-keyword-count')}`;
       render(t('workspace.fetch-complete', {
-        summary, date: result.observation_date, mode: result.data_mode,
-      }), result.status === 'FETCH_ERROR');
+        summary, mode: result.data_mode,
+      }), result.status === 'FAILED' || result.status === 'PARTIAL');
     } catch (error) {
       render(localizedError(error), true);
     } finally {
-      fetchButton.disabled = !activeWorkspace || activeWorkspace.recovery.invalid_generations.length > 0;
+      fetchButton.disabled = !activeWorkspace || !workspaceFetchAvailable
+        || activeWorkspace.recovery.invalid_generations.length > 0;
     }
   });
 

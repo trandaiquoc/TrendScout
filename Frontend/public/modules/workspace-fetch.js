@@ -2,33 +2,280 @@ import { requestJson } from './api.js';
 import { WorkspaceError, commitWorkspaceRecords } from './workspace-storage.js';
 import { getLocale } from './i18n.js';
 
-export async function fetchWikimediaIntoWorkspace(root, observationDate) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(observationDate))) {
-    throw new WorkspaceError('WORKSPACE_FETCH_DATE_INVALID');
-  }
-  const result = await requestJson('/api/v1/stateless/sources/wikimedia/daily', {
-    method: 'POST', body: { observation_date: observationDate }, locale: getLocale(), timeoutMs: 55_000,
+const SOURCES = new Set(['google_trends_bulk', 'wikimedia_pageviews_top_per_country']);
+const TERMINAL = new Set(['COMPLETED', 'PARTIAL', 'FAILED', 'ABORTED', 'EXPIRED']);
+const MAX_CHUNK_BYTES = 3_500_000;
+
+function id(prefix, value) {
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)).then(bytes => {
+    const digest = [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+    return `${prefix}-${digest.slice(0, 32)}`;
   });
-  if (!result || !['LIVE', 'SYNTHETIC'].includes(result.data_mode)
-      || !result.fetch_run || !result.source_snapshot
-      || !Array.isArray(result.keywords) || !Array.isArray(result.source_observations)) {
+}
+
+function randomOperationId() {
+  return crypto.randomUUID().replaceAll('-', '');
+}
+
+async function commit(root, puts) {
+  const result = await commitWorkspaceRecords(root, {
+    puts, operation_id: randomOperationId(),
+  });
+  if (!result.readback_verified) throw new WorkspaceError('WORKSPACE_READBACK_FAILED');
+  return result;
+}
+
+function stableTime(value, fallback) {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : fallback;
+}
+
+function sourceMetric(sourceId, item) {
+  if (sourceId === 'wikimedia_pageviews_top_per_country') {
+    return { metric: 'views_ceil', unit: 'approx_pageviews_upper_bound', value: item.views_ceil };
+  }
+  return {};
+}
+
+async function googleObservations(item, keywordId, sourceId, fetchId, collectedAt, dataMode) {
+  const observations = [];
+  const datasets = item.google_trends_datasets && typeof item.google_trends_datasets === 'object'
+    ? item.google_trends_datasets : {};
+  for (const [datasetId, dataset] of Object.entries(datasets)) {
+    for (const point of dataset.historical_weekly_scores || []) {
+      if (!point || typeof point.week !== 'string') continue;
+      const signalId = `history:${datasetId}:${point.week}`;
+      const observationId = await id('obs', `${fetchId}\n${sourceId}\n${item.canonical_keyword_identity}\n${signalId}`);
+      observations.push({
+        type: 'source_observation', id: observationId,
+        source_id: sourceId, provider_id: 'google_trends_public_bigquery',
+        data_mode: dataMode,
+        provider_metric_source: datasetId, keyword_id: keywordId, fetch_id: fetchId,
+        geography: 'US', geography_scope: 'US_DMA_AGGREGATE',
+        observation_date: point.week, collected_at: collectedAt,
+        metric: 'relative_search_interest', unit: 'index_0_100',
+        value: Number.isFinite(point.mean_relative_interest) ? point.mean_relative_interest : null,
+        provider_evidence: point, source_url: 'https://console.cloud.google.com/marketplace/product/bigquery-public-data/google-trends',
+      });
+    }
+    for (const point of dataset.current_dma_observations || []) {
+      if (!point || !point.dma_id) continue;
+      const period = point.observation_week || dataset.latest_observation_week || 'undated';
+      const signalId = `dma:${datasetId}:${point.dma_id}:${period}`;
+      const observationId = await id('obs', `${fetchId}\n${sourceId}\n${item.canonical_keyword_identity}\n${signalId}`);
+      observations.push({
+        type: 'source_observation', id: observationId,
+        source_id: sourceId, provider_id: 'google_trends_public_bigquery',
+        data_mode: dataMode,
+        provider_metric_source: datasetId, keyword_id: keywordId, fetch_id: fetchId,
+        geography: `DMA:${point.dma_id}`, geography_scope: 'US_DMA',
+        observation_date: period, collected_at: collectedAt,
+        metric: 'relative_search_interest', unit: 'index_0_100',
+        value: Number.isFinite(point.score) ? point.score : null,
+        provider_rank: Number.isFinite(point.rank) ? point.rank : null,
+        increase_percentage: Number.isFinite(point.percent_gain) ? point.percent_gain : null,
+        provider_evidence: point,
+        source_url: 'https://console.cloud.google.com/marketplace/product/bigquery-public-data/google-trends',
+      });
+    }
+  }
+  for (const cluster of item.trend_clusters || []) {
+    const published = cluster.rss_published_at || item.provider_data_at || collectedAt;
+    const signalId = `rss:${cluster.trend_cluster_id || cluster.source_item_url || published}`;
+    const observationId = await id('obs', `${fetchId}\n${sourceId}\n${item.canonical_keyword_identity}\n${signalId}`);
+    observations.push({
+      type: 'source_observation', id: observationId,
+      source_id: sourceId, provider_id: 'google_trends_rss',
+      data_mode: dataMode,
+      keyword_id: keywordId, fetch_id: fetchId,
+      geography: 'US', geography_scope: 'PROVIDER_FEED_REGION',
+      observation_date: published.slice(0, 10), collected_at: collectedAt,
+      metric: 'approx_traffic_bucket', unit: 'provider_display_bucket', value: null,
+      provider_display_value: cluster.search_volume_display ?? null,
+      provider_evidence: cluster,
+      source_url: cluster.source_item_url || 'https://trends.google.com/trending/rss?geo=US',
+      quality_flags: ['LIMITED_FEED_SAMPLE', 'TRAFFIC_BUCKET_NOT_SEARCH_VOLUME'],
+    });
+  }
+  return observations;
+}
+
+async function workspaceSourceRecords(source, fetchId, startedAt, dataMode) {
+  const sourceId = source.source_id;
+  if (!SOURCES.has(sourceId)) throw new WorkspaceError('WORKSPACE_FETCH_SOURCE_INVALID');
+  const records = Array.isArray(source.records) ? source.records : [];
+  const collectedAt = stableTime(source.fetched_at, startedAt);
+  const snapshotId = `snapshot-${fetchId}-${sourceId}`;
+  const keywords = [];
+  const observations = [];
+  for (const item of records) {
+    const keyword = typeof item.canonical_keyword === 'string'
+      ? item.canonical_keyword : typeof item.article_display === 'string' ? item.article_display : '';
+    if (!keyword.trim()) continue;
+    const canonical = item.canonical_keyword_identity || keyword.normalize('NFKC').trim().toLocaleLowerCase();
+    const keywordId = await id('keyword', `${sourceId}\n${canonical}`);
+    const evidence = sourceMetric(sourceId, item);
+    const date = item.observation_date || item.observation_week || item.refresh_date || null;
+    const base = {
+      type: 'keyword', id: keywordId, keyword,
+      data_mode: dataMode,
+      source_id: sourceId,
+      provider_id: sourceId === 'wikimedia_pageviews_top_per_country'
+        ? 'wikimedia_aqs' : 'google_trends_public_bigquery',
+      geography: sourceId === 'wikimedia_pageviews_top_per_country' ? 'US' : 'US',
+      observation_date: date,
+      collected_at: stableTime(item.fetched_at, collectedAt),
+      fetch_id: fetchId, source_snapshot_id: snapshotId,
+      source_url: item.source_url || null,
+      evidence: { ...evidence, provider_record: item },
+      quality_flags: Array.isArray(item.quality_flags) ? item.quality_flags : [],
+    };
+    keywords.push(base);
+    if (sourceId === 'wikimedia_pageviews_top_per_country') {
+      const observationId = await id('obs', `${fetchId}\n${sourceId}\n${canonical}\n${date || 'undated'}`);
+      observations.push({
+        type: 'source_observation', id: observationId, source_id: sourceId,
+        provider_id: 'wikimedia_aqs', keyword_id: keywordId, fetch_id: fetchId,
+        data_mode: dataMode,
+        geography: 'US', geography_scope: item.country_scope || 'US_TOP_PAGES',
+        observation_date: date, collected_at: stableTime(item.fetched_at, collectedAt),
+        metric: 'views_ceil', unit: 'approx_pageviews_upper_bound',
+        value: Number.isFinite(item.views_ceil) ? item.views_ceil : null,
+        provider_rank: Number.isFinite(item.provider_rank) ? item.provider_rank : null,
+        project: item.project || null, article: item.article_original || null,
+        source_url: item.source_url || null,
+        quality_flags: Array.isArray(item.quality_flags) ? item.quality_flags : [],
+      });
+    } else {
+      observations.push(...await googleObservations(
+        item, keywordId, sourceId, fetchId, collectedAt, dataMode,
+      ));
+    }
+  }
+  const sourceSnapshot = {
+    type: 'source_snapshot', id: snapshotId, source_id: sourceId,
+    provider_id: sourceId === 'wikimedia_pageviews_top_per_country'
+      ? 'wikimedia_aqs' : 'google_trends_public_bigquery+google_trends_rss',
+    data_mode: dataMode, geography: 'US',
+    fetch_status: source.status, collected_at: collectedAt,
+    item_count: source.record_count ?? records.length,
+    rejected_count: source.coverage?.rejected_record_count ?? 0,
+    request_count: source.provider_request_count ?? null,
+    coverage: source.coverage || {},
+    source_manifest: source.source_manifest || null,
+  };
+  return { sourceSnapshot, keywords, observations };
+}
+
+function batchBySize(records) {
+  const batches = [];
+  let batch = [];
+  let bytes = 2;
+  for (const record of records) {
+    const size = new TextEncoder().encode(JSON.stringify(record)).length + (batch.length ? 1 : 0);
+    if (size > MAX_CHUNK_BYTES) throw new WorkspaceError('WORKSPACE_RECORD_TOO_LARGE');
+    if (batch.length && bytes + size > MAX_CHUNK_BYTES) {
+      batches.push(batch);
+      batch = [];
+      bytes = 2;
+    }
+    batch.push(record);
+    bytes += size;
+  }
+  if (batch.length) batches.push(batch);
+  return batches;
+}
+
+export async function persistWorkspaceFetchResult(root, result, fetchId, startedAt) {
+  if (!result || typeof result !== 'object') {
     throw new WorkspaceError('WORKSPACE_FETCH_RESPONSE_INVALID');
   }
-  if (result.fetch_run.data_mode !== result.data_mode
-      || result.source_snapshot.data_mode !== result.data_mode) {
-    throw new WorkspaceError('WORKSPACE_FETCH_SCOPE_MISMATCH');
+  const sources = Array.isArray(result.sources) ? result.sources : [];
+  if (!TERMINAL.has(String(result.status || '').toUpperCase())
+      || !['LIVE', 'SYNTHETIC'].includes(result.data_mode)
+      || sources.some(source => !SOURCES.has(source.source_id)
+        || source.data_mode && source.data_mode !== result.data_mode)) {
+    throw new WorkspaceError('WORKSPACE_FETCH_RESPONSE_INVALID');
   }
-  const records = [result.fetch_run, result.source_snapshot, ...result.keywords, ...result.source_observations];
-  const committed = await commitWorkspaceRecords(root, {
-    puts: records, operation_id: crypto.randomUUID().replaceAll('-', ''),
-  });
-  if (!committed.readback_verified) throw new WorkspaceError('WORKSPACE_READBACK_FAILED');
-  return {
-    status: result.status,
-    data_mode: result.data_mode,
-    observation_date: observationDate,
-    keyword_count: result.keywords.length,
-    snapshot: result.source_snapshot,
-    committed,
+  const dataMode = result.data_mode;
+  const manifest = [];
+  const run = {
+    type: 'fetch_run', id: fetchId, fetch_id: fetchId,
+    run_type: 'FETCH', status: 'PROCESSING', outcome_status: 'PROCESSING',
+    data_mode: dataMode, mode: dataMode, sources: [...SOURCES], source_ids: [...SOURCES],
+    started_at: startedAt, run_at: startedAt, observation_start: null, observation_end: null,
+    source_snapshot_ids: [], source_manifest: [], received_record_count: 0,
+    retained_record_count: 0, request_count: 0,
   };
+  await commit(root, [run]);
+  let totalRecords = 0;
+  let providerRequests = 0;
+  const snapshots = [];
+  for (const source of sources) {
+    const mapped = await workspaceSourceRecords(source, fetchId, startedAt, dataMode);
+    snapshots.push(mapped.sourceSnapshot);
+    const rows = [mapped.sourceSnapshot, ...mapped.keywords, ...mapped.observations];
+    for (const batch of batchBySize(rows)) {
+      await commit(root, [run, ...batch]);
+    }
+    totalRecords += mapped.keywords.length;
+    if (Number.isInteger(source.provider_request_count)) providerRequests += source.provider_request_count;
+    manifest.push({
+      source_id: source.source_id, status: source.status,
+      record_count: mapped.keywords.length,
+      coverage: source.coverage || {},
+      source_snapshot_id: mapped.sourceSnapshot.id,
+      error_code: source.error_code || null,
+    });
+  }
+  const completedAt = stableTime(result.completed_at, new Date().toISOString());
+  Object.assign(run, {
+    status: result.status, outcome_status: result.status,
+    completed_at: completedAt, run_at: completedAt,
+    processed: totalRecords, available: totalRecords,
+    received_record_count: totalRecords, retained_record_count: totalRecords,
+    request_count: providerRequests, source_manifest: manifest,
+    source_snapshot_ids: snapshots.map(snapshot => snapshot.id),
+  });
+  await commit(root, [run]);
+  return { ...result, fetch_id: fetchId, stored_record_count: totalRecords };
+}
+
+export async function fetchSourcesIntoWorkspace(root, { locale = getLocale(), pollMs = 1200, maxPolls = 250 } = {}) {
+  if (!Number.isInteger(pollMs) || pollMs < 250 || pollMs > 10_000
+      || !Number.isInteger(maxPolls) || maxPolls < 1 || maxPolls > 600) {
+    throw new WorkspaceError('WORKSPACE_FETCH_OPTIONS_INVALID');
+  }
+  const startedAt = new Date().toISOString();
+  const accepted = await requestJson('/api/v1/local-workspace/fetches', {
+    method: 'POST', body: { idempotency_key: randomOperationId() }, locale, timeoutMs: 25_000,
+  });
+  if (!accepted || !/^[a-f0-9]{32}$/.test(accepted.fetch_id || '')
+      || accepted.data_mode !== 'LIVE' || !Array.isArray(accepted.sources)
+      || accepted.sources.some(source => !SOURCES.has(source))) {
+    throw new WorkspaceError('WORKSPACE_FETCH_RESPONSE_INVALID');
+  }
+  const fetchId = accepted.fetch_id;
+  await commit(root, [{
+    type: 'fetch_run', id: fetchId, fetch_id: fetchId,
+    run_type: 'FETCH', status: accepted.status, outcome_status: accepted.status,
+    data_mode: 'LIVE', mode: 'LIVE', sources: accepted.sources,
+    source_ids: accepted.sources, started_at: startedAt, run_at: startedAt,
+    source_manifest: [], source_snapshot_ids: [], received_record_count: 0,
+    retained_record_count: 0,
+  }]);
+
+  for (let attempt = 0; attempt < maxPolls; attempt += 1) {
+    const result = await requestJson(`/api/v1/local-workspace/fetches/${fetchId}`, {
+      locale, timeoutMs: 25_000,
+    });
+    if (result?.terminal === true || TERMINAL.has(String(result?.status || '').toUpperCase())) {
+      return persistWorkspaceFetchResult(root, {
+        ...result,
+        data_mode: ['LIVE', 'SYNTHETIC'].includes(result.data_mode)
+          ? result.data_mode : accepted.data_mode,
+      }, fetchId, startedAt);
+    }
+    await new Promise(resolve => window.setTimeout(resolve, pollMs));
+  }
+  throw new WorkspaceError('WORKSPACE_FETCH_STATUS_PENDING', `Fetch ${fetchId} remains available in Run History`);
 }
