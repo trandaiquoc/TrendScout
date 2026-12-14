@@ -181,6 +181,19 @@ def create_local_workspace_app(*, settings: Settings | None = None,
         except Exception:
             raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
 
+    @application.post("/api/v1/ai/jobs/{job_id}/apply-preview")
+    def apply_local_ai_preview(job_id: str, value: WorkspaceClassificationInput):
+        try:
+            return ai_service().apply_classification_preview(
+                WorkspaceClassificationStore(value), job_id,
+            )
+        except AIExecutionError as exc:
+            status = 503 if exc.status in {"DEFERRED", "MODEL_UNAVAILABLE"} else 409
+            raise HTTPException(status, {"code": exc.code, "status": exc.status,
+                                         "retry_at": exc.retry_at}) from None
+        except Exception:
+            raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+
     @application.get("/", include_in_schema=False)
     def index():
         return FileResponse(INDEX_FILE)

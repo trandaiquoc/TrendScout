@@ -12,6 +12,10 @@ const node = (tag, text = '', className = '') => {
   return item;
 };
 const label = (key, fallback) => t(key) === key ? fallback : t(key);
+const workspaceErrorMessage = error => label(
+  `workspace.error.${error?.code || error?.body?.detail?.code || error?.body?.code || 'UNKNOWN'}`,
+  error?.message || 'Could not complete the workspace operation.',
+);
 
 async function allRecords(root, type) {
   const items = [];
@@ -43,14 +47,34 @@ function aiKeywordContext(keyword, memberships) {
     user_pinned: current_memberships.some(item => item.pinned) };
 }
 
+function workspaceClassificationBody(workspace, keywordIds, state) {
+  const keywords = keywordIds.map(id => state.keywords.find(item => item.id === id)).filter(Boolean);
+  if (keywords.length !== keywordIds.length) throw new WorkspaceError('WORKSPACE_KEYWORD_NOT_FOUND');
+  return {
+    workspace_id: workspace.workspace_id, keyword_ids: keywordIds,
+    keywords: keywords.map(item => aiKeywordContext(item, state.memberships)),
+    collections: state.collections.map(({ id, name, description, version, auto_match }) => ({
+      id, name, description, version: Number.isInteger(version) ? version : 1,
+      auto_match: auto_match === true,
+    })),
+    preview: true,
+  };
+}
+
+async function classificationFingerprint(body) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(body)));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export async function readWorkspaceCollections(root) {
-  const [collections, memberships, keywords, ai_jobs] = await Promise.all([
+  const [collections, memberships, keywords, ai_jobs, proposals] = await Promise.all([
     allRecords(root, 'collection'),
     allRecords(root, 'collection_membership'),
     allRecords(root, 'keyword'),
     allRecords(root, 'ai_job'),
+    allRecords(root, 'collection_proposal'),
   ]);
-  return { collections, memberships, keywords, ai_jobs };
+  return { collections, memberships, keywords, ai_jobs, proposals };
 }
 
 export async function createWorkspaceCollection(root, { name, description = '' }) {
@@ -101,6 +125,84 @@ export async function setWorkspaceMembership(root, collectionId, keywordId, incl
   return { unchanged: true, readback_verified: true };
 }
 
+export async function applyWorkspaceClassificationResult(root, { job, result, preview }) {
+  const outcomes = result?.classification_outcomes;
+  const assignments = result?.assigned;
+  if (!job?.id || !Array.isArray(outcomes) || !Array.isArray(assignments)) {
+    throw new WorkspaceError('AI_PREVIEW_INVALID');
+  }
+  const safeIds = new Set(outcomes.filter(item => item?.outcome !== 'USER_PROTECTED'
+    && item?.outcome !== 'SKIPPED').map(item => item?.keyword_id));
+  const [collections, keywords, memberships] = await Promise.all([
+    allRecords(root, 'collection'), allRecords(root, 'keyword'), allRecords(root, 'collection_membership'),
+  ]);
+  const collectionIds = new Set(collections.map(item => item.id));
+  const keywordIds = new Set(keywords.map(item => item.id));
+  const targets = assignments.filter(item => safeIds.has(item.keyword_id));
+  if (targets.some(item => !keywordIds.has(item.keyword_id) || !collectionIds.has(item.collection_id))) {
+    throw new WorkspaceError('AI_INPUT_CHANGED');
+  }
+  const targetMemberships = new Map();
+  for (const item of targets) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${item.collection_id}\n${item.keyword_id}`));
+    const id = `membership-${[...new Uint8Array(digest)].slice(0, 24)
+      .map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
+    targetMemberships.set(id, {
+      type: 'collection_membership', id, collection_id: item.collection_id,
+      keyword_id: item.keyword_id, origin: 'LOCAL_AI', pinned: false,
+      score: item.score, reason: item.reason, added_at: new Date().toISOString(),
+    });
+  }
+  const deletes = memberships.filter(item => safeIds.has(item.keyword_id)
+    && item.origin === 'LOCAL_AI' && item.pinned !== true && !targetMemberships.has(item.id))
+    .map(item => ({ type: 'collection_membership', id: item.id }));
+  const proposalRecords = (Array.isArray(preview?.proposals) ? preview.proposals : []).map((item, index) =>
+    Object.fromEntries(Object.entries({
+      type: 'collection_proposal', id: `proposal-${job.id}-${index}`,
+      source_proposal_id: result.proposal_ids?.[index] || null, job_id: job.id,
+      name: item.name, description: item.description, support_ids: item.support_ids,
+      reason: item.reason, score: item.score, uncertainty: item.uncertainty,
+      evidence_ids: item.evidence_ids, source_ids: item.source_ids,
+      status: 'PENDING_OWNER_REVIEW', created_at: new Date().toISOString(),
+    }).filter(([, value]) => value !== undefined)));
+  const updatedJob = { ...job, status: 'COMPLETED', mode: 'APPLIED',
+    processed: result.processed || 0, applied_at: new Date().toISOString() };
+  const puts = [...targetMemberships.values(), ...proposalRecords, updatedJob];
+  return write(root, { puts, deletes });
+}
+
+export async function acceptWorkspaceCollectionProposal(root, proposalId) {
+  const [collections, proposals, keywords] = await Promise.all([
+    allRecords(root, 'collection'), allRecords(root, 'collection_proposal'), allRecords(root, 'keyword'),
+  ]);
+  const proposal = proposals.find(item => item.id === proposalId);
+  if (!proposal || proposal.status !== 'PENDING_OWNER_REVIEW') throw new WorkspaceError('COLLECTION_PROPOSAL_NOT_FOUND');
+  const name = String(proposal.name || '').trim();
+  const description = String(proposal.description || '').trim();
+  const supportIds = Array.isArray(proposal.support_ids) ? [...new Set(proposal.support_ids)] : [];
+  if (!name || name.length > 120 || description.length > 2000 || supportIds.length < 2
+      || supportIds.some(id => !keywords.some(item => item.id === id))) {
+    throw new WorkspaceError('COLLECTION_PROPOSAL_INVALID');
+  }
+  if (collections.some(item => item.name?.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_NAME_EXISTS');
+  }
+  const collection = { type: 'collection', id: `collection-${crypto.randomUUID()}`,
+    name, description, version: 1, auto_match: false, created_at: new Date().toISOString() };
+  const memberships = [];
+  for (const keywordId of supportIds) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${collection.id}\n${keywordId}`));
+    const id = `membership-${[...new Uint8Array(digest)].slice(0, 24)
+      .map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
+    memberships.push({ type: 'collection_membership', id, collection_id: collection.id,
+      keyword_id: keywordId, origin: 'USER', pinned: true, added_at: new Date().toISOString() });
+  }
+  const updatedProposal = { ...proposal, status: 'ACCEPTED', accepted_collection_id: collection.id,
+    accepted_at: new Date().toISOString() };
+  const committed = await write(root, { puts: [collection, updatedProposal, ...memberships] });
+  return { collection, proposal: updatedProposal, committed };
+}
+
 export async function deleteWorkspaceCollection(root, id) {
   const { collections, memberships } = await readWorkspaceCollections(root);
   if (!collections.some(item => item.id === id)) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
@@ -115,7 +217,7 @@ export async function deleteWorkspaceCollection(root, id) {
 }
 
 export function initializeWorkspaceCollections(rootElement, getWorkspace) {
-  const state = { collections: [], memberships: [], keywords: [], ai_jobs: [], selectedId: '', query: '', page: 0, sequence: 0 };
+  const state = { collections: [], memberships: [], keywords: [], ai_jobs: [], proposals: [], selectedId: '', query: '', page: 0, sequence: 0 };
   const root = rootElement || $('#workbench-root');
 
   async function refresh() {
@@ -129,10 +231,11 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       state.memberships = data.memberships;
       state.keywords = data.keywords;
       state.ai_jobs = data.ai_jobs;
+      state.proposals = data.proposals;
       if (!state.collections.some(item => item.id === state.selectedId)) state.selectedId = state.collections[0]?.id || '';
       render();
     } catch (error) {
-      root.replaceChildren(node('p', label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message), 'notice notice--error'));
+      root.replaceChildren(node('p', workspaceErrorMessage(error), 'notice notice--error'));
     }
     return state.collections;
   }
@@ -157,7 +260,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
         state.selectedId = result.record.id; name.value = ''; detail.value = '';
         status.textContent = label('workspace.collections.saved', 'Collection saved and read back from the workspace.');
         await refresh();
-      } catch (error) { status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message); }
+      } catch (error) { status.textContent = workspaceErrorMessage(error); }
       finally { create.disabled = false; }
     });
 
@@ -171,21 +274,9 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       status.textContent = label('workspace.collections.ai-preview-running', 'Creating a bounded AI preview…');
       try {
         const workspace = getWorkspace();
-        const keywords = visibleKeywords.map(keyword => aiKeywordContext(keyword, state.memberships));
-        const body = {
-          workspace_id: workspace.workspace_id,
-          keyword_ids: visibleKeywords.map(item => item.id),
-          keywords,
-          collections: state.collections.map(({ id, name, description, version, auto_match }) => ({
-            id, name, description, version: Number.isInteger(version) ? version : 1,
-            auto_match: auto_match === true,
-          })),
-          preview: true,
-        };
-        const requestDigest = await crypto.subtle.digest('SHA-256',
-          new TextEncoder().encode(JSON.stringify(body)));
-        const requestFingerprint = [...new Uint8Array(requestDigest)]
-          .map(byte => byte.toString(16).padStart(2, '0')).join('');
+        const body = workspaceClassificationBody(workspace,
+          visibleKeywords.map(item => item.id), state);
+        const requestFingerprint = await classificationFingerprint(body);
         const result = await requestJson('/api/v1/ai/classifications/reclassify', {
           method: 'POST', body,
           headers: { 'Idempotency-Key': `workspace-${workspace.workspace_id}-${requestFingerprint}` },
@@ -194,6 +285,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
           type: 'ai_job', id: result.job_id, task: 'classification', status: result.status,
           created_at: new Date().toISOString(), mode: result.mode,
           processed: result.processed || 0, workspace_id: workspace.workspace_id,
+          request_fingerprint: requestFingerprint, preview_proposals: result.proposals || [],
           workspace_keyword_ids: body.keyword_ids,
         };
         await write(workspace.root, { puts: [jobRecord] });
@@ -201,7 +293,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
           job_id: result.job_id, count: result.processed || 0,
         });
       } catch (error) {
-        status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message);
+        status.textContent = workspaceErrorMessage(error);
       } finally { aiPreviewButton.disabled = false; }
     });
 
@@ -222,12 +314,12 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       const save = node('button', label('workspace.collections.save', 'Save changes'), 'button button-secondary');
       save.type = 'button'; save.addEventListener('click', async () => {
         try { await updateWorkspaceCollection(getWorkspace().root, state.selectedId, { name: editName.value, description: editDescription.value }); await refresh(); }
-        catch (error) { status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message); }
+        catch (error) { status.textContent = workspaceErrorMessage(error); }
       });
       const remove = node('button', label('workspace.collections.delete', 'Delete Collection'), 'button button-secondary');
       remove.type = 'button'; remove.addEventListener('click', async () => {
         try { await deleteWorkspaceCollection(getWorkspace().root, state.selectedId); state.selectedId = ''; await refresh(); }
-        catch (error) { status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message); }
+        catch (error) { status.textContent = workspaceErrorMessage(error); }
       });
       collectionActions.append(editName, editDescription, save, remove);
     }
@@ -246,7 +338,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       checkbox.addEventListener('change', async () => {
         checkbox.disabled = true;
         try { await setWorkspaceMembership(getWorkspace().root, state.selectedId, keyword.id, checkbox.checked); await refresh(); }
-        catch (error) { checkbox.checked = !checkbox.checked; checkbox.disabled = false; status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message); }
+        catch (error) { checkbox.checked = !checkbox.checked; checkbox.disabled = false; status.textContent = workspaceErrorMessage(error); }
       });
       const text = node('span', keyword.keyword || keyword.id);
       const provenance = [keyword.source_id, keyword.observation_date || keyword.date].filter(Boolean).join(' · ');
@@ -294,20 +386,13 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
               resume.disabled = true;
               try {
                 const workspace = getWorkspace();
-                const keywords = job.workspace_keyword_ids
-                  .map(id => state.keywords.find(keyword => keyword.id === id))
-                  .filter(Boolean).map(keyword => aiKeywordContext(keyword, state.memberships));
-                if (keywords.length !== job.workspace_keyword_ids.length) throw new WorkspaceError('WORKSPACE_KEYWORD_NOT_FOUND');
+                if (workspace.workspace_id !== job.workspace_id) throw new WorkspaceError('AI_INPUT_CHANGED');
+                const body = workspaceClassificationBody(workspace, job.workspace_keyword_ids, state);
                 const result = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(job.id)}/resume`, {
-                  method: 'POST', body: {
-                    workspace_id: workspace.workspace_id, keyword_ids: job.workspace_keyword_ids,
-                    keywords, collections: state.collections.map(({ id, name, description, version, auto_match }) => ({
-                      id, name, description, version: Number.isInteger(version) ? version : 1,
-                      auto_match: auto_match === true,
-                    })), preview: true,
-                  },
+                  method: 'POST', body,
                 });
-                const resumed = { ...job, status: result.status, processed: result.processed || 0 };
+                const resumed = { ...job, status: result.status, processed: result.processed || 0,
+                  preview_proposals: result.proposals || job.preview_proposals || [] };
                 await write(workspace.root, { puts: [resumed] });
                 jobStatus.textContent = t('workspace.collections.ai-job-summary', {
                   status: result.status, processed: result.processed || 0,
@@ -315,19 +400,69 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
                   assigned: result.assigned?.length || 0, proposals: result.proposal_ids?.length || 0,
                 });
                 resume.remove();
-              } catch (error) { status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message); }
+              } catch (error) { status.textContent = workspaceErrorMessage(error); }
               finally { resume.disabled = false; }
             });
             item.append(resume);
           }
-        } catch (error) { status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message); }
+          if ((detail.can_apply || detail.apply_result?.mode === 'APPLIED')
+              && !item.querySelector('[data-apply]')) {
+            const apply = node('button', label('workspace.collections.ai-job-apply', 'Apply preview'), 'button button-secondary');
+            apply.type = 'button'; apply.dataset.apply = 'true';
+            apply.addEventListener('click', async () => {
+              apply.disabled = true;
+              try {
+                const workspace = getWorkspace();
+                if (workspace.workspace_id !== job.workspace_id) throw new WorkspaceError('AI_INPUT_CHANGED');
+                const body = workspaceClassificationBody(workspace, job.workspace_keyword_ids, state);
+                if (await classificationFingerprint(body) !== job.request_fingerprint) {
+                  throw new WorkspaceError('AI_INPUT_CHANGED');
+                }
+                const applied = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(job.id)}/apply-preview`, {
+                  method: 'POST', body,
+                });
+                await applyWorkspaceClassificationResult(workspace.root, {
+                  job: { ...job, status: 'COMPLETED', mode: 'APPLIED' }, result: applied,
+                  preview: detail.preview_result || { proposals: job.preview_proposals || [] },
+                });
+                status.textContent = label('workspace.collections.ai-job-applied', 'AI preview applied and read back from the workspace.');
+                await refresh();
+              } catch (error) { status.textContent = workspaceErrorMessage(error); }
+              finally { apply.disabled = false; }
+            });
+            item.append(apply);
+          }
+        } catch (error) { status.textContent = workspaceErrorMessage(error); }
         finally { check.disabled = false; }
       });
       item.append(jobStatus, check); jobsList.append(item);
     }
     jobsSection.append(jobsList);
+    const proposalsSection = node('section', '', 'workspace-collection-proposals');
+    proposalsSection.append(node('h2', label('workspace.collections.proposals', 'AI collection proposals')));
+    const proposalsList = node('ul');
+    const pendingProposals = state.proposals.filter(item => item.status === 'PENDING_OWNER_REVIEW').slice(0, 50);
+    if (!pendingProposals.length) proposalsList.append(node('li', label('workspace.collections.proposals-empty', 'No collection proposals need review.')));
+    for (const proposal of pendingProposals) {
+      const item = node('li');
+      item.append(node('span', `${proposal.name || ''} · ${(proposal.support_ids || []).length}`));
+      const accept = node('button', label('workspace.collections.proposal-accept', 'Accept proposal'), 'button button-secondary');
+      accept.type = 'button';
+      accept.addEventListener('click', async () => {
+        accept.disabled = true;
+        try {
+          const accepted = await acceptWorkspaceCollectionProposal(getWorkspace().root, proposal.id);
+          state.selectedId = accepted.collection.id;
+          status.textContent = label('workspace.collections.proposal-accepted', 'Proposal accepted and saved to the workspace.');
+          await refresh();
+        } catch (error) { status.textContent = workspaceErrorMessage(error); }
+        finally { accept.disabled = false; }
+      });
+      item.append(accept); proposalsList.append(item);
+    }
+    proposalsSection.append(proposalsList);
     root.append(heading, description, status, form, collectionSelect, collectionActions,
-      aiPreviewButton, search, list, paging, jobsSection);
+      aiPreviewButton, search, list, paging, jobsSection, proposalsSection);
   }
 
   document.addEventListener('trendscout:locale', () => { if (getWorkspace()) render(); });

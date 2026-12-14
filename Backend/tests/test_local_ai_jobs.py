@@ -148,12 +148,24 @@ def test_local_classification_preview_reuses_ai_engine_and_file_jobs(tmp_path):
                                headers={"Idempotency-Key": "local-preview-001"})
         assert response.status_code == 200, response.text
         result = response.json()
+        changed_payload = json.loads(json.dumps(payload))
+        changed_payload["keywords"][1]["normalized"] = "changed after preview"
+        stale_apply = client.post(
+            f"/api/v1/ai/jobs/{result['job_id']}/apply-preview", json=changed_payload,
+        )
+        applied = client.post(f"/api/v1/ai/jobs/{result['job_id']}/apply-preview", json=payload)
         job = client.get(f"/api/v1/ai/jobs/{result['job_id']}")
 
     assert result["status"] == "COMPLETED"
     assert result["mode"] == "PREVIEW"
     assert len(result["new_assignments"]) == 1
     assert result["classification_outcomes"][0]["outcome"] == "USER_PROTECTED"
+    assert stale_apply.status_code == 409
+    assert stale_apply.json()["detail"]["code"] == "AI_INPUT_CHANGED"
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["mode"] == "APPLIED"
+    assert len(applied.json()["assigned"]) == 1
     assert job.status_code == 200
     assert job.json()["is_preview"] is True
     assert job.json()["result_available"] is True
+    assert job.json()["can_apply"] is False

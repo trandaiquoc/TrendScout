@@ -125,6 +125,52 @@ class WorkspaceClassificationStore:
                                                if isinstance(item.get("name"), str)],
                 "pending_labels": [], "suppression_labels": [], "suppressed": False}
 
+    def membership_reconciliation_status(self, _run_id):
+        return None
+
+    def persist_ai_classification(self, run_id, keyword_ids, assignments, proposals, *, job_id,
+                                  expected_collection_versions=None, expected_keyword_texts=None,
+                                  expected_collection_ids=None, expected_collection_auto_match=None,
+                                  expected_keyword_states=None, expected_input_states=None,
+                                  expected_scope=None, allowed_sources=None):
+        """Validate the ephemeral owner snapshot and return a browser-write plan."""
+        del expected_keyword_states, expected_input_states, expected_scope, allowed_sources
+        keywords = {item["id"]: item for item in self._keywords}
+        collections = {item["id"]: item for item in self._collections}
+        identifiers = list(dict.fromkeys(keyword_ids))
+        if (not identifiers or any(identifier not in keywords for identifier in identifiers)
+                or not isinstance(run_id, str) or not run_id
+                or not isinstance(job_id, str) or not job_id):
+            raise ValueError("AI_INPUT_CHANGED")
+        if expected_collection_ids is not None and set(expected_collection_ids) != set(collections):
+            raise ValueError("AI_INPUT_CHANGED")
+        for identifier, expected in (expected_keyword_texts or {}).items():
+            keyword = keywords.get(identifier)
+            if keyword is None or keyword.get("normalized", keyword.get("keyword")) != expected:
+                raise ValueError("AI_INPUT_CHANGED")
+        for identifier, expected in (expected_collection_versions or {}).items():
+            collection = collections.get(identifier)
+            if collection is None or collection.get("version", 1) != expected:
+                raise ValueError("AI_INPUT_CHANGED")
+        for identifier, expected in (expected_collection_auto_match or {}).items():
+            collection = collections.get(identifier)
+            if collection is None or collection.get("auto_match", False) != expected:
+                raise ValueError("AI_INPUT_CHANGED")
+        if (not isinstance(assignments, list) or not isinstance(proposals, list)
+                or any(not isinstance(row, (list, tuple)) or len(row) != 4
+                       or row[1] not in identifiers or row[0] not in collections
+                       for row in assignments)
+                or any(not isinstance(item, dict) or not isinstance(item.get("id"), str)
+                       for item in proposals)):
+            raise ValueError("AI_PREVIEW_INVALID")
+        return {
+            "assignments": [{"keyword_id": keyword_id, "collection_id": collection_id,
+                             "score": score, "reason": reason}
+                            for collection_id, keyword_id, score, reason in assignments],
+            "proposal_ids": [item["id"] for item in proposals],
+            "membership_reconciliation_id": run_id,
+        }
+
 
 def local_ai_state_directory() -> Path:
     # Keep operational AI job files in the explicit project data directory so
