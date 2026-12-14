@@ -1,6 +1,10 @@
 """The local workspace entrypoint serves browser files and stateless compute only."""
 
+import os
+import subprocess
+import sys
 from datetime import date, timedelta
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -18,6 +22,35 @@ def _observations(values, latest=date(2026, 11, 29)):
         "geography": "DMA-1",
         "value": value,
     } for index, value in enumerate(values)]
+
+
+def test_local_workspace_runtime_imports_without_database_clients():
+    backend = Path(__file__).resolve().parents[1]
+    code = """
+import sys
+from app.local_workspace_main import create_local_workspace_app
+from app.settings import Settings
+
+app = create_local_workspace_app(settings=Settings.from_environment({}))
+for name in ("postgres_analysis_storage", "collection_service", "database", "db"):
+    assert not hasattr(app.state, name), name
+for prefix in ("sqlalchemy", "psycopg", "psycopg2", "sqlite3", "prisma",
+               "google.cloud.firestore", "firebase_admin"):
+    assert not any(name == prefix or name.startswith(prefix + ".") for name in sys.modules), prefix
+print("database-independent")
+"""
+    environment = os.environ.copy()
+    for key in list(environment):
+        if key.startswith(("DATABASE", "POSTGRES", "PRISMA", "TREND_SCOUT_", "TRENDSCOUT_")):
+            environment.pop(key)
+    environment.pop("VERCEL", None)
+    environment["DATABASE_URL"] = "postgresql://unused.invalid/no-connect"
+    environment["POSTGRES_URL"] = "postgresql://unused.invalid/no-connect"
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=backend, env=environment,
+        check=True, capture_output=True, text=True, timeout=30,
+    )
+    assert result.stdout.strip() == "database-independent"
 
 
 def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
