@@ -566,9 +566,12 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
           workspace_keyword_ids: body.keyword_ids,
         };
         await write(workspace.root, { puts: [jobRecord] });
-        status.textContent = t('workspace.collections.ai-preview-saved', {
+        const savedMessage = t('workspace.collections.ai-preview-saved', {
           job_id: result.job_id, count: result.processed || 0,
         });
+        await refresh();
+        const refreshedStatus = $('#workspace-collections-status', root);
+        if (refreshedStatus) refreshedStatus.textContent = savedMessage;
       } catch (error) {
         status.textContent = workspaceErrorMessage(error);
       } finally { aiPreviewButton.disabled = false; }
@@ -600,9 +603,12 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
           research_constraints: body.research_constraints,
         };
         await write(workspace.root, { puts: [jobRecord] });
-        status.textContent = t('workspace.collections.ai-products-saved', {
+        const savedMessage = t('workspace.collections.ai-products-saved', {
           job_id: result.job_id, count: result.recommendations?.length || 0,
         });
+        await refresh();
+        const refreshedStatus = $('#workspace-collections-status', root);
+        if (refreshedStatus) refreshedStatus.textContent = savedMessage;
       } catch (error) { status.textContent = workspaceErrorMessage(error); }
       finally { productIdeasButton.disabled = false; }
     });
