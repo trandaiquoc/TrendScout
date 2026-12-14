@@ -196,9 +196,40 @@ test('a corrupt parent opens in recovery mode and blocks business reads and writ
   assert.ok(await generations.getFileHandle(`${opened.recovery.invalid_generations[0].generation_id}.json`));
 });
 
+test('workspace index serves reads and rebuilds from committed history when damaged', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'one', value: 1 }, { type: 'keyword', id: 'two', value: 2 }],
+    operation_id: 'd'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  const indexes = await root.getDirectoryHandle('indexes');
+  const indexFile = await indexes.getFileHandle('current.json');
+  const savedIndex = JSON.parse(indexFile.value);
+  assert.equal(savedIndex.schema, 'trendscout.index.v1');
+  assert.equal(savedIndex.record_count, 2);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).total, 2);
+
+  indexFile.value = '{"corrupt":true}';
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items
+    .map(item => item.id), ['one', 'two']);
+  await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'three', value: 3 }],
+    operation_id: 'e'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  const rebuiltIndex = JSON.parse(indexFile.value);
+  assert.equal(rebuiltIndex.record_count, 3);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items
+    .map(item => item.id), ['one', 'three', 'two']);
+});
+
 test('interrupted commit leaves an uncommitted generation invisible and later commits recover safely', async () => {
   const root = new MemoryDirectory();
   await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  const base = await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'base', value: 'committed' }],
+    operation_id: '7'.repeat(32), ...lockOptions, cryptoImpl,
+  });
   const commits = await root.getDirectoryHandle('commits');
   const originalGetFileHandle = commits.getFileHandle.bind(commits);
   commits.getFileHandle = async (name, options) => {
@@ -211,13 +242,15 @@ test('interrupted commit leaves an uncommitted generation invisible and later co
   }));
   commits.getFileHandle = originalGetFileHandle;
   const opened = await openWorkspace(root, { cryptoImpl });
-  assert.equal(opened.generation_id, null);
+  assert.equal(opened.generation_id, base.generation_id);
   assert.equal(opened.recovery.uncommitted_generations.length, 1);
-  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items, []);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items
+    .map(item => item.id), ['base']);
   const committed = await commitWorkspaceRecords(root, {
     puts: [{ type: 'keyword', id: 'after-recovery', value: 'committed' }],
     operation_id: 'b'.repeat(32), ...lockOptions, cryptoImpl,
   });
   assert.equal(committed.readback_verified, true);
-  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items.map(item => item.id), ['after-recovery']);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items
+    .map(item => item.id), ['after-recovery', 'base']);
 });

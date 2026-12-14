@@ -1,7 +1,9 @@
 const WORKSPACE_SCHEMA = 'trendscout.workspace.v1';
 const GENERATION_SCHEMA = 'trendscout.generation.v1';
+const INDEX_SCHEMA = 'trendscout.index.v1';
 const MAX_RECORD_BYTES = 1024 * 1024;
 const MAX_BATCH_BYTES = 8 * 1024 * 1024;
+const MAX_INDEX_BYTES = 32 * 1024 * 1024;
 const RECORD_TYPE = /^[a-z][a-z0-9_-]{0,47}$/;
 const RECORD_ID = /^[A-Za-z0-9._~-]{1,128}$/;
 const GENERATION_ID = /^[a-f0-9]{32}$/;
@@ -160,7 +162,8 @@ async function ensureLayout(root) {
   const generations = await root.getDirectoryHandle('generations', { create: true });
   const records = await root.getDirectoryHandle('records', { create: true });
   const commits = await root.getDirectoryHandle('commits', { create: true });
-  return { generations, records, commits };
+  const indexes = await root.getDirectoryHandle('indexes', { create: true });
+  return { generations, records, commits, indexes };
 }
 
 function isNotFound(error) {
@@ -171,7 +174,9 @@ async function readCommittedGeneration(layout, generationId, workspaceId, crypto
   const marker = await readJson(layout.commits, `${generationId}.json`, { optional: true });
   if (!marker) return null;
   if (!object(marker) || marker.generation_id !== generationId
-      || !/^[a-f0-9]{64}$/.test(marker.manifest_sha256)) {
+      || !/^[a-f0-9]{64}$/.test(marker.manifest_sha256)
+      || (marker.index_sha256 !== undefined && !/^[a-f0-9]{64}$/.test(marker.index_sha256))
+      || Object.keys(marker).some(key => !['generation_id', 'manifest_sha256', 'index_sha256'].includes(key))) {
     throw new WorkspaceError('COMMIT_MARKER_INVALID');
   }
   const text = await readText(layout.generations, `${generationId}.json`);
@@ -334,6 +339,44 @@ function assertRecoverable(state) {
   }
 }
 
+async function readCurrentIndex(state, cryptoImpl) {
+  if (!state.generation_id) return null;
+  try {
+    const marker = await readJson(state.layout.commits, `${state.generation_id}.json`);
+    if (!/^[a-f0-9]{64}$/.test(marker?.index_sha256 || '')) return null;
+    const text = await readText(state.layout.indexes, 'current.json', { optional: true });
+    if (text === null || bytesOf(text).byteLength > MAX_INDEX_BYTES
+        || await sha256(bytesOf(text), cryptoImpl) !== marker.index_sha256) return null;
+    const index = JSON.parse(text);
+    const head = state.committed.get(state.generation_id);
+    if (!object(index) || index.schema !== INDEX_SCHEMA
+        || Object.keys(index).some(key => !['schema', 'workspace_id', 'generation_id', 'record_count', 'entries'].includes(key))
+        || index.workspace_id !== state.workspace.workspace_id
+        || index.generation_id !== state.generation_id
+        || index.record_count !== head?.record_count
+        || !Array.isArray(index.entries) || index.entries.length !== index.record_count) return null;
+    const identities = new Set();
+    for (const item of index.entries) {
+      if (!object(item) || !RECORD_TYPE.test(item.type || '') || !RECORD_ID.test(item.id || '')
+          || Object.keys(item).some(key => !['type', 'id', 'path', 'sha256', 'byte_length'].includes(key))
+          || !/^[a-f0-9]{64}$/.test(item.sha256 || '')
+          || !Number.isInteger(item.byte_length) || item.byte_length < 0 || item.byte_length > MAX_RECORD_BYTES) return null;
+      const identity = `${item.type}\u0000${item.id}`;
+      if (identities.has(identity)) return null;
+      identities.add(identity);
+      const parts = resolveRecordPath(state.layout.records, item.path);
+      const storedGeneration = parts[3].slice(item.id.length + 1, -5);
+      if (parts[1] !== item.type || !parts[3].startsWith(`${item.id}.`)
+          || !/^(?:\d{4}-\d{2}-\d{2}|undated)$/.test(parts[2])
+          || !parts[3].endsWith('.json') || !GENERATION_ID.test(storedGeneration)) return null;
+    }
+    return index.entries;
+  } catch (_) {
+    // The immutable generation chain remains authoritative when the derived index is unreadable.
+    return null;
+  }
+}
+
 function validRecord(record) {
   if (!object(record) || !RECORD_TYPE.test(record.type) || !RECORD_ID.test(record.id)) {
     throw new WorkspaceError('RECORD_IDENTITY_INVALID');
@@ -465,7 +508,34 @@ export async function commitWorkspaceRecords(root, { puts = [], deletes = [], op
     await writeText(state.layout.generations, `${generationId}.json`, generationText);
     const manifestReadback = await readText(state.layout.generations, `${generationId}.json`);
     if (manifestReadback !== generationText) throw new WorkspaceError('GENERATION_READBACK_FAILED');
-    const marker = { generation_id: generationId, manifest_sha256: await sha256(bytesOf(generationText), cryptoImpl) };
+    const index = {
+      schema: INDEX_SCHEMA,
+      workspace_id: state.workspace.workspace_id,
+      generation_id: generationId,
+      record_count: nextVisible.size,
+      entries: [...nextVisible.values()]
+        .map(item => ({
+          type: item.record_type, id: item.record_id, path: item.path,
+          sha256: item.sha256, byte_length: item.byte_length,
+        }))
+        .sort((a, b) => a.type < b.type ? -1 : a.type > b.type ? 1
+          : a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    };
+    const indexText = stableJson(index);
+    const indexBytes = bytesOf(indexText);
+    let indexHash = null;
+    if (indexBytes.byteLength <= MAX_INDEX_BYTES) {
+      await writeText(state.layout.indexes, 'current.json', indexText);
+      if (await readText(state.layout.indexes, 'current.json') !== indexText) {
+        throw new WorkspaceError('INDEX_READBACK_FAILED');
+      }
+      indexHash = await sha256(indexBytes, cryptoImpl);
+    }
+    const marker = {
+      generation_id: generationId,
+      manifest_sha256: await sha256(bytesOf(generationText), cryptoImpl),
+      ...(indexHash ? { index_sha256: indexHash } : {}),
+    };
     await writeText(state.layout.commits, `${generationId}.json`, stableJson(marker));
     const reopened = await inspect(root, cryptoImpl);
     if (reopened.generation_id !== generationId) throw new WorkspaceError('COMMIT_READBACK_FAILED');
@@ -519,12 +589,22 @@ export async function queryWorkspaceRecords(root, { type, limit = 100, after_id 
   const state = await inspect(root, cryptoImpl);
   assertRecoverable(state);
   const latest = new Map();
-  for (const generation of await latestChain(state)) {
-    for (const operation of generation.operations) {
-      if (operation.record_type !== type) continue;
-      const key = `${operation.record_type}\u0000${operation.record_id}`;
-      if (operation.action === 'delete') latest.delete(key);
-      else latest.set(key, operation);
+  const index = await readCurrentIndex(state, cryptoImpl);
+  if (index) {
+    for (const item of index) {
+      if (item.type === type) latest.set(`${item.type}\u0000${item.id}`, {
+        record_type: item.type, record_id: item.id, path: item.path,
+        sha256: item.sha256, byte_length: item.byte_length,
+      });
+    }
+  } else {
+    for (const generation of await latestChain(state)) {
+      for (const operation of generation.operations) {
+        if (operation.record_type !== type) continue;
+        const key = `${operation.record_type}\u0000${operation.record_id}`;
+        if (operation.action === 'delete') latest.delete(key);
+        else latest.set(key, operation);
+      }
     }
   }
   const operations = [...latest.values()].sort((a, b) => a.record_id < b.record_id ? -1 : a.record_id > b.record_id ? 1 : 0)
