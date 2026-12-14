@@ -103,8 +103,12 @@ export async function replayWorkspaceV5(root, scope, {
   if (observationRows.length > MAX_INPUT_ROWS * 2) throw new WorkspaceError('WORKSPACE_V5_INPUT_LIMIT');
 
   const normalizedKeyword = normalizeComparison(keyword);
-  const targetRows = observationRows.filter(row => normalizeComparison(row.keyword) === normalizedKeyword);
-  const cohortRows = observationRows.filter(row => row.date === analysis_date && typeof row.keyword === 'string');
+  const matchesMetricProfile = row => row.source_id === source_id
+    && row.metric === metric && row.unit === unit;
+  const targetRows = observationRows.filter(row => matchesMetricProfile(row)
+    && normalizeComparison(row.keyword) === normalizedKeyword);
+  const cohortRows = observationRows.filter(row => matchesMetricProfile(row)
+    && row.date === analysis_date && typeof row.keyword === 'string');
   if (targetRows.length > MAX_INPUT_ROWS || cohortRows.length > MAX_INPUT_ROWS) {
     throw new WorkspaceError('WORKSPACE_V5_INPUT_LIMIT');
   }

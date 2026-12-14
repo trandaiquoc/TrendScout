@@ -44,6 +44,16 @@ test('workspace v5 replay sends bounded scoped rows to stateless compute and per
     metric: 'relative_search_interest', unit: 'index_0_100', date: '2026-11-29',
     geography: 'US', keyword: 'peer', value: 12,
   });
+  observations.push({
+    type: 'observation', id: 'other-source-same-keyword',
+    source_id: 'wikimedia_pageviews_top_per_country', metric: 'pageviews',
+    unit: 'approx_pageviews_upper_bound', date: '2026-11-29', geography: 'US',
+    keyword: 'term', value: 900,
+  }, {
+    type: 'observation', id: 'other-metric-peer', source_id: 'google_trends_top_terms',
+    metric: 'search_volume', unit: 'searches_per_month', date: '2026-11-29',
+    geography: 'US', keyword: 'peer-volume', value: 9000,
+  });
   await commitWorkspaceRecords(root, { puts: observations, operation_id: '9'.repeat(32), ...options });
 
   const originalFetch = globalThis.fetch;
