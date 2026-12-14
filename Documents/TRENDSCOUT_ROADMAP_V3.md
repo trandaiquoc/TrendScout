@@ -1,7 +1,7 @@
 # TrendScout Roadmap V3
 
-**State:** owner-provided task plan; this document records scope and acceptance boundaries, not approval of every future implementation detail.  
-**Project objective:** help users identify and evaluate emerging keywords and trends, initially for the US market, using external signals and explainable analysis. Product research and recommendations are later phases and must remain distinct from measured trend signals.  
+**State:** owner-provided task plan; this document records scope and acceptance boundaries, not approval of every future implementation detail.
+**Project objective:** help users identify and evaluate emerging keywords and trends, initially for the US market, using external signals and explainable analysis. Product research and recommendations are later phases and must remain distinct from measured trend signals.
 **Management method:** 38 finite tasks. Only T18, T27, and T37 are expected to use small Goals where acceptance has dependent steps. All other tasks use ordinary prompts. Do not create a larger Goal or start a later task implicitly.
 
 ## Roadmap and task boundaries

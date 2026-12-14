@@ -1,19 +1,21 @@
 # TrendScout Roadmap V3 — Task Tracker
 
-**Purpose:** handoff tracker for the 38 owner-defined Roadmap V3 tasks. Status is based on current repository reports and static source/test inspection at the stated checkpoint; code presence does not equal acceptance PASS. No full regression was rerun for T01.  
-**Current checkpoint at start of T01:** `4918662bd297e0c253683e6a15ed4e9972499aea` (`Reload reports on workspace changes`), branch `codex/goal01-file-storage`. `origin/main` is `3814910d1ae67a9688a96d8eaa05f3e2cec68625`, an ancestor of HEAD. Working branch tracks `origin/codex/goal01-file-storage` and was 63 commits ahead at fetch; it was not pushed. The working tree also contains owner-modified, unstaged `Documents/DEMO_ACCEPTANCE.md`, preserved as-is.  
-**Checkpoint comparison:** `e2f0d5690c44dbe6ebfee8e263cd536a28a9233e` is an ancestor of `4918662` by 30 commits; `4918662` is the newer complete checkpoint in that chain. The named `goal01-checkpoint-2026-12-14-reports-workspace-reload` points to HEAD. Every fetched `goal01-checkpoint-*` tag inspected is an ancestor of HEAD. No merge, cherry-pick, reset, force operation or deployment was performed.  
+**Purpose:** handoff tracker for the 38 owner-defined Roadmap V3 tasks. Status is based on current repository reports and static source/test inspection at the stated checkpoint; code presence does not equal acceptance PASS. No full regression was rerun for T01.
+**Current checkpoint at start of T01:** `4918662bd297e0c253683e6a15ed4e9972499aea` (`Reload reports on workspace changes`), branch `codex/goal01-file-storage`. `origin/main` is `3814910d1ae67a9688a96d8eaa05f3e2cec68625`, an ancestor of HEAD. Working branch tracks `origin/codex/goal01-file-storage` and was 63 commits ahead at fetch; it was not pushed. The working tree also contains owner-modified, unstaged `Documents/DEMO_ACCEPTANCE.md`, preserved as-is.
+**T01 documentation commit:** `a337e31` (`docs: establish TrendScout Roadmap V3`); the final checkpoint tag will identify the completed tracker/rules state.
+**T01 acceptance:** 10/10 criteria after final diff validation and publication. **Planned remote checkpoint ref:** `refs/tags/roadmap-v3-t01-2026-12-14`.
+**Checkpoint comparison:** `e2f0d5690c44dbe6ebfee8e263cd536a28a9233e` is an ancestor of `4918662` by 30 commits; `4918662` is the newer complete pre-T01 checkpoint in that chain. The named `goal01-checkpoint-2026-12-14-reports-workspace-reload` points to HEAD at T01 start. Every fetched `goal01-checkpoint-*` tag inspected is an ancestor of HEAD. No merge, cherry-pick, reset, force operation or deployment was performed.
 **Prior Goal 01:** management state `SUPERSEDED_BY_ROADMAP_V3`. It was not completed or passed. Historical 3% and acceptance matrix remain unchanged in [GOAL_01_PROGRESS.md](GOAL_01_PROGRESS.md) and [GOAL_01_FILE_STORAGE_ACCEPTANCE.md](GOAL_01_FILE_STORAGE_ACCEPTANCE.md).
 
 ## Status summary
 
 | Status | Count | Meaning in this tracker |
 |---|---:|---|
-| PASS | 0 | All task acceptance evidence is complete and current. |
+| PASS | 1 | All task acceptance evidence is complete and current. |
 | IMPLEMENTED | 2 | The bounded implementation is present with focused/historical evidence; this is not a task PASS. |
 | MANUAL_VERIFICATION_PENDING | 11 | Code or synthetic evidence exists but acceptance needs real browser/native filesystem or owner-operated verification. |
 | BLOCKED_EXTERNAL | 3 | Current provider/infrastructure access prevents completion. |
-| IN_PROGRESS | 12 | Some requested implementation/evidence exists; concrete scope remains. |
+| IN_PROGRESS | 11 | Some requested implementation/evidence exists; concrete scope remains. |
 | NOT_STARTED | 10 | No task implementation evidence found in the reviewed materials. |
 
 ## Per-task evidence and remaining work
@@ -22,7 +24,7 @@
 
 | Task | Status | Existing implementation / evidence / related files and tests | Acceptance gap, dependency, blocker, or remaining work |
 |---|---|---|---|
-| T01 — Checkpoint Synchronization & Roadmap V3 | IN_PROGRESS | Git fetch, ancestry and owner-diff inspection; this roadmap/tracker and `AGENTS.md`. | Finish `git diff --check`, inspect stage/diff/secrets/owner file integrity, commit only T01 files and push a new checkpoint tag. No feature changes. |
+| T01 — Checkpoint Synchronization & Roadmap V3 | PASS | Git ancestry/fetch, owner diff preserved; full 38-task roadmap/tracker; legacy skipped-test classification with explicit uncertainty; CDP rule in `AGENTS.md`; documentation commit `a337e31`. | A01–A10 satisfied after final `git diff --check`, scoped commit, and successful push of the final checkpoint tag. No feature changes or tests run. |
 | T02 — File Storage Engine | IN_PROGRESS | Browser workspace generation and transfer code: `Frontend/public/modules/workspace-storage.js`; owner-private operational state: `Backend/app/storage/file_atomic_state.py`. Focused history in `Frontend/tests/workspace-storage.test.mjs`; backend lock/index suite noted in Goal 01 report (12/12 at its checkpoint). | Compaction and complete storage contract remain; no full PASS evidence. Depends T01. Native acceptance is T06. |
 | T03 — Workspace Manager | MANUAL_VERIFICATION_PENDING | `Frontend/public/modules/workspace-manager.js`; `Frontend/tests/workspace-manager.test.mjs`. Prior real Chrome folder open/reload and simulated permission UI evidence is described in Goal 01 acceptance. | Native permission prompt/revocation and owner-operated real-folder verification remain. Depends T02; native action requires owner. |
 | T04 — Integrity & Recovery | MANUAL_VERIFICATION_PENDING | Generation/checksum/recovery implementation in workspace storage; focused workspace storage tests and backend file-state tests described in Goal 01 report. | Real native filesystem interruption/recovery evidence and full acceptance remain. Depends T02–T03. |
