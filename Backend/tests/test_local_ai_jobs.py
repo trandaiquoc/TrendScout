@@ -28,6 +28,36 @@ class PreviewProvider:
         return json.dumps(response), {"input_tokens": 4, "output_tokens": 4}, None
 
 
+class NoCallProvider(PreviewProvider):
+    def complete(self, verified, *, messages, schema, max_tokens):
+        raise AssertionError("insufficient synthetic evidence must not call the provider")
+
+
+class RecommendationProvider(PreviewProvider):
+    def complete(self, verified, *, messages, schema, max_tokens):
+        payload = json.loads(messages[1]["content"])
+        keyword = payload["keywords"][0]
+        response = {"recommendations": [{
+            "product_name": "Handwoven market tote", "product_category": "Textile accessories",
+            "related_keyword_ids": [keyword["keyword_id"]],
+            "supporting_evidence_ids": keyword["evidence_ids"][:1],
+            "why_this_product": "A distinct physical carry item linked to the supplied outdoor topic.",
+            "consumer_segment": "Unvalidated research hypothesis: Practical shoppers who need a reusable carry option.",
+            "consumer_use_case_hypothesis": "Unvalidated research hypothesis: A tote could help carry small purchases.",
+            "commercial_opportunity_hypothesis": "Unvalidated research hypothesis: Repairable construction could distinguish this tote.",
+            "seasonality": "Potential seasonal variation should be checked during research.",
+            "possible_materials": ["Cotton canvas"],
+            "manufacturing_considerations": ["Confirm supplier capacity and workmanship."],
+            "export_considerations": ["Check current shipping and customs requirements."],
+            "competition_risks": ["Review established sellers and product differentiation."],
+            "ip_risks": ["Check relevant trademarks and protected designs."],
+            "regulatory_risks": ["Confirm current product requirements before export."],
+            "uncertainty": "The listed evidence is limited and does not establish a confirmed US market opportunity.",
+            "research_steps": ["Which current US listings offer comparable totes and materials?"],
+        }]}
+        return json.dumps(response), {"input_tokens": 4, "output_tokens": 4}, None
+
+
 def _classification_config():
     return AIConfig(
         enabled=True, collection_model=PRIMARY_MODEL_ID,
@@ -82,6 +112,35 @@ def test_workspace_ai_adapter_is_bounded_to_explicit_request_context():
     assert context["keywords"][0]["id"] == "keyword-1"
     assert context["keywords"][0]["current_memberships"][0]["origin"] == "USER"
     assert context["collections"][0]["id"] == "collection-1"
+
+
+def test_workspace_ai_adapter_rebuilds_evidence_lineage_from_saved_observations():
+    now = datetime.now(timezone.utc)
+    value = WorkspaceClassificationInput(
+        keyword_ids=["keyword-one"],
+        keywords=[{
+            "id": "keyword-one", "keyword": "outdoor activity", "source_id": WIKIMEDIA_SOURCE_ID,
+            "data_mode": "SYNTHETIC", "collected_at": now.isoformat(),
+            "evidence": {"provider_record": {"views_ceil": 450, "provider_rank": 4}},
+            "source_observations": [{
+                "id": "observation-one", "source_id": WIKIMEDIA_SOURCE_ID,
+                "keyword_id": "keyword-one",
+                "provider_id": "wikimedia_aqs", "data_mode": "SYNTHETIC",
+                "geography": "US", "geography_scope": "US_TOP_PAGES",
+                "observation_date": now.date().isoformat(), "collected_at": now.isoformat(),
+                "metric": "views_ceil", "unit": "approx_pageviews_upper_bound", "value": 450,
+            }],
+        }],
+    )
+
+    context = WorkspaceClassificationStore(value).ai_recommendation_context(
+        ["keyword-one"], allowed_sources={WIKIMEDIA_SOURCE_ID},
+    )
+
+    keyword = context["keywords"][0]
+    assert keyword["evidence_ids"] == ["observation-one"]
+    assert keyword["evidence_context"][0]["query_scope"]["source_metric_name"] == "views_ceil"
+    assert keyword["evidence"]["views_ceil"] == 450
 
 
 def test_workspace_ai_adapter_rejects_mismatched_or_unbounded_scope():
@@ -169,3 +228,81 @@ def test_local_classification_preview_reuses_ai_engine_and_file_jobs(tmp_path):
     assert job.json()["is_preview"] is True
     assert job.json()["result_available"] is True
     assert job.json()["can_apply"] is False
+
+
+def test_local_product_recommendation_uses_file_jobs_and_preserves_insufficient_evidence(tmp_path):
+    now = datetime.now(timezone.utc)
+    keyword = {
+        "id": "keyword-research", "keyword": "outdoor activity", "normalized": "outdoor activity",
+        "source_id": WIKIMEDIA_SOURCE_ID, "source_snapshot_id": "snapshot-synthetic-research",
+        "collected_at": now.isoformat(), "observation_date": now.date().isoformat(),
+        "data_mode": "SYNTHETIC", "eligible": True, "decision": "INCLUDED",
+        "classification_status": "UNKNOWN", "entity_id": "", "categories": [],
+        "current_memberships": [], "evidence_ids": [], "evidence_expiry": {}, "evidence_context": [],
+    }
+    app = create_local_workspace_app(
+        settings=Settings.from_environment({}), ai_state_directory=tmp_path / "ai",
+        ai_config=_classification_config(), ai_provider=NoCallProvider(),
+    )
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post("/api/v1/ai/recommendations", json={
+            "workspace_id": "a" * 32, "keyword_ids": [keyword["id"]], "keywords": [keyword],
+            "collections": [], "research_constraints": "physical goods only", "preview": True,
+        }, headers={"Idempotency-Key": "workspace-product-research-001"})
+        jobs = client.get("/api/v1/ai/jobs", params={"task": "recommendations"})
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == "COMPLETED"
+    assert result["recommendations"] == []
+    assert result["candidate_assessments"][0]["product_analysis_eligible"] is False
+    assert jobs.status_code == 200
+    assert jobs.json()["items"][0]["job_id"] == result["job_id"]
+
+
+def test_local_product_recommendation_reuses_provider_contract_and_returns_saveable_hypothesis(tmp_path):
+    now = datetime.now(timezone.utc)
+    evidence_id = "observation-recommendation-one"
+    keyword = {
+        "id": "keyword-recommendation", "keyword": "camping", "normalized": "camping",
+        "source_id": WIKIMEDIA_SOURCE_ID, "source_snapshot_id": "snapshot-synthetic-recommendation",
+        "collected_at": now.isoformat(), "observation_date": now.date().isoformat(),
+        "data_mode": "SYNTHETIC", "eligible": True, "decision": "INCLUDED",
+        "classification_status": "UNKNOWN", "entity_id": "", "categories": [],
+        "current_memberships": [], "evidence_ids": [], "evidence_expiry": {}, "evidence_context": [],
+        "evidence": {"provider_record": {"observation_date": now.date().isoformat(),
+                     "fetched_at": now.isoformat(), "views_ceil": 450, "provider_rank": 4}},
+        "source_observations": [{
+            "id": evidence_id, "keyword_id": "keyword-recommendation",
+            "source_id": WIKIMEDIA_SOURCE_ID, "provider_id": "wikimedia_aqs",
+            "data_mode": "SYNTHETIC", "geography": "US", "geography_scope": "US_TOP_PAGES",
+            "observation_date": now.date().isoformat(), "collected_at": now.isoformat(),
+            "metric": "views_ceil", "unit": "approx_pageviews_upper_bound", "value": 450,
+        }],
+        "algorithm_results": [{
+            "algorithm_id": "wikimedia-trend", "algorithm_version": "v1",
+            "status": "COMPLETED", "reason_code": "OBSERVED", "metric": "pageviews", "unit": "views",
+            "input_sha256": "a" * 64, "completed_at": now.isoformat(),
+            "result": {"source_id": WIKIMEDIA_SOURCE_ID, "legacy_status": "EMERGING",
+                       "window_days": 7, "evidence_references": [{"evidence_id": evidence_id,
+                           "source_id": WIKIMEDIA_SOURCE_ID, "metric": "views_ceil",
+                           "unit": "approx_pageviews_upper_bound", "input_digest": "a" * 64}]},
+        }],
+    }
+    provider = RecommendationProvider()
+    app = create_local_workspace_app(
+        settings=Settings.from_environment({}), ai_state_directory=tmp_path / "ai",
+        ai_config=_classification_config(), ai_provider=provider,
+    )
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post("/api/v1/ai/recommendations", json={
+            "workspace_id": "b" * 32, "keyword_ids": [keyword["id"]], "keywords": [keyword],
+            "collections": [], "research_constraints": "tangible goods only", "preview": True,
+        }, headers={"Idempotency-Key": "workspace-product-hypothesis-001"})
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == "COMPLETED"
+    assert result["recommendations"], result["candidate_assessments"]
+    assert result["recommendations"][0]["label"] == "AI hypothesis"
+    assert result["recommendations"][0]["supporting_evidence_ids"] == [evidence_id]

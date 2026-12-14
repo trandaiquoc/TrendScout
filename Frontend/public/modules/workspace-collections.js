@@ -1,5 +1,6 @@
 import { WorkspaceError, commitWorkspaceRecords, queryWorkspaceRecords } from './workspace-storage.js';
 import { requestJson } from './api.js';
+import { saveWorkspaceProductRecommendation } from './workspace-products.js';
 import { getLocale, t } from './i18n.js';
 
 const PAGE_SIZE = 25;
@@ -50,9 +51,22 @@ function aiKeywordContext(keyword, memberships) {
 function workspaceClassificationBody(workspace, keywordIds, state) {
   const keywords = keywordIds.map(id => state.keywords.find(item => item.id === id)).filter(Boolean);
   if (keywords.length !== keywordIds.length) throw new WorkspaceError('WORKSPACE_KEYWORD_NOT_FOUND');
+  const normalize = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase('en-US');
   return {
     workspace_id: workspace.workspace_id, keyword_ids: keywordIds,
-    keywords: keywords.map(item => aiKeywordContext(item, state.memberships)),
+    keywords: keywords.map(item => ({
+      ...aiKeywordContext(item, state.memberships),
+      source_observations: state.source_observations.filter(observation => observation.keyword_id === item.id),
+      algorithm_results: state.algorithm_results.filter(result => result.source_id === item.source_id
+        && normalize(result.keyword) === normalize(item.keyword)).map(result => ({
+        algorithm_id: result.algorithm_id, version: result.algorithm_version,
+        status: result.result?.status || 'COMPLETED', reason_code: result.result?.reason_code || '',
+        metric: result.metric, unit: result.unit,
+        value: result.result?.score ?? result.result?.value ?? null,
+        input_digest: result.input_sha256, updated_at: result.completed_at,
+        result_json: result.result,
+      })),
+    })),
     collections: state.collections.map(({ id, name, description, version, auto_match }) => ({
       id, name, description, version: Number.isInteger(version) ? version : 1,
       auto_match: auto_match === true,
@@ -64,6 +78,16 @@ function workspaceClassificationBody(workspace, keywordIds, state) {
 async function classificationFingerprint(body) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(body)));
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function loadWorkspaceAIContext(workspace, state) {
+  if (state.ai_context_workspace_id === workspace.workspace_id) return;
+  const [algorithmResults, sourceObservations] = await Promise.all([
+    allRecords(workspace.root, 'algorithm_result'), allRecords(workspace.root, 'source_observation'),
+  ]);
+  state.algorithm_results = algorithmResults;
+  state.source_observations = sourceObservations;
+  state.ai_context_workspace_id = workspace.workspace_id;
 }
 
 export async function readWorkspaceCollections(root) {
@@ -217,7 +241,7 @@ export async function deleteWorkspaceCollection(root, id) {
 }
 
 export function initializeWorkspaceCollections(rootElement, getWorkspace) {
-  const state = { collections: [], memberships: [], keywords: [], ai_jobs: [], proposals: [], selectedId: '', query: '', page: 0, sequence: 0 };
+  const state = { collections: [], memberships: [], keywords: [], ai_jobs: [], proposals: [], algorithm_results: [], source_observations: [], ai_context_workspace_id: '', selectedId: '', query: '', page: 0, sequence: 0 };
   const root = rootElement || $('#workbench-root');
 
   async function refresh() {
@@ -274,6 +298,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       status.textContent = label('workspace.collections.ai-preview-running', 'Creating a bounded AI preview…');
       try {
         const workspace = getWorkspace();
+        await loadWorkspaceAIContext(workspace, state);
         const body = workspaceClassificationBody(workspace,
           visibleKeywords.map(item => item.id), state);
         const requestFingerprint = await classificationFingerprint(body);
@@ -295,6 +320,37 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       } catch (error) {
         status.textContent = workspaceErrorMessage(error);
       } finally { aiPreviewButton.disabled = false; }
+    });
+    const productIdeasButton = node('button', label('workspace.collections.ai-products', 'Research product ideas from this page'), 'button button-secondary');
+    productIdeasButton.type = 'button'; productIdeasButton.disabled = !state.keywords.length;
+    productIdeasButton.addEventListener('click', async () => {
+      const visibleKeywords = filtered.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE);
+      if (!visibleKeywords.length) return;
+      productIdeasButton.disabled = true;
+      status.textContent = label('workspace.collections.ai-products-running', 'Evaluating product hypotheses from the selected evidence…');
+      try {
+        const workspace = getWorkspace();
+        await loadWorkspaceAIContext(workspace, state);
+        const body = { ...workspaceClassificationBody(workspace,
+          visibleKeywords.map(item => item.id), state), research_constraints: '', regenerate: false };
+        const fingerprint = await classificationFingerprint(body);
+        const result = await requestJson('/api/v1/ai/recommendations', {
+          method: 'POST', body,
+          headers: { 'Idempotency-Key': `recommend-${workspace.workspace_id}-${fingerprint}` },
+        });
+        const jobRecord = {
+          type: 'ai_job', id: result.job_id, task: 'recommendations', status: result.status,
+          created_at: new Date().toISOString(), mode: 'RECOMMENDATIONS',
+          processed: result.processed || 0, workspace_id: workspace.workspace_id,
+          request_fingerprint: fingerprint, workspace_keyword_ids: body.keyword_ids,
+          research_constraints: body.research_constraints,
+        };
+        await write(workspace.root, { puts: [jobRecord] });
+        status.textContent = t('workspace.collections.ai-products-saved', {
+          job_id: result.job_id, count: result.recommendations?.length || 0,
+        });
+      } catch (error) { status.textContent = workspaceErrorMessage(error); }
+      finally { productIdeasButton.disabled = false; }
     });
 
     const collectionSelect = node('select'); collectionSelect.setAttribute('aria-label', label('workspace.collections.select', 'Active Collection'));
@@ -379,6 +435,26 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
           });
           const latest = { ...job, status: detail.status, processed: detail.progress?.processed || 0 };
           await write(getWorkspace().root, { puts: [latest] });
+          if (job.task === 'recommendations') {
+            item.querySelectorAll('[data-save-idea]').forEach(button => button.remove());
+            const recommendations = Array.isArray(detail.report_result?.recommendations)
+              ? detail.report_result.recommendations : [];
+            recommendations.forEach((recommendation, recommendationIndex) => {
+              const save = node('button', label('workspace.collections.ai-product-save', 'Save this Product Idea'), 'button button-secondary');
+              save.type = 'button'; save.dataset.saveIdea = 'true';
+              save.addEventListener('click', async () => {
+                save.disabled = true;
+                try {
+                  await saveWorkspaceProductRecommendation(getWorkspace().root, {
+                    recommendation, lineage: detail.lineage || {}, source_job_id: job.id, recommendation_index: recommendationIndex,
+                  });
+                  status.textContent = label('workspace.collections.ai-product-saved', 'Product Idea saved and read back from the workspace.');
+                } catch (error) { status.textContent = workspaceErrorMessage(error); }
+                finally { save.disabled = false; }
+              });
+              item.append(save);
+            });
+          }
           if (detail.can_resume && !item.querySelector('[data-resume]')) {
             const resume = node('button', label('workspace.collections.ai-job-resume', 'Resume'), 'button button-secondary');
             resume.type = 'button'; resume.dataset.resume = 'true';
@@ -387,7 +463,12 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
               try {
                 const workspace = getWorkspace();
                 if (workspace.workspace_id !== job.workspace_id) throw new WorkspaceError('AI_INPUT_CHANGED');
+                await loadWorkspaceAIContext(workspace, state);
                 const body = workspaceClassificationBody(workspace, job.workspace_keyword_ids, state);
+                if (job.task === 'recommendations') {
+                  body.research_constraints = job.research_constraints || '';
+                  body.regenerate = true;
+                }
                 const result = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(job.id)}/resume`, {
                   method: 'POST', body,
                 });
@@ -414,6 +495,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
               try {
                 const workspace = getWorkspace();
                 if (workspace.workspace_id !== job.workspace_id) throw new WorkspaceError('AI_INPUT_CHANGED');
+                await loadWorkspaceAIContext(workspace, state);
                 const body = workspaceClassificationBody(workspace, job.workspace_keyword_ids, state);
                 if (await classificationFingerprint(body) !== job.request_fingerprint) {
                   throw new WorkspaceError('AI_INPUT_CHANGED');
@@ -462,7 +544,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
     }
     proposalsSection.append(proposalsList);
     root.append(heading, description, status, form, collectionSelect, collectionActions,
-      aiPreviewButton, search, list, paging, jobsSection, proposalsSection);
+      aiPreviewButton, productIdeasButton, search, list, paging, jobsSection, proposalsSection);
   }
 
   document.addEventListener('trendscout:locale', () => { if (getWorkspace()) render(); });

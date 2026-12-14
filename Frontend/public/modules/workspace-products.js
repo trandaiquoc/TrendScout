@@ -53,6 +53,34 @@ export async function listWorkspaceProductIdeas(root, { query = '', favorite = f
   return { items: rows, total, next_offset: start + rows.length < total ? start + rows.length : null };
 }
 
+export async function saveWorkspaceProductRecommendation(root, {
+  recommendation, lineage = {}, source_job_id, recommendation_index,
+}) {
+  if (!recommendation || typeof recommendation !== 'object'
+      || typeof recommendation.product_name !== 'string' || !recommendation.product_name.trim()
+      || recommendation.product_name.length > 120
+      || typeof recommendation.product_category !== 'string' || !recommendation.product_category.trim()
+      || recommendation.product_category.length > 120
+      || typeof source_job_id !== 'string' || !source_job_id
+      || !Number.isInteger(recommendation_index) || recommendation_index < 0) {
+    throw new WorkspaceError('WORKSPACE_PRODUCT_IDEA_INVALID');
+  }
+  const ideas = await allIdeas(root);
+  const source_ref = `${source_job_id}:${recommendation_index}`;
+  const existing = ideas.find(item => item.source_ref === source_ref);
+  if (existing) return displayIdea(existing);
+  if (ideas.length >= MAX_RECORDS) throw new WorkspaceError('WORKSPACE_QUERY_LIMIT');
+  const now = new Date().toISOString();
+  const record = {
+    type: 'product_idea', id: crypto.randomUUID().replaceAll('-', ''), source_ref,
+    recommendation, lineage: lineage && typeof lineage === 'object' && !Array.isArray(lineage) ? lineage : {},
+    user_edits: {}, status: 'SAVED', is_favorite: false,
+    created_at: now, updated_at: now,
+  };
+  await commit(root, { puts: [record] });
+  return displayIdea(record);
+}
+
 async function findIdea(root, id) {
   const idea = (await allIdeas(root)).find(item => item.id === id);
   if (!idea) throw new WorkspaceError('WORKSPACE_PRODUCT_IDEA_NOT_FOUND');

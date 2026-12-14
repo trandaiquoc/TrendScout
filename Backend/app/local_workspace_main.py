@@ -125,7 +125,11 @@ def create_local_workspace_app(*, settings: Settings | None = None,
             application.state.local_ai_service = service
         return service
 
-    from app.ai.local_jobs import WorkspaceClassificationInput, WorkspaceClassificationStore
+    from app.ai.local_jobs import (
+        WorkspaceClassificationInput,
+        WorkspaceClassificationStore,
+        WorkspaceRecommendationInput,
+    )
     from app.ai.runtime import AIExecutionError
 
     @application.post("/api/v1/ai/classifications/reclassify")
@@ -140,6 +144,24 @@ def create_local_workspace_app(*, settings: Settings | None = None,
                 preview=True,
                 scope={"keyword_ids": value.keyword_ids, "collection_ids": [],
                        "include_unassigned": False},
+            )
+        except AIExecutionError as exc:
+            status = 503 if exc.status in {"DEFERRED", "MODEL_UNAVAILABLE"} else 422
+            raise HTTPException(status, {"code": exc.code, "status": exc.status,
+                                         "retry_at": exc.retry_at}) from None
+        except Exception:
+            raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+
+    @application.post("/api/v1/ai/recommendations")
+    def recommend_from_workspace(value: WorkspaceRecommendationInput,
+                                 idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        if not idempotency_key:
+            raise HTTPException(422, {"code": "AI_IDEMPOTENCY_REQUIRED"})
+        try:
+            return ai_service().recommend(
+                WorkspaceClassificationStore(value), value.keyword_ids,
+                research_constraints=value.research_constraints,
+                idempotency_key=idempotency_key, regenerate=value.regenerate,
             )
         except AIExecutionError as exc:
             status = 503 if exc.status in {"DEFERRED", "MODEL_UNAVAILABLE"} else 422
@@ -171,7 +193,7 @@ def create_local_workspace_app(*, settings: Settings | None = None,
         return result
 
     @application.post("/api/v1/ai/jobs/{job_id}/resume")
-    def resume_local_ai_job(job_id: str, value: WorkspaceClassificationInput):
+    def resume_local_ai_job(job_id: str, value: WorkspaceRecommendationInput):
         try:
             return ai_service().resume_job(WorkspaceClassificationStore(value), job_id)
         except AIExecutionError as exc:

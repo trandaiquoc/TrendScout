@@ -59,6 +59,11 @@ class WorkspaceClassificationInput(BaseModel):
         return self
 
 
+class WorkspaceRecommendationInput(WorkspaceClassificationInput):
+    research_constraints: str = Field(default="", max_length=500)
+    regenerate: bool = False
+
+
 class WorkspaceClassificationStore:
     """Ephemeral adapter over one request; only AI operational state is durable."""
 
@@ -88,6 +93,70 @@ class WorkspaceClassificationStore:
             item.setdefault("evidence_ids", [])
             item.setdefault("evidence_expiry", {})
             item.setdefault("evidence_context", [])
+            source_observations = item.get("source_observations")
+            if isinstance(source_observations, list):
+                observation_context = []
+                observation_expiry = {}
+                for observation in source_observations[:200]:
+                    if not isinstance(observation, dict):
+                        continue
+                    evidence_source = observation.get("source_id")
+                    evidence_id = observation.get("id")
+                    observed_at = observation.get("observation_date")
+                    raw_collected = observation.get("collected_at")
+                    if (not isinstance(evidence_source, str) or evidence_source not in allowed_sources
+                            or not isinstance(evidence_id, str) or not evidence_id
+                            or observation.get("keyword_id") != item["id"]
+                            or observation.get("data_mode") not in {None, item.get("data_mode")}):
+                        continue
+                    try:
+                        collected = datetime.fromisoformat(str(raw_collected).replace("Z", "+00:00"))
+                        if collected.tzinfo is None or collected.utcoffset() is None:
+                            continue
+                        expiry = effective_source_retention_deadline(evidence_source, collected)
+                    except (TypeError, ValueError):
+                        continue
+                    geography_value = observation.get("geography")
+                    geography = ({"country_code": geography_value}
+                                 if geography_value == "US" else {"region": geography_value}
+                                 if isinstance(geography_value, str) else {})
+                    scope = {"data_mode": item.get("data_mode"),
+                             "provider_id": observation.get("provider_id"),
+                             "source_metric_name": observation.get("metric"),
+                             "source_metric_unit": observation.get("unit"),
+                             "observation_date": observed_at}
+                    if geography_value == "US":
+                        scope["country_scope"] = "US"
+                    if observation.get("provider_metric_source"):
+                        scope["provider_metric_source"] = observation["provider_metric_source"]
+                    if evidence_source == "google_trends_bulk" and observation.get("provider_metric_source") != "google_trends_rss":
+                        scope["data_source"] = "GOOGLE_TRENDS"
+                        provider_record = item.get("evidence", {}).get("provider_record", {})
+                        if isinstance(provider_record, dict) and provider_record.get("provider_data_at"):
+                            scope["provider_data_at"] = provider_record["provider_data_at"]
+                    observation_expiry[evidence_id] = expiry.astimezone(timezone.utc).isoformat()
+                    observation_context.append({
+                        "evidence_id": evidence_id, "source_id": evidence_source,
+                        "display_name": evidence_source,
+                        "content_digest": hashlib.sha256(json.dumps(
+                            observation, sort_keys=True, separators=(",", ":"), default=str,
+                        ).encode("utf-8")).hexdigest(),
+                        "query_scope": scope, "geography": geography,
+                        "observed_at": observed_at, "collected_at": collected.isoformat(),
+                        "expires_at": expiry.isoformat(),
+                    })
+                if observation_context:
+                    item["evidence_context"] = observation_context
+                    item["evidence_ids"] = [row["evidence_id"] for row in observation_context]
+                    item["evidence_expiry"] = observation_expiry
+                    provider_record = item.get("evidence", {}).get("provider_record", {})
+                    if isinstance(provider_record, dict):
+                        item["evidence"] = {**provider_record,
+                            "fetched_at": provider_record.get("fetched_at") or item.get("collected_at"),
+                            "observation_date": provider_record.get("observation_date")
+                                or item.get("observation_date"),
+                        }
+                    continue
             source_id = item.get("source")
             collected_at = item.get("collected_at")
             try:
@@ -124,6 +193,19 @@ class WorkspaceClassificationStore:
         return {"active_collection_labels": [item["name"] for item in self._collections
                                                if isinstance(item.get("name"), str)],
                 "pending_labels": [], "suppression_labels": [], "suppressed": False}
+
+    def ai_recommendation_context(self, identifiers, *, allowed_sources):
+        context = self.ai_classification_context(identifiers, allowed_sources=allowed_sources)
+        collection_by_id = {item.get("id"): item for item in context["collections"]}
+        for keyword in context["keywords"]:
+            keyword.setdefault("project", "")
+            keyword.setdefault("observed_at", keyword.get("observation_date"))
+            keyword.setdefault("evidence", {})
+            keyword.setdefault("algorithm_results", [])
+            keyword["collections"] = [collection_by_id[item.get("collection_id")]
+                                      for item in keyword.get("current_memberships", [])
+                                      if item.get("collection_id") in collection_by_id]
+        return {"keywords": context["keywords"], "collections": []}
 
     def membership_reconciliation_status(self, _run_id):
         return None

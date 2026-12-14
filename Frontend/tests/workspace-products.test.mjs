@@ -4,7 +4,8 @@ import { webcrypto } from 'node:crypto';
 import { commitWorkspaceRecords, createWorkspace, queryWorkspaceRecords } from '../public/modules/workspace-storage.js';
 import {
   addWorkspaceProductReference, deleteWorkspaceProductIdea, deleteWorkspaceProductReference,
-  listWorkspaceProductIdeas, updateWorkspaceProductIdea, updateWorkspaceProductReference,
+  listWorkspaceProductIdeas, saveWorkspaceProductRecommendation,
+  updateWorkspaceProductIdea, updateWorkspaceProductReference,
 } from '../public/modules/workspace-products.js';
 
 class MemoryFile {
@@ -44,6 +45,27 @@ test('workspace Product Ideas list, edit, and favorite are committed and read ba
   assert.equal(result.items[0].display.product_name, 'Washable produce bags');
   assert.equal(result.items[0].display.product_category, 'Kitchen');
   assert.equal(result.items[0].is_favorite, true);
+});
+
+test('workspace Product Idea creation saves an AI recommendation idempotently', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const recommendation = {
+    product_name: 'Handwoven market tote', product_category: 'Textile accessories',
+    consumer_segment: 'Unvalidated research hypothesis: Practical shoppers',
+    why_this_product: 'A physical product hypothesis supported by a carrying concept.',
+  };
+  const input = { recommendation, lineage: { input_digest: 'a'.repeat(64) },
+    source_job_id: 'job-recommendation-1', recommendation_index: 0 };
+
+  const created = await saveWorkspaceProductRecommendation(root, input);
+  const repeated = await saveWorkspaceProductRecommendation(root, input);
+  const saved = await queryWorkspaceRecords(root, { type: 'product_idea' });
+
+  assert.equal(created.id, repeated.id);
+  assert.equal(created.recommendation.product_name, recommendation.product_name);
+  assert.equal(created.lineage.input_digest, 'a'.repeat(64));
+  assert.equal(saved.items.length, 1);
+  assert.equal(saved.items[0].source_ref, 'job-recommendation-1:0');
 });
 
 test('workspace Product Idea references validate HTTPS and support edit and delete', async () => {
