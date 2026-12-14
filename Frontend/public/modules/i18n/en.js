@@ -119,7 +119,7 @@ export const en = {
   'workspace.error.GENERATION_CHECKSUM_MISMATCH': 'A generation checksum did not match. Data was preserved for inspection.',
   'workspace.error.WORKSPACE_BRANCH_CONFLICT': 'Multiple commit branches were found. The workspace was preserved for recovery.',
   'workspace.error.WORKSPACE_PERMISSION_DENIED': 'Workspace access was not granted. Reopen the folder to grant access.',
-  'workspace.error.WORKSPACE_RECOVERY_REQUIRED': 'A damaged generation was detected. Writes are locked to preserve workspace data.',
+  'workspace.error.WORKSPACE_RECOVERY_REQUIRED': 'A workspace integrity issue was detected. Reads and writes are locked to preserve workspace data.',
   'workspace.error.IMPORT_FORMAT_UNSUPPORTED': 'Only JSON, JSONL, CSV, or TrendScout backup ZIP files are supported.',
   'workspace.error.IMPORT_FILE_SIZE_INVALID': 'The file size is invalid or exceeds 64 MB.',
   'workspace.error.YOUTUBE_IMPORT_SCOPE_INVALID': 'Set the CSV observation dates and language scope before importing.',

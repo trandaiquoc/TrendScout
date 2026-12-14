@@ -1,5 +1,6 @@
 """Bounded compute APIs that accept all user data with each request."""
 
+import json
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from ipaddress import ip_address
@@ -7,7 +8,7 @@ from math import isfinite
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from app.algorithms.trend_state import classify_trend, classify_youtube_search_import
 from app.api.fetches import validate_public_request_origin
@@ -20,6 +21,7 @@ from app.sources.google_trends.youtube_csv import (
 from app.sources.wikimedia.adapter import WikimediaAdapter
 
 router = APIRouter()
+MAX_COLLECTION_TOP_HOT_REQUEST_BYTES = 8 * 1024 * 1024
 
 
 class ObservationInput(BaseModel):
@@ -112,6 +114,13 @@ class CollectionTopHotRequest(BaseModel):
     collection_id: str = Field(min_length=1, max_length=160)
     collection_name: str = Field(min_length=1, max_length=120)
     records: list[CollectionTopHotRecord] = Field(max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_request_size(self):
+        payload = json.dumps(self.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
+        if len(payload.encode("utf-8")) > MAX_COLLECTION_TOP_HOT_REQUEST_BYTES:
+            raise ValueError("Collection Top Hot request exceeds the 8 MiB limit")
+        return self
 
 
 @router.post("/stateless/algorithms/source-trend-state")

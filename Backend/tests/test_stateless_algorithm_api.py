@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.api import stateless as stateless_api
 from app.api.stateless import router
 from app.main import create_app
 from app.settings import Settings
@@ -105,6 +106,23 @@ def test_stateless_collection_top_hot_reuses_comparable_ranking_without_storage(
     assert payload["cohorts"][0]["items"][0]["keyword"] == "topic 3"
     assert payload["trend_status"] == "INSUFFICIENT_BASELINE"
     assert not hasattr(app.state, "collection_service")
+
+
+def test_stateless_collection_top_hot_rejects_oversized_nested_evidence(monkeypatch):
+    monkeypatch.setattr(stateless_api, "MAX_COLLECTION_TOP_HOT_REQUEST_BYTES", 256)
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.state.settings = SimpleNamespace(environment_profile="test")
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post("/api/v1/stateless/collections/top-hot", json={
+            "collection_id": "collection-a", "collection_name": "Outdoor",
+            "records": [{
+                "id": "keyword-a", "keyword": "topic", "source": "wikimedia",
+                "data_mode": "SYNTHETIC", "evidence": {"padding": "x" * 512},
+            }],
+        })
+    assert response.status_code == 422
+    assert "8 MiB limit" in response.text
 
 
 def test_official_youtube_csv_import_uses_existing_parser_and_returns_workspace_records():

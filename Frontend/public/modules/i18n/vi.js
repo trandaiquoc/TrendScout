@@ -119,7 +119,7 @@ export const vi = {
   'workspace.error.GENERATION_CHECKSUM_MISMATCH': 'Checksum thế hệ không khớp. Dữ liệu được giữ nguyên để kiểm tra.',
   'workspace.error.WORKSPACE_BRANCH_CONFLICT': 'Phát hiện nhiều nhánh commit. Workspace được giữ nguyên để khôi phục.',
   'workspace.error.WORKSPACE_PERMISSION_DENIED': 'Quyền truy cập workspace chưa được cấp. Hãy mở lại thư mục.',
-  'workspace.error.WORKSPACE_RECOVERY_REQUIRED': 'Phát hiện thế hệ dữ liệu lỗi. Đang khóa thao tác ghi để bảo toàn dữ liệu.',
+  'workspace.error.WORKSPACE_RECOVERY_REQUIRED': 'Phát hiện lỗi toàn vẹn workspace. Đang khóa thao tác đọc và ghi để bảo toàn dữ liệu.',
   'workspace.error.IMPORT_FORMAT_UNSUPPORTED': 'Chỉ hỗ trợ tệp JSON, JSONL, CSV hoặc ZIP backup TrendScout.',
   'workspace.error.IMPORT_FILE_SIZE_INVALID': 'Kích thước tệp không hợp lệ hoặc vượt quá 64 MB.',
   'workspace.error.IMPORT_IDENTITY_COLLISION': 'Tệp có ID đã tồn tại nhưng nội dung khác. Không ghi đè dữ liệu hiện có.',
