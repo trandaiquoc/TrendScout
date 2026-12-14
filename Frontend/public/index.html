@@ -303,6 +303,15 @@
           </div>
           <section class="panel product-library-panel" id="product-library" aria-labelledby="product-library-heading">
             <div class="panel-heading"><div><p class="section-kicker" data-i18n="product-library.kicker"></p><h2 id="product-library-heading" data-i18n="product-library.title"></h2><p data-i18n="product-library.description"></p></div></div>
+            <form id="product-library-create-form" class="product-library-create" hidden>
+              <h3 data-i18n="product-library.create-title"></h3>
+              <label><span data-i18n="product-library.product-name"></span><input name="product_name" maxlength="120" required></label>
+              <label><span data-i18n="product-library.product-category"></span><input name="product_category" maxlength="120" required></label>
+              <label><span data-i18n="product-library.consumer-segment"></span><input name="consumer_segment" maxlength="300"></label>
+              <label><span data-i18n="product-library.rationale"></span><textarea name="why_this_product" maxlength="700"></textarea></label>
+              <button class="button button-primary" type="submit" data-i18n="product-library.create"></button>
+              <p id="product-library-create-status" role="status" aria-live="polite"></p>
+            </form>
             <div class="product-library-tools">
               <label><span data-i18n="product-library.search"></span><input id="product-library-search" type="search" maxlength="100"></label>
               <label class="product-library-favorite-filter"><input id="product-library-favorites" type="checkbox"><span data-i18n="product-library.favorites-only"></span></label>

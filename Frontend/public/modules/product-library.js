@@ -3,7 +3,7 @@ import { formatTimestamp } from './format.js';
 import { getLocale, t } from './i18n.js';
 import { currentWorkspace } from './workspace-manager.js';
 import {
-  addWorkspaceProductReference, deleteWorkspaceProductIdea, deleteWorkspaceProductReference,
+  addWorkspaceProductReference, createWorkspaceProductIdea, deleteWorkspaceProductIdea, deleteWorkspaceProductReference,
   listWorkspaceProductIdeas, updateWorkspaceProductIdea, updateWorkspaceProductReference,
 } from './workspace-products.js';
 
@@ -67,6 +67,8 @@ const editableFields = [
 export function initializeProductLibrary() {
   const state = { items: [], nextOffset: null, selectedIds: new Set(), sequence: 0, timer: null };
   const root = $('#product-library-records');
+  const createForm = $('#product-library-create-form');
+  const syncCreateForm = () => { if (createForm) createForm.hidden = !currentWorkspace(); };
   function requestParams(offset = 0) {
     const params = new URLSearchParams({ limit: '50', offset: String(offset) });
     const ideaId = new URLSearchParams(window.location.search).get('idea_id');
@@ -251,9 +253,11 @@ export function initializeProductLibrary() {
       modelProvider.resolved_model || modelProvider.requested_model,
       lineage.prompt_version,
     ].filter((value) => typeof value === 'string' && value.trim()).join(' · ');
-    card.append(create('p', t('product-library.analysis-lineage', {
-      value: lineageValue || label('product-library.lineage-unavailable', 'Unavailable'),
-    }), 'product-idea-meta'));
+    card.append(create('p', item.origin === 'USER_CREATED'
+      ? label('product-library.user-created', 'Owner-created; no AI evidence is attached.')
+      : t('product-library.analysis-lineage', {
+        value: lineageValue || label('product-library.lineage-unavailable', 'Unavailable'),
+      }), 'product-idea-meta'));
     if (typeof lineage.transfer_policy_version === 'string' && lineage.transfer_policy_version.trim()) {
       card.append(create('p', t('product-library.transfer-policy', {
         version: lineage.transfer_policy_version,
@@ -439,12 +443,32 @@ export function initializeProductLibrary() {
   $('#product-library-search')?.addEventListener('input', scheduleLoad);
   $('#product-library-favorites')?.addEventListener('change', () => void load());
   $('#product-library-more')?.addEventListener('click', () => void load({ append: true }));
+  createForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const workspace = currentWorkspace();
+    const status = $('#product-library-create-status');
+    if (!workspace) return;
+    const submit = createForm.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    if (status) status.textContent = label('product-library.saving', 'Saving…');
+    try {
+      await createWorkspaceProductIdea(workspace.root, Object.fromEntries(new FormData(createForm)));
+      createForm.reset();
+      if (status) status.textContent = label('product-library.created', 'Idea saved in this workspace.');
+      await load();
+    } catch (error) {
+      if (status) status.textContent = error?.message || label('product-library.save-error', 'Could not save this idea.');
+    } finally { if (submit) submit.disabled = false; }
+  });
   document.addEventListener('trendscout:route', (event) => {
-    if (event.detail?.page === 'products') void load();
+    if (event.detail?.page === 'products') { syncCreateForm(); void load(); }
   });
   document.addEventListener('trendscout:product-idea-saved', () => void load());
   document.addEventListener('trendscout:locale', () => {
+    syncCreateForm();
     if (document.querySelector('[data-view="products"]:not([hidden])')) void load();
   });
+  document.addEventListener('trendscout:workspace', syncCreateForm);
+  syncCreateForm();
   return { load };
 }

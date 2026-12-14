@@ -3,7 +3,7 @@ import test from 'node:test';
 import { webcrypto } from 'node:crypto';
 import { commitWorkspaceRecords, createWorkspace, queryWorkspaceRecords } from '../public/modules/workspace-storage.js';
 import {
-  addWorkspaceProductReference, deleteWorkspaceProductIdea, deleteWorkspaceProductReference,
+  addWorkspaceProductReference, createWorkspaceProductIdea, deleteWorkspaceProductIdea, deleteWorkspaceProductReference,
   listWorkspaceProductIdeas, saveWorkspaceProductRecommendation,
   updateWorkspaceProductIdea, updateWorkspaceProductReference,
 } from '../public/modules/workspace-products.js';
@@ -66,6 +66,24 @@ test('workspace Product Idea creation saves an AI recommendation idempotently', 
   assert.equal(created.lineage.input_digest, 'a'.repeat(64));
   assert.equal(saved.items.length, 1);
   assert.equal(saved.items[0].source_ref, 'job-recommendation-1:0');
+});
+
+test('workspace allows an owner-authored Product Idea without AI lineage or evidence', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const created = await createWorkspaceProductIdea(root, {
+    product_name: 'Repairable travel mug', product_category: 'Drinkware',
+    consumer_segment: 'Frequent travelers', why_this_product: 'Owner research note',
+  });
+  const saved = await queryWorkspaceRecords(root, { type: 'product_idea' });
+  assert.equal(saved.total, 1);
+  assert.equal(created.origin, 'USER_CREATED');
+  assert.equal(created.lineage.creation_method, 'USER');
+  assert.equal(created.recommendation.product_name, 'Repairable travel mug');
+  assert.equal(created.recommendation.why_this_product, 'Owner research note');
+  assert.equal(Object.hasOwn(created.recommendation, 'evidence'), false);
+  await assert.rejects(createWorkspaceProductIdea(root, {
+    product_name: ' ', product_category: 'Drinkware',
+  }), error => error.code === 'WORKSPACE_PRODUCT_IDEA_INVALID');
 });
 
 test('workspace Product Idea references validate HTTPS and support edit and delete', async () => {

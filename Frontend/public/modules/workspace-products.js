@@ -89,6 +89,31 @@ export async function saveWorkspaceProductRecommendation(root, {
   return displayIdea(record);
 }
 
+export async function createWorkspaceProductIdea(root, {
+  product_name, product_category, consumer_segment = '', why_this_product = '',
+}) {
+  const fields = { product_name, product_category, consumer_segment, why_this_product };
+  const limits = { product_name: 120, product_category: 120, consumer_segment: 300, why_this_product: 700 };
+  for (const [field, value] of Object.entries(fields)) {
+    if (typeof value !== 'string' || value.length > limits[field]
+        || (!value.trim() && field !== 'consumer_segment' && field !== 'why_this_product')) {
+      throw new WorkspaceError('WORKSPACE_PRODUCT_IDEA_INVALID');
+    }
+  }
+  const ideas = await allIdeas(root);
+  if (ideas.length >= MAX_RECORDS) throw new WorkspaceError('WORKSPACE_QUERY_LIMIT');
+  const now = new Date().toISOString();
+  const id = crypto.randomUUID().replaceAll('-', '');
+  const record = {
+    type: 'product_idea', id, source_ref: `user:${id}`, origin: 'USER_CREATED',
+    recommendation: Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value.trim()])),
+    lineage: { creation_method: 'USER' }, user_edits: {}, status: 'SAVED', is_favorite: false,
+    created_at: now, updated_at: now,
+  };
+  await commit(root, { puts: [record] });
+  return displayIdea(record);
+}
+
 async function findIdea(root, id) {
   const idea = (await allIdeas(root)).find(item => item.id === id);
   if (!idea) throw new WorkspaceError('WORKSPACE_PRODUCT_IDEA_NOT_FOUND');
