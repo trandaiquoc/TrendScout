@@ -41,8 +41,12 @@ test('workspace Keywords filter, sort, and paginate locally while preserving sou
         observation_date: '2026-12-06', classification_status: 'CLASSIFIED', evidence: { views_ceil: 32 } },
       { type: 'keyword', id: 'none-a', keyword: 'travel organizer', source_id: 'google_trends_youtube_search',
         observation_date: '2026-12-04', evidence: {} },
+      { type: 'keyword', id: 'google-a', keyword: 'reusable bags', source_id: 'google_trends_bulk',
+        observation_date: '2026-12-03', evidence: {} },
       { type: 'algorithm_result', id: 'v5-a', keyword: 'camping lantern',
         source_id: 'wikimedia_pageviews_top_per_country', result: { state: 'RISING' } },
+      { type: 'algorithm_result', id: 'v5-google', keyword: 'reusable bags',
+        source_id: 'google_trends_top_terms', data_source_id: 'google_trends_bulk', result: { state: 'RISING' } },
       { type: 'collection_membership', id: 'membership-a', collection_id: 'outdoor', keyword_id: 'wiki-a' },
     ],
   });
@@ -57,9 +61,11 @@ test('workspace Keywords filter, sort, and paginate locally while preserving sou
   assert.equal(filtered.items[0].evidence.rising.breakout, true);
 
   const algorithm = await queryWorkspaceKeywords(root, { evidence: 'algorithm' });
-  assert.deepEqual(algorithm.items.map((item) => item.id), ['wiki-a']);
+  assert.deepEqual(algorithm.items.map((item) => item.id), ['wiki-a', 'google-a']);
   const collection = await queryWorkspaceKeywords(root, { collection_ids: ['outdoor'] });
   assert.deepEqual(collection.items.map((item) => item.id), ['wiki-a']);
   const topSort = await queryWorkspaceKeywords(root, { sort: 'keyword' });
-  assert.deepEqual(topSort.items.map((item) => item.keyword), ['camping lantern', 'ceramic travel mug', 'travel organizer']);
+  assert.deepEqual(topSort.items.map((item) => item.keyword), [
+    'camping lantern', 'ceramic travel mug', 'reusable bags', 'travel organizer',
+  ]);
 });

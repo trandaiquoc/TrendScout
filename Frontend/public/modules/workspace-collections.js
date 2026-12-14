@@ -58,7 +58,8 @@ function workspaceClassificationBody(workspace, keywordIds, state) {
       ...aiKeywordContext(item, state.memberships),
       source_observations: state.source_observations.filter(observation => observation.keyword_id === item.id),
       algorithm_results: state.algorithm_results.filter(result => result.source_id === item.source_id
-        && normalize(result.keyword) === normalize(item.keyword)).map(result => ({
+        || result.data_source_id === item.source_id)
+        .filter(result => normalize(result.keyword) === normalize(item.keyword)).map(result => ({
         algorithm_id: result.algorithm_id, version: result.algorithm_version,
         status: result.result?.status || 'COMPLETED', reason_code: result.result?.reason_code || '',
         metric: result.metric, unit: result.unit,

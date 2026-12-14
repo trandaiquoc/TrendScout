@@ -75,3 +75,72 @@ test('workspace v5 replay sends bounded scoped rows to stateless compute and per
     globalThis.fetch = originalFetch;
   }
 });
+
+test('workspace v5 adapts Fetch source observations to the unchanged source metric profiles', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, options);
+  const dates = ['2026-10-11', '2026-10-18', '2026-10-25', '2026-11-01', '2026-11-08', '2026-11-15', '2026-11-22', '2026-11-29'];
+  const keywords = [
+    { type: 'keyword', id: 'kw-google', keyword: 'term', source_id: 'google_trends_bulk' },
+    { type: 'keyword', id: 'kw-wiki', keyword: 'page', source_id: 'wikimedia_pageviews_top_per_country' },
+  ];
+  const observations = dates.flatMap((date, index) => [
+    { type: 'source_observation', id: `google-${index}`, source_id: 'google_trends_bulk',
+      provider_metric_source: 'google_trends_top_terms', keyword_id: 'kw-google',
+      metric: 'relative_search_interest', unit: 'index_0_100', observation_date: date,
+      geography: 'US', value: index + 10 },
+    { type: 'source_observation', id: `wiki-${index}`, source_id: 'wikimedia_pageviews_top_per_country',
+      keyword_id: 'kw-wiki', metric: 'views_ceil', unit: 'approx_pageviews_upper_bound',
+      observation_date: date, geography: 'US', value: index + 100 },
+  ]);
+  await commitWorkspaceRecords(root, { puts: [...keywords, ...observations], operation_id: '8'.repeat(32), ...options });
+  const originalFetch = globalThis.fetch;
+  const submitted = [];
+  globalThis.fetch = async (_url, request) => {
+    submitted.push(JSON.parse(request.body));
+    return new Response(JSON.stringify({ status: 'COMPLETED', algorithm_id: 'source-trend-state',
+      algorithm_version: '5', storage: 'NONE', result: { status: 'COMPLETED', state: 'RISING' } }),
+    { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    await replayWorkspaceV5(root, { keyword: 'TERM', source_id: 'google_trends_top_terms',
+      metric: 'relative_search_interest', unit: 'index_0_100', analysis_date: '2026-11-29' }, options);
+    await replayWorkspaceV5(root, { keyword: 'page', source_id: 'wikimedia_pageviews_top_per_country',
+      metric: 'pageviews', unit: 'approx_pageviews_upper_bound', analysis_date: '2026-11-29' }, options);
+    assert.equal(submitted.length, 2);
+    assert.equal(submitted[0].observations.length, 8);
+    assert.equal(submitted[0].observations[0].source_id, 'google_trends_top_terms');
+    assert.equal(submitted[1].observations.length, 8);
+    assert.equal(submitted[1].observations[0].metric, 'pageviews');
+    assert.equal(submitted[1].observations[0].source_id, 'wikimedia_pageviews_top_per_country');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('workspace v5 turns repeated official YouTube Top imports into dated input observations', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, options);
+  const dates = ['2026-10-11', '2026-10-18', '2026-10-25', '2026-11-01', '2026-11-08', '2026-11-15', '2026-11-22', '2026-11-29'];
+  const queries = dates.map((date, index) => ({ type: 'youtube_query', id: `youtube-${index}`,
+    source_id: 'google_trends_youtube_search', keyword: 'video topic', geography: 'US',
+    observation_date: date, top: { relative_search_interest: index * 10 } }));
+  await commitWorkspaceRecords(root, { puts: queries, operation_id: '7'.repeat(32), ...options });
+  const originalFetch = globalThis.fetch;
+  let submitted;
+  globalThis.fetch = async (_url, request) => {
+    submitted = JSON.parse(request.body);
+    return new Response(JSON.stringify({ status: 'COMPLETED', algorithm_id: 'source-trend-state',
+      algorithm_version: '5', storage: 'NONE', result: { status: 'COMPLETED', state: 'RISING' } }),
+    { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    await replayWorkspaceV5(root, { keyword: 'VIDEO TOPIC', source_id: 'google_trends_youtube_search',
+      metric: 'relative_search_interest', unit: 'index_0_100', analysis_date: '2026-11-29' }, options);
+    assert.equal(submitted.observations.length, 8);
+    assert.equal(submitted.observations[0].metric, 'relative_search_interest');
+    assert.ok(submitted.observations.every(item => item.geography === 'US'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

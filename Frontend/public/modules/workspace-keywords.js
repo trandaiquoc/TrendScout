@@ -26,7 +26,7 @@ export async function queryWorkspaceKeywords(root, filters = {}) {
       ? readAll(root, 'algorithm_result') : Promise.resolve([]),
   ]);
   const algorithmScopes = new Set(algorithmResults.map((item) => typeof item.keyword === 'string'
-    ? `${item.source_id || ''}\u0000${item.keyword.normalize('NFKC').trim().toLocaleLowerCase('en-US')}` : '').filter(Boolean));
+    ? `${item.data_source_id || item.source_id || ''}\u0000${item.keyword.normalize('NFKC').trim().toLocaleLowerCase('en-US')}` : '').filter(Boolean));
   const collectionKeywordIds = new Set(memberships
     .filter((item) => filters.collection_ids?.includes(item.collection_id))
     .map((item) => item.keyword_id));
