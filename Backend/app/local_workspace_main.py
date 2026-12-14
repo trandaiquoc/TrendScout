@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
+from app.api.fetches import validate_public_request_origin
 from app.api.local_workspace_fetch import router as local_workspace_fetch_router
 from app.api.stateless import router as stateless_router
 from app.settings import Settings
@@ -134,7 +135,9 @@ def create_local_workspace_app(*, settings: Settings | None = None,
 
     @application.post("/api/v1/ai/classifications/reclassify")
     def classify_workspace_preview(value: WorkspaceClassificationInput,
+                                   request: Request,
                                    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        validate_public_request_origin(request, request.app.state.settings.environment_profile)
         if not idempotency_key:
             raise HTTPException(422, {"code": "AI_IDEMPOTENCY_REQUIRED"})
         store = WorkspaceClassificationStore(value)
@@ -154,7 +157,9 @@ def create_local_workspace_app(*, settings: Settings | None = None,
 
     @application.post("/api/v1/ai/recommendations")
     def recommend_from_workspace(value: WorkspaceRecommendationInput,
+                                 request: Request,
                                  idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        validate_public_request_origin(request, request.app.state.settings.environment_profile)
         if not idempotency_key:
             raise HTTPException(422, {"code": "AI_IDEMPOTENCY_REQUIRED"})
         try:
@@ -175,6 +180,7 @@ def create_local_workspace_app(*, settings: Settings | None = None,
                            task: str | None = Query(default=None),
                            limit: int = Query(default=20, ge=1, le=100),
                            offset: int = Query(default=0, ge=0, le=1_000_000)):
+        validate_public_request_origin(request, request.app.state.settings.environment_profile)
         if task not in {None, "classification", "recommendations"}:
             raise HTTPException(422, {"code": "AI_JOB_LIST_INVALID"})
         try:
@@ -184,6 +190,7 @@ def create_local_workspace_app(*, settings: Settings | None = None,
 
     @application.get("/api/v1/ai/jobs/{job_id}")
     def get_local_ai_job(job_id: str, request: Request):
+        validate_public_request_origin(request, request.app.state.settings.environment_profile)
         try:
             result = ai_service().get_job(job_id)
         except Exception:
@@ -193,7 +200,8 @@ def create_local_workspace_app(*, settings: Settings | None = None,
         return result
 
     @application.post("/api/v1/ai/jobs/{job_id}/resume")
-    def resume_local_ai_job(job_id: str, value: WorkspaceRecommendationInput):
+    def resume_local_ai_job(job_id: str, value: WorkspaceRecommendationInput, request: Request):
+        validate_public_request_origin(request, request.app.state.settings.environment_profile)
         try:
             return ai_service().resume_job(WorkspaceClassificationStore(value), job_id)
         except AIExecutionError as exc:
@@ -204,7 +212,8 @@ def create_local_workspace_app(*, settings: Settings | None = None,
             raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
 
     @application.post("/api/v1/ai/jobs/{job_id}/apply-preview")
-    def apply_local_ai_preview(job_id: str, value: WorkspaceClassificationInput):
+    def apply_local_ai_preview(job_id: str, value: WorkspaceClassificationInput, request: Request):
+        validate_public_request_origin(request, request.app.state.settings.environment_profile)
         try:
             return ai_service().apply_classification_preview(
                 WorkspaceClassificationStore(value), job_id,

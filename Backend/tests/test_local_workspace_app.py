@@ -106,3 +106,17 @@ def test_local_ai_jobs_use_file_checkpoint_and_survive_app_restart(tmp_path):
     assert recovered.status_code == 200
     assert recovered.json()["status"] == "DEFERRED"
     assert recovered.json()["can_resume"] is True
+
+
+def test_local_ai_routes_reject_cross_site_origins_and_proxy_headers(tmp_path):
+    app = create_local_workspace_app(settings=Settings.from_environment({}),
+                                    ai_state_directory=tmp_path / "ai-state")
+    with TestClient(app, base_url="http://localhost") as client:
+        cross_site = client.get("/api/v1/ai/jobs", headers={"Origin": "http://attacker.example"})
+        forwarded = client.get("/api/v1/ai/jobs", headers={"X-Forwarded-Host": "localhost"})
+
+    assert cross_site.status_code == 403
+    assert cross_site.json()["detail"]["code"] == "ORIGIN_NOT_ALLOWED"
+    assert forwarded.status_code == 403
+    assert forwarded.json()["detail"]["code"] == "UNTRUSTED_PROXY_HEADERS"
+    assert not hasattr(app.state, "local_ai_service")
