@@ -1,7 +1,7 @@
 # T03 — Workspace Manager Acceptance (partial checkpoint)
 
-**Status:** `MANUAL_VERIFICATION_PENDING`  
-**Baseline:** T02 checkpoint `e0d80320cd31c09b8c484e9f7c0fa0e219d97964`, tag `roadmap-v3-t02-2026-12-14`.  
+**Status:** `MANUAL_VERIFICATION_PENDING`
+**Baseline:** T02 checkpoint `e0d80320cd31c09b8c484e9f7c0fa0e219d97964`, tag `roadmap-v3-t02-2026-12-14`.
 **Current browser:** Chrome DevTools CDP at port 9223; local app page `http://127.0.0.1:8002/`. No browser automation other than CDP was used.
 
 ## Verified so far
