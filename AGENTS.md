@@ -99,3 +99,17 @@ Update relevant documentation when changing user-visible behavior, a public API,
 For analysis documents, state assumptions, requirements and acceptance criteria, alternatives, data limitations, phase boundaries, risks and open decisions. Cite authoritative sources close to externally sourced claims. Do not assert that a target architecture, cost or delivery date has been approved when it has not.
 
 When finishing an implementation task, report what changed, how it was checked and material limitations. Continue only within the user's requested scope.
+
+## 11. Task execution and handoff
+
+- Follow the assigned Roadmap V3 task only. Do not start the next task, broaden scope, or turn a task into a larger Goal unless explicitly requested.
+- Keep tasks finite, independently reviewable, and tied to explicit acceptance criteria. Defer optional improvements to a backlog rather than expanding the task.
+- If an external dependency or owner action blocks acceptance, record the blocker and missing evidence, do not mark the task PASS, and identify a separate next task that can proceed.
+- Do not repeat a test when its implementation has not changed. Do not run full regression after every file change. A skipped test is never PASS.
+
+## 12. Browser automation policy
+
+- For all TrendScout browser work, use Chrome DevTools Protocol (CDP) only, through `http://127.0.0.1:9223` and its health endpoint `http://127.0.0.1:9223/json/version`.
+- Do not use Computer Use, desktop UI automation, operating-system mouse/keyboard automation, or another browser automation tool as a substitute for CDP.
+- If CDP is unavailable, ask the owner to open Chrome with the required configuration before continuing browser work. Do not open Chrome or run browser tests in documentation-only tasks.
+- Native folder pickers and native permission dialogs require owner action. Continue any remaining browser verification through CDP. Mocked filesystems do not replace native filesystem acceptance.
