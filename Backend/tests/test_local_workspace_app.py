@@ -29,6 +29,7 @@ def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
         home = client.get("/")
         asset = client.get("/modules/workspace-storage.js")
         spa_route = client.get("/keywords")
+        robots = client.get("/robots.txt")
         legacy_api = client.get("/api/v1/collections")
         local_capabilities = client.get("/api/v1/local-workspace/capabilities")
 
@@ -39,6 +40,9 @@ def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
     assert "queryWorkspaceRecords" in asset.text
     assert spa_route.status_code == 200
     assert "TrendScout" in spa_route.text
+    assert robots.status_code == 200
+    assert robots.headers["content-type"].startswith("text/plain")
+    assert robots.text == "User-agent: *\nDisallow: /\n"
     assert legacy_api.status_code == 404
     assert local_capabilities.status_code == 200
     assert local_capabilities.json()["database_dependency"] == "NONE"

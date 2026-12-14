@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 
 from app.api.fetches import validate_public_request_origin
 from app.api.local_workspace_fetch import router as local_workspace_fetch_router
@@ -238,6 +238,10 @@ def create_local_workspace_app(*, settings: Settings | None = None,
     @application.get("/", include_in_schema=False)
     def index():
         return FileResponse(INDEX_FILE)
+
+    @application.get("/robots.txt", include_in_schema=False)
+    def robots():
+        return PlainTextResponse("User-agent: *\nDisallow: /\n")
 
     @application.get("/{requested_path:path}", include_in_schema=False)
     def frontend_file(requested_path: str):
