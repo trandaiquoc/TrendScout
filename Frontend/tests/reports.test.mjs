@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { webcrypto } from 'node:crypto';
 import { createWorkspace, commitWorkspaceRecords } from '../public/modules/workspace-storage.js';
-import { classifyEvidenceDataMode, listWorkspaceRecommendationJobs } from '../public/modules/reports.js';
+import { classifyEvidenceDataMode, isCurrentReportRequest, listWorkspaceRecommendationJobs } from '../public/modules/reports.js';
 import { mergeWorkspaceAIJobProgress } from '../public/modules/workspace-collections.js';
 
 class MemoryFile {
@@ -54,6 +54,12 @@ test('Reports keep LIVE, SYNTHETIC, mixed, and unknown evidence modes distinct',
   assert.equal(classifyEvidenceDataMode([{ data_mode: 'LIVE' }, { data_mode: 'SYNTHETIC' }]), 'MIXED');
   assert.equal(classifyEvidenceDataMode([{ data_mode: 'SYNTHETIC' }, {}]), 'UNKNOWN');
   assert.equal(classifyEvidenceDataMode([]), 'UNKNOWN');
+});
+
+test('Reports discard responses after workspace or view context changes', () => {
+  assert.equal(isCurrentReportRequest(4, 4, 'workspace-a', 'workspace-a'), true);
+  assert.equal(isCurrentReportRequest(4, 5, 'workspace-a', 'workspace-a'), false);
+  assert.equal(isCurrentReportRequest(4, 4, 'workspace-a', 'workspace-b'), false);
 });
 
 test('Reports marks a resumed recommendation job result available from its updated workspace pointer', async () => {

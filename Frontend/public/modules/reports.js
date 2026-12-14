@@ -30,6 +30,10 @@ export function classifyEvidenceDataMode(evidenceScope) {
   return modes.values().next().value;
 }
 
+export function isCurrentReportRequest(requestSequence, activeSequence, requestedWorkspaceId, activeWorkspaceId) {
+  return requestSequence === activeSequence && requestedWorkspaceId === activeWorkspaceId;
+}
+
 export async function listWorkspaceRecommendationJobs(root, workspaceId, { limit = PAGE_SIZE, offset = 0 } = {}) {
   const items = [];
   let after_id = null;
@@ -242,6 +246,8 @@ export function initializeReports() {
 
   async function openReport(jobId) {
     if (!jobId) return;
+    const requestSequence = state.sequence;
+    const requestWorkspaceId = currentWorkspace()?.workspace_id || '';
     const url = new URL(window.location.href);
     url.searchParams.set('job_id', jobId);
     window.history.replaceState(null, '', url);
@@ -257,9 +263,13 @@ export function initializeReports() {
         }
       }
       const job = await getJson(`/api/v1/ai/jobs/${encodeURIComponent(jobId)}`, { locale: getLocale() });
+      const activeWorkspaceId = currentWorkspace()?.workspace_id || '';
+      if (!isCurrentReportRequest(requestSequence, state.sequence, requestWorkspaceId, activeWorkspaceId)) return;
       state.details.set(jobId, job);
       renderDetail(job);
     } catch (error) {
+      const activeWorkspaceId = currentWorkspace()?.workspace_id || '';
+      if (!isCurrentReportRequest(requestSequence, state.sequence, requestWorkspaceId, activeWorkspaceId)) return;
       renderDetail({ job_id: jobId }, error?.message || t('reports.load-error'));
     }
     detail.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -322,6 +332,21 @@ export function initializeReports() {
   }
 
   $('#reports-refresh').addEventListener('click', () => { detail.hidden = true; void load(); });
+  document.addEventListener('trendscout:workspace', () => {
+    state.sequence += 1;
+    state.loading = false;
+    state.items = [];
+    state.offset = 0;
+    state.total = 0;
+    state.workspaceId = '';
+    state.workspaceJobs.clear();
+    state.details.clear();
+    detail.hidden = true;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('job_id');
+    window.history.replaceState(null, '', url);
+    if (window.location.pathname === '/reports') void load();
+  });
   $('#reports-search').addEventListener('input', renderList);
   $('#reports-more').addEventListener('click', () => void load({ append: true }));
   list.addEventListener('click', (event) => {
