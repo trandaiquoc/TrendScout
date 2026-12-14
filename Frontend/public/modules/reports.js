@@ -19,6 +19,17 @@ const time = (value) => {
   return result === '—' ? t('common.unavailable') : result;
 };
 
+export function classifyEvidenceDataMode(evidenceScope) {
+  if (!Array.isArray(evidenceScope) || evidenceScope.length === 0) return 'UNKNOWN';
+  const modes = new Set();
+  for (const item of evidenceScope) {
+    if (!item || !['LIVE', 'SYNTHETIC'].includes(item.data_mode)) return 'UNKNOWN';
+    modes.add(item.data_mode);
+  }
+  if (modes.size > 1) return 'MIXED';
+  return modes.values().next().value;
+}
+
 export async function listWorkspaceRecommendationJobs(root, workspaceId, { limit = PAGE_SIZE, offset = 0 } = {}) {
   const items = [];
   let after_id = null;
@@ -154,6 +165,9 @@ export function initializeReports() {
       .filter(Boolean).join(' · ');
     addText(detail, t('reports.provider'), attribution || t('reports.provider-unavailable'));
     const lineage = job.lineage || {};
+    const dataMode = classifyEvidenceDataMode(job.report_result?.evidence_scope);
+    detail.append(element('p', `${t('reports.data-mode-label')}: ${t(`reports.data-mode-${dataMode.toLocaleLowerCase()}`)}`,
+      'notice notice--info'));
     addText(detail, t('reports.prompt-version'), lineage.prompt_version || '');
     addText(detail, t('reports.policy-version'), lineage.transfer_policy_version || lineage.policy_version || '');
     if (job.result_expires_at) addText(detail, t('reports.expires'), time(job.result_expires_at));

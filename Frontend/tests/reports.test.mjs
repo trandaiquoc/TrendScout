@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { webcrypto } from 'node:crypto';
 import { createWorkspace, commitWorkspaceRecords } from '../public/modules/workspace-storage.js';
-import { listWorkspaceRecommendationJobs } from '../public/modules/reports.js';
+import { classifyEvidenceDataMode, listWorkspaceRecommendationJobs } from '../public/modules/reports.js';
 
 class MemoryFile {
   constructor() { this.kind = 'file'; this.value = ''; }
@@ -45,4 +45,12 @@ test('Reports lists recommendation jobs scoped to the active workspace in newest
   assert.deepEqual(page.items.map(item => item.job_id), ['job-new']);
   assert.equal(page.items[0].recommendation_count, 2);
   assert.deepEqual(page.pointers.map(item => item.id), ['job-new', 'job-old']);
+});
+
+test('Reports keep LIVE, SYNTHETIC, mixed, and unknown evidence modes distinct', () => {
+  assert.equal(classifyEvidenceDataMode([{ data_mode: 'LIVE' }]), 'LIVE');
+  assert.equal(classifyEvidenceDataMode([{ data_mode: 'SYNTHETIC' }]), 'SYNTHETIC');
+  assert.equal(classifyEvidenceDataMode([{ data_mode: 'LIVE' }, { data_mode: 'SYNTHETIC' }]), 'MIXED');
+  assert.equal(classifyEvidenceDataMode([{ data_mode: 'SYNTHETIC' }, {}]), 'UNKNOWN');
+  assert.equal(classifyEvidenceDataMode([]), 'UNKNOWN');
 });
