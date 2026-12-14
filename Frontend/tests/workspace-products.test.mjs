@@ -68,6 +68,18 @@ test('workspace Product Idea creation saves an AI recommendation idempotently', 
   assert.equal(saved.items[0].source_ref, 'job-recommendation-1:0');
 });
 
+test('concurrent saves for one recommendation produce one workspace Product Idea', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const input = { recommendation: { product_name: 'Packable tote', product_category: 'Bags' },
+    lineage: { input_digest: 'b'.repeat(64) }, source_job_id: 'job-concurrent-save', recommendation_index: 0 };
+
+  const results = await Promise.all(Array.from({ length: 4 }, () => saveWorkspaceProductRecommendation(root, input)));
+  const saved = await queryWorkspaceRecords(root, { type: 'product_idea' });
+
+  assert.equal(saved.total, 1);
+  assert.equal(new Set(results.map(item => item.id)).size, 1);
+});
+
 test('workspace allows an owner-authored Product Idea without AI lineage or evidence', async () => {
   const root = new MemoryDirectory(); await createWorkspace(root);
   const created = await createWorkspaceProductIdea(root, {

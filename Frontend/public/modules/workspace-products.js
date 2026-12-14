@@ -70,6 +70,7 @@ export async function saveWorkspaceProductRecommendation(root, {
       || typeof recommendation.product_category !== 'string' || !recommendation.product_category.trim()
       || recommendation.product_category.length > 120
       || typeof source_job_id !== 'string' || !source_job_id
+      || source_job_id.length > 128
       || !Number.isInteger(recommendation_index) || recommendation_index < 0) {
     throw new WorkspaceError('WORKSPACE_PRODUCT_IDEA_INVALID');
   }
@@ -78,9 +79,12 @@ export async function saveWorkspaceProductRecommendation(root, {
   const existing = ideas.find(item => item.source_ref === source_ref);
   if (existing) return displayIdea(existing);
   if (ideas.length >= MAX_RECORDS) throw new WorkspaceError('WORKSPACE_QUERY_LIMIT');
+  if (!globalThis.crypto?.subtle?.digest) throw new WorkspaceError('CRYPTO_UNAVAILABLE');
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(source_ref));
+  const id = `recommendation-${[...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('').slice(0, 40)}`;
   const now = new Date().toISOString();
   const record = {
-    type: 'product_idea', id: crypto.randomUUID().replaceAll('-', ''), source_ref,
+    type: 'product_idea', id, source_ref,
     recommendation, lineage: lineage && typeof lineage === 'object' && !Array.isArray(lineage) ? lineage : {},
     user_edits: {}, status: 'SAVED', is_favorite: false,
     created_at: now, updated_at: now,
