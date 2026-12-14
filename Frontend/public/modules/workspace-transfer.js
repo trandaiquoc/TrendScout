@@ -419,7 +419,12 @@ export async function importWorkspaceRecords(root, parsed, {
   let imported_count = 0;
   let last_generation_id = null;
   for (let index = 0; index < chunks.length; index += 1) {
-    const operationDigest = await cryptoImpl.subtle.digest('SHA-256', new TextEncoder().encode(`${parsed.file_sha256}:${index}`));
+    // Derive the operation ID from stable record identities, not the chunk's
+    // current position. A retry omits already committed records, so positional
+    // IDs can otherwise collide with the successful prefix after a partial import.
+    const chunkIdentity = chunks[index].map(record => [record.type, record.id]);
+    const operationDigest = await cryptoImpl.subtle.digest('SHA-256',
+      new TextEncoder().encode(`${parsed.file_sha256}:${stableJson(chunkIdentity)}`));
     const operation_id = [...new Uint8Array(operationDigest)].slice(0, 16)
       .map(byte => byte.toString(16).padStart(2, '0')).join('');
     let result;

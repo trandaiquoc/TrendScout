@@ -109,6 +109,38 @@ test('ZIP backup restores records into a new workspace and repeat restore stays 
   assert.equal((await importWorkspaceRecords(target, parsed, options)).status, 'ALREADY_PRESENT');
 });
 
+test('partial import resumes after a later chunk fails without reusing an earlier operation ID', async () => {
+  const target = new MemoryDirectory();
+  await createWorkspace(target, options);
+  const records = Array.from({ length: 501 }, (_, index) => ({
+    type: 'keyword', id: `resume-${String(index).padStart(3, '0')}`, value: index,
+  }));
+  const parsed = await parseWorkspaceImport(makeFile('large.json', JSON.stringify(records)), { cryptoImpl });
+  const commits = await target.getDirectoryHandle('commits');
+  const originalGetFileHandle = commits.getFileHandle.bind(commits);
+  let createCount = 0;
+  commits.getFileHandle = async (name, options_) => {
+    if (options_?.create && ++createCount === 2) {
+      throw Object.assign(new Error('simulated interruption in chunk two'), { name: 'NotAllowedError' });
+    }
+    return originalGetFileHandle(name, options_);
+  };
+  await assert.rejects(importWorkspaceRecords(target, parsed, options), error => {
+    assert.equal(error.import_report.status, 'PARTIAL_FAILURE');
+    assert.equal(error.import_report.imported_count, 500);
+    assert.equal(error.import_report.failed_chunk, 1);
+    return true;
+  });
+  commits.getFileHandle = originalGetFileHandle;
+
+  const resumed = await importWorkspaceRecords(target, parsed, options);
+  assert.equal(resumed.status, 'IMPORTED');
+  assert.equal(resumed.imported_count, 1);
+  const page = await queryWorkspaceRecords(target, { type: 'keyword', limit: 1000, cryptoImpl });
+  assert.equal(page.total, 501);
+  assert.equal(page.items[500].id, 'resume-500');
+});
+
 test('ZIP rejects traversal paths and content with a bad CRC', async () => {
   const source = new MemoryDirectory();
   await createWorkspace(source, options);
