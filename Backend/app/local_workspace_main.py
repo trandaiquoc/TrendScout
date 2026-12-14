@@ -18,7 +18,12 @@ from app.api.fetches import validate_public_request_origin
 from app.api.local_workspace_fetch import router as local_workspace_fetch_router
 from app.api.stateless import router as stateless_router
 from app.settings import Settings
-from app.sources.catalog import GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID
+from app.sources.catalog import (
+    GOOGLE_SOURCE_ID,
+    MANUAL_IMPORT_SOURCE_CAPABILITIES,
+    SOURCE_CAPABILITIES,
+    WIKIMEDIA_SOURCE_ID,
+)
 
 PUBLIC_DIRECTORY = Path(__file__).resolve().parents[2] / "Frontend" / "public"
 INDEX_FILE = PUBLIC_DIRECTORY / "index.html"
@@ -126,6 +131,74 @@ def create_local_workspace_app(*, settings: Settings | None = None,
     application.state.local_ai_provider = ai_provider
     application.include_router(stateless_router, prefix="/api/v1")
     application.include_router(local_workspace_fetch_router, prefix="/api/v1")
+
+    @application.get("/api/v1/capabilities")
+    def local_source_capabilities(request: Request):
+        validate_public_request_origin(request, request.app.state.settings.environment_profile)
+
+        def source_descriptor(source):
+            category = (
+                "relative_search_interest" if source.source_id == GOOGLE_SOURCE_ID
+                else "pageviews" if source.source_id == WIKIMEDIA_SOURCE_ID
+                else "manual_import"
+            )
+            return {
+                "source_id": source.source_id,
+                "display_name": source.display_name,
+                "icon": source.icon,
+                "provider_id": source.provider_id,
+                "category": category,
+                "documentation_url": None,
+                "quota": {"status": "UNKNOWN", "remaining": None, "total": None, "reset_at": None},
+                "adapter_status": source.adapter_status,
+                "approval_status": source.approval_status,
+                "configuration_status": source.configuration_status,
+                "live_verification_status": source.live_verification_status,
+                "local_live_verification_status": "NOT_VERIFIED",
+                "production_readiness": source.production_readiness,
+                "operational_readiness": "BLOCKED",
+                "operational_readiness_reason": "LOCAL_WORKSPACE_FETCH_DISABLED",
+                "enabled_for_current_operation": False,
+                "supported_data_modes": list(source.supported_data_modes),
+                "query_based": source.query_based,
+                "metric": {
+                    "name": source.metric_name,
+                    "unit": source.metric_unit,
+                    "meaning": source.metric_description,
+                },
+                "market_scope": source.market,
+                "language_scope": source.language,
+                "known_limitations": list(source.known_limitations),
+                "last_saved_fetch": None,
+            }
+
+        return {
+            "contract_version": "1.0",
+            "environment_mode": request.app.state.settings.environment_profile,
+            "read_only": False,
+            "authentication_required": False,
+            "public_fetch_supported": False,
+            "source_selection_supported": False,
+            "google_workflow": {
+                "trends_discovery": "NOT_CONFIGURED",
+                "rss_discovery": "NOT_CONFIGURED",
+                "live_verified": False,
+            },
+            "refresh_schedule": None,
+            "public_fetch_enabled": False,
+            "fetch_enabled": False,
+            "cache_only_enabled": False,
+            "cache_only_source_ids": [],
+            "fetch_block_reason": "LOCAL_WORKSPACE_FETCH_DISABLED",
+            "allowed_operations": {"fetch": False},
+            "data_mode": None,
+            "local_live_demo": False,
+            "vercel_shared_live": False,
+            "sources": [source_descriptor(item) for item in SOURCE_CAPABILITIES],
+            "manual_import_sources": [
+                source_descriptor(item) for item in MANUAL_IMPORT_SOURCE_CAPABILITIES
+            ],
+        }
 
     def ai_service():
         service = getattr(application.state, "local_ai_service", None)

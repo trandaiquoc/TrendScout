@@ -30,6 +30,7 @@ def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
         asset = client.get("/modules/workspace-storage.js")
         spa_route = client.get("/keywords")
         robots = client.get("/robots.txt")
+        source_capabilities = client.get("/api/v1/capabilities")
         legacy_api = client.get("/api/v1/collections")
         local_capabilities = client.get("/api/v1/local-workspace/capabilities")
 
@@ -48,6 +49,18 @@ def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
     assert robots.status_code == 200
     assert robots.headers["content-type"].startswith("text/plain")
     assert robots.text == "User-agent: *\nDisallow: /\n"
+    assert source_capabilities.status_code == 200
+    assert source_capabilities.headers["cache-control"] == "no-store"
+    assert source_capabilities.json()["fetch_enabled"] is False
+    assert source_capabilities.json()["data_mode"] is None
+    assert all(not source["enabled_for_current_operation"]
+               for source in source_capabilities.json()["sources"])
+    wikimedia = next(source for source in source_capabilities.json()["sources"]
+                     if source["source_id"] == "wikimedia_pageviews_top_per_country")
+    assert wikimedia["local_live_verification_status"] == "NOT_VERIFIED"
+    assert {source["source_id"] for source in source_capabilities.json()["manual_import_sources"]} >= {
+        "google_trends_youtube_search",
+    }
     assert legacy_api.status_code == 404
     assert local_capabilities.status_code == 200
     assert local_capabilities.headers["cache-control"] == "no-store"
@@ -125,11 +138,16 @@ def test_local_ai_routes_reject_cross_site_origins_and_proxy_headers(tmp_path):
                                     ai_state_directory=tmp_path / "ai-state")
     with TestClient(app, base_url="http://localhost") as client:
         cross_site = client.get("/api/v1/ai/jobs", headers={"Origin": "http://attacker.example"})
+        cross_site_capabilities = client.get(
+            "/api/v1/capabilities", headers={"Origin": "http://attacker.example"},
+        )
         forwarded = client.get("/api/v1/ai/jobs", headers={"X-Forwarded-Host": "localhost"})
 
     assert cross_site.status_code == 403
     assert cross_site.json()["detail"]["code"] == "ORIGIN_NOT_ALLOWED"
     assert cross_site.headers["cache-control"] == "no-store"
+    assert cross_site_capabilities.status_code == 403
+    assert cross_site_capabilities.json()["detail"]["code"] == "ORIGIN_NOT_ALLOWED"
     assert forwarded.status_code == 403
     assert forwarded.json()["detail"]["code"] == "UNTRUSTED_PROXY_HEADERS"
     assert forwarded.headers["cache-control"] == "no-store"
