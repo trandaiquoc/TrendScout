@@ -35,6 +35,7 @@ export async function summarizeWorkspace(root) {
     sourceCounts.set(source, (sourceCounts.get(source) || 0) + 1);
   }
   const observationsBySource = new Map();
+  const latestCollectedAtBySource = new Map();
   for (const observation of sourceObservations) {
     if (typeof observation.source_id !== 'string' || !observation.source_id.trim()) continue;
     const current = observationsBySource.get(observation.source_id) || {
@@ -46,9 +47,13 @@ export async function summarizeWorkspace(root) {
         && (!current.latest_observation_date || observation.observation_date > current.latest_observation_date)) {
       current.latest_observation_date = observation.observation_date;
     }
-    if (typeof observation.collected_at === 'string'
-        && (!current.latest_collected_at || observation.collected_at > current.latest_collected_at)) {
+    const collectedAt = typeof observation.collected_at === 'string'
+      ? Date.parse(observation.collected_at) : Number.NaN;
+    if (Number.isFinite(collectedAt)
+        && (!latestCollectedAtBySource.has(observation.source_id)
+          || collectedAt > latestCollectedAtBySource.get(observation.source_id))) {
       current.latest_collected_at = observation.collected_at;
+      latestCollectedAtBySource.set(observation.source_id, collectedAt);
     }
     if (typeof observation.data_mode === 'string' && !current.data_modes.includes(observation.data_mode)) {
       current.data_modes.push(observation.data_mode);

@@ -50,7 +50,9 @@ test('workspace dashboard summarizes saved records without treating source metri
       { type: 'fetch_run', id: 'fetch-a', fetch_id: 'fetch-a', status: 'COMPLETED',
         run_at: '2026-12-03T00:00:00Z', received_record_count: 2 },
       { type: 'source_observation', id: 'obs-a', source_id: 'wikimedia_pageviews_top_per_country',
-        observation_date: '2026-12-02', collected_at: '2026-12-03T00:00:00Z', data_mode: 'LIVE' },
+        observation_date: '2026-12-02', collected_at: '2026-12-03T02:00:00+02:00', data_mode: 'LIVE' },
+      { type: 'source_observation', id: 'obs-b', source_id: 'wikimedia_pageviews_top_per_country',
+        observation_date: '2026-12-02', collected_at: '2026-12-03T00:30:00Z', data_mode: 'LIVE' },
     ],
   });
 
@@ -66,10 +68,10 @@ test('workspace dashboard summarizes saved records without treating source metri
   assert.equal(summary.classification_job_count, 1);
   assert.equal(summary.fetch_run_count, 1);
   assert.equal(summary.latest_fetch.fetch_id, 'fetch-a');
-  assert.equal(summary.source_observation_count, 1);
+  assert.equal(summary.source_observation_count, 2);
   assert.deepEqual(summary.source_observation_counts, [{
-    source_id: 'wikimedia_pageviews_top_per_country', records: 1,
-    latest_observation_date: '2026-12-02', latest_collected_at: '2026-12-03T00:00:00Z',
+    source_id: 'wikimedia_pageviews_top_per_country', records: 2,
+    latest_observation_date: '2026-12-02', latest_collected_at: '2026-12-03T00:30:00Z',
     data_modes: ['LIVE'],
   }]);
   assert.deepEqual(summary.source_counts, [
