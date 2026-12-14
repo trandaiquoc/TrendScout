@@ -89,14 +89,15 @@ async function classificationFingerprint(body) {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function loadWorkspaceAIContext(workspace, state) {
-  if (state.ai_context_workspace_id === workspace.workspace_id) return;
+export async function loadWorkspaceAIContext(workspace, state) {
+  // Fetch and Algorithm v5 can add evidence while Collections remains mounted.
+  // Re-read immediately before each AI request so the provider gets the latest
+  // committed workspace context instead of a session-start snapshot.
   const [algorithmResults, sourceObservations] = await Promise.all([
     allRecords(workspace.root, 'algorithm_result'), allRecords(workspace.root, 'source_observation'),
   ]);
   state.algorithm_results = algorithmResults;
   state.source_observations = sourceObservations;
-  state.ai_context_workspace_id = workspace.workspace_id;
 }
 
 export async function readWorkspaceCollections(root) {
@@ -402,7 +403,7 @@ export async function deleteWorkspaceCollection(root, id) {
 }
 
 export function initializeWorkspaceCollections(rootElement, getWorkspace) {
-  const state = { collections: [], memberships: [], keywords: [], ai_jobs: [], proposals: [], top_hot_reports: [], algorithm_results: [], source_observations: [], ai_context_workspace_id: '', selectedId: '', query: '', page: 0, sequence: 0 };
+  const state = { collections: [], memberships: [], keywords: [], ai_jobs: [], proposals: [], top_hot_reports: [], algorithm_results: [], source_observations: [], selectedId: '', query: '', page: 0, sequence: 0 };
   const root = rootElement || $('#workbench-root');
 
   async function refresh() {

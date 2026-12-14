@@ -10,6 +10,7 @@ import {
   deleteWorkspaceCollection,
   generateWorkspaceCollectionTopHot,
   importWorkspaceCollection,
+  loadWorkspaceAIContext,
   readWorkspaceCollections,
   setWorkspaceMembership,
   setWorkspaceMemberships,
@@ -48,6 +49,25 @@ test('AI job resume stays available only for resumable result states', () => {
   for (const status of ['COMPLETED', 'FAILED', 'CANCELLED', 'UNKNOWN']) {
     assert.equal(canResumeWorkspaceAIJob(status), false, status);
   }
+});
+
+test('AI context refresh includes observations and v5 results committed after the initial load', async () => {
+  const root = new MemoryDirectory();
+  const workspace = await createWorkspace(root);
+  const state = { algorithm_results: [], source_observations: [] };
+  await loadWorkspaceAIContext(workspace, state);
+  assert.deepEqual(state.algorithm_results, []);
+  assert.deepEqual(state.source_observations, []);
+
+  await commitWorkspaceRecords(root, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
+    { type: 'algorithm_result', id: 'v5-result-latest', source_id: 'wikimedia_pageviews_top_per_country',
+      keyword: 'garden hose', algorithm_version: 'v5', input_sha256: 'a'.repeat(64) },
+    { type: 'source_observation', id: 'observation-latest', keyword_id: 'keyword-garden', value: 450 },
+  ] });
+  await loadWorkspaceAIContext(workspace, state);
+
+  assert.deepEqual(state.algorithm_results.map(item => item.id), ['v5-result-latest']);
+  assert.deepEqual(state.source_observations.map(item => item.id), ['observation-latest']);
 });
 
 test('workspace Collections create, update, link keywords, and delete without removing source keywords', async () => {
