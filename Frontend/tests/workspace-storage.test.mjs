@@ -117,6 +117,23 @@ test('workspace rejects credential-like fields instead of serializing secrets', 
   assert.equal((await openWorkspace(root, { cryptoImpl })).generation_id, null);
 });
 
+test('invalid later record rejects the whole batch before creating record files', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  await assert.rejects(commitWorkspaceRecords(root, {
+    puts: [
+      { type: 'keyword', id: 'valid-first', value: 'would have become an orphan' },
+      { type: 'config', id: 'invalid-second', provider: { refresh_token: 'never-store-this' } },
+    ],
+    operation_id: 'f'.repeat(32), ...lockOptions, cryptoImpl,
+  }), error => error.code === 'CREDENTIAL_FIELD_FORBIDDEN');
+  const records = await root.getDirectoryHandle('records');
+  assert.deepEqual([...records.entriesMap.keys()], []);
+  const opened = await openWorkspace(root, { cryptoImpl });
+  assert.equal(opened.generation_id, null);
+  assert.deepEqual(opened.recovery.uncommitted_generations, []);
+});
+
 test('workspace rejects invalid dates and non-JSON numeric values', async () => {
   const root = new MemoryDirectory();
   await createWorkspace(root, { cryptoImpl, ...lockOptions });

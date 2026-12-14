@@ -463,11 +463,13 @@ export async function commitWorkspaceRecords(root, { puts = [], deletes = [], op
       if (identities.has(key)) throw new WorkspaceError('CONFLICTING_RECORD_OPERATIONS');
       identities.add(key);
     }
+    // Validate the entire batch before the first file write. A later invalid record must not
+    // leave earlier valid records as orphan files in an otherwise uncommitted workspace.
+    const validatedPuts = puts.map(validRecord);
     const generationId = cryptoImpl.randomUUID().replaceAll('-', '');
     const operations = [];
     const nextVisible = new Map(visible);
-    for (const value of puts) {
-      const { record, partitionDate, encoded } = validRecord(value);
+    for (const { record, partitionDate, encoded } of validatedPuts) {
       const hash = await sha256(encoded, cryptoImpl);
       const typeDir = await state.layout.records.getDirectoryHandle(record.type, { create: true });
       const dateDir = await typeDir.getDirectoryHandle(partitionDate, { create: true });
