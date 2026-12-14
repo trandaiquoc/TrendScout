@@ -147,6 +147,11 @@ class CollectionBodySizeLimit:
     """Bound JSON request bytes before FastAPI parses user-owned Collection inputs."""
 
     maximum_bytes = 32 * 1024
+    workspace_ai_context_bytes = 1_048_576
+    workspace_ai_context_routes = {
+        "/api/v1/ai/classifications/reclassify",
+        "/api/v1/ai/recommendations",
+    }
 
     def __init__(self, app):
         self.app = app
@@ -157,14 +162,16 @@ class CollectionBodySizeLimit:
                 or not (path.startswith("/api/v1/collections") or path.startswith("/api/v1/ai/"))):
             await self.app(scope, receive, send)
             return
+        maximum_bytes = (self.workspace_ai_context_bytes
+                         if path in self.workspace_ai_context_routes else self.maximum_bytes)
         content_length = None
         for key, value in scope.get("headers", []):
             if key.lower() == b"content-length":
                 try:
                     content_length = int(value)
                 except ValueError:
-                    content_length = self.maximum_bytes + 1
-        if content_length is not None and content_length > self.maximum_bytes:
+                    content_length = maximum_bytes + 1
+        if content_length is not None and content_length > maximum_bytes:
             await JSONResponse({"detail": {"code": "REQUEST_TOO_LARGE"}}, status_code=413)(scope, receive, send)
             return
         messages, size = [], 0
@@ -173,7 +180,7 @@ class CollectionBodySizeLimit:
             if message["type"] != "http.request":
                 break
             size += len(message.get("body", b""))
-            if size > self.maximum_bytes:
+            if size > maximum_bytes:
                 await JSONResponse({"detail": {"code": "REQUEST_TOO_LARGE"}}, status_code=413)(scope, receive, send)
                 return
             messages.append(message)

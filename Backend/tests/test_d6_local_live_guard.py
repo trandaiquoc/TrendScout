@@ -1,13 +1,13 @@
 import unittest
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from app.local_live_guard import LocalLiveGuard
 
 
 class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
-    async def request(self, *, peer="127.0.0.1", url="http://localhost/", headers=None, method="GET"):
+    async def request(self, *, peer="127.0.0.1", url="http://localhost/", headers=None, method="GET", content=None):
         app = FastAPI()
 
         @app.get("/api/v1/capabilities")
@@ -75,8 +75,12 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
             return {"items": []}
 
         @app.post("/api/v1/ai/classifications/reclassify")
-        async def ai_reclassify():
-            return {"ok": True}
+        async def ai_reclassify(request: Request):
+            return {"bytes": len(await request.body())}
+
+        @app.post("/api/v1/ai/recommendations")
+        async def ai_recommendations(request: Request):
+            return {"bytes": len(await request.body())}
 
         @app.post("/api/v1/ai/classifications/previews/{preview_job_id}/apply")
         async def apply_classification_preview(preview_job_id: str):
@@ -104,7 +108,28 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
 
         transport = httpx.ASGITransport(app=LocalLiveGuard(app), client=(peer, 1234))
         async with httpx.AsyncClient(transport=transport, base_url=url) as client:
-            return await client.request(method, url, headers=headers)
+            return await client.request(method, url, headers=headers, content=content)
+
+    async def test_workspace_ai_context_uses_declared_one_mebibyte_limit(self):
+        payload = b'{"context":"' + b'x' * (64 * 1024) + b'"}'
+        for path in ("/api/v1/ai/classifications/reclassify", "/api/v1/ai/recommendations"):
+            with self.subTest(path=path):
+                response = await self.request(
+                    url="http://localhost" + path,
+                    headers={"Content-Type": "application/json"}, method="POST", content=payload,
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["bytes"], len(payload))
+
+    async def test_other_ai_and_collection_requests_keep_the_32_kib_limit(self):
+        payload = b'{"context":"' + b'x' * (64 * 1024) + b'"}'
+        for path in ("/api/v1/ai/product-ideas", "/api/v1/collections/bulk"):
+            with self.subTest(path=path):
+                response = await self.request(
+                    url="http://localhost" + path,
+                    headers={"Content-Type": "application/json"}, method="POST", content=payload,
+                )
+                self.assertEqual(response.status_code, 413)
 
     async def test_loopback_and_same_origin_allowed(self):
         response = await self.request(
