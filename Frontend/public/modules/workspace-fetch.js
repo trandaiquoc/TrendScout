@@ -193,6 +193,8 @@ export async function persistWorkspaceFetchResult(root, result, fetchId, started
   if (!TERMINAL.has(String(result.status || '').toUpperCase())
       || !['LIVE', 'SYNTHETIC'].includes(result.data_mode)
       || !Array.isArray(sources)
+      || new Set(sources.filter(source => source && typeof source === 'object')
+        .map(source => source.source_id)).size !== sources.length
       || sources.some(source => !source || typeof source !== 'object' || Array.isArray(source)
         || !SOURCES.has(source.source_id) || typeof source.status !== 'string'
         || (source.records !== undefined && !Array.isArray(source.records))

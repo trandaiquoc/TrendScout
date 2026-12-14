@@ -177,3 +177,16 @@ test('workspace Fetch rejects a missing response with a typed workspace error', 
     error => error instanceof WorkspaceError && error.code === 'WORKSPACE_FETCH_RESPONSE_INVALID',
   );
 });
+
+test('workspace Fetch rejects duplicate source IDs before writing a run or snapshot', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const result = syntheticFetchResult();
+  result.sources[1].source_id = result.sources[0].source_id;
+
+  await assert.rejects(
+    persistWorkspaceFetchResult(root, result, 'c'.repeat(32), '2026-12-11T00:00:00Z'),
+    error => error instanceof WorkspaceError && error.code === 'WORKSPACE_FETCH_RESPONSE_INVALID',
+  );
+  assert.equal((await queryWorkspaceRecords(root, { type: 'fetch_run' })).total, 0);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'source_snapshot' })).total, 0);
+});
