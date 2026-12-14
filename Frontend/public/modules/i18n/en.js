@@ -58,6 +58,8 @@ export const en = {
   'workspace.collections.proposals-empty': 'No collection proposals need review.',
   'workspace.collections.proposal-accept': 'Accept proposal',
   'workspace.collections.proposal-accepted': 'Proposal accepted and saved to the workspace.',
+  'workspace.collections.proposal-reject': 'Dismiss proposal',
+  'workspace.collections.proposal-rejected': 'Proposal dismissed and saved to the workspace.',
   'workspace.collections.name': 'Collection name',
   'workspace.collections.description-field': 'Description',
   'workspace.collections.create': 'Create Collection',

@@ -389,6 +389,17 @@ export async function acceptWorkspaceCollectionProposal(root, proposalId) {
   return { collection, proposal: updatedProposal, committed };
 }
 
+export async function rejectWorkspaceCollectionProposal(root, proposalId) {
+  const proposals = await allRecords(root, 'collection_proposal');
+  const proposal = proposals.find(item => item.id === proposalId);
+  if (!proposal || proposal.status !== 'PENDING_OWNER_REVIEW') {
+    throw new WorkspaceError('COLLECTION_PROPOSAL_NOT_FOUND');
+  }
+  const rejected = { ...proposal, status: 'REJECTED', rejected_at: new Date().toISOString() };
+  const committed = await write(root, { puts: [rejected] });
+  return { proposal: rejected, committed };
+}
+
 export async function deleteWorkspaceCollection(root, id) {
   const { collections, memberships } = await readWorkspaceCollections(root);
   if (!collections.some(item => item.id === id)) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
@@ -834,7 +845,18 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
         } catch (error) { status.textContent = workspaceErrorMessage(error); }
         finally { accept.disabled = false; }
       });
-      item.append(accept); proposalsList.append(item);
+      const reject = node('button', label('workspace.collections.proposal-reject', 'Dismiss proposal'), 'button button-secondary');
+      reject.type = 'button';
+      reject.addEventListener('click', async () => {
+        reject.disabled = true;
+        try {
+          await rejectWorkspaceCollectionProposal(getWorkspace().root, proposal.id);
+          status.textContent = label('workspace.collections.proposal-rejected', 'Proposal dismissed and saved to the workspace.');
+          await refresh();
+        } catch (error) { status.textContent = workspaceErrorMessage(error); }
+        finally { reject.disabled = false; }
+      });
+      item.append(accept, reject); proposalsList.append(item);
     }
     proposalsSection.append(proposalsList);
     root.append(heading, description, status, form, importPanel, collectionSelect, collectionActions,

@@ -55,6 +55,8 @@ export const vi = {
   'workspace.collections.proposals-empty': 'Không có đề xuất bộ sưu tập cần duyệt.',
   'workspace.collections.proposal-accept': 'Chấp nhận đề xuất',
   'workspace.collections.proposal-accepted': 'Đã chấp nhận đề xuất và lưu vào workspace.',
+  'workspace.collections.proposal-reject': 'Bỏ qua đề xuất',
+  'workspace.collections.proposal-rejected': 'Đã bỏ qua đề xuất và lưu vào workspace.',
   'workspace.collections.name': 'Tên bộ sưu tập',
   'workspace.collections.description-field': 'Mô tả',
   'workspace.collections.create': 'Tạo bộ sưu tập',

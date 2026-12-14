@@ -11,6 +11,7 @@ import {
   generateWorkspaceCollectionTopHot,
   importWorkspaceCollection,
   loadWorkspaceAIContext,
+  rejectWorkspaceCollectionProposal,
   readWorkspaceCollections,
   setWorkspaceMembership,
   setWorkspaceMemberships,
@@ -120,6 +121,23 @@ test('accepting an AI collection proposal saves the collection and pinned member
   assert.equal(state.memberships.length, 2);
   assert.ok(state.memberships.every(item => item.origin === 'USER' && item.pinned === true));
   assert.equal(state.proposals[0].status, 'ACCEPTED');
+});
+
+test('rejecting a Collection proposal is saved and does not create a Collection', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  await commitWorkspaceRecords(root, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
+    { type: 'collection_proposal', id: 'proposal-dismissed', status: 'PENDING_OWNER_REVIEW',
+      name: 'Suggested outdoor lights', support_ids: ['keyword-one', 'keyword-two'] },
+  ] });
+
+  const result = await rejectWorkspaceCollectionProposal(root, 'proposal-dismissed');
+  const state = await readWorkspaceCollections(root);
+
+  assert.equal(result.committed.readback_verified, true);
+  assert.equal(state.proposals[0].status, 'REJECTED');
+  assert.equal(state.collections.length, 0);
+  await assert.rejects(rejectWorkspaceCollectionProposal(root, 'proposal-dismissed'),
+    error => error.code === 'COLLECTION_PROPOSAL_NOT_FOUND');
 });
 
 test('AI apply reconciles only unpinned AI memberships and saves reviewable proposals', async () => {
