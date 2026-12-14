@@ -1,4 +1,4 @@
-import { createWorkspace, openWorkspace, pickWorkspaceDirectory, workspaceCapabilities } from './workspace-storage.js';
+import { createWorkspace, openWorkspace, pickWorkspaceDirectory, requestWorkspacePermission, workspaceCapabilities } from './workspace-storage.js';
 import { exportWorkspaceRecords, importWorkspaceRecords, parseWorkspaceImport } from './workspace-transfer.js';
 import { replayWorkspaceV5 } from './workspace-v5.js';
 import { fetchSourcesIntoWorkspace } from './workspace-fetch.js';
@@ -7,6 +7,7 @@ import { requestJson } from './api.js';
 import { getLocale, t } from './i18n.js';
 
 let activeWorkspace = null;
+let suspendedWorkspace = null;
 let workspaceFetchAvailable = false;
 
 function render(status, error = false) {
@@ -18,12 +19,14 @@ function render(status, error = false) {
   const youtubeScope = document.querySelector('#workspace-youtube-scope');
   const v5Fields = document.querySelector('#workspace-v5-fields');
   const fetchButton = document.querySelector('#workspace-fetch-wikimedia');
+  const permissionButton = document.querySelector('#workspace-permission-regrant');
   if (importButton) importButton.disabled = !hasWorkspace;
   if (exportButton) exportButton.disabled = !hasWorkspace;
   if (youtubeScope) youtubeScope.disabled = !hasWorkspace;
   if (v5Fields) v5Fields.disabled = !hasWorkspace || activeWorkspace.recovery.invalid_generations.length > 0;
   if (fetchButton) fetchButton.disabled = !hasWorkspace || !workspaceFetchAvailable
     || activeWorkspace.recovery.invalid_generations.length > 0;
+  if (permissionButton) permissionButton.hidden = !suspendedWorkspace;
   node.textContent = status;
   node.classList.toggle('workspace-status--error', error);
   document.dispatchEvent(new CustomEvent('trendscout:workspace', {
@@ -94,6 +97,7 @@ export function initializeWorkspaceManager() {
       const root = await pickWorkspaceDirectory({ mode: 'readwrite' });
       const workspace = await createWorkspace(root);
       activeWorkspace = workspace;
+      suspendedWorkspace = null;
       renderCurrent();
     } catch (error) {
       render(localizedError(error), true);
@@ -108,11 +112,28 @@ export function initializeWorkspaceManager() {
       const root = await pickWorkspaceDirectory({ mode: 'readwrite' });
       const workspace = await openWorkspace(root);
       activeWorkspace = workspace;
+      suspendedWorkspace = null;
       renderCurrent();
     } catch (error) {
       render(localizedError(error), true);
     } finally {
       openButton.disabled = false;
+    }
+  });
+
+  document.querySelector('#workspace-permission-regrant')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    if (!suspendedWorkspace) return;
+    button.disabled = true;
+    try {
+      await requestWorkspacePermission(suspendedWorkspace.root, 'readwrite');
+      activeWorkspace = await openWorkspace(suspendedWorkspace.root);
+      suspendedWorkspace = null;
+      renderCurrent();
+    } catch (error) {
+      render(localizedError(error), true);
+    } finally {
+      button.disabled = !suspendedWorkspace;
     }
   });
 
@@ -233,8 +254,15 @@ export function initializeWorkspaceManager() {
   document.addEventListener('trendscout:locale', renderCurrent);
   window.addEventListener('focus', async () => {
     if (!activeWorkspace) return;
-    const permission = await activeWorkspace.root.queryPermission?.({ mode: 'readwrite' });
-    if (permission && permission !== 'granted') {
+    try {
+      const permission = await activeWorkspace.root.queryPermission?.({ mode: 'readwrite' });
+      if (permission && permission !== 'granted') {
+        suspendedWorkspace = activeWorkspace;
+        activeWorkspace = null;
+        render(t('workspace.permission-revoked'), true);
+      }
+    } catch (_) {
+      suspendedWorkspace = activeWorkspace;
       activeWorkspace = null;
       render(t('workspace.permission-revoked'), true);
     }
