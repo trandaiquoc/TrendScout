@@ -72,6 +72,8 @@ class LocalLiveGuard:
             r"/api/v1/ai/classifications/previews/[A-Za-z0-9_-]{1,80}/apply", path
         )) or (method == "POST" and re.fullmatch(
             r"/api/v1/ai/jobs/[A-Za-z0-9_-]{1,80}/resume", path
+        )) or (method == "POST" and re.fullmatch(
+            r"/api/v1/ai/jobs/[A-Za-z0-9_-]{1,80}/apply-preview", path
         )) or (method == "PATCH" and re.fullmatch(
             r"/api/v1/ai/product-ideas/[a-f0-9]{32}", path
         )) or (method == "PATCH" and re.fullmatch(
@@ -162,8 +164,11 @@ class CollectionBodySizeLimit:
                 or not (path.startswith("/api/v1/collections") or path.startswith("/api/v1/ai/"))):
             await self.app(scope, receive, send)
             return
+        workspace_context_route = path in self.workspace_ai_context_routes or bool(re.fullmatch(
+            r"/api/v1/ai/jobs/[A-Za-z0-9_-]{1,80}/(?:resume|apply-preview)", path,
+        ))
         maximum_bytes = (self.workspace_ai_context_bytes
-                         if path in self.workspace_ai_context_routes else self.maximum_bytes)
+                         if workspace_context_route else self.maximum_bytes)
         content_length = None
         for key, value in scope.get("headers", []):
             if key.lower() == b"content-length":

@@ -95,8 +95,12 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
             return {"idea_id": idea_id}
 
         @app.post("/api/v1/ai/jobs/{job_id}/resume")
-        async def resume_ai_job(job_id: str):
-            return {"job_id": job_id}
+        async def resume_ai_job(job_id: str, request: Request):
+            return {"job_id": job_id, "bytes": len(await request.body())}
+
+        @app.post("/api/v1/ai/jobs/{job_id}/apply-preview")
+        async def apply_ai_preview(job_id: str, request: Request):
+            return {"job_id": job_id, "bytes": len(await request.body())}
 
         @app.patch("/api/v1/ai/proposals/{proposal_id}")
         async def patch_ai_proposal(proposal_id: str):
@@ -112,7 +116,10 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_workspace_ai_context_uses_declared_one_mebibyte_limit(self):
         payload = b'{"context":"' + b'x' * (64 * 1024) + b'"}'
-        for path in ("/api/v1/ai/classifications/reclassify", "/api/v1/ai/recommendations"):
+        for path in (
+            "/api/v1/ai/classifications/reclassify", "/api/v1/ai/recommendations",
+            "/api/v1/ai/jobs/job-123/resume", "/api/v1/ai/jobs/job-123/apply-preview",
+        ):
             with self.subTest(path=path):
                 response = await self.request(
                     url="http://localhost" + path,
@@ -203,6 +210,7 @@ class LocalLiveGuardTests(unittest.IsolatedAsyncioTestCase):
             ("POST", "/api/v1/ai/product-ideas"),
             ("PATCH", "/api/v1/ai/product-ideas/0123456789abcdef0123456789abcdef"),
             ("POST", "/api/v1/ai/jobs/ai_0123456789/resume"),
+            ("POST", "/api/v1/ai/jobs/ai_0123456789/apply-preview"),
             ("PATCH", "/api/v1/ai/proposals/prop_0123456789abcdef0123456789abcdef"),
             ("GET", "/api/v1/collections/suggestions/prop_0123456789abcdef0123456789abcdef"),
             ("POST", "/api/v1/collections/suggestions/prop_0123456789abcdef0123456789abcdef/accept"),
