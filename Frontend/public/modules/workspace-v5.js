@@ -124,7 +124,8 @@ export async function replayWorkspaceV5(root, scope, {
   const computation = await requestJson('/api/v1/stateless/algorithms/source-trend-state', {
     method: 'POST', body: payload, locale,
   });
-  if (computation.status !== 'COMPLETED' || computation.algorithm_version !== '5'
+  if (computation.status !== 'COMPLETED' || computation.algorithm_id !== 'source-trend-state'
+      || computation.algorithm_version !== '5' || computation.storage !== 'NONE'
       || !computation.result || typeof computation.result !== 'object') {
     throw new WorkspaceError('WORKSPACE_V5_OUTPUT_INVALID');
   }

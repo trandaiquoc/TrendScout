@@ -184,3 +184,29 @@ test('workspace v5 can replay the same scope again without an idempotency confli
   assert.equal(saved.total, 1);
   assert.equal(saved.items[0].completed_at, '2026-12-14T01:00:02.000Z');
 });
+
+test('workspace v5 rejects a different algorithm or persistence boundary before saving', async () => {
+  for (const response of [
+    { algorithm_id: 'other-algorithm', algorithm_version: '5', storage: 'NONE' },
+    { algorithm_id: 'source-trend-state', algorithm_version: '5', storage: 'DATABASE' },
+  ]) {
+    const root = new MemoryDirectory(); await createWorkspace(root, options);
+    await commitWorkspaceRecords(root, { puts: [{ type: 'observation', id: 'single-input',
+      source_id: 'google_trends_top_terms', metric: 'relative_search_interest', unit: 'index_0_100',
+      date: '2026-12-14', geography: 'US', keyword: 'term', value: 25 }],
+    operation_id: 'a'.repeat(32), ...options });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(JSON.stringify({ status: 'COMPLETED', ...response,
+      result: { status: 'COMPLETED', state: 'RISING' } }),
+    { status: 200, headers: { 'content-type': 'application/json' } });
+    try {
+      await assert.rejects(replayWorkspaceV5(root, { keyword: 'term',
+        source_id: 'google_trends_top_terms', metric: 'relative_search_interest',
+        unit: 'index_0_100', analysis_date: '2026-12-14' }, options),
+      error => error.code === 'WORKSPACE_V5_OUTPUT_INVALID');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assert.equal((await queryWorkspaceRecords(root, { type: 'algorithm_result', cryptoImpl })).total, 0);
+  }
+});
