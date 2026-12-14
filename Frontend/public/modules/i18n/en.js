@@ -68,6 +68,7 @@ export const en = {
   'workspace.collections.import-ready': 'Choose a Collection from the selected folder.',
   'workspace.collections.import-empty': 'The selected folder has no Collections to import.',
   'workspace.collections.imported': 'Collection import finished: {count} records added.',
+  'workspace.collections.import-partial': 'Import stopped after adding {imported} records. Retry the same Collection to resume safely ({error}).',
   'workspace.collections.saved': 'Collection saved and read back from the workspace.',
   'workspace.collections.select': 'Active Collection',
   'workspace.collections.choose': 'Choose Collection',

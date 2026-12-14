@@ -65,6 +65,7 @@ export const vi = {
   'workspace.collections.import-ready': 'Chọn Collection trong thư mục vừa chọn.',
   'workspace.collections.import-empty': 'Thư mục đã chọn không có Collection để nhập.',
   'workspace.collections.imported': 'Đã nhập Collection: thêm {count} bản ghi.',
+  'workspace.collections.import-partial': 'Nhập dừng sau khi thêm {imported} bản ghi. Hãy nhập lại chính Collection đó để tiếp tục an toàn ({error}).',
   'workspace.collections.saved': 'Bộ sưu tập đã lưu và đọc lại từ workspace.',
   'workspace.collections.select': 'Bộ sưu tập đang mở',
   'workspace.collections.choose': 'Chọn bộ sưu tập',

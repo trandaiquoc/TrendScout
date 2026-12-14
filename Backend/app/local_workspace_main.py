@@ -103,6 +103,14 @@ def create_local_workspace_app(*, settings: Settings | None = None,
         title="TrendScout Local Workspace", docs_url=None, redoc_url=None,
         lifespan=_local_runtime_lifespan,
     )
+
+    @application.middleware("http")
+    async def prevent_local_api_caching(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/v1/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     application.state.settings = settings or Settings.from_environment()
     application.state.enable_live_fetch = (
         settings is None if enable_live_fetch is None else enable_live_fetch

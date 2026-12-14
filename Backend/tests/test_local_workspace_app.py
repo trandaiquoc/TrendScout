@@ -117,6 +117,8 @@ def test_local_ai_routes_reject_cross_site_origins_and_proxy_headers(tmp_path):
 
     assert cross_site.status_code == 403
     assert cross_site.json()["detail"]["code"] == "ORIGIN_NOT_ALLOWED"
+    assert cross_site.headers["cache-control"] == "no-store"
     assert forwarded.status_code == 403
     assert forwarded.json()["detail"]["code"] == "UNTRUSTED_PROXY_HEADERS"
+    assert forwarded.headers["cache-control"] == "no-store"
     assert not hasattr(app.state, "local_ai_service")

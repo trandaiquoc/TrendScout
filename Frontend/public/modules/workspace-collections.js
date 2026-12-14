@@ -463,16 +463,16 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
         if (opened.workspace_id === getWorkspace()?.workspace_id) {
           throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SAME_WORKSPACE');
         }
-        const source = await readWorkspaceCollections(sourceRoot);
+        const sourceCollections = await allRecords(sourceRoot, 'collection');
         sourceWorkspace = opened;
         sourceCollection.replaceChildren(new Option(label('workspace.collections.import-select', 'Choose a Collection'), ''));
-        for (const collection of [...source.collections].sort((a, b) => a.name.localeCompare(b.name))) {
+        for (const collection of [...sourceCollections].sort((a, b) => a.name.localeCompare(b.name))) {
           sourceCollection.append(new Option(collection.name, collection.id));
         }
         sourceCollection.hidden = false;
         importSelected.hidden = false;
-        importSelected.disabled = !source.collections.length;
-        status.textContent = source.collections.length
+        importSelected.disabled = !sourceCollections.length;
+        status.textContent = sourceCollections.length
           ? label('workspace.collections.import-ready', 'Choose a Collection from the selected folder.')
           : label('workspace.collections.import-empty', 'The selected folder has no Collections to import.');
       } catch (error) { status.textContent = workspaceErrorMessage(error); }
@@ -491,7 +491,14 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
         await refresh();
         const refreshedStatus = $('#workspace-collections-status', root);
         if (refreshedStatus) refreshedStatus.textContent = t('workspace.collections.imported', { count: result.imported_count });
-      } catch (error) { status.textContent = workspaceErrorMessage(error); }
+      } catch (error) {
+        status.textContent = error.import_report
+          ? t('workspace.collections.import-partial', {
+            imported: error.import_report.imported_count || 0,
+            error: error.import_report.error_code || 'IMPORT_COMMIT_FAILED',
+          })
+          : workspaceErrorMessage(error);
+      }
       finally { importSelected.disabled = !sourceCollection.value; }
     });
     importPanel.append(chooseSource, sourceCollection, importSelected);
