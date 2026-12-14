@@ -35,6 +35,7 @@ def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
     assert home.status_code == 200
     assert "TrendScout" in home.text
     assert asset.status_code == 200
+    assert asset.headers["cache-control"] == "no-cache"
     assert "queryWorkspaceRecords" in asset.text
     assert spa_route.status_code == 200
     assert "TrendScout" in spa_route.text

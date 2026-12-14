@@ -109,6 +109,8 @@ def create_local_workspace_app(*, settings: Settings | None = None,
         response = await call_next(request)
         if request.url.path.startswith("/api/v1/"):
             response.headers["Cache-Control"] = "no-store"
+        else:
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     application.state.settings = settings or Settings.from_environment()
