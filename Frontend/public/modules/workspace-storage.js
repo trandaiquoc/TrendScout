@@ -175,7 +175,6 @@ async function readCommittedGeneration(layout, generationId, workspaceId, crypto
   if (!marker) return null;
   if (!object(marker) || marker.generation_id !== generationId
       || !/^[a-f0-9]{64}$/.test(marker.manifest_sha256)
-      || (marker.index_sha256 !== undefined && !/^[a-f0-9]{64}$/.test(marker.index_sha256))
       || Object.keys(marker).some(key => !['generation_id', 'manifest_sha256', 'index_sha256'].includes(key))) {
     throw new WorkspaceError('COMMIT_MARKER_INVALID');
   }

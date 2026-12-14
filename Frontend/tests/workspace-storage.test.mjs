@@ -213,6 +213,14 @@ test('workspace index serves reads and rebuilds from committed history when dama
   indexFile.value = '{"corrupt":true}';
   assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items
     .map(item => item.id), ['one', 'two']);
+  const commits = await root.getDirectoryHandle('commits');
+  const markerFile = await commits.getFileHandle(`${savedIndex.generation_id}.json`);
+  const marker = JSON.parse(markerFile.value);
+  marker.index_sha256 = 'malformed-index-digest';
+  markerFile.value = JSON.stringify(marker);
+  assert.equal((await openWorkspace(root, { cryptoImpl })).recovery.invalid_generations.length, 0);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items
+    .map(item => item.id), ['one', 'two']);
   await commitWorkspaceRecords(root, {
     puts: [{ type: 'keyword', id: 'three', value: 3 }],
     operation_id: 'e'.repeat(32), ...lockOptions, cryptoImpl,

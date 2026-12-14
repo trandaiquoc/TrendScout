@@ -11,7 +11,7 @@ No credentials were requested or read, no provider API was called LIVE, no legac
 ## 2. Baseline and checkpoint
 
 - Baseline: `3814910d1ae67a9688a96d8eaa05f3e2cec68625` (`docs: add G3 external diagnostics`), matched `origin/main` at the initial fetch.
-- Current code/test checkpoint before this report refresh: `c4619dc9e0df297a1b34ee783affed4b2471c4ca`; local branch is 42 commits ahead of `origin/codex/goal01-file-storage`. This branch's pushes create Vercel Preview deployments. New checkpoints are published as tags; the working branch was not pushed. No Production deployment was initiated.
+- Current code/test checkpoint before this report refresh: `95606241f547707ff5d1598c71ce15b60f8a1f6c`; local branch is 43 commits ahead of `origin/codex/goal01-file-storage`. This branch's pushes create Vercel Preview deployments. New checkpoints are published as tags; the working branch was not pushed. No Production deployment was initiated.
 - P01 preservation commit: `5fec845`; workspace foundation: `8b31fbc`; YouTube CSV local import: `c0795bc`; Collections: `bab3989`.
 - Production/main was not updated. Vercel inspection confirmed `main` deployments are Production and the checkpoint branch creates Preview deployments on push. The repository Pages workflow is manual (`workflow_dispatch`). No Vercel deployment action was used.
 - `Documents/DEMO_ACCEPTANCE.md` has a pre-existing owner edit and was not staged. The P01 report was committed without content changes.
@@ -62,7 +62,7 @@ The real Chrome native picker was used to open the user-selected `C:\Users\tdquo
 - Manifest/record content hashes and readback are checked.
 - Operation retries are idempotent by operation ID and request digest; reusing an operation ID with different content is rejected.
 - Duplicate/conflicting identities are rejected before publishing a generation.
-- Committed corruption is surfaced and blocks business reads/writes; staged manifests are reported without automatic deletion. The derived index is hash-bound to the head marker, ignored when invalid and recreated on the next successful commit.
+- Committed source corruption is surfaced and blocks business reads/writes; staged manifests are reported without automatic deletion. The derived index is hash-bound to the head marker; missing, corrupt or malformed index metadata falls back to the generation log and is recreated on the next successful commit without treating the source generation as corrupt.
 - A damaged parent generation with a still-committed descendant is shown as workspace recovery status; reads and writes are blocked rather than letting the missing-parent chain error escape workspace open. Existing files remain untouched.
 - Current tests cover checksum damage, identity conflicts, repeat operation, pagination and tombstone delete.
 - Targeted Frontend storage/recovery tests: 13 passed, 0 failed; Workspace Manager diagnostics tests: 2 passed, 0 failed. The corrupt-parent case confirms recovery remains visible and non-destructive; index corruption fallback/rebuild on the next commit and interrupted commit after a prior generation are synthetic evidence, not native filesystem acceptance.
