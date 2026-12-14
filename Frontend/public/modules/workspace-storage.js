@@ -309,6 +309,18 @@ async function assertPermission(root, mode) {
   if (permission !== 'granted') throw new WorkspaceError('WORKSPACE_PERMISSION_DENIED');
 }
 
+// Call from a user gesture after the browser has suspended a retained handle.
+// Permission is never requested implicitly during reads or background work.
+export async function requestWorkspacePermission(root, mode = 'readwrite') {
+  if (!['read', 'readwrite'].includes(mode)) throw new WorkspaceError('WORKSPACE_PERMISSION_MODE_INVALID');
+  if (typeof root?.requestPermission !== 'function') throw new WorkspaceError('WORKSPACE_PERMISSION_UNAVAILABLE');
+  let permission;
+  try { permission = await root.requestPermission({ mode }); }
+  catch (_) { throw new WorkspaceError('WORKSPACE_PERMISSION_REQUEST_FAILED'); }
+  if (permission !== 'granted') throw new WorkspaceError('WORKSPACE_PERMISSION_DENIED');
+  return true;
+}
+
 function assertRecoverable(state) {
   if (state.recovery.invalid_generations.length) throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED');
 }
@@ -524,8 +536,7 @@ export async function pickWorkspaceDirectory({ mode = 'readwrite', showPicker = 
   if (!capabilities.persistent_local_workspace) throw new WorkspaceError(capabilities.reason || 'WORKSPACE_UNAVAILABLE');
   try {
     const root = await showPicker({ mode, id: 'trendscout-workspace' });
-    const permission = await root.requestPermission({ mode });
-    if (permission !== 'granted') throw new WorkspaceError('WORKSPACE_PERMISSION_DENIED');
+    await requestWorkspacePermission(root, mode);
     return root;
   } catch (error) {
     if (error instanceof WorkspaceError) throw error;

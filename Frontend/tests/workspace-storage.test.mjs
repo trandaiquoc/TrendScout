@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import test from 'node:test';
 import {
-  WorkspaceError, commitWorkspaceRecords, createWorkspace, openWorkspace,
+  WorkspaceError, commitWorkspaceRecords, createWorkspace, openWorkspace, requestWorkspacePermission,
   queryWorkspaceRecords, workspaceCapabilities,
 } from '../public/modules/workspace-storage.js';
 
@@ -53,6 +53,18 @@ test('workspace creation refuses a non-empty folder without modifying it', async
   await assert.rejects(createWorkspace(root, { cryptoImpl, ...lockOptions }), error => error.code === 'WORKSPACE_DIRECTORY_NOT_EMPTY');
   assert.deepEqual([...root.entriesMap.keys()], ['owner-notes.txt']);
   assert.equal(file.value, 'preserve');
+});
+
+test('revoked workspace access blocks reads and explicit user-gesture regrant restores access', async () => {
+  const root = new MemoryDirectory();
+  let permission = 'granted';
+  root.queryPermission = async () => permission;
+  root.requestPermission = async () => { permission = 'granted'; return permission; };
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  permission = 'prompt';
+  await assert.rejects(openWorkspace(root, { cryptoImpl }), error => error.code === 'WORKSPACE_PERMISSION_DENIED');
+  assert.equal(await requestWorkspacePermission(root, 'readwrite'), true);
+  assert.equal((await openWorkspace(root, { cryptoImpl })).generation_id, null);
 });
 
 test('workspace records commit with verified readback and survive reopening', async () => {
@@ -153,4 +165,30 @@ test('checksum damage is reported, preserves files, and blocks later writes', as
     puts: [{ type: 'keyword', id: 'new' }], operation_id: '7'.repeat(32), ...lockOptions, cryptoImpl,
   }), error => error.code === 'WORKSPACE_RECOVERY_REQUIRED');
   assert.ok(await commits.getFileHandle(`${committed.generation_id}.json`));
+});
+
+test('interrupted commit leaves an uncommitted generation invisible and later commits recover safely', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  const commits = await root.getDirectoryHandle('commits');
+  const originalGetFileHandle = commits.getFileHandle.bind(commits);
+  commits.getFileHandle = async (name, options) => {
+    if (options?.create) throw Object.assign(new Error('simulated interrupted marker write'), { name: 'NotAllowedError' });
+    return originalGetFileHandle(name, options);
+  };
+  await assert.rejects(commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'interrupted', value: 'not visible' }],
+    operation_id: 'a'.repeat(32), ...lockOptions, cryptoImpl,
+  }));
+  commits.getFileHandle = originalGetFileHandle;
+  const opened = await openWorkspace(root, { cryptoImpl });
+  assert.equal(opened.generation_id, null);
+  assert.equal(opened.recovery.uncommitted_generations.length, 1);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items, []);
+  const committed = await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'after-recovery', value: 'committed' }],
+    operation_id: 'b'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  assert.equal(committed.readback_verified, true);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items.map(item => item.id), ['after-recovery']);
 });
