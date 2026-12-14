@@ -1,5 +1,5 @@
 import { requestJson } from './api.js';
-import { WorkspaceError, commitWorkspaceRecords } from './workspace-storage.js';
+import { WorkspaceError, commitWorkspaceRecords, queryWorkspaceRecords } from './workspace-storage.js';
 import { getLocale } from './i18n.js';
 
 const SOURCES = new Set(['google_trends_bulk', 'wikimedia_pageviews_top_per_country']);
@@ -252,13 +252,59 @@ export async function persistWorkspaceFetchResult(root, result, fetchId, started
   return { ...result, fetch_id: fetchId, stored_record_count: totalRecords };
 }
 
-export async function fetchSourcesIntoWorkspace(root, { locale = getLocale(), pollMs = 1200, maxPolls = 250 } = {}) {
+async function pollWorkspaceFetch(root, fetchId, startedAt, {
+  locale = getLocale(), pollMs = 1200, maxPolls = 250, request = requestJson,
+  sleep = milliseconds => new Promise(resolve => globalThis.setTimeout(resolve, milliseconds)),
+  fallbackDataMode = 'LIVE',
+} = {}) {
+  if (!Number.isInteger(pollMs) || pollMs < 250 || pollMs > 10_000
+      || !Number.isInteger(maxPolls) || maxPolls < 1 || maxPolls > 600) {
+    throw new WorkspaceError('WORKSPACE_FETCH_OPTIONS_INVALID');
+  }
+  for (let attempt = 0; attempt < maxPolls; attempt += 1) {
+    const result = await request(`/api/v1/local-workspace/fetches/${fetchId}`, {
+      locale, timeoutMs: 25_000,
+    });
+    if (result?.terminal === true || TERMINAL.has(String(result?.status || '').toUpperCase())) {
+      return persistWorkspaceFetchResult(root, {
+        ...result,
+        data_mode: ['LIVE', 'SYNTHETIC'].includes(result.data_mode) ? result.data_mode : fallbackDataMode,
+      }, fetchId, startedAt);
+    }
+    await sleep(pollMs);
+  }
+  throw new WorkspaceError('WORKSPACE_FETCH_STATUS_PENDING', `Fetch ${fetchId} remains available in Run History`);
+}
+
+export async function resumeWorkspaceFetchIntoWorkspace(root, fetchId, options = {}) {
+  if (typeof fetchId !== 'string' || !/^[a-f0-9]{32}$/.test(fetchId)) {
+    throw new WorkspaceError('WORKSPACE_FETCH_RUN_NOT_FOUND');
+  }
+  let after_id = null;
+  let run = null;
+  do {
+    const page = await queryWorkspaceRecords(root, { type: 'fetch_run', limit: 500, after_id });
+    run = page.items.find(item => (item.fetch_id || item.id) === fetchId) || run;
+    after_id = page.next_after_id;
+  } while (after_id !== null && !run);
+  if (!run || run.run_type !== 'FETCH' || String(run.status).toUpperCase() !== 'PROCESSING') {
+    throw new WorkspaceError('WORKSPACE_FETCH_RUN_NOT_RESUMABLE');
+  }
+  return pollWorkspaceFetch(root, fetchId, run.started_at || run.run_at, {
+    fallbackDataMode: run.data_mode || 'LIVE', ...options,
+  });
+}
+
+export async function fetchSourcesIntoWorkspace(root, {
+  locale = getLocale(), pollMs = 1200, maxPolls = 250, request = requestJson,
+  sleep = milliseconds => new Promise(resolve => globalThis.setTimeout(resolve, milliseconds)),
+} = {}) {
   if (!Number.isInteger(pollMs) || pollMs < 250 || pollMs > 10_000
       || !Number.isInteger(maxPolls) || maxPolls < 1 || maxPolls > 600) {
     throw new WorkspaceError('WORKSPACE_FETCH_OPTIONS_INVALID');
   }
   const startedAt = new Date().toISOString();
-  const accepted = await requestJson('/api/v1/local-workspace/fetches', {
+  const accepted = await request('/api/v1/local-workspace/fetches', {
     method: 'POST', body: { idempotency_key: randomOperationId() }, locale, timeoutMs: 25_000,
   });
   if (!accepted || !/^[a-f0-9]{32}$/.test(accepted.fetch_id || '')
@@ -276,18 +322,7 @@ export async function fetchSourcesIntoWorkspace(root, { locale = getLocale(), po
     retained_record_count: 0,
   }]);
 
-  for (let attempt = 0; attempt < maxPolls; attempt += 1) {
-    const result = await requestJson(`/api/v1/local-workspace/fetches/${fetchId}`, {
-      locale, timeoutMs: 25_000,
-    });
-    if (result?.terminal === true || TERMINAL.has(String(result?.status || '').toUpperCase())) {
-      return persistWorkspaceFetchResult(root, {
-        ...result,
-        data_mode: ['LIVE', 'SYNTHETIC'].includes(result.data_mode)
-          ? result.data_mode : accepted.data_mode,
-      }, fetchId, startedAt);
-    }
-    await new Promise(resolve => window.setTimeout(resolve, pollMs));
-  }
-  throw new WorkspaceError('WORKSPACE_FETCH_STATUS_PENDING', `Fetch ${fetchId} remains available in Run History`);
+  return pollWorkspaceFetch(root, fetchId, startedAt, {
+    locale, pollMs, maxPolls, request, sleep, fallbackDataMode: accepted.data_mode,
+  });
 }

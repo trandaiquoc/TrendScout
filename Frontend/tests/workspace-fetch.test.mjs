@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { webcrypto } from 'node:crypto';
 import { createWorkspace, queryWorkspaceRecords, WorkspaceError } from '../public/modules/workspace-storage.js';
 import { readWorkspaceRunDetail } from '../public/modules/workspace-run-history.js';
-import { persistWorkspaceFetchResult } from '../public/modules/workspace-fetch.js';
+import { persistWorkspaceFetchResult, resumeWorkspaceFetchIntoWorkspace } from '../public/modules/workspace-fetch.js';
 
 class MemoryFile {
   constructor() { this.kind = 'file'; this.value = ''; }
@@ -96,6 +97,36 @@ test('workspace Fetch persists separate Google Trends and Wikimedia evidence fro
     'google_trends_bulk', 'wikimedia_pageviews_top_per_country',
   ]);
   assert.equal(detail.source_observations.length, observations.length);
+});
+
+test('workspace resumes a persisted processing Fetch job and commits its terminal result', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const fetchId = 'b'.repeat(32);
+  const pending = {
+    type: 'fetch_run', id: fetchId, fetch_id: fetchId, run_type: 'FETCH',
+    status: 'PROCESSING', outcome_status: 'PROCESSING', data_mode: 'SYNTHETIC',
+    sources: ['google_trends_bulk'], started_at: '2026-12-11T00:00:00Z', run_at: '2026-12-11T00:00:00Z',
+  };
+  const { commitWorkspaceRecords } = await import('../public/modules/workspace-storage.js');
+  await commitWorkspaceRecords(root, { puts: [pending], operation_id: webcrypto.randomUUID().replaceAll('-', '') });
+  const fixture = syntheticFetchResult();
+  const terminal = { ...fixture, sources: [fixture.sources[0]] };
+  // Simulate an interrupted browser after records were committed but before final run state.
+  await persistWorkspaceFetchResult(root, terminal, fetchId, pending.started_at);
+  await commitWorkspaceRecords(root, {
+    puts: [{ ...pending, status: 'PROCESSING', outcome_status: 'PROCESSING' }],
+    operation_id: webcrypto.randomUUID().replaceAll('-', ''),
+  });
+  const requests = [];
+  const result = await resumeWorkspaceFetchIntoWorkspace(root, fetchId, {
+    request: async (path, options) => { requests.push({ path, options }); return terminal; },
+    sleep: async () => assert.fail('terminal Fetch must not wait'),
+  });
+  const run = (await queryWorkspaceRecords(root, { type: 'fetch_run' })).items[0];
+  assert.equal(requests[0].path, `/api/v1/local-workspace/fetches/${fetchId}`);
+  assert.equal(run.status, 'PARTIAL');
+  assert.equal(result.fetch_id, fetchId);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'keyword' })).total, 1);
 });
 
 test('workspace Fetch preserves source failure status without inventing records', async () => {

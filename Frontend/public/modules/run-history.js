@@ -4,6 +4,7 @@ import { formatDate, formatNumber, formatTimestamp } from './format.js';
 import { extractRunSourceCoverage } from './run-history-coverage.js';
 import { currentWorkspace } from './workspace-manager.js';
 import { listWorkspaceRunHistory, readWorkspaceRunDetail } from './workspace-run-history.js';
+import { resumeWorkspaceFetchIntoWorkspace } from './workspace-fetch.js';
 
 const $ = (selector) => document.querySelector(selector);
 const number = (value) => formatNumber(value, getLocale());
@@ -220,6 +221,25 @@ function renderRunHistoryDetail(item, errorMessage = null) {
     [t('runs.date'),item.run_at || item.updated_at || item.fetched_at ? timestamp(item.run_at || item.updated_at || item.fetched_at) : t('common.unavailable')]];
   for(const [label,value,width] of values){const row=element('div');if(width)row.className=width;row.append(element('dt',label),element('dd',typeof value==='number'?number(value):value == null?t('common.unavailable'):value));list.append(row);}
   root.append(list);
+  const workspace = currentWorkspace();
+  if (workspace && item.run_type === 'FETCH' && String(item.status).toUpperCase() === 'PROCESSING'
+      && typeof item.fetch_id === 'string') {
+    const resume = element('button', t('runs.recovery-resume'), 'button button-primary');
+    const resumeStatus = element('p', '', 'fine-print');
+    resume.type = 'button';
+    resume.addEventListener('click', async () => {
+      resume.disabled = true;
+      resumeStatus.textContent = t('common.loading');
+      try {
+        await resumeWorkspaceFetchIntoWorkspace(workspace.root, item.fetch_id);
+        await loadRunHistory();
+        await loadRunHistoryDetail(item.fetch_id, state.runHistoryDetailTrigger);
+      } catch (error) {
+        resumeStatus.textContent = getErrorMessage(error, 'runs.history-error');
+      } finally { resume.disabled = false; }
+    });
+    root.append(resume, resumeStatus);
+  }
 }
 
 function closeRunHistoryDetail() {
