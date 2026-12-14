@@ -82,6 +82,29 @@ test('workspace records commit with verified readback and survive reopening', as
   ]);
 });
 
+test('record updates keep a stable identity and deletes hide the committed record', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  const first = await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'stable-key', value: 'first' }],
+    operation_id: '0'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  const updatedCommit = await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'stable-key', value: 'updated' }],
+    operation_id: 'a'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  assert.notEqual(updatedCommit.generation_id, first.generation_id);
+  const updated = await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl });
+  assert.deepEqual(updated.items, [{ type: 'keyword', id: 'stable-key', value: 'updated' }]);
+  assert.equal(updated.total, 1);
+
+  await commitWorkspaceRecords(root, {
+    deletes: [{ type: 'keyword', id: 'stable-key' }],
+    operation_id: 'b'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items, []);
+});
+
 test('same operation retry is idempotent and key reuse with different content is rejected', async () => {
   const root = new MemoryDirectory();
   await createWorkspace(root, { cryptoImpl, ...lockOptions });
@@ -132,6 +155,70 @@ test('invalid later record rejects the whole batch before creating record files'
   const opened = await openWorkspace(root, { cryptoImpl });
   assert.equal(opened.generation_id, null);
   assert.deepEqual(opened.recovery.uncommitted_generations, []);
+});
+
+test('record and batch byte limits reject before writing records', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  const recordLimit = 1024 * 1024;
+  const oversizedBase = { type: 'keyword', id: 'oversized', value: '' };
+  const baseBytes = new TextEncoder().encode(JSON.stringify(oversizedBase)).byteLength;
+  const oversized = { ...oversizedBase, value: 'x'.repeat(recordLimit - baseBytes + 1) };
+  await assert.rejects(commitWorkspaceRecords(root, {
+    puts: [oversized], operation_id: 'c'.repeat(32), ...lockOptions, cryptoImpl,
+  }), error => error.code === 'RECORD_TOO_LARGE');
+  assert.deepEqual([...root.entriesMap.get('records').entriesMap.keys()], []);
+
+  const exactRecord = (id) => {
+    const record = { type: 'keyword', id, value: '' };
+    const emptyBytes = new TextEncoder().encode(JSON.stringify(record)).byteLength;
+    record.value = 'x'.repeat(recordLimit - emptyBytes);
+    return record;
+  };
+  const atLimit = exactRecord('at-limit');
+  assert.equal(new TextEncoder().encode(JSON.stringify(atLimit)).byteLength, recordLimit);
+  const accepted = await commitWorkspaceRecords(root, {
+    puts: [atLimit], operation_id: 'd'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  assert.equal(accepted.readback_verified, true);
+
+  const separateRoot = new MemoryDirectory();
+  await createWorkspace(separateRoot, { cryptoImpl, ...lockOptions });
+  const oversizedBatch = Array.from({ length: 9 }, (_, index) => exactRecord(`batch-${index}`));
+  await assert.rejects(commitWorkspaceRecords(separateRoot, {
+    puts: oversizedBatch, operation_id: 'e'.repeat(32), ...lockOptions, cryptoImpl,
+  }), error => error.code === 'COMMIT_BATCH_TOO_LARGE');
+  assert.deepEqual([...separateRoot.entriesMap.get('records').entriesMap.keys()], []);
+  assert.equal((await openWorkspace(separateRoot, { cryptoImpl })).generation_id, null);
+});
+
+test('operation-count limit rejects before writing records', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  await assert.rejects(commitWorkspaceRecords(root, {
+    deletes: Array.from({ length: 1001 }, (_, index) => ({ type: 'keyword', id: `delete-${index}` })),
+    operation_id: 'f'.repeat(32), ...lockOptions, cryptoImpl,
+  }), error => error.code === 'COMMIT_BATCH_TOO_LARGE');
+  assert.deepEqual([...root.entriesMap.get('records').entriesMap.keys()], []);
+  assert.equal((await openWorkspace(root, { cryptoImpl })).generation_id, null);
+});
+
+test('workspace lock request failure does not mutate state and a later commit succeeds', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  const failingLockManager = { request: async () => { throw new Error('simulated lock denial'); } };
+  await assert.rejects(commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'blocked' }], operation_id: '1'.repeat(32),
+    lockManager: failingLockManager, cryptoImpl,
+  }), /simulated lock denial/);
+  assert.deepEqual([...root.entriesMap.get('records').entriesMap.keys()], []);
+  assert.equal((await openWorkspace(root, { cryptoImpl })).generation_id, null);
+
+  const committed = await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'after-lock-failure' }], operation_id: '2'.repeat(32),
+    ...lockOptions, cryptoImpl,
+  });
+  assert.equal(committed.readback_verified, true);
 });
 
 test('workspace rejects invalid dates and non-JSON numeric values', async () => {
@@ -230,6 +317,11 @@ test('workspace index serves reads and rebuilds from committed history when dama
   indexFile.value = '{"corrupt":true}';
   assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items
     .map(item => item.id), ['one', 'two']);
+  indexes.entriesMap.delete('current.json');
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items
+    .map(item => item.id), ['one', 'two']);
+  const missingIndexFile = await indexes.getFileHandle('current.json', { create: true });
+  missingIndexFile.value = '{"missing-index-recreated-for-marker-check":true}';
   const commits = await root.getDirectoryHandle('commits');
   const markerFile = await commits.getFileHandle(`${savedIndex.generation_id}.json`);
   const marker = JSON.parse(markerFile.value);
@@ -242,7 +334,7 @@ test('workspace index serves reads and rebuilds from committed history when dama
     puts: [{ type: 'keyword', id: 'three', value: 3 }],
     operation_id: 'e'.repeat(32), ...lockOptions, cryptoImpl,
   });
-  const rebuiltIndex = JSON.parse(indexFile.value);
+  const rebuiltIndex = JSON.parse(missingIndexFile.value);
   assert.equal(rebuiltIndex.record_count, 3);
   assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items
     .map(item => item.id), ['one', 'three', 'two']);
