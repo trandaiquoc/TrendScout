@@ -76,6 +76,10 @@ test('workspace Product Idea references validate HTTPS and support edit and dele
     title: 'Jar set', retailer: 'Shop', price: 15, currency: 'USD', listing_url: 'http://shop.test/item',
     observed_at: '2026-12-01', evidence: '', competitor_notes: '',
   }), error => error.code === 'WORKSPACE_PRODUCT_REFERENCE_INVALID');
+  await assert.rejects(addWorkspaceProductReference(root, idea.id, {
+    title: 'Jar set', retailer: 'Shop', price: 15, currency: 'USD', listing_url: 'https://shop.test/item',
+    observed_at: '2026-99-99', evidence: '', competitor_notes: '',
+  }), error => error.code === 'WORKSPACE_PRODUCT_REFERENCE_INVALID');
   await addWorkspaceProductReference(root, idea.id, {
     title: 'Jar set', retailer: 'Shop', price: 15, currency: 'usd', listing_url: 'https://shop.test/item',
     observed_at: '2026-12-01', evidence: 'Observed listing', competitor_notes: '',

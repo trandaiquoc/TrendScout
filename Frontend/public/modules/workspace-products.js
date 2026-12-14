@@ -35,6 +35,14 @@ function displayIdea(idea) {
   };
 }
 
+function isIsoCalendarDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  if (year < 1) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 export async function listWorkspaceProductIdeas(root, { query = '', favorite = false, idea_id = '', limit = 50, offset = 0 } = {}) {
   const normalized = String(query).trim().toLocaleLowerCase();
   let rows = (await allIdeas(root)).map(displayIdea).filter(item => {
@@ -123,7 +131,7 @@ function validateReference(value, partial = false) {
       if (url.protocol !== 'https:' || url.username || url.password) throw new WorkspaceError('WORKSPACE_PRODUCT_REFERENCE_INVALID');
       result[field] = url.href; continue;
     }
-    if (field === 'observed_at' && !/^\d{4}-\d{2}-\d{2}$/.test(String(item))) throw new WorkspaceError('WORKSPACE_PRODUCT_REFERENCE_INVALID');
+    if (field === 'observed_at' && !isIsoCalendarDate(item)) throw new WorkspaceError('WORKSPACE_PRODUCT_REFERENCE_INVALID');
     if (['evidence', 'competitor_notes'].includes(field) && (typeof item !== 'string' || item.length > 800)) throw new WorkspaceError('WORKSPACE_PRODUCT_REFERENCE_INVALID');
     result[field] = typeof item === 'string' ? item.trim() : item;
   }
