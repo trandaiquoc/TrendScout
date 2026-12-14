@@ -43,6 +43,7 @@ export const vi = {
   'workspace.collections.ai-jobs-empty': 'Workspace này chưa có tác vụ AI nào.',
   'workspace.collections.ai-job-check': 'Kiểm tra trạng thái',
   'workspace.collections.ai-job-resume': 'Tiếp tục',
+  'workspace.collections.ai-job-summary': '{status} · {processed}/{total} đã xử lý · {assigned} phân loại · {proposals} đề xuất',
   'workspace.collections.name': 'Tên bộ sưu tập',
   'workspace.collections.description-field': 'Mô tả',
   'workspace.collections.create': 'Tạo bộ sưu tập',

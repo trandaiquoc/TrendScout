@@ -46,6 +46,7 @@ export const en = {
   'workspace.collections.ai-jobs-empty': 'No AI jobs saved in this workspace yet.',
   'workspace.collections.ai-job-check': 'Check status',
   'workspace.collections.ai-job-resume': 'Resume',
+  'workspace.collections.ai-job-summary': '{status} · {processed}/{total} processed · {assigned} assignments · {proposals} proposals',
   'workspace.collections.name': 'Collection name',
   'workspace.collections.description-field': 'Description',
   'workspace.collections.create': 'Create Collection',

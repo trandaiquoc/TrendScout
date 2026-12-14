@@ -33,6 +33,16 @@ async function write(root, { puts = [], deletes = [] }) {
   return result;
 }
 
+function aiKeywordContext(keyword, memberships) {
+  const current_memberships = memberships.filter(item => item.keyword_id === keyword.id)
+    .map(item => ({ collection_id: item.collection_id,
+      origin: item.origin === 'LOCAL_AI' ? 'LOCAL_AI' : 'USER',
+      pinned: item.pinned === true || item.origin !== 'LOCAL_AI' }));
+  return { ...keyword, current_memberships,
+    user_assigned: current_memberships.some(item => item.origin === 'USER'),
+    user_pinned: current_memberships.some(item => item.pinned) };
+}
+
 export async function readWorkspaceCollections(root) {
   const [collections, memberships, keywords, ai_jobs] = await Promise.all([
     allRecords(root, 'collection'),
@@ -161,10 +171,11 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       status.textContent = label('workspace.collections.ai-preview-running', 'Creating a bounded AI preview…');
       try {
         const workspace = getWorkspace();
+        const keywords = visibleKeywords.map(keyword => aiKeywordContext(keyword, state.memberships));
         const body = {
           workspace_id: workspace.workspace_id,
           keyword_ids: visibleKeywords.map(item => item.id),
-          keywords: visibleKeywords,
+          keywords,
           collections: state.collections.map(({ id, name, description, version, auto_match }) => ({
             id, name, description, version: Number.isInteger(version) ? version : 1,
             auto_match: auto_match === true,
@@ -267,7 +278,13 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
         check.disabled = true;
         try {
           const detail = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(job.id)}`);
-          jobStatus.textContent = `${detail.status} · ${detail.progress?.processed || 0}/${detail.progress?.total || 0}`;
+          jobStatus.textContent = t('workspace.collections.ai-job-summary', {
+            status: detail.status,
+            processed: detail.progress?.processed || 0,
+            total: detail.progress?.total || 0,
+            assigned: detail.result_summary?.assigned_count || 0,
+            proposals: detail.result_summary?.proposal_count || 0,
+          });
           const latest = { ...job, status: detail.status, processed: detail.progress?.processed || 0 };
           await write(getWorkspace().root, { puts: [latest] });
           if (detail.can_resume && !item.querySelector('[data-resume]')) {
@@ -277,7 +294,9 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
               resume.disabled = true;
               try {
                 const workspace = getWorkspace();
-                const keywords = job.workspace_keyword_ids.map(id => state.keywords.find(keyword => keyword.id === id)).filter(Boolean);
+                const keywords = job.workspace_keyword_ids
+                  .map(id => state.keywords.find(keyword => keyword.id === id))
+                  .filter(Boolean).map(keyword => aiKeywordContext(keyword, state.memberships));
                 if (keywords.length !== job.workspace_keyword_ids.length) throw new WorkspaceError('WORKSPACE_KEYWORD_NOT_FOUND');
                 const result = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(job.id)}/resume`, {
                   method: 'POST', body: {
@@ -290,7 +309,11 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
                 });
                 const resumed = { ...job, status: result.status, processed: result.processed || 0 };
                 await write(workspace.root, { puts: [resumed] });
-                jobStatus.textContent = `${result.status} · ${result.processed || 0}/${job.workspace_keyword_ids.length}`;
+                jobStatus.textContent = t('workspace.collections.ai-job-summary', {
+                  status: result.status, processed: result.processed || 0,
+                  total: job.workspace_keyword_ids.length,
+                  assigned: result.assigned?.length || 0, proposals: result.proposal_ids?.length || 0,
+                });
                 resume.remove();
               } catch (error) { status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message); }
               finally { resume.disabled = false; }

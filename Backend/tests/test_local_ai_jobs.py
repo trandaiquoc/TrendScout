@@ -70,7 +70,9 @@ def test_workspace_ai_adapter_is_bounded_to_explicit_request_context():
             "id": "keyword-1", "keyword": "garden tool", "normalized": "garden tool",
             "source": "wikimedia_pageviews_top_per_country", "data_mode": "SYNTHETIC",
             "eligible": True, "evidence_ids": [], "evidence_expiry": {},
-            "evidence_context": [], "current_memberships": [],
+            "evidence_context": [], "current_memberships": [
+                {"collection_id": "collection-1", "origin": "USER", "pinned": True},
+            ], "user_assigned": True, "user_pinned": True,
         }],
         collections=[{"id": "collection-1", "name": "Outdoor", "description": "Tools"}],
     )
@@ -78,6 +80,7 @@ def test_workspace_ai_adapter_is_bounded_to_explicit_request_context():
     context = store.ai_classification_context(["keyword-1"], allowed_sources=set())
 
     assert context["keywords"][0]["id"] == "keyword-1"
+    assert context["keywords"][0]["current_memberships"][0]["origin"] == "USER"
     assert context["collections"][0]["id"] == "collection-1"
 
 
@@ -125,6 +128,11 @@ def test_local_classification_preview_reuses_ai_engine_and_file_jobs(tmp_path):
         "current_memberships": [], "removed_collection_ids": [],
         "override_updated_at": "",
     } for index in (1, 2)]
+    keywords[0]["current_memberships"] = [
+        {"collection_id": "collection-outdoor", "origin": "USER", "pinned": True},
+    ]
+    keywords[0]["user_assigned"] = True
+    keywords[0]["user_pinned"] = True
     payload = {
         "keyword_ids": [item["id"] for item in keywords], "keywords": keywords,
         "collections": [{"id": "collection-outdoor", "name": "Outdoor",
@@ -144,7 +152,8 @@ def test_local_classification_preview_reuses_ai_engine_and_file_jobs(tmp_path):
 
     assert result["status"] == "COMPLETED"
     assert result["mode"] == "PREVIEW"
-    assert len(result["new_assignments"]) == 2
+    assert len(result["new_assignments"]) == 1
+    assert result["classification_outcomes"][0]["outcome"] == "USER_PROTECTED"
     assert job.status_code == 200
     assert job.json()["is_preview"] is True
     assert job.json()["result_available"] is True
