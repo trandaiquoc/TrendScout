@@ -176,6 +176,8 @@ export const vi = {
   'analysis.source-role': 'Vai trò',
   'analysis.source-role-name.google': 'Google Trends',
   'analysis.measurement': 'Phép đo được ghi nhận',
+  'analysis.geography-count': 'Số địa lý',
+  'analysis.data-mode': 'Chế độ dữ liệu',
   'analysis.verification-count': 'Ứng viên được kiểm chứng',
   'analysis.persisted-methods': 'Phương pháp đã lưu',
   'analysis.scope-limits': 'Phạm vi và giới hạn',

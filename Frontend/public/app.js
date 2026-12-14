@@ -613,23 +613,58 @@ async function loadAnalytics(preloadedData = null, { includeDetails = true } = {
       $('#metric-records-returned-note').textContent = getLocale() === 'vi'
         ? `${summary.fetch_run_count} lần Fetch đã lưu · ${summary.source_observation_count} quan sát nguồn`
         : `${summary.fetch_run_count} saved Fetch runs · ${summary.source_observation_count} source observations`;
+      const workspaceAnalytics = {
+        view: 'workspace', keyword_totals: summary.keyword_totals,
+        source_volume: summary.source_volume,
+        algorithm_distribution: summary.algorithm_distribution,
+        algorithm_effectiveness: summary.algorithm_effectiveness,
+        source_operations: summary.source_operations,
+        multi_source_coverage: summary.multi_source_coverage,
+        observations_over_time: summary.observations_over_time,
+      };
+      state.analytics = workspaceAnalytics;
+      renderDashboardSourceCoverage(summary.source_volume);
+      renderDashboardIndustryDistribution([]);
       renderDataTable($('#analysis-source-volume'),
-        [t('analysis.source'), getLocale() === 'vi' ? 'Số keyword' : 'Keyword records'],
-        summary.source_counts.map((row) => [localizedSourceName(row.source_id), number(row.records)]),
-        getLocale() === 'vi' ? 'Đếm record theo nguồn đã ghi; không phải search volume.' : 'Counts saved records by source; this is not search volume.');
-      for (const id of ['analysis-source-roles', 'analysis-algorithms', 'analysis-effectiveness',
-        'analysis-source-operations', 'analysis-coverage', 'analysis-history']) {
-        const root = $('#' + id);
-        if (root) root.replaceChildren(element('p', getLocale() === 'vi'
-          ? 'Chưa có dữ liệu tổng hợp tương ứng trong workspace.'
-          : 'No corresponding aggregate data is recorded in this workspace.'));
-      }
-      for (const id of ['analysis-source-volume-chart', 'analysis-algorithm-chart', 'analysis-operations-chart',
-        'analysis-coverage-chart', 'analysis-history-chart']) {
-        const root = $('#' + id);
-        if (root) root.replaceChildren();
-      }
-      state.analytics = { view: 'workspace' };
+        [t('analysis.source'), t('analysis.keyword-count'), t('analysis.period')],
+        summary.source_volume.map(row => [localizedSourceName(row.source), number(row.keywords),
+          `${row.first_seen ? date(row.first_seen) : '—'} – ${row.last_seen ? date(row.last_seen) : '—'}`]),
+        t('analysis.source-volume-note'));
+      renderCountChart($('#analysis-source-volume-chart'), summary.source_volume, 'source', 'keywords', 'analysis.source-volume-title');
+      renderDataTable($('#analysis-source-roles'), [t('analysis.source'), t('analysis.measurement'),
+        t('analysis.keyword-count'), t('analysis.geography-count'), t('analysis.data-mode'),
+        t('analysis.observed'), t('analysis.unavailable'), t('analysis.period')],
+      summary.metric_profiles.map(profile => [localizedSourceName(profile.source_id),
+        `${profile.metric} (${profile.unit})`, number(profile.keyword_count), number(profile.geography_count),
+        profile.data_modes.join(', ') || t('common.unavailable'), number(profile.observed_values),
+        number(profile.unavailable_values), `${profile.first_seen ? date(profile.first_seen) : '—'} – ${profile.last_seen ? date(profile.last_seen) : '—'}`]),
+      getLocale() === 'vi'
+        ? 'Metric và unit được giữ riêng; số quan sát không được quy đổi thành nhu cầu.'
+        : 'Metrics and units stay separate; observation counts are not demand estimates.');
+      renderDataTable($('#analysis-algorithms'), [t('analysis.algorithm'), t('analysis.result-state'), t('analysis.count')],
+        summary.algorithm_distribution.map(row => [localizedAlgorithmName(row.algorithm_id),
+          translatedAlgorithmCode('result', row.status), number(row.count)]), t('analysis.algorithm-distribution-note'));
+      renderAlgorithmDistributionChart(summary.algorithm_distribution.filter(row =>
+        ['COMPLETED', 'INSUFFICIENT_DATA', 'SKIPPED', 'FAILED'].includes(row.status)));
+      const effectiveness = summary.algorithm_effectiveness;
+      renderDataTable($('#analysis-effectiveness'), [t('analysis.evaluation'), t('analysis.reason')],
+        [[translatedAlgorithmCode('evaluation', effectiveness.status), t('analysis.no-comparable-evaluation')]],
+        t('analysis.effectiveness-note'));
+      renderDataTable($('#analysis-source-operations'), [t('analysis.fetch-time'), t('analysis.source'),
+        t('analysis.result-state'), t('analysis.records')],
+      summary.source_operations.flatMap(run => (run.source_manifest || []).map(source => [
+        run.completed_at || run.run_at || run.started_at ? timestamp(run.completed_at || run.run_at || run.started_at) : '—',
+        localizedSourceName(source.source_id), localizedStatus('status.', source.status || run.status),
+        source.record_count == null ? '—' : number(source.record_count),
+      ])), t('analysis.source-operations-note'));
+      renderSourceOperationsChart(summary.source_operations);
+      renderDataTable($('#analysis-coverage'), [t('analysis.source'), t('analysis.keyword-count'), t('analysis.period')],
+        summary.multi_source_coverage.sources.map(row => [localizedSourceName(row.source), number(row.keywords),
+          `${row.first_seen ? date(row.first_seen) : '—'} – ${row.last_seen ? date(row.last_seen) : '—'}`]),
+        summary.multi_source_coverage.status === 'INSUFFICIENT_SOURCES'
+          ? t('analysis.coverage-insufficient') : t('analysis.coverage-caveat'));
+      renderAnalysisHistoryFilters(workspaceAnalytics);
+      renderFilteredAnalysisHistory(workspaceAnalytics);
     } catch (error) {
       for (const id of ['metric-records-stored', 'metric-topics-found', 'metric-unclassified', 'metric-last-fetch']) {
         const value = $('#' + id);

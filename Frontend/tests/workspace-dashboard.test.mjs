@@ -40,7 +40,8 @@ test('workspace dashboard summarizes saved records without treating source metri
       { type: 'keyword', id: 'kw-b', keyword: 'camping lantern', source_id: 'wikimedia_pageviews_top_per_country',
         classification_status: 'CLASSIFIED' },
       { type: 'youtube_import', id: 'import-a', query_count: 1 },
-      { type: 'algorithm_result', id: 'v5-a', result: { state: 'RISING' } },
+      { type: 'algorithm_result', id: 'v5-a', algorithm_id: 'source-trend-state',
+        result: { status: 'COMPLETED', state: 'RISING' } },
       { type: 'collection', id: 'collection-a', name: 'Outdoor' },
       { type: 'collection_membership', id: 'member-a', collection_id: 'collection-a', keyword_id: 'kw-b' },
       { type: 'product_idea', id: 'idea-a', display: { product_name: 'Portable camp lantern' } },
@@ -48,11 +49,14 @@ test('workspace dashboard summarizes saved records without treating source metri
       { type: 'ai_job', id: 'job-a', task: 'recommendations', workspace_id: 'workspace-a', status: 'COMPLETED' },
       { type: 'ai_job', id: 'job-b', task: 'classification', workspace_id: 'workspace-a', status: 'COMPLETED' },
       { type: 'fetch_run', id: 'fetch-a', fetch_id: 'fetch-a', status: 'COMPLETED',
-        run_at: '2026-12-03T00:00:00Z', received_record_count: 2 },
+        run_at: '2026-12-03T00:00:00Z', received_record_count: 2,
+        source_manifest: [{ source_id: 'wikimedia_pageviews_top_per_country', status: 'SUCCESS', record_count: 2 }] },
       { type: 'source_observation', id: 'obs-a', source_id: 'wikimedia_pageviews_top_per_country',
-        observation_date: '2026-12-02', collected_at: '2026-12-03T02:00:00+02:00', data_mode: 'LIVE' },
+        keyword_id: 'kw-b', metric: 'views_ceil', unit: 'approx_pageviews_upper_bound', value: 0,
+        geography: 'US', observation_date: '2026-12-02', collected_at: '2026-12-03T02:00:00+02:00', data_mode: 'LIVE' },
       { type: 'source_observation', id: 'obs-b', source_id: 'wikimedia_pageviews_top_per_country',
-        observation_date: '2026-12-02', collected_at: '2026-12-03T00:30:00Z', data_mode: 'LIVE' },
+        keyword_id: 'kw-b', metric: 'views_ceil', unit: 'approx_pageviews_upper_bound', value: null,
+        geography: 'US', observation_date: '2026-12-02', collected_at: '2026-12-03T00:30:00Z', data_mode: 'LIVE' },
     ],
   });
 
@@ -78,6 +82,20 @@ test('workspace dashboard summarizes saved records without treating source metri
     { source_id: 'google_trends_youtube_search', records: 1 },
     { source_id: 'wikimedia_pageviews_top_per_country', records: 1 },
   ]);
+  assert.deepEqual(summary.keyword_totals, { unique: 2, classified: 1, ambiguous: 0, unknown: 0, unclassified: 1 });
+  assert.deepEqual(summary.metric_profiles.map(({ source_id, metric, unit, observations, observed_values,
+    unavailable_values, keyword_count, geography_count, data_modes }) => ({ source_id, metric, unit, observations,
+    observed_values, unavailable_values, keyword_count, geography_count, data_modes })), [{
+    source_id: 'wikimedia_pageviews_top_per_country', metric: 'views_ceil',
+    unit: 'approx_pageviews_upper_bound', observations: 2, observed_values: 1,
+    unavailable_values: 1, keyword_count: 1, geography_count: 1, data_modes: ['LIVE'],
+  }]);
+  assert.deepEqual(summary.observations_over_time, [{ source: 'wikimedia_pageviews_top_per_country',
+    observation_date: '2026-12-02', observed: 1, unavailable: 1 }]);
+  assert.deepEqual(summary.algorithm_distribution, [{ algorithm_id: 'source-trend-state', status: 'COMPLETED', count: 1 }]);
+  assert.deepEqual(summary.multi_source_coverage.sources, [{ source: 'wikimedia_pageviews_top_per_country',
+    keywords: 1, first_seen: '2026-12-02', last_seen: '2026-12-02' }]);
+  assert.equal(summary.source_operations[0].source_manifest[0].record_count, 2);
   assert.equal(summary.keywords[0].evidence.top.relative_search_interest, 82);
   assert.equal(summary.keywords[0].evidence.rising.growth, 'Breakout');
 });

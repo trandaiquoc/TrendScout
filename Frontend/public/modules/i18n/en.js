@@ -176,6 +176,8 @@ export const en = {
   'analysis.source-role': 'Role',
   'analysis.source-role-name.google': 'Google Trends',
   'analysis.measurement': 'Recorded measure',
+  'analysis.geography-count': 'Geographies',
+  'analysis.data-mode': 'Data mode',
   'analysis.verification-count': 'Verified candidates',
   'analysis.persisted-methods': 'Persisted methods',
   'analysis.scope-limits': 'Scope and limits',
