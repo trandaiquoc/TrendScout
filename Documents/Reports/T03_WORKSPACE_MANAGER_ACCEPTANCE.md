@@ -1,47 +1,43 @@
-# T03 — Workspace Manager Acceptance (CDP/native partial checkpoint)
+# T03 — Workspace Manager Acceptance
 
-**Status:** `MANUAL_VERIFICATION_PENDING`
+**Status:** `PASS` — 10/10 criteria.
 **Baseline:** T02 checkpoint `e0d80320cd31c09b8c484e9f7c0fa0e219d97964`, tag `roadmap-v3-t02-2026-12-14`.
-**Browser:** Chrome DevTools CDP at port 9223, Chrome `158.0.8127.109` (Protocol-Version `1.3`), app `http://127.0.0.1:8002/`.
+**Browser:** Chrome `158.0.8127.109`, CDP Protocol-Version `1.3`, port 9223; app `http://127.0.0.1:8002/`.
 
-## Completed evidence
+## Native workspace evidence
 
-- The owner used the native folder picker to create a real workspace in `F:\TrendScout\data\Goal01NativeWorkspace` (A). Its on-disk `workspace.json` has schema `trendscout.workspace.v1` and workspace ID `d0e384985e414778908a4a1b32a59f15`.
-- A synthetic fixture was assigned to the actual `<input type=file>` through CDP `DOM.setFileInputFiles` and the app's normal `change` handler. The UI reported one imported record. This does not mock the directory picker, File System Access API, or permission.
-- Filesystem readback in A found one commit, one generation, one record and one index entry. Record SHA-256 matches the generation operation; generation and index SHA-256 values match the commit marker. The record ID is `t03-isolation-marker-a`.
-- `F:\TrendScout\data\Goal01RestoreWorkspace` (B) remains empty. Both paths are test-only ignored data; no workspace data or fixture is staged.
-- After a CDP reload, the page showed “Chưa chọn thư mục dữ liệu”; Import, Export and Fetch were disabled. This verifies the no-active-workspace write-control state. The workspace is not automatically restored after a reload; reopening requires choosing its directory.
-- Protocol inspection of `http://127.0.0.1:9223/json/version` and `/json/protocol` established:
-  - `Page.setInterceptFileChooserDialog` exists with `enabled` and optional `cancel`; it has no `mode` parameter. Sending the extra `mode: "handle"` was accepted with an empty result, but does not enable a special mode.
-  - `Page.fileChooserOpened` exists for intercepted file chooser dialogs; interception was enabled and the app's `showDirectoryPicker()` action produced no such event. The picker UI returned cancellation.
-  - `Page.handleFileChooser` is absent. A direct CDP call returned `-32601`, `"'Page.handleFileChooser' wasn't found"`.
-  - `DOM.setFileInputFiles` exists for file input nodes and was usable for the fixture only.
-  - `Browser.setPermission` exists, but was not called because it overrides permission state and cannot prove native permission loss/regrant.
-- Existing T03 focused test and syntax evidence remains valid and was not rerun: `Frontend/tests/workspace-manager.test.mjs` 2/2; `node --check` for the manager module and its test. Existing storage evidence includes refusal to modify a non-empty folder (`Frontend/tests/workspace-storage.test.mjs`, previously run for T02). No mocked permission tests were rerun.
+- Owner created real workspace A in `F:\TrendScout\data\Goal01NativeWorkspace` and real workspace B in `F:\TrendScout\data\Goal01RestoreWorkspace` with the native directory picker.
+- Filesystem manifests are valid `trendscout.workspace.v1` records with distinct IDs: A `d0e384985e414778908a4a1b32a59f15`; B `8aa4a5e1867e4ddbbb607683d482620b`.
+- A contains one generation, one commit, one record and one index entry. The synthetic marker `t03-isolation-marker-a` is present only in A. Record SHA-256 matches its generation operation; generation-manifest and index SHA-256 values match the commit marker. B has zero records, generations and commits.
+- The marker fixture was assigned to the real file input with CDP `DOM.setFileInputFiles`; the app's normal import flow committed it to A. No directory picker, filesystem or permission was mocked.
+- CDP observed B active with zero generations, then A active with one generation. After reload, workspace state was empty and Import/Export/Fetch were disabled; reopening A restored the same manifest ID, marker and generation. A/B remained isolated on filesystem readback.
 
-## Remaining native evidence
+## Permission loss and native regrant
 
-CDP 1.3 in this Chrome build exposes no command to choose a directory for `showDirectoryPicker()`. The unavailable `Page.handleFileChooser` is the actual protocol limitation; `DOM.setFileInputFiles` only sets an `<input type=file>`. The remaining owner actions are limited to native selection and the browser's real permission UI:
+- The owner first reset the site's general permission setting. Chrome showed “Reload this page to apply your updated settings”; the handle's per-folder permission remained `granted`. The app and site-settings page were reloaded as Chrome required. This reset-to-Ask did not itself revoke the existing folder grant.
+- The owner then used Chrome's File System Access address-bar control to remove folder access. Chrome's documentation describes that control as the place to review and revoke granted file/folder access: [File System Access API — permission persistence](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access#permission_persistence).
+- Readback from the actual `FileSystemDirectoryHandle.queryPermission({mode: 'readwrite'})` returned `prompt` after revocation. The app did not receive a focus event when the Chrome address-bar permission popup closed, so CDP dispatched a `focus` event to run the app's existing focus handler. No permission state was simulated or overridden. The app then showed “Quyền thư mục đã bị thu hồi. Cấp lại quyền để tiếp tục dùng workspace hoặc mở workspace khác.” Import, Export and Fetch were disabled.
+- CDP clicked the app's **Cấp lại quyền thư mục** button. The owner accepted Chrome's native permission prompt. The real handle returned `granted`; the app reopened A and showed one committed generation. Filesystem readback confirmed the original A ID and marker remained unchanged. `Browser.setPermission` was not called.
 
-1. Create a workspace in B using `F:\TrendScout\data\Goal01RestoreWorkspace`.
-2. Use Open/Change to select A, reload, then select B and A again. Codex will verify the visible identity/state and both folders after this batch.
-3. With A active, revoke the site's real file access in Chrome Site settings, return to the app, then use “Cấp quyền lại” and accept Chrome's native prompt. Codex will verify the loss/regrant state and filesystem afterward.
+## Focused verification
 
-No app security policy or browser permission override was changed. No further owner actions are needed for already completed assertions.
+- Existing `Frontend/tests/workspace-manager.test.mjs` evidence: 2/2 passed. Existing `node --check` evidence for `workspace-manager.js` and its test passed. These checks were not rerun.
+- Existing T02 storage evidence for refusal to modify a non-empty directory was reused; no tests were rerun.
+- `git diff --check` passed for the T03 completion checkpoint. No implementation changes were necessary. Ignored workspace folders and fixture remain uncommitted; owner changes in `Documents/DEMO_ACCEPTANCE.md` remain unstaged and untouched.
 
 ## Acceptance status
 
-| Criterion | Status | Evidence/gap |
+| Criterion | Status | Evidence |
 |---|---|---|
-| A01 Create/Open Workspace | PASS | Owner-created native workspace A became active; app imported through its active directory handle. Native reopen after reload remains part of A05. |
-| A02 Identity, manifest and no accidental overwrite | PASS | Real A manifest/schema/ID readback; generation, index and record hashes validate. Existing focused storage test verifies refusal to modify a non-empty folder. |
-| A03 Choose/change between two real folders | MANUAL_VERIFICATION_PENDING | B is still empty; native selection is required to create/open B and change between A and B. |
-| A04 Workspace isolation | MANUAL_VERIFICATION_PENDING | Marker exists in A; B remains empty. Need B created and switch/readback confirmation. |
-| A05 Reload/reopen preserves data and identity | MANUAL_VERIFICATION_PENDING | A's real files survive reload; app correctly returns to no active workspace. Reopen and UI identity after reopen need native folder selection. |
-| A06 Unselected/permission-lost write actions are locked | PASS | After reload with no selected workspace, CDP observed Import, Export and Fetch disabled. Permission-loss subcase is still covered under A07/A08's native flow. |
-| A07 Permission loss is clearly reported | MANUAL_VERIFICATION_PENDING | Requires revoking real site permission. |
-| A08 Native permission regrant reopens the same workspace | MANUAL_VERIFICATION_PENDING | Requires Chrome's native regrant prompt; no permission override used. |
-| A09 Focused regression, syntax and diff checks | PASS | Existing focused test 2/2 and Node syntax evidence retained; no tests repeated. Diff check is run for this checkpoint. |
-| A10 Tracker update and safe checkpoint publication | PASS | Tracker and this report are updated and published under a new non-overwriting T03 checkpoint tag. |
+| A01 Create/Open Workspace | PASS | Native create/open in A and B; CDP observed both active. |
+| A02 Identity, manifest and no accidental overwrite | PASS | Distinct real manifest IDs; valid schema and hashes; existing focused non-empty-folder refusal test. |
+| A03 Choose/change between two real folders | PASS | Native switch B → A observed through CDP. |
+| A04 Workspace isolation | PASS | Marker exists in A only; B has zero records/commits. |
+| A05 Reload/reopen preserves data and identity | PASS | Reload then native reopen restored A's same ID, marker and generation. |
+| A06 No workspace or lost permission locks write actions | PASS | No-workspace controls disabled; after actual handle permission changed to `prompt`, app suspended A and disabled Import/Export/Fetch. |
+| A07 Permission loss is clearly reported | PASS | App displayed the explicit revoked-folder-permission status after its real permission query. |
+| A08 Native permission regrant restores workspace | PASS | Owner accepted Chrome's native prompt; same A handle returned `granted`, app reopened same ID with one committed generation. |
+| A09 Focused regression, syntax and diff checks | PASS | Existing focused test 2/2 and syntax evidence retained; final diff check passed. No tests repeated. |
+| A10 Tracker update and safe checkpoint publication | PASS | Tracker updated; scoped documentation commit and new non-overwriting tag pushed. |
 
-**Progress:** 5/10 criteria (50%). This is not a T03 PASS. Continue T03 only; do not start T04.
+**Progress:** 10/10 criteria (100%). T03 is complete. T04 was not started.
