@@ -36,7 +36,7 @@ export const en = {
   'workspace.v5.complete': 'Algorithm v{version} computed: {status} · state {state} · saved in generation {generation}.',
   'workspace.status-empty': 'No data folder selected. Choose or create a workspace to open local data.',
   'workspace.status-active': '“{name}” open · {generations} committed generations. Data can be read after reopening the folder.',
-  'workspace.status-recovery': 'Workspace “{name}”: {invalid} damaged and {staged} uncommitted generations. No data was deleted.',
+  'workspace.status-recovery': 'Workspace “{name}”: {invalid} damaged and {staged} uncommitted generations. Details: {details}. No data was deleted.',
   'workspace.collections.title': 'Collections · local workspace',
   'workspace.collections.description': 'Collections and keyword memberships are saved in the selected folder. Source evidence stays attached to keyword records.',
   'workspace.collections.ai-preview': 'Preview AI classification for this page',

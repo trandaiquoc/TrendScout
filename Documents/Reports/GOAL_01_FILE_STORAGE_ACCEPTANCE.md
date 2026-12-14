@@ -1,17 +1,17 @@
 # TrendScout Goal 01 — File-Based Storage Acceptance
 
-**Status: NOT COMPLETE — 3% (G01 only).** This is a checkpoint report, not a completion declaration. Local Google/Wikimedia Fetch and Google operational admission/checkpoint state have file-backed paths. A real Chrome folder was opened, one explicitly synthetic record survived page reload, a valid ZIP was downloaded and duplicate restore was exercised in the same workspace. Local AI Classification preview/apply, AI recommendation jobs and a workspace Product Idea save path now reuse existing business contracts; Reports, analytics and other business routes remain incomplete. Native permission/recovery/independent-restore checks are `MANUAL_VERIFICATION_PENDING` for the final owner-operated browser batch.
+**Status: NOT COMPLETE — 3% (G01 only).** This is a checkpoint report, not a completion declaration. Local Google/Wikimedia Fetch and Google operational admission/checkpoint state have file-backed paths. A real Chrome folder was opened, one explicitly synthetic record survived page reload, a valid ZIP was downloaded and duplicate restore was exercised in the same workspace. Local AI Classification preview/apply, AI recommendation jobs, workspace Product Idea creation, Reports, workspace Dashboard/Sources and Algorithm v5 business integration reuse existing business contracts. Native permission/recovery/independent-restore checks are `MANUAL_VERIFICATION_PENDING` for the final owner-operated browser batch.
 
 ## 1. Executive summary
 
-The branch adds a browser folder workspace with a versioned file layout, commit generations, checksum verification, JSON/JSONL/CSV/ZIP transfer, a bounded stateless Algorithm v5 replay endpoint, an official YouTube Search Trends CSV import path that reuses the existing parser/classifier, basic file-backed Collections CRUD, a workspace-backed Overview and Keywords route, a saved Product Ideas library, and a local Google Trends BigQuery/RSS + Wikimedia Fetch path. User-triggered Fetch reuses the existing multi-source adapter/orchestration and stores admission/checkpoint state in private files; browser commits returned source evidence to its selected folder. This local Fetch path has not made a provider LIVE request. Dashboard analytics, AI generation/classification, Reports, scheduler/jobs and several Collections behaviors remain database-backed or unavailable in the local-only entrypoint.
+The branch adds a browser folder workspace with a versioned file layout, commit generations, checksum verification, JSON/JSONL/CSV/ZIP transfer, a bounded stateless Algorithm v5 replay endpoint, an official YouTube Search Trends CSV import path that reuses the existing parser/classifier, file-backed Collections flows, workspace-backed Dashboard/Reports/Product Ideas, local AI classification/jobs, and a local Google Trends BigQuery/RSS + Wikimedia Fetch path. User-triggered Fetch reuses existing adapters/orchestration and stores admission/checkpoint state in private files; browser commits returned source evidence to its selected folder. The local Fetch path has not made a provider LIVE request. Cross-workspace Collection import/suggestion parity and broader application parity remain incomplete.
 
 No credentials were requested or read, no provider API was called LIVE, no legacy database was changed, and no deployment was initiated. P01 is preserved and committed. The owner modification to `Documents/DEMO_ACCEPTANCE.md` remains local and unstaged.
 
 ## 2. Baseline and checkpoint
 
 - Baseline: `3814910d1ae67a9688a96d8eaa05f3e2cec68625` (`docs: add G3 external diagnostics`), matched `origin/main` at the initial fetch.
-- Current code/test checkpoint before this report refresh: `905f0ab3b742c587b44567e8a0905baf1ac19c8b`; local branch is four commits ahead of `origin/codex/goal01-file-storage`. This branch's pushes create Vercel `READY` Preview deployments (`target=null`); `main` deploys Production. Publish the handoff report commit as a Git tag so the checkpoint can be fetched without updating a deployment-triggering branch. No Production deployment was initiated.
+- Current code/test checkpoint before this report refresh: `bab77a23d98407072698b1bea6ce814c5a0331f3`; local branch is 19 commits ahead of `origin/codex/goal01-file-storage`. This branch's pushes create Vercel Preview deployments. Publish the handoff report commit as a Git tag; do not update the deployment-triggering branch. No Production deployment was initiated.
 - P01 preservation commit: `5fec845`; workspace foundation: `8b31fbc`; YouTube CSV local import: `c0795bc`; Collections: `bab3989`.
 - Production/main was not updated. Vercel inspection confirmed `main` deployments are Production and the checkpoint branch creates Preview deployments on push. The repository Pages workflow is manual (`workflow_dispatch`). No Vercel deployment action was used.
 - `Documents/DEMO_ACCEPTANCE.md` has a pre-existing owner edit and was not staged. The P01 report was committed without content changes.
@@ -47,7 +47,7 @@ records/<record-type>/<YYYY-MM-DD-or-undated>/<record-id>.<generation-id>.json
 
 Record identity is `(type, id)`. A generation has a parent, operation ID, request digest and record operations. The commit marker is written last; the manifest and record files are reread and SHA-256 checked before success is returned. `navigator.locks` provides same-origin browser coordination; pagination is deterministic. Deletes are tombstone operations. Sensitive-looking credential fields, invalid JSON values, oversized values, unsafe IDs/dates and unexpected manifest fields are rejected.
 
-Known limitations: no cross-process or cross-origin directory lock; no compaction/index/rebuild utility; each query replays the committed generation chain; crash/disk-full/native filesystem semantics are not verified. Corruption blocks later writes and preserves files for inspection, but the recovery/rebuild user flow is incomplete. Browser handles are memory-only and the user must reopen the directory after browser restart.
+Known limitations: no cross-process or cross-origin directory lock; no compaction/index/rebuild utility; each query replays the committed generation chain; crash/disk-full/native filesystem semantics are not verified. Corruption blocks reads and later writes and preserves files for inspection. Workspace status now exposes up to four invalid/staged generation IDs and integrity error codes, plus a bounded overflow count, without modifying files. There is still no rebuild tool. Browser handles are memory-only and the user must reopen the directory after browser restart.
 
 ## 5. Workspace manager and persistence
 
@@ -63,6 +63,7 @@ The real Chrome native picker was used to open the user-selected `C:\Users\tdquo
 - Duplicate/conflicting identities are rejected before publishing a generation.
 - Committed corruption is surfaced and blocks writes; staged manifests are reported without automatic deletion.
 - Current tests cover checksum damage, identity conflicts, repeat operation, pagination and tombstone delete.
+- Targeted Frontend storage/recovery and Workspace Manager diagnostics tests: 12 passed, 0 failed. These synthetic tests confirm status details are bounded and corruption remains non-destructive; they are not native filesystem acceptance.
 - Not tested: process termination at each write phase, browser/OS crash, interrupted disk writes, disk-full, cross-process contention, recovery rebuild or actual filesystem durability after restart.
 
 ## 7. Import, export and backup/restore

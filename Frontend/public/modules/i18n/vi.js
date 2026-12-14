@@ -72,7 +72,7 @@ export const vi = {
   'workspace.collections.bulk-remove-page': 'Gỡ cả trang này khỏi bộ sưu tập',
   'workspace.status-empty': 'Chưa chọn thư mục dữ liệu. Chọn hoặc tạo một workspace để mở dữ liệu cục bộ.',
   'workspace.status-active': 'Đã mở “{name}” · {generations} thế hệ đã commit. Có thể đọc lại dữ liệu sau khi mở lại thư mục.',
-  'workspace.status-recovery': 'Workspace “{name}”: {invalid} thế hệ lỗi, {staged} thế hệ chưa commit. Không tự xóa dữ liệu.',
+  'workspace.status-recovery': 'Workspace “{name}”: {invalid} thế hệ lỗi, {staged} thế hệ chưa commit. Chi tiết: {details}. Không tự xóa dữ liệu.',
   'workspace.unsupported': 'Trình duyệt này không hỗ trợ workspace thư mục bền vững. Dùng Chrome hoặc Edge qua HTTPS hoặc localhost.',
   'workspace.permission-revoked': 'Quyền thư mục đã bị thu hồi. Cấp lại quyền để tiếp tục dùng workspace hoặc mở workspace khác.',
   'workspace.error.UNKNOWN': 'Không thể mở workspace. Kiểm tra quyền thư mục và tính toàn vẹn dữ liệu.',

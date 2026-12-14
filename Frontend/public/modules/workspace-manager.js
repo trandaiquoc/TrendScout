@@ -41,6 +41,16 @@ function localizedError(error) {
   return message === key ? t('workspace.error.UNKNOWN') : message;
 }
 
+export function workspaceRecoveryDetails(recovery) {
+  const details = [
+    ...recovery.invalid_generations.map(item => `${item.generation_id} (${item.code})`),
+    ...recovery.uncommitted_generations.map(id => `${id} (uncommitted)`),
+  ];
+  const visibleDetails = details.slice(0, 4);
+  if (details.length > visibleDetails.length) visibleDetails.push(`+${details.length - visibleDetails.length} more`);
+  return visibleDetails.join('; ');
+}
+
 function renderCurrent() {
   if (!activeWorkspace) {
     render(t('workspace.status-empty'));
@@ -49,7 +59,11 @@ function renderCurrent() {
   const recoveryCount = activeWorkspace.recovery.invalid_generations.length;
   const stagedCount = activeWorkspace.recovery.uncommitted_generations.length;
   if (recoveryCount || stagedCount) {
-    render(t('workspace.status-recovery', { invalid: recoveryCount, staged: stagedCount }), true);
+    render(t('workspace.status-recovery', {
+      invalid: recoveryCount,
+      staged: stagedCount,
+      details: workspaceRecoveryDetails(activeWorkspace.recovery),
+    }), true);
     return;
   }
   render(t('workspace.status-active', {
