@@ -16,3 +16,9 @@ test('recovery status lists invalid and staged generation identifiers without un
     '+1 more',
   ].join('; '));
 });
+
+test('recovery status includes workspace integrity errors', () => {
+  assert.equal(workspaceRecoveryDetails({
+    invalid_generations: [], uncommitted_generations: [], integrity_error: 'GENERATION_PARENT_MISSING',
+  }), 'workspace (GENERATION_PARENT_MISSING)');
+});

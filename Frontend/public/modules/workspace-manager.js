@@ -10,6 +10,11 @@ let activeWorkspace = null;
 let suspendedWorkspace = null;
 let workspaceFetchAvailable = false;
 
+function workspaceRecoveryBlocked(workspace) {
+  return Boolean(workspace?.recovery?.invalid_generations?.length
+    || workspace?.recovery?.integrity_error);
+}
+
 function render(status, error = false) {
   const node = document.querySelector('#workspace-status');
   if (!node) return;
@@ -23,9 +28,9 @@ function render(status, error = false) {
   if (importButton) importButton.disabled = !hasWorkspace;
   if (exportButton) exportButton.disabled = !hasWorkspace;
   if (youtubeScope) youtubeScope.disabled = !hasWorkspace;
-  if (v5Fields) v5Fields.disabled = !hasWorkspace || activeWorkspace.recovery.invalid_generations.length > 0;
+  if (v5Fields) v5Fields.disabled = !hasWorkspace || workspaceRecoveryBlocked(activeWorkspace);
   if (fetchButton) fetchButton.disabled = !hasWorkspace || !workspaceFetchAvailable
-    || activeWorkspace.recovery.invalid_generations.length > 0;
+    || workspaceRecoveryBlocked(activeWorkspace);
   if (permissionButton) permissionButton.hidden = !suspendedWorkspace;
   node.textContent = status;
   node.classList.toggle('workspace-status--error', error);
@@ -45,6 +50,7 @@ export function workspaceRecoveryDetails(recovery) {
   const details = [
     ...recovery.invalid_generations.map(item => `${item.generation_id} (${item.code})`),
     ...recovery.uncommitted_generations.map(id => `${id} (uncommitted)`),
+    ...(recovery.integrity_error ? [`workspace (${recovery.integrity_error})`] : []),
   ];
   const visibleDetails = details.slice(0, 4);
   if (details.length > visibleDetails.length) visibleDetails.push(`+${details.length - visibleDetails.length} more`);
@@ -56,7 +62,8 @@ function renderCurrent() {
     render(t('workspace.status-empty'));
     return;
   }
-  const recoveryCount = activeWorkspace.recovery.invalid_generations.length;
+  const recoveryCount = activeWorkspace.recovery.invalid_generations.length
+    + Number(Boolean(activeWorkspace.recovery.integrity_error));
   const stagedCount = activeWorkspace.recovery.uncommitted_generations.length;
   if (recoveryCount || stagedCount) {
     render(t('workspace.status-recovery', {
@@ -231,7 +238,7 @@ export function initializeWorkspaceManager() {
       render(localizedError(error), true);
     } finally {
       fetchButton.disabled = !activeWorkspace || !workspaceFetchAvailable
-        || activeWorkspace.recovery.invalid_generations.length > 0;
+        || workspaceRecoveryBlocked(activeWorkspace);
     }
   });
 

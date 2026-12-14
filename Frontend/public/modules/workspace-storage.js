@@ -229,14 +229,21 @@ async function inspect(root, cryptoImpl) {
   const workspaceManifest = validateWorkspaceManifest(await readJson(root, 'workspace.json'));
   const layout = await ensureLayout(root);
   const { committed, invalid, staged } = await listCommitted(layout, workspaceManifest.workspace_id, cryptoImpl);
-  const generationId = currentGeneration(committed);
+  let generationId = null;
+  let integrityError = null;
+  try {
+    generationId = currentGeneration(committed);
+  } catch (error) {
+    if (!(error instanceof WorkspaceError)) throw error;
+    integrityError = error.code;
+  }
   return {
     workspace: workspaceManifest,
     layout,
     committed,
     generation_id: generationId,
     generation_count: committed.size,
-    recovery: { invalid_generations: invalid, uncommitted_generations: staged },
+    recovery: { invalid_generations: invalid, uncommitted_generations: staged, integrity_error: integrityError },
   };
 }
 
@@ -322,7 +329,9 @@ export async function requestWorkspacePermission(root, mode = 'readwrite') {
 }
 
 function assertRecoverable(state) {
-  if (state.recovery.invalid_generations.length) throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED');
+  if (state.recovery.invalid_generations.length || state.recovery.integrity_error) {
+    throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED');
+  }
 }
 
 function validRecord(record) {
@@ -508,6 +517,7 @@ export async function queryWorkspaceRecords(root, { type, limit = 100, after_id 
   }
   await assertPermission(root, 'read');
   const state = await inspect(root, cryptoImpl);
+  assertRecoverable(state);
   const latest = new Map();
   for (const generation of await latestChain(state)) {
     for (const operation of generation.operations) {
@@ -517,7 +527,6 @@ export async function queryWorkspaceRecords(root, { type, limit = 100, after_id 
       else latest.set(key, operation);
     }
   }
-  assertRecoverable(state);
   const operations = [...latest.values()].sort((a, b) => a.record_id < b.record_id ? -1 : a.record_id > b.record_id ? 1 : 0)
     .filter((item) => after_id === null || item.record_id > after_id);
   const page = operations.slice(0, limit);

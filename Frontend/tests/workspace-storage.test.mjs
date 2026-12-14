@@ -167,6 +167,35 @@ test('checksum damage is reported, preserves files, and blocks later writes', as
   assert.ok(await commits.getFileHandle(`${committed.generation_id}.json`));
 });
 
+test('a corrupt parent opens in recovery mode and blocks business reads and writes', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  const first = await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'first', value: 'preserve' }],
+    operation_id: '8'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'second', value: 'preserve' }],
+    operation_id: '9'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  const generations = await root.getDirectoryHandle('generations');
+  const firstManifest = await generations.getFileHandle(`${first.generation_id}.json`);
+  firstManifest.value = '{"damaged":true}';
+
+  const opened = await openWorkspace(root, { cryptoImpl });
+  assert.equal(opened.generation_id, null);
+  assert.equal(opened.recovery.invalid_generations[0].generation_id, first.generation_id);
+  assert.equal(opened.recovery.integrity_error, 'GENERATION_PARENT_MISSING');
+  await assert.rejects(queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl }),
+    error => error.code === 'WORKSPACE_RECOVERY_REQUIRED');
+  await assert.rejects(commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'third', value: 'blocked' }],
+    operation_id: 'c'.repeat(32), ...lockOptions, cryptoImpl,
+  }), error => error.code === 'WORKSPACE_RECOVERY_REQUIRED');
+  assert.equal(firstManifest.value, '{"damaged":true}');
+  assert.ok(await generations.getFileHandle(`${opened.recovery.invalid_generations[0].generation_id}.json`));
+});
+
 test('interrupted commit leaves an uncommitted generation invisible and later commits recover safely', async () => {
   const root = new MemoryDirectory();
   await createWorkspace(root, { cryptoImpl, ...lockOptions });
