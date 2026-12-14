@@ -7,6 +7,7 @@ import { getLocale, t } from './i18n.js';
 
 const PAGE_SIZE = 25;
 const MAX_LOCAL_RECORDS = 5000;
+const RESUMABLE_AI_JOB_STATUSES = new Set(['PENDING', 'DEFERRED', 'MODEL_UNAVAILABLE', 'INVALID_OUTPUT']);
 const $ = (selector, root = document) => root.querySelector(selector);
 const node = (tag, text = '', className = '') => {
   const item = document.createElement(tag);
@@ -20,6 +21,10 @@ const workspaceErrorMessage = error => label(
   `workspace.error.${error?.code || error?.body?.detail?.code || error?.body?.code || 'UNKNOWN'}`,
   error?.message || 'Could not complete the workspace operation.',
 );
+
+export function canResumeWorkspaceAIJob(status) {
+  return RESUMABLE_AI_JOB_STATUSES.has(status);
+}
 
 async function allRecords(root, type) {
   const items = [];
@@ -768,7 +773,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
                   total: job.workspace_keyword_ids.length,
                   assigned: result.assigned?.length || 0, proposals: result.proposal_ids?.length || 0,
                 });
-                resume.remove();
+                if (!canResumeWorkspaceAIJob(result.status)) resume.remove();
               } catch (error) { status.textContent = workspaceErrorMessage(error); }
               finally { resume.disabled = false; }
             });

@@ -6,6 +6,7 @@ import {
   createWorkspaceCollection,
   acceptWorkspaceCollectionProposal,
   applyWorkspaceClassificationResult,
+  canResumeWorkspaceAIJob,
   deleteWorkspaceCollection,
   generateWorkspaceCollectionTopHot,
   importWorkspaceCollection,
@@ -39,6 +40,15 @@ class MemoryDirectory {
   }
   async *entries() { yield* this.items.entries(); }
 }
+
+test('AI job resume stays available only for resumable result states', () => {
+  for (const status of ['PENDING', 'DEFERRED', 'MODEL_UNAVAILABLE', 'INVALID_OUTPUT']) {
+    assert.equal(canResumeWorkspaceAIJob(status), true, status);
+  }
+  for (const status of ['COMPLETED', 'FAILED', 'CANCELLED', 'UNKNOWN']) {
+    assert.equal(canResumeWorkspaceAIJob(status), false, status);
+  }
+});
 
 test('workspace Collections create, update, link keywords, and delete without removing source keywords', async () => {
   const root = new MemoryDirectory();
