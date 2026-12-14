@@ -17,9 +17,9 @@ function randomOperationId() {
   return crypto.randomUUID().replaceAll('-', '');
 }
 
-async function commit(root, puts) {
+async function commit(root, puts, deletes = []) {
   const result = await commitWorkspaceRecords(root, {
-    puts, operation_id: randomOperationId(),
+    puts, deletes, operation_id: randomOperationId(),
   });
   if (!result.readback_verified) throw new WorkspaceError('WORKSPACE_READBACK_FAILED');
   return result;
@@ -315,11 +315,44 @@ export async function resumeWorkspaceFetchIntoWorkspace(root, fetchId, options =
     run = page.items.find(item => (item.fetch_id || item.id) === fetchId) || run;
     after_id = page.next_after_id;
   } while (after_id !== null && !run);
-  if (!run || run.run_type !== 'FETCH' || String(run.status).toUpperCase() !== 'PROCESSING') {
+  if (!run || run.run_type !== 'FETCH') {
+    throw new WorkspaceError('WORKSPACE_FETCH_RUN_NOT_RESUMABLE');
+  }
+  if (String(run.status).toUpperCase() === 'SUBMITTING'
+      && /^[a-f0-9]{32}$/.test(run.idempotency_key || '')) {
+    return submitPendingWorkspaceFetch(root, run, options);
+  }
+  if (String(run.status).toUpperCase() !== 'PROCESSING') {
     throw new WorkspaceError('WORKSPACE_FETCH_RUN_NOT_RESUMABLE');
   }
   return pollWorkspaceFetch(root, fetchId, run.started_at || run.run_at, {
     fallbackDataMode: run.data_mode || 'LIVE', ...options,
+  });
+}
+
+async function submitPendingWorkspaceFetch(root, pending, {
+  locale = getLocale(), pollMs = 1200, maxPolls = 250, request = requestJson,
+  sleep = milliseconds => new Promise(resolve => globalThis.setTimeout(resolve, milliseconds)),
+} = {}) {
+  const accepted = await request('/api/v1/local-workspace/fetches', {
+    method: 'POST', body: { idempotency_key: pending.idempotency_key }, locale, timeoutMs: 25_000,
+  });
+  if (!accepted || !/^[a-f0-9]{32}$/.test(accepted.fetch_id || '')
+      || accepted.data_mode !== 'LIVE' || !['QUEUED', 'RUNNING', 'COMPLETED', 'PARTIAL', 'FAILED'].includes(accepted.status)
+      || !Array.isArray(accepted.sources) || accepted.sources.some(source => !SOURCES.has(source))) {
+    throw new WorkspaceError('WORKSPACE_FETCH_RESPONSE_INVALID');
+  }
+  const fetchId = accepted.fetch_id;
+  const run = {
+    ...pending, id: fetchId, fetch_id: fetchId, status: accepted.status,
+    outcome_status: accepted.status, data_mode: 'LIVE', mode: 'LIVE',
+    sources: accepted.sources, source_ids: accepted.sources,
+    source_manifest: [], source_snapshot_ids: [], received_record_count: 0,
+    retained_record_count: 0,
+  };
+  await commit(root, [run], fetchId === pending.id ? [] : [{ type: 'fetch_run', id: pending.id }]);
+  return pollWorkspaceFetch(root, fetchId, pending.started_at || pending.run_at, {
+    locale, pollMs, maxPolls, request, sleep, fallbackDataMode: accepted.data_mode,
   });
 }
 
@@ -332,25 +365,15 @@ export async function fetchSourcesIntoWorkspace(root, {
     throw new WorkspaceError('WORKSPACE_FETCH_OPTIONS_INVALID');
   }
   const startedAt = new Date().toISOString();
-  const accepted = await request('/api/v1/local-workspace/fetches', {
-    method: 'POST', body: { idempotency_key: randomOperationId() }, locale, timeoutMs: 25_000,
-  });
-  if (!accepted || !/^[a-f0-9]{32}$/.test(accepted.fetch_id || '')
-      || accepted.data_mode !== 'LIVE' || !Array.isArray(accepted.sources)
-      || accepted.sources.some(source => !SOURCES.has(source))) {
-    throw new WorkspaceError('WORKSPACE_FETCH_RESPONSE_INVALID');
-  }
-  const fetchId = accepted.fetch_id;
-  await commit(root, [{
-    type: 'fetch_run', id: fetchId, fetch_id: fetchId,
-    run_type: 'FETCH', status: accepted.status, outcome_status: accepted.status,
-    data_mode: 'LIVE', mode: 'LIVE', sources: accepted.sources,
-    source_ids: accepted.sources, started_at: startedAt, run_at: startedAt,
+  const idempotencyKey = randomOperationId();
+  const pending = {
+    type: 'fetch_run', id: idempotencyKey, idempotency_key: idempotencyKey,
+    run_type: 'FETCH', status: 'SUBMITTING', outcome_status: 'SUBMITTING',
+    data_mode: null, mode: null, sources: [], source_ids: [],
+    started_at: startedAt, run_at: startedAt,
     source_manifest: [], source_snapshot_ids: [], received_record_count: 0,
     retained_record_count: 0,
-  }]);
-
-  return pollWorkspaceFetch(root, fetchId, startedAt, {
-    locale, pollMs, maxPolls, request, sleep, fallbackDataMode: accepted.data_mode,
-  });
+  };
+  await commit(root, [pending]);
+  return submitPendingWorkspaceFetch(root, pending, { locale, pollMs, maxPolls, request, sleep });
 }

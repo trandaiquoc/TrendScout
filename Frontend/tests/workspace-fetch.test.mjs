@@ -3,7 +3,8 @@ import test from 'node:test';
 import { webcrypto } from 'node:crypto';
 import { createWorkspace, queryWorkspaceRecords, WorkspaceError } from '../public/modules/workspace-storage.js';
 import { readWorkspaceRunDetail } from '../public/modules/workspace-run-history.js';
-import { persistWorkspaceFetchResult, resumeWorkspaceFetchIntoWorkspace } from '../public/modules/workspace-fetch.js';
+import { fetchSourcesIntoWorkspace, persistWorkspaceFetchResult,
+  resumeWorkspaceFetchIntoWorkspace } from '../public/modules/workspace-fetch.js';
 
 class MemoryFile {
   constructor() { this.kind = 'file'; this.value = ''; }
@@ -155,6 +156,43 @@ test('workspace resumes a persisted processing Fetch job and commits its termina
   assert.equal(run.status, 'PARTIAL');
   assert.equal(result.fetch_id, fetchId);
   assert.equal((await queryWorkspaceRecords(root, { type: 'keyword' })).total, 1);
+});
+
+test('workspace Fetch checkpoints its idempotency key before submit and resumes after a lost response', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  let savedKey;
+  await assert.rejects(fetchSourcesIntoWorkspace(root, {
+    request: async (path, options) => {
+      assert.equal(path, '/api/v1/local-workspace/fetches');
+      savedKey = options.body.idempotency_key;
+      throw new Error('simulated lost response after admission');
+    },
+  }), /simulated lost response/);
+  assert.match(savedKey, /^[a-f0-9]{32}$/);
+  const pending = (await queryWorkspaceRecords(root, { type: 'fetch_run' })).items[0];
+  assert.equal(pending.status, 'SUBMITTING');
+  assert.equal(pending.idempotency_key, savedKey);
+
+  const fetchId = 'a'.repeat(32);
+  const requests = [];
+  const resumed = await resumeWorkspaceFetchIntoWorkspace(root, savedKey, {
+    request: async (path, options) => {
+      requests.push({ path, options });
+      if (options?.method === 'POST') return {
+        fetch_id: fetchId, status: 'QUEUED', data_mode: 'LIVE', sources: ['google_trends_bulk'],
+      };
+      return { fetch_id: fetchId, status: 'COMPLETED', terminal: true,
+        data_mode: 'SYNTHETIC', sources: [] };
+    },
+    sleep: async () => assert.fail('terminal Fetch must not wait'),
+  });
+  assert.equal(requests[0].path, '/api/v1/local-workspace/fetches');
+  assert.equal(requests[0].options.body.idempotency_key, savedKey);
+  assert.equal(resumed.fetch_id, fetchId);
+  const runs = (await queryWorkspaceRecords(root, { type: 'fetch_run' })).items;
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].id, fetchId);
+  assert.equal(runs[0].status, 'COMPLETED');
 });
 
 test('workspace Fetch preserves source failure status without inventing records', async () => {

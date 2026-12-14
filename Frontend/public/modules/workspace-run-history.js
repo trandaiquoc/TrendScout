@@ -19,7 +19,7 @@ export async function listWorkspaceRunHistory(root, { query = '', status = '', o
   const wantedStatus = String(status).trim().toUpperCase();
   let items = (await all(root, 'fetch_run')).filter(run => {
     if (wantedStatus && String(run.outcome_status || run.status || '').toUpperCase() !== wantedStatus) return false;
-    const haystack = [run.fetch_id, run.observation_date, ...(run.sources || [])].join(' ').toLocaleLowerCase();
+    const haystack = [run.fetch_id, run.id, run.observation_date, ...(run.sources || [])].join(' ').toLocaleLowerCase();
     return !normalized || haystack.includes(normalized);
   });
   items.sort((a, b) => String(b.run_at || b.completed_at || '').localeCompare(String(a.run_at || a.completed_at || ''))

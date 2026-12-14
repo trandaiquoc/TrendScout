@@ -54,3 +54,17 @@ test('workspace run detail resolves its snapshot and source-observation lineage'
   assert.deepEqual(detail.source_observations, [observations[0]]);
   await assert.rejects(readWorkspaceRunDetail(root, 'missing-run'), error => error.code === 'WORKSPACE_FETCH_RUN_NOT_FOUND');
 });
+
+test('workspace Run History exposes a pre-admission Fetch checkpoint for recovery', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const run = { type: 'fetch_run', id: '3'.repeat(32), idempotency_key: '3'.repeat(32),
+    run_type: 'FETCH', status: 'SUBMITTING', outcome_status: 'SUBMITTING',
+    started_at: '2026-12-14T00:00:00Z', run_at: '2026-12-14T00:00:00Z', sources: [] };
+  await commitWorkspaceRecords(root, { puts: [run], operation_id: '4'.repeat(32) });
+
+  const history = await listWorkspaceRunHistory(root);
+  assert.equal(history.items[0].status, 'SUBMITTING');
+  assert.equal(history.items[0].idempotency_key, run.idempotency_key);
+  const detail = await readWorkspaceRunDetail(root, run.id);
+  assert.equal(detail.idempotency_key, run.idempotency_key);
+});

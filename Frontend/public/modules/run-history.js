@@ -222,8 +222,9 @@ function renderRunHistoryDetail(item, errorMessage = null) {
   for(const [label,value,width] of values){const row=element('div');if(width)row.className=width;row.append(element('dt',label),element('dd',typeof value==='number'?number(value):value == null?t('common.unavailable'):value));list.append(row);}
   root.append(list);
   const workspace = currentWorkspace();
-  if (workspace && item.run_type === 'FETCH' && String(item.status).toUpperCase() === 'PROCESSING'
-      && typeof item.fetch_id === 'string') {
+  if (workspace && item.run_type === 'FETCH'
+      && ['PROCESSING', 'SUBMITTING'].includes(String(item.status).toUpperCase())
+      && typeof (item.fetch_id || item.id) === 'string') {
     const resume = element('button', t('runs.recovery-resume'), 'button button-primary');
     const resumeStatus = element('p', '', 'fine-print');
     resume.type = 'button';
@@ -231,9 +232,10 @@ function renderRunHistoryDetail(item, errorMessage = null) {
       resume.disabled = true;
       resumeStatus.textContent = t('common.loading');
       try {
-        await resumeWorkspaceFetchIntoWorkspace(workspace.root, item.fetch_id);
+        const runId = item.fetch_id || item.id;
+        await resumeWorkspaceFetchIntoWorkspace(workspace.root, runId);
         await loadRunHistory();
-        await loadRunHistoryDetail(item.fetch_id, state.runHistoryDetailTrigger);
+        await loadRunHistoryDetail(runId, state.runHistoryDetailTrigger);
       } catch (error) {
         resumeStatus.textContent = getErrorMessage(error, 'runs.history-error');
       } finally { resume.disabled = false; }
