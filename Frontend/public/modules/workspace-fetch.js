@@ -29,6 +29,26 @@ function stableTime(value, fallback) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : fallback;
 }
 
+function providerObservationDate(value) {
+  if (typeof value !== 'string' || !value.trim()) {
+    return { date: null, quality_flag: 'OBSERVATION_DATE_UNAVAILABLE' };
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+      ? { date: value, quality_flag: null }
+      : { date: null, quality_flag: 'INVALID_PROVIDER_OBSERVATION_DATE' };
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed)
+    ? { date: new Date(parsed).toISOString().slice(0, 10), quality_flag: null }
+    : { date: null, quality_flag: 'INVALID_PROVIDER_OBSERVATION_DATE' };
+}
+
+function withDateQuality(flags, date) {
+  return [...(Array.isArray(flags) ? flags : []), ...(date.quality_flag ? [date.quality_flag] : [])];
+}
+
 function sourceMetric(sourceId, item) {
   if (sourceId === 'wikimedia_pageviews_top_per_country') {
     return { metric: 'views_ceil', unit: 'approx_pageviews_upper_bound', value: item.views_ceil };
@@ -43,6 +63,7 @@ async function googleObservations(item, keywordId, sourceId, fetchId, collectedA
   for (const [datasetId, dataset] of Object.entries(datasets)) {
     for (const point of dataset.historical_weekly_scores || []) {
       if (!point || typeof point.week !== 'string') continue;
+      const observedDate = providerObservationDate(point.week);
       const signalId = `history:${datasetId}:${point.week}`;
       const observationId = await id('obs', `${fetchId}\n${sourceId}\n${item.canonical_keyword_identity}\n${signalId}`);
       observations.push({
@@ -51,16 +72,19 @@ async function googleObservations(item, keywordId, sourceId, fetchId, collectedA
         data_mode: dataMode,
         provider_metric_source: datasetId, keyword_id: keywordId, fetch_id: fetchId,
         geography: 'US', geography_scope: 'US_DMA_AGGREGATE',
-        observation_date: point.week, collected_at: collectedAt,
+        observation_date: observedDate.date, collected_at: collectedAt,
         metric: 'relative_search_interest', unit: 'index_0_100',
         value: Number.isFinite(point.mean_relative_interest) ? point.mean_relative_interest : null,
-        provider_evidence: point, source_url: 'https://console.cloud.google.com/marketplace/product/bigquery-public-data/google-trends',
+        provider_evidence: point,
+        quality_flags: withDateQuality([], observedDate),
+        source_url: 'https://console.cloud.google.com/marketplace/product/bigquery-public-data/google-trends',
       });
     }
     for (const point of dataset.current_dma_observations || []) {
       if (!point || !point.dma_id) continue;
-      const period = point.observation_week || dataset.latest_observation_week || 'undated';
-      const signalId = `dma:${datasetId}:${point.dma_id}:${period}`;
+      const period = point.observation_week || dataset.latest_observation_week || null;
+      const observedDate = providerObservationDate(period);
+      const signalId = `dma:${datasetId}:${point.dma_id}:${period || 'undated'}`;
       const observationId = await id('obs', `${fetchId}\n${sourceId}\n${item.canonical_keyword_identity}\n${signalId}`);
       observations.push({
         type: 'source_observation', id: observationId,
@@ -68,19 +92,21 @@ async function googleObservations(item, keywordId, sourceId, fetchId, collectedA
         data_mode: dataMode,
         provider_metric_source: datasetId, keyword_id: keywordId, fetch_id: fetchId,
         geography: `DMA:${point.dma_id}`, geography_scope: 'US_DMA',
-        observation_date: period, collected_at: collectedAt,
+        observation_date: observedDate.date, collected_at: collectedAt,
         metric: 'relative_search_interest', unit: 'index_0_100',
         value: Number.isFinite(point.score) ? point.score : null,
         provider_rank: Number.isFinite(point.rank) ? point.rank : null,
         increase_percentage: Number.isFinite(point.percent_gain) ? point.percent_gain : null,
         provider_evidence: point,
+        quality_flags: withDateQuality([], observedDate),
         source_url: 'https://console.cloud.google.com/marketplace/product/bigquery-public-data/google-trends',
       });
     }
   }
   for (const cluster of item.trend_clusters || []) {
-    const published = cluster.rss_published_at || item.provider_data_at || collectedAt;
-    const signalId = `rss:${cluster.trend_cluster_id || cluster.source_item_url || published}`;
+    const published = cluster.rss_published_at;
+    const observedDate = providerObservationDate(published);
+    const signalId = `rss:${cluster.trend_cluster_id || cluster.source_item_url || published || 'undated'}`;
     const observationId = await id('obs', `${fetchId}\n${sourceId}\n${item.canonical_keyword_identity}\n${signalId}`);
     observations.push({
       type: 'source_observation', id: observationId,
@@ -88,12 +114,12 @@ async function googleObservations(item, keywordId, sourceId, fetchId, collectedA
       data_mode: dataMode,
       keyword_id: keywordId, fetch_id: fetchId,
       geography: 'US', geography_scope: 'PROVIDER_FEED_REGION',
-      observation_date: published.slice(0, 10), collected_at: collectedAt,
+      observation_date: observedDate.date, collected_at: collectedAt,
       metric: 'approx_traffic_bucket', unit: 'provider_display_bucket', value: null,
       provider_display_value: cluster.search_volume_display ?? null,
       provider_evidence: cluster,
+      quality_flags: withDateQuality(['LIMITED_FEED_SAMPLE', 'TRAFFIC_BUCKET_NOT_SEARCH_VOLUME'], observedDate),
       source_url: cluster.source_item_url || 'https://trends.google.com/trending/rss?geo=US',
-      quality_flags: ['LIMITED_FEED_SAMPLE', 'TRAFFIC_BUCKET_NOT_SEARCH_VOLUME'],
     });
   }
   return observations;
@@ -114,7 +140,7 @@ async function workspaceSourceRecords(source, fetchId, startedAt, dataMode) {
     const canonical = item.canonical_keyword_identity || keyword.normalize('NFKC').trim().toLocaleLowerCase();
     const keywordId = await id('keyword', `${sourceId}\n${canonical}`);
     const evidence = sourceMetric(sourceId, item);
-    const date = item.observation_date || item.observation_week || item.refresh_date || null;
+    const date = providerObservationDate(item.observation_date || item.observation_week || item.refresh_date);
     const base = {
       type: 'keyword', id: keywordId, keyword,
       data_mode: dataMode,
@@ -122,12 +148,12 @@ async function workspaceSourceRecords(source, fetchId, startedAt, dataMode) {
       provider_id: sourceId === 'wikimedia_pageviews_top_per_country'
         ? 'wikimedia_aqs' : 'google_trends_public_bigquery',
       geography: sourceId === 'wikimedia_pageviews_top_per_country' ? 'US' : 'US',
-      observation_date: date,
+      observation_date: date.date,
       collected_at: stableTime(item.fetched_at, collectedAt),
       fetch_id: fetchId, source_snapshot_id: snapshotId,
       source_url: item.source_url || null,
       evidence: { ...evidence, provider_record: item },
-      quality_flags: Array.isArray(item.quality_flags) ? item.quality_flags : [],
+      quality_flags: withDateQuality(item.quality_flags, date),
     };
     keywords.push(base);
     if (sourceId === 'wikimedia_pageviews_top_per_country') {
@@ -137,13 +163,13 @@ async function workspaceSourceRecords(source, fetchId, startedAt, dataMode) {
         provider_id: 'wikimedia_aqs', keyword_id: keywordId, fetch_id: fetchId,
         data_mode: dataMode,
         geography: 'US', geography_scope: item.country_scope || 'US_TOP_PAGES',
-        observation_date: date, collected_at: stableTime(item.fetched_at, collectedAt),
+        observation_date: date.date, collected_at: stableTime(item.fetched_at, collectedAt),
         metric: 'views_ceil', unit: 'approx_pageviews_upper_bound',
         value: Number.isFinite(item.views_ceil) ? item.views_ceil : null,
         provider_rank: Number.isFinite(item.provider_rank) ? item.provider_rank : null,
         project: item.project || null, article: item.article_original || null,
         source_url: item.source_url || null,
-        quality_flags: Array.isArray(item.quality_flags) ? item.quality_flags : [],
+        quality_flags: withDateQuality(item.quality_flags, date),
       });
     } else {
       observations.push(...await googleObservations(

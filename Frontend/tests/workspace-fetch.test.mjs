@@ -99,6 +99,34 @@ test('workspace Fetch persists separate Google Trends and Wikimedia evidence fro
   assert.equal(detail.source_observations.length, observations.length);
 });
 
+test('invalid and missing provider observation dates stay unavailable without aborting Fetch persistence', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const result = {
+    status: 'COMPLETED', data_mode: 'SYNTHETIC', terminal: true,
+    sources: [{
+      source_id: 'google_trends_bulk', status: 'SUCCESS', data_mode: 'SYNTHETIC', record_count: 1,
+      records: [{
+        canonical_keyword: 'term with partial dates', canonical_keyword_identity: 'partial-dates',
+        google_trends_datasets: {
+          google_trends_top_terms: {
+            historical_weekly_scores: [{ week: '2026-99-99', mean_relative_interest: 25 }],
+            current_dma_observations: [{ dma_id: '501', score: 30 }],
+          },
+        },
+        trend_clusters: [{ trend_cluster_id: 'rss-no-date', rss_published_at: 'not-a-provider-date' }],
+      }],
+    }],
+  };
+
+  const persisted = await persistWorkspaceFetchResult(root, result, '9'.repeat(32), '2026-12-14T00:00:00Z');
+  assert.equal(persisted.status, 'COMPLETED');
+  const observations = (await queryWorkspaceRecords(root, { type: 'source_observation' })).items;
+  assert.equal(observations.length, 3);
+  assert.ok(observations.every(item => item.observation_date === null));
+  assert.ok(observations.some(item => item.quality_flags.includes('INVALID_PROVIDER_OBSERVATION_DATE')));
+  assert.ok(observations.some(item => item.quality_flags.includes('OBSERVATION_DATE_UNAVAILABLE')));
+});
+
 test('workspace resumes a persisted processing Fetch job and commits its terminal result', async () => {
   const root = new MemoryDirectory(); await createWorkspace(root);
   const fetchId = 'b'.repeat(32);
