@@ -35,8 +35,13 @@ def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
 
     assert home.status_code == 200
     assert "TrendScout" in home.text
+    assert home.headers["x-content-type-options"] == "nosniff"
+    assert home.headers["x-frame-options"] == "DENY"
+    assert home.headers["referrer-policy"] == "no-referrer"
+    assert home.headers["permissions-policy"] == "camera=(), microphone=(), geolocation=()"
     assert asset.status_code == 200
     assert asset.headers["cache-control"] == "no-cache"
+    assert asset.headers["x-content-type-options"] == "nosniff"
     assert "queryWorkspaceRecords" in asset.text
     assert spa_route.status_code == 200
     assert "TrendScout" in spa_route.text
@@ -45,6 +50,8 @@ def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
     assert robots.text == "User-agent: *\nDisallow: /\n"
     assert legacy_api.status_code == 404
     assert local_capabilities.status_code == 200
+    assert local_capabilities.headers["cache-control"] == "no-store"
+    assert local_capabilities.headers["x-frame-options"] == "DENY"
     assert local_capabilities.json()["database_dependency"] == "NONE"
     assert local_capabilities.json()["fetch"]["available"] is False
 
