@@ -3,6 +3,7 @@ import test from 'node:test';
 import { webcrypto } from 'node:crypto';
 import { createWorkspace, commitWorkspaceRecords } from '../public/modules/workspace-storage.js';
 import { classifyEvidenceDataMode, listWorkspaceRecommendationJobs } from '../public/modules/reports.js';
+import { mergeWorkspaceAIJobProgress } from '../public/modules/workspace-collections.js';
 
 class MemoryFile {
   constructor() { this.kind = 'file'; this.value = ''; }
@@ -53,4 +54,22 @@ test('Reports keep LIVE, SYNTHETIC, mixed, and unknown evidence modes distinct',
   assert.equal(classifyEvidenceDataMode([{ data_mode: 'LIVE' }, { data_mode: 'SYNTHETIC' }]), 'MIXED');
   assert.equal(classifyEvidenceDataMode([{ data_mode: 'SYNTHETIC' }, {}]), 'UNKNOWN');
   assert.equal(classifyEvidenceDataMode([]), 'UNKNOWN');
+});
+
+test('Reports marks a resumed recommendation job result available from its updated workspace pointer', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root);
+  const job = { type: 'ai_job', id: 'job-resumed', task: 'recommendations', workspace_id: 'workspace-a',
+    status: 'DEFERRED', created_at: '2026-12-14T00:00:00Z' };
+  await commitWorkspaceRecords(root, { puts: [job], operation_id: webcrypto.randomUUID().replaceAll('-', '') });
+  const completed = mergeWorkspaceAIJobProgress(job, {
+    status: 'COMPLETED', processed: 1, recommendations: [{ product_name: 'Travel mug' }],
+    lineage: { prompt_version: 'recommend-v1' },
+  });
+  await commitWorkspaceRecords(root, { puts: [completed], operation_id: webcrypto.randomUUID().replaceAll('-', '') });
+
+  const page = await listWorkspaceRecommendationJobs(root, 'workspace-a');
+  assert.equal(page.items[0].result_available, true);
+  assert.equal(page.items[0].recommendation_count, 1);
+  assert.equal(page.items[0].lineage.prompt_version, 'recommend-v1');
 });

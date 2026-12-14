@@ -26,6 +26,26 @@ export function canResumeWorkspaceAIJob(status) {
   return RESUMABLE_AI_JOB_STATUSES.has(status);
 }
 
+export function mergeWorkspaceAIJobProgress(job, result) {
+  const detail = result && typeof result === 'object' ? result : {};
+  const report = detail.report_result && typeof detail.report_result === 'object'
+    ? detail.report_result : detail;
+  const recommendations = Array.isArray(report.recommendations) ? report.recommendations : null;
+  const processed = Number.isInteger(detail.progress?.processed) ? detail.progress.processed
+    : Number.isInteger(detail.processed) ? detail.processed : job.processed || 0;
+  return {
+    ...job,
+    status: typeof detail.status === 'string' ? detail.status : job.status,
+    processed,
+    ...(job.task === 'recommendations' && recommendations
+      ? { recommendation_count: recommendations.length } : {}),
+    ...(detail.lineage && typeof detail.lineage === 'object' && !Array.isArray(detail.lineage)
+      ? { lineage: detail.lineage } : {}),
+    ...(typeof detail.result_expires_at === 'string'
+      ? { result_expires_at: detail.result_expires_at } : {}),
+  };
+}
+
 async function allRecords(root, type) {
   const items = [];
   let after_id = null;
@@ -738,7 +758,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
             assigned: detail.result_summary?.assigned_count || 0,
             proposals: detail.result_summary?.proposal_count || 0,
           });
-          const latest = { ...job, status: detail.status, processed: detail.progress?.processed || 0 };
+          const latest = mergeWorkspaceAIJobProgress(job, detail);
           await write(getWorkspace().root, { puts: [latest] });
           if (job.task === 'recommendations') {
             item.querySelectorAll('[data-save-idea]').forEach(button => button.remove());
@@ -777,7 +797,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
                 const result = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(job.id)}/resume`, {
                   method: 'POST', body,
                 });
-                const resumed = { ...job, status: result.status, processed: result.processed || 0,
+                const resumed = { ...mergeWorkspaceAIJobProgress(job, result),
                   preview_proposals: result.proposals || job.preview_proposals || [] };
                 await write(workspace.root, { puts: [resumed] });
                 jobStatus.textContent = t('workspace.collections.ai-job-summary', {

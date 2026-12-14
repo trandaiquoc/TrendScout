@@ -11,6 +11,7 @@ import {
   generateWorkspaceCollectionTopHot,
   importWorkspaceCollection,
   loadWorkspaceAIContext,
+  mergeWorkspaceAIJobProgress,
   rejectWorkspaceCollectionProposal,
   readWorkspaceCollections,
   setWorkspaceMembership,
@@ -50,6 +51,26 @@ test('AI job resume stays available only for resumable result states', () => {
   for (const status of ['COMPLETED', 'FAILED', 'CANCELLED', 'UNKNOWN']) {
     assert.equal(canResumeWorkspaceAIJob(status), false, status);
   }
+});
+
+test('AI recommendation job progress stores the completed result summary for Reports', () => {
+  const job = { type: 'ai_job', id: 'job-recommendation', task: 'recommendations',
+    workspace_id: 'workspace-one', status: 'DEFERRED', processed: 0 };
+  const detail = mergeWorkspaceAIJobProgress(job, {
+    status: 'COMPLETED', progress: { processed: 2 }, result_expires_at: '2027-01-01T00:00:00Z',
+    lineage: { model_provider: { provider_name: 'Synthetic test provider' } },
+    report_result: { recommendations: [{ product_name: 'Mug' }, { product_name: 'Bottle' }] },
+  });
+
+  assert.equal(detail.status, 'COMPLETED');
+  assert.equal(detail.processed, 2);
+  assert.equal(detail.recommendation_count, 2);
+  assert.equal(detail.lineage.model_provider.provider_name, 'Synthetic test provider');
+  assert.equal(detail.result_expires_at, '2027-01-01T00:00:00Z');
+  assert.equal(job.recommendation_count, undefined);
+  const resumed = mergeWorkspaceAIJobProgress(job, { status: 'COMPLETED', processed: 1,
+    recommendations: [{ product_name: 'Mug' }], lineage: { prompt_version: 'recommend-v1' } });
+  assert.equal(resumed.recommendation_count, 1);
 });
 
 test('AI context refresh includes observations and v5 results committed after the initial load', async () => {
