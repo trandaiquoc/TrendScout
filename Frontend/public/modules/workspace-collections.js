@@ -26,6 +26,12 @@ export function canResumeWorkspaceAIJob(status) {
   return RESUMABLE_AI_JOB_STATUSES.has(status);
 }
 
+export function assertWorkspaceAIJobScope(workspace, job) {
+  if (!workspace?.workspace_id || workspace.workspace_id !== job?.workspace_id) {
+    throw new WorkspaceError('AI_INPUT_CHANGED');
+  }
+}
+
 export function mergeWorkspaceAIJobProgress(job, result) {
   const detail = result && typeof result === 'object' ? result : {};
   const report = detail.report_result && typeof detail.report_result === 'object'
@@ -756,6 +762,8 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       check.addEventListener('click', async () => {
         check.disabled = true;
         try {
+          const workspace = getWorkspace();
+          assertWorkspaceAIJobScope(workspace, job);
           const detail = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(job.id)}`);
           jobStatus.textContent = t('workspace.collections.ai-job-summary', {
             status: detail.status,
@@ -765,7 +773,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
             proposals: detail.result_summary?.proposal_count || 0,
           });
           const latest = mergeWorkspaceAIJobProgress(job, detail);
-          await write(getWorkspace().root, { puts: [latest] });
+          await write(workspace.root, { puts: [latest] });
           if (job.task === 'recommendations') {
             item.querySelectorAll('[data-save-idea]').forEach(button => button.remove());
             const recommendations = Array.isArray(detail.report_result?.recommendations)
@@ -793,7 +801,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
               resume.disabled = true;
               try {
                 const workspace = getWorkspace();
-                if (workspace.workspace_id !== job.workspace_id) throw new WorkspaceError('AI_INPUT_CHANGED');
+                assertWorkspaceAIJobScope(workspace, job);
                 await loadWorkspaceAIContext(workspace, state);
                 const body = workspaceClassificationBody(workspace, job.workspace_keyword_ids, state);
                 if (job.task === 'recommendations') {
@@ -825,7 +833,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
               apply.disabled = true;
               try {
                 const workspace = getWorkspace();
-                if (workspace.workspace_id !== job.workspace_id) throw new WorkspaceError('AI_INPUT_CHANGED');
+                assertWorkspaceAIJobScope(workspace, job);
                 await loadWorkspaceAIContext(workspace, state);
                 const body = workspaceClassificationBody(workspace, job.workspace_keyword_ids, state);
                 if (await classificationFingerprint(body) !== job.request_fingerprint) {

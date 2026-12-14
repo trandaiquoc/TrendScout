@@ -6,6 +6,7 @@ import {
   createWorkspaceCollection,
   acceptWorkspaceCollectionProposal,
   applyWorkspaceClassificationResult,
+  assertWorkspaceAIJobScope,
   canResumeWorkspaceAIJob,
   deleteWorkspaceCollection,
   generateWorkspaceCollectionTopHot,
@@ -51,6 +52,15 @@ test('AI job resume stays available only for resumable result states', () => {
   for (const status of ['COMPLETED', 'FAILED', 'CANCELLED', 'UNKNOWN']) {
     assert.equal(canResumeWorkspaceAIJob(status), false, status);
   }
+});
+
+test('AI job status, resume, and apply require the active workspace scope', () => {
+  const job = { id: 'job-scoped', workspace_id: 'workspace-one' };
+  assert.doesNotThrow(() => assertWorkspaceAIJobScope({ workspace_id: 'workspace-one' }, job));
+  assert.throws(() => assertWorkspaceAIJobScope({ workspace_id: 'workspace-two' }, job),
+    error => error.code === 'AI_INPUT_CHANGED');
+  assert.throws(() => assertWorkspaceAIJobScope({ workspace_id: 'workspace-one' }, { id: 'legacy-job' }),
+    error => error.code === 'AI_INPUT_CHANGED');
 });
 
 test('AI recommendation job progress stores the completed result summary for Reports', () => {
