@@ -5,17 +5,20 @@
 **T01 documentation commit:** `a337e31` (`docs: establish TrendScout Roadmap V3`); the final checkpoint tag will identify the completed tracker/rules state.
 **T01 acceptance:** 10/10 criteria after final diff validation and publication. **Planned remote checkpoint ref:** `refs/tags/roadmap-v3-t01-2026-12-14`.
 **Checkpoint comparison:** `e2f0d5690c44dbe6ebfee8e263cd536a28a9233e` is an ancestor of `4918662` by 30 commits; `4918662` is the newer complete pre-T01 checkpoint in that chain. The named `goal01-checkpoint-2026-12-14-reports-workspace-reload` points to HEAD at T01 start. Every fetched `goal01-checkpoint-*` tag inspected is an ancestor of HEAD. No merge, cherry-pick, reset, force operation or deployment was performed.
+
+**T02 baseline:** T01 checkpoint `39597220492679ed22f0e830f15758aa8a73a65e`, tag `roadmap-v3-t01-2026-12-14`. Storage acceptance tests were added in commit `815fc8b0fb6422994737095b3857d77c1e911bec`; implementation code required no changes.
+**T02 acceptance:** 10/10 criteria after the final scoped commit and tag publication. **Planned remote checkpoint ref:** `refs/tags/roadmap-v3-t02-2026-12-14`.
 **Prior Goal 01:** management state `SUPERSEDED_BY_ROADMAP_V3`. It was not completed or passed. Historical 3% and acceptance matrix remain unchanged in [GOAL_01_PROGRESS.md](GOAL_01_PROGRESS.md) and [GOAL_01_FILE_STORAGE_ACCEPTANCE.md](GOAL_01_FILE_STORAGE_ACCEPTANCE.md).
 
 ## Status summary
 
 | Status | Count | Meaning in this tracker |
 |---|---:|---|
-| PASS | 1 | All task acceptance evidence is complete and current. |
+| PASS | 2 | All task acceptance evidence is complete and current. |
 | IMPLEMENTED | 2 | The bounded implementation is present with focused/historical evidence; this is not a task PASS. |
 | MANUAL_VERIFICATION_PENDING | 11 | Code or synthetic evidence exists but acceptance needs real browser/native filesystem or owner-operated verification. |
 | BLOCKED_EXTERNAL | 3 | Current provider/infrastructure access prevents completion. |
-| IN_PROGRESS | 11 | Some requested implementation/evidence exists; concrete scope remains. |
+| IN_PROGRESS | 10 | Some requested implementation/evidence exists; concrete scope remains. |
 | NOT_STARTED | 10 | No task implementation evidence found in the reviewed materials. |
 
 ## Per-task evidence and remaining work
@@ -25,7 +28,7 @@
 | Task | Status | Existing implementation / evidence / related files and tests | Acceptance gap, dependency, blocker, or remaining work |
 |---|---|---|---|
 | T01 — Checkpoint Synchronization & Roadmap V3 | PASS | Git ancestry/fetch, owner diff preserved; full 38-task roadmap/tracker; legacy skipped-test classification with explicit uncertainty; CDP rule in `AGENTS.md`; documentation commit `a337e31`. | A01–A10 satisfied after final `git diff --check`, scoped commit, and successful push of the final checkpoint tag. No feature changes or tests run. |
-| T02 — File Storage Engine | IN_PROGRESS | Browser workspace generation and transfer code: `Frontend/public/modules/workspace-storage.js`; owner-private operational state: `Backend/app/storage/file_atomic_state.py`. Focused history in `Frontend/tests/workspace-storage.test.mjs`; backend lock/index suite noted in Goal 01 report (12/12 at its checkpoint). | Compaction and complete storage contract remain; no full PASS evidence. Depends T01. Native acceptance is T06. |
+| T02 — File Storage Engine | PASS | Reused `Frontend/public/modules/workspace-storage.js` and `Backend/app/storage/file_atomic_state.py`; no source changes needed. Added tests in `Frontend/tests/workspace-storage.test.mjs` for stable identity across update/delete, exact/over-limit records, over-limit batch bytes and operation count, rejected lock requests, and missing-index fallback. Workspace tests: 18/18; file atomic state: 12/12; Ruff and Node syntax checks pass. Evidence commit `815fc8b0fb6422994737095b3857d77c1e911bec`. | A01–A10 pass. Recovery contract: validate the full batch before writes; stage immutable generation records/manifest and verify readback; publish the commit marker last; only marked generations are visible. Unmarked generations are reported and retained. Corrupt committed generations or broken chains enter fail-closed recovery; business reads/writes stop and no committed files are deleted. The derived index is hash-bound to the head commit; missing/corrupt index falls back to committed history replay and a later successful commit rebuilds an eligible index. Depends T01; native filesystem acceptance remains T06, outside T02. |
 | T03 — Workspace Manager | MANUAL_VERIFICATION_PENDING | `Frontend/public/modules/workspace-manager.js`; `Frontend/tests/workspace-manager.test.mjs`. Prior real Chrome folder open/reload and simulated permission UI evidence is described in Goal 01 acceptance. | Native permission prompt/revocation and owner-operated real-folder verification remain. Depends T02; native action requires owner. |
 | T04 — Integrity & Recovery | MANUAL_VERIFICATION_PENDING | Generation/checksum/recovery implementation in workspace storage; focused workspace storage tests and backend file-state tests described in Goal 01 report. | Real native filesystem interruption/recovery evidence and full acceptance remain. Depends T02–T03. |
 | T05 — CSV/JSON/JSONL/ZIP Import Export | MANUAL_VERIFICATION_PENDING | `Frontend/public/modules/workspace-transfer.js`; `Frontend/tests/workspace-transfer.test.mjs`. Prior synthetic transfer, ZIP and mocked interruption evidence is retained. | Restore to a separate real empty folder and verify restart/native disk behavior. Depends T02–T04; owner native picker needed. |
@@ -63,9 +66,15 @@
 | T37 — Production LIVE Verification | BLOCKED_EXTERNAL | Historical Production Google/Wikimedia evidence exists but is not evidence for the future Roadmap V3 runtime. Current Prisma provider resource is reported suspended and queries blocked. | Blocked on production architecture, resource availability and authorized current LIVE persistence/readback. Requires T35–T36 and T27. |
 | T38 — Final Acceptance | NOT_STARTED | No final Roadmap V3 acceptance exists. Goal 01 remains historically incomplete at 3%. | Requires T01–T37 evidence and explicit resolution of blockers/criteria. |
 
+## T02 compaction assessment
+
+Generation compaction is deferred as a long-term performance/storage optimization, not a T02 blocker. The current model has hard bounds for each record (1 MiB), each batch (8 MiB and 1,000 operations), and the derived index (32 MiB), but no accepted total workspace or generation-count limit. `inspect()` validates committed generation manifests and `latestChain()` replays generation operations, so open/commit work grows with history; if the derived index is absent or exceeds its bound, record queries also replay history. This is the concrete scalability evidence for a future measured task.
+
+No workload profile or threshold establishes that compaction is needed to meet the current contract. Compaction would also need explicit rules for retaining old versions, idempotency receipts and source provenance; deleting history now would silently weaken those guarantees. Keep immutable history and the current safe index fallback. Revisit compaction only with an owner-approved size/latency target and a snapshot/retention contract.
+
 ## Legacy skipped regression tests
 
-**Historical result only:** Frontend 171 passed, 0 failed, 0 skipped; Backend 1,290 passed, 0 failed, 87 skipped, 1,009 subtests passed, one Starlette/httpx deprecation warning. This is not a full regression result for HEAD `4918662`; subsequent changes were checked with focused tests per the historical report. No test was rerun for T01.
+**Historical result only:** Frontend 171 passed, 0 failed, 0 skipped; Backend 1,290 passed, 0 failed, 87 skipped, 1,009 subtests passed, one Starlette/httpx deprecation warning. This is not a full regression result for the T02 checkpoint; T02 verification is limited to the focused storage suites listed above. T01 did not rerun tests.
 
 **Evidence available:** `GOAL_01_PROGRESS.md` and `GOAL_01_FILE_STORAGE_ACCEPTANCE.md` say the skipped PostgreSQL integration cases require `TRENDSCOUT_TEST_POSTGRES_URL` and some require a test CA; neither was configured for that historical run. Static inspection of test source confirms conditional database guards and direct PostgreSQL imports. No saved JUnit/pytest case list was found in the reports reviewed, so the historical total of 87 cannot be mapped one-to-one to IDs without rerunning/collecting that exact historical suite. The direct skip-guard IDs identified statically are:
 
