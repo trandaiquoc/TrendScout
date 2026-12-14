@@ -71,6 +71,8 @@ export const en = {
   'workspace.collections.no-match': 'No keywords match this search.',
   'workspace.collections.no-keywords': 'Import keyword records to this workspace first.',
   'workspace.collections.count': '{count} keywords',
+  'workspace.collections.bulk-add-page': 'Add this page to Collection',
+  'workspace.collections.bulk-remove-page': 'Remove this page from Collection',
   'workspace.unsupported': 'This browser cannot provide a persistent folder workspace. Use Chrome or Edge over HTTPS or localhost.',
   'workspace.permission-revoked': 'Folder permission was revoked. Restore access to continue using this workspace, or open another workspace.',
   'workspace.error.UNKNOWN': 'Could not open the workspace. Check folder permission and data integrity.',

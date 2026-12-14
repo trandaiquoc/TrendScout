@@ -13,6 +13,7 @@ const node = (tag, text = '', className = '') => {
   return item;
 };
 const label = (key, fallback) => t(key) === key ? fallback : t(key);
+const number = value => new Intl.NumberFormat(document.documentElement.lang || 'vi').format(Number(value) || 0);
 const workspaceErrorMessage = error => label(
   `workspace.error.${error?.code || error?.body?.detail?.code || error?.body?.code || 'UNKNOWN'}`,
   error?.message || 'Could not complete the workspace operation.',
@@ -92,14 +93,81 @@ async function loadWorkspaceAIContext(workspace, state) {
 }
 
 export async function readWorkspaceCollections(root) {
-  const [collections, memberships, keywords, ai_jobs, proposals] = await Promise.all([
+  const [collections, memberships, keywords, ai_jobs, proposals, top_hot_reports] = await Promise.all([
     allRecords(root, 'collection'),
     allRecords(root, 'collection_membership'),
     allRecords(root, 'keyword'),
     allRecords(root, 'ai_job'),
     allRecords(root, 'collection_proposal'),
+    allRecords(root, 'collection_top_hot'),
   ]);
-  return { collections, memberships, keywords, ai_jobs, proposals };
+  return { collections, memberships, keywords, ai_jobs, proposals, top_hot_reports };
+}
+
+export async function generateWorkspaceCollectionTopHot(root, collectionId, request = requestJson) {
+  const [collections, memberships, keywords, snapshots, algorithmResults] = await Promise.all([
+    allRecords(root, 'collection'), allRecords(root, 'collection_membership'),
+    allRecords(root, 'keyword'), allRecords(root, 'source_snapshot'),
+    allRecords(root, 'algorithm_result'),
+  ]);
+  const collection = collections.find(item => item.id === collectionId);
+  if (!collection) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
+  const linkedIds = new Set(memberships.filter(item => item.collection_id === collectionId).map(item => item.keyword_id));
+  const linkedKeywords = keywords.filter(item => linkedIds.has(item.id));
+  if (linkedKeywords.length > 1000) throw new WorkspaceError('WORKSPACE_TOP_HOT_INPUT_LIMIT');
+  const snapshotById = new Map(snapshots.map(item => [item.id, item]));
+  const normalize = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase('en-US');
+  const records = linkedKeywords.map(keyword => {
+    const evidence = keyword.evidence && typeof keyword.evidence === 'object' ? keyword.evidence : {};
+    const providerRecord = evidence.provider_record && typeof evidence.provider_record === 'object'
+      ? evidence.provider_record : {};
+    const snapshot = snapshotById.get(keyword.source_snapshot_id);
+    const analyses = algorithmResults.filter(result => (result.data_source_id || result.source_id) === keyword.source_id
+      && normalize(result.keyword) === normalize(keyword.keyword)).map(result => {
+      const output = result.result && typeof result.result === 'object' ? result.result : {};
+      return {
+        source_id: result.source_id, metric: result.metric, unit: result.unit,
+        algorithm_id: result.algorithm_id, algorithm_version: result.algorithm_version,
+        status: output.status || 'COMPLETED', state: output.state,
+        reason_code: output.reason_code, trend_score: output.trend_score,
+        computed_hot_score: output.computed_hot_score, hot_status: output.hot_status,
+        current_value: output.current_value, popularity_percentile: output.popularity_percentile,
+        explanation: output.explanation, quality_flags: output.quality_flags || [],
+      };
+    });
+    return {
+      id: keyword.id, keyword: keyword.keyword, source: keyword.source_id,
+      data_mode: keyword.data_mode, eligible: keyword.eligible !== false && keyword.eligible !== 0,
+      observed_at: keyword.observation_date || keyword.observed_at,
+      top_hot_evidence_id: keyword.source_snapshot_id || keyword.id,
+      evidence: {
+        views_ceil: evidence.views_ceil ?? providerRecord.views_ceil,
+        fetched_at: keyword.collected_at || snapshot?.collected_at,
+        observation_date: keyword.observation_date || providerRecord.observation_date,
+        snapshot_status: snapshot?.fetch_status || 'UNKNOWN',
+        project: providerRecord.project || evidence.project,
+        country_scope: providerRecord.country_scope || evidence.country_scope || keyword.geography,
+        access: providerRecord.access || evidence.access,
+        observation_week: keyword.observation_date || keyword.observed_at,
+        trend_analyses: analyses,
+      },
+    };
+  });
+  const result = await request('/api/v1/stateless/collections/top-hot', {
+    method: 'POST', body: { collection_id: collection.id, collection_name: collection.name, records },
+    locale: getLocale(),
+  });
+  if (result?.schema_version !== 'trendscout-collection-top-hot-v1'
+      || result.collection_id !== collection.id || result.storage !== 'NONE') {
+    throw new WorkspaceError('WORKSPACE_TOP_HOT_OUTPUT_INVALID');
+  }
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(collection.id));
+  const id = `top-hot-${[...new Uint8Array(digest)].slice(0, 24)
+    .map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
+  const record = { type: 'collection_top_hot', id, collection_id: collection.id,
+    generated_at: result.generated_at, result };
+  await write(root, { puts: [record] });
+  return record;
 }
 
 export async function createWorkspaceCollection(root, { name, description = '' }) {
@@ -138,16 +206,51 @@ export async function setWorkspaceMembership(root, collectionId, keywordId, incl
   if (!collections.some(item => item.id === collectionId)) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
   if (!keywords.some(item => item.id === keywordId)) throw new WorkspaceError('WORKSPACE_KEYWORD_NOT_FOUND');
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${collectionId}\n${keywordId}`));
-  const id = `membership-${[...new Uint8Array(digest)].slice(0, 24)
+  const deterministicId = `membership-${[...new Uint8Array(digest)].slice(0, 24)
     .map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
-  const exists = memberships.some(item => item.id === id);
-  if (included && !exists) {
-    const record = { type: 'collection_membership', id, collection_id: collectionId,
-      keyword_id: keywordId, added_at: new Date().toISOString() };
+  const existing = memberships.find(item => item.collection_id === collectionId && item.keyword_id === keywordId);
+  if (included && !existing) {
+    const record = { type: 'collection_membership', id: deterministicId, collection_id: collectionId,
+      keyword_id: keywordId, origin: 'USER', pinned: true, added_at: new Date().toISOString() };
     return write(root, { puts: [record] });
   }
-  if (!included && exists) return write(root, { deletes: [{ type: 'collection_membership', id }] });
+  if (included && existing) {
+    if (existing.origin !== 'USER' || existing.pinned !== true) {
+      return write(root, { puts: [{ ...existing, origin: 'USER', pinned: true, updated_at: new Date().toISOString() }] });
+    }
+  }
+  if (!included && existing) return write(root, { deletes: [{ type: 'collection_membership', id: existing.id }] });
   return { unchanged: true, readback_verified: true };
+}
+
+export async function setWorkspaceMemberships(root, collectionId, keywordIds, included = true) {
+  if (!Array.isArray(keywordIds) || keywordIds.length < 1 || keywordIds.length > 250
+      || new Set(keywordIds).size !== keywordIds.length || typeof included !== 'boolean') {
+    throw new WorkspaceError('WORKSPACE_BULK_MEMBERSHIP_INVALID');
+  }
+  const { collections, memberships, keywords } = await readWorkspaceCollections(root);
+  if (!collections.some(item => item.id === collectionId)) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
+  const existingKeywordIds = new Set(keywords.map(item => item.id));
+  if (keywordIds.some(id => !existingKeywordIds.has(id))) throw new WorkspaceError('WORKSPACE_KEYWORD_NOT_FOUND');
+  const byCollectionKeyword = new Map(memberships.map(item => [`${item.collection_id}\u0000${item.keyword_id}`, item]));
+  const puts = [];
+  const deletes = [];
+  const now = new Date().toISOString();
+  for (const keywordId of keywordIds) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${collectionId}\n${keywordId}`));
+    const id = `membership-${[...new Uint8Array(digest)].slice(0, 24)
+      .map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
+    const current = byCollectionKeyword.get(`${collectionId}\u0000${keywordId}`);
+    if (included && (!current || current.origin !== 'USER' || current.pinned !== true)) {
+      puts.push({ ...(current || {}), type: 'collection_membership', id: current?.id || id,
+        collection_id: collectionId, keyword_id: keywordId, origin: 'USER', pinned: true,
+        added_at: current?.added_at || now, ...(current ? { updated_at: now } : {}) });
+    } else if (!included && current) {
+      deletes.push({ type: 'collection_membership', id: current.id });
+    }
+  }
+  if (!puts.length && !deletes.length) return { unchanged: true, readback_verified: true };
+  return write(root, { puts, deletes });
 }
 
 export async function applyWorkspaceClassificationResult(root, { job, result, preview }) {
@@ -242,7 +345,7 @@ export async function deleteWorkspaceCollection(root, id) {
 }
 
 export function initializeWorkspaceCollections(rootElement, getWorkspace) {
-  const state = { collections: [], memberships: [], keywords: [], ai_jobs: [], proposals: [], algorithm_results: [], source_observations: [], ai_context_workspace_id: '', selectedId: '', query: '', page: 0, sequence: 0 };
+  const state = { collections: [], memberships: [], keywords: [], ai_jobs: [], proposals: [], top_hot_reports: [], algorithm_results: [], source_observations: [], ai_context_workspace_id: '', selectedId: '', query: '', page: 0, sequence: 0 };
   const root = rootElement || $('#workbench-root');
 
   async function refresh() {
@@ -257,6 +360,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       state.keywords = data.keywords;
       state.ai_jobs = data.ai_jobs;
       state.proposals = data.proposals;
+      state.top_hot_reports = data.top_hot_reports;
       if (!state.collections.some(item => item.id === state.selectedId)) state.selectedId = state.collections[0]?.id || '';
       render();
     } catch (error) {
@@ -415,6 +519,77 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
     next.addEventListener('click', () => { state.page += 1; render(); });
     const count = node('span', t('workspace.collections.count', { count: filtered.length }));
     paging.append(prev, count, next);
+    const bulkActions = node('div', '', 'workspace-collection-actions');
+    const bulkAdd = node('button', label('workspace.collections.bulk-add-page', 'Add this page to Collection'), 'button button-secondary');
+    bulkAdd.type = 'button'; bulkAdd.disabled = !state.selectedId || !page.length;
+    bulkAdd.addEventListener('click', async () => {
+      bulkAdd.disabled = true;
+      try {
+        await setWorkspaceMemberships(getWorkspace().root, state.selectedId, page.map(item => item.id), true);
+        await refresh();
+      } catch (error) { status.textContent = workspaceErrorMessage(error); }
+      finally { bulkAdd.disabled = false; }
+    });
+    const bulkRemove = node('button', label('workspace.collections.bulk-remove-page', 'Remove this page from Collection'), 'button button-secondary');
+    bulkRemove.type = 'button'; bulkRemove.disabled = !state.selectedId || !page.length;
+    bulkRemove.addEventListener('click', async () => {
+      bulkRemove.disabled = true;
+      try {
+        await setWorkspaceMemberships(getWorkspace().root, state.selectedId, page.map(item => item.id), false);
+        await refresh();
+      } catch (error) { status.textContent = workspaceErrorMessage(error); }
+      finally { bulkRemove.disabled = false; }
+    });
+    bulkActions.append(bulkAdd, bulkRemove);
+    const topHotSection = node('section', '', 'workspace-collection-top-hot');
+    topHotSection.append(node('h2', label('workbench.top-hot-title', 'Hot keywords and trends')));
+    const topHotGenerate = node('button', label('workbench.top-hot-generate', 'Calculate ranking'), 'button button-secondary');
+    topHotGenerate.type = 'button'; topHotGenerate.disabled = !state.selectedId;
+    const topHotResults = node('div', '', 'collection-top-hot-results');
+    const savedTopHot = state.top_hot_reports.filter(item => item.collection_id === state.selectedId)
+      .sort((a, b) => String(b.generated_at || '').localeCompare(String(a.generated_at || '')))[0];
+    if (!savedTopHot) {
+      topHotResults.append(node('p', label('workbench.top-hot-not-generated', 'No saved ranking yet. Calculate one to create a snapshot.')));
+    } else {
+      const report = savedTopHot.result || {};
+      topHotResults.append(node('p', report.status === 'AVAILABLE'
+        ? t('workbench.top-hot-support', { count: number(report.counts?.rankable_keywords || 0) })
+        : label('workbench.top-hot-insufficient', 'There is not enough comparable data to rank this Collection.')));
+      topHotResults.append(node('p', label('workbench.top-hot-limit',
+        'Ranks compare only matching source metrics and do not establish growth.')));
+      const addCohorts = (title, cohorts, valueText) => {
+        for (const cohort of Array.isArray(cohorts) ? cohorts : []) {
+          const scope = cohort.scope || {};
+          const panel = node('section', '', 'collection-top-hot-cohort');
+          panel.append(node('h3', [title, scope.source_id, scope.data_mode, scope.metric, scope.unit,
+            scope.observation_date || scope.observation_week].filter(Boolean).join(' · ')));
+          const items = Array.isArray(cohort.items) ? cohort.items : [];
+          if (!items.length) panel.append(node('p', cohort.status || 'INSUFFICIENT_COMPARABLE_SUPPORT'));
+          else {
+            const list = node('ol');
+            for (const result of items) {
+              const line = node('li', `${result.keyword || result.keyword_id} · ${valueText(result)}`);
+              list.append(line);
+            }
+            panel.append(list);
+          }
+          topHotResults.append(panel);
+        }
+      };
+      addCohorts('Volume', report.cohorts, item => `${item.observed_value} ${item.unit || ''}`);
+      addCohorts('Hot', report.hot_cohorts, item => `${item.hot_status || ''} · ${item.trend_score ?? ''}`);
+      addCohorts('Trend', report.trend_cohorts, item => `${item.state || ''} · ${item.trend_score ?? ''}`);
+    }
+    topHotGenerate.addEventListener('click', async () => {
+      topHotGenerate.disabled = true;
+      status.textContent = label('workbench.top-hot-calculating', 'Calculating comparable rankings…');
+      try {
+        await generateWorkspaceCollectionTopHot(getWorkspace().root, state.selectedId);
+        await refresh();
+      } catch (error) { status.textContent = workspaceErrorMessage(error); }
+      finally { topHotGenerate.disabled = false; }
+    });
+    topHotSection.append(topHotGenerate, topHotResults);
     const jobsSection = node('section', '', 'workspace-ai-jobs');
     jobsSection.append(node('h2', label('workspace.collections.ai-jobs', 'AI classification jobs')));
     const jobsList = node('ul');
@@ -547,7 +722,8 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
     }
     proposalsSection.append(proposalsList);
     root.append(heading, description, status, form, collectionSelect, collectionActions,
-      aiPreviewButton, productIdeasButton, search, list, paging, jobsSection, proposalsSection);
+      aiPreviewButton, productIdeasButton, search, list, paging, bulkActions,
+      topHotSection, jobsSection, proposalsSection);
   }
 
   document.addEventListener('trendscout:locale', () => { if (getWorkspace()) render(); });

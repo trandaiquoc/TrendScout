@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from app.algorithms.trend_state import classify_trend, classify_youtube_search_import
 from app.api.fetches import validate_public_request_origin
+from app.collections.top_hot import build_collection_top_hot
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID
 from app.sources.google_trends.youtube_csv import (
     YoutubeTrendsCsvError,
@@ -92,6 +93,27 @@ class WikimediaDailyFetchRequest(BaseModel):
     observation_date: date
 
 
+class CollectionTopHotRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=160)
+    keyword: str = Field(min_length=1, max_length=256)
+    source: str = Field(min_length=1, max_length=100)
+    data_mode: str = Field(pattern="^(LIVE|SYNTHETIC)$")
+    eligible: StrictBool = True
+    observed_at: str | None = Field(default=None, max_length=40)
+    top_hot_evidence_id: str | None = Field(default=None, max_length=200)
+    evidence: dict[str, Any] = Field(default_factory=dict)
+
+
+class CollectionTopHotRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    collection_id: str = Field(min_length=1, max_length=160)
+    collection_name: str = Field(min_length=1, max_length=120)
+    records: list[CollectionTopHotRecord] = Field(max_length=1000)
+
+
 @router.post("/stateless/algorithms/source-trend-state")
 def replay_source_trend_state(payload: SourceTrendRequest, request: Request) -> dict[str, Any]:
     """Run existing algorithm v5 without reading or writing a server-side store."""
@@ -116,6 +138,18 @@ def replay_source_trend_state(payload: SourceTrendRequest, request: Request) -> 
         "result": result,
         "storage": "NONE",
     }
+
+
+@router.post("/stateless/collections/top-hot")
+def calculate_collection_top_hot(payload: CollectionTopHotRequest, request: Request) -> dict[str, Any]:
+    """Reuse the existing comparable Collection ranking without server persistence."""
+    validate_public_request_origin(request, request.app.state.settings.environment_profile)
+    result = build_collection_top_hot(
+        [record.model_dump() for record in payload.records],
+        collection_id=payload.collection_id,
+        collection_name=payload.collection_name,
+    )
+    return {**result, "storage": "NONE"}
 
 
 @router.post("/stateless/imports/youtube-trends-csv")

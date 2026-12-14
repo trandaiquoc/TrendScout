@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { webcrypto } from 'node:crypto';
-import { commitWorkspaceRecords, createWorkspace, queryWorkspaceRecords } from '../public/modules/workspace-storage.js';
+import { commitWorkspaceRecords, createWorkspace, openWorkspace, queryWorkspaceRecords } from '../public/modules/workspace-storage.js';
 import {
   createWorkspaceCollection,
   acceptWorkspaceCollectionProposal,
   applyWorkspaceClassificationResult,
   deleteWorkspaceCollection,
+  generateWorkspaceCollectionTopHot,
   readWorkspaceCollections,
   setWorkspaceMembership,
+  setWorkspaceMemberships,
   updateWorkspaceCollection,
 } from '../public/modules/workspace-collections.js';
 
@@ -135,4 +137,63 @@ test('workspace Collection names are unique case-insensitively', async () => {
   await createWorkspaceCollection(root, { name: 'Home & Garden' });
   await assert.rejects(createWorkspaceCollection(root, { name: 'home & garden' }),
     error => error.code === 'WORKSPACE_COLLECTION_NAME_EXISTS');
+});
+
+test('bulk page membership commits once and pins selected AI memberships as USER-owned', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const digest = await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode('collection-a\nkeyword-a'));
+  const membershipId = `membership-${[...new Uint8Array(digest)].slice(0, 24)
+    .map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
+  await commitWorkspaceRecords(root, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
+    { type: 'collection', id: 'collection-a', name: 'Kitchen' },
+    { type: 'keyword', id: 'keyword-a', keyword: 'Reusable bags' },
+    { type: 'keyword', id: 'keyword-b', keyword: 'Produce wrap' },
+    { type: 'collection_membership', id: membershipId, collection_id: 'collection-a',
+      keyword_id: 'keyword-a', origin: 'LOCAL_AI', pinned: false },
+  ] });
+  const before = (await openWorkspace(root)).generation_count;
+
+  await setWorkspaceMemberships(root, 'collection-a', ['keyword-a', 'keyword-b'], true);
+
+  const after = (await openWorkspace(root)).generation_count;
+  const memberships = (await readWorkspaceCollections(root)).memberships;
+  assert.equal(after, before + 1);
+  assert.equal(memberships.length, 2);
+  assert.ok(memberships.every(item => item.origin === 'USER' && item.pinned === true));
+  await setWorkspaceMemberships(root, 'collection-a', ['keyword-a', 'keyword-b'], false);
+  assert.equal((await readWorkspaceCollections(root)).memberships.length, 0);
+});
+
+test('workspace Top Hot reuses stateless ranking and saves its result to the selected workspace', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  await commitWorkspaceRecords(root, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
+    { type: 'collection', id: 'collection-hot', name: 'Garden' },
+    { type: 'keyword', id: 'keyword-hot', keyword: 'Garden hose', source_id: 'wikimedia_pageviews_top_per_country',
+      data_mode: 'SYNTHETIC', source_snapshot_id: 'snapshot-hot', collected_at: '2026-12-14T00:00:00Z',
+      observation_date: '2026-12-13', geography: 'US', evidence: { provider_record: {
+        views_ceil: 123, project: 'en.wikipedia', country_scope: 'US_TOP_PAGES',
+        secret_free_context: 'not forwarded',
+      } } },
+    { type: 'collection_membership', id: 'membership-hot', collection_id: 'collection-hot', keyword_id: 'keyword-hot' },
+    { type: 'source_snapshot', id: 'snapshot-hot', source_id: 'wikimedia_pageviews_top_per_country',
+      fetch_status: 'SUCCESS', collected_at: '2026-12-14T00:00:00Z' },
+  ] });
+  let request;
+  const result = { schema_version: 'trendscout-collection-top-hot-v1', collection_id: 'collection-hot',
+    generated_at: '2026-12-14T01:00:00Z', status: 'INSUFFICIENT_COMPARABLE_SUPPORT',
+    counts: { rankable_keywords: 1 }, cohorts: [], hot_cohorts: [], trend_cohorts: [],
+    storage: 'NONE' };
+
+  const saved = await generateWorkspaceCollectionTopHot(root, 'collection-hot', async (path, input) => {
+    request = { path, input };
+    return result;
+  });
+
+  assert.equal(request.path, '/api/v1/stateless/collections/top-hot');
+  assert.equal(request.input.body.records[0].evidence.views_ceil, 123);
+  assert.equal(Object.hasOwn(request.input.body.records[0].evidence, 'provider_record'), false);
+  assert.equal(saved.result.collection_id, 'collection-hot');
+  const stored = await queryWorkspaceRecords(root, { type: 'collection_top_hot' });
+  assert.equal(stored.total, 1);
+  assert.equal(stored.items[0].result.status, 'INSUFFICIENT_COMPARABLE_SUPPORT');
 });

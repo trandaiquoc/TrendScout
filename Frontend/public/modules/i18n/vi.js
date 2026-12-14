@@ -68,6 +68,8 @@ export const vi = {
   'workspace.collections.no-match': 'Không có keyword nào khớp tìm kiếm.',
   'workspace.collections.no-keywords': 'Hãy nhập bản ghi keyword vào workspace trước.',
   'workspace.collections.count': '{count} keyword',
+  'workspace.collections.bulk-add-page': 'Thêm cả trang này vào bộ sưu tập',
+  'workspace.collections.bulk-remove-page': 'Gỡ cả trang này khỏi bộ sưu tập',
   'workspace.status-empty': 'Chưa chọn thư mục dữ liệu. Chọn hoặc tạo một workspace để mở dữ liệu cục bộ.',
   'workspace.status-active': 'Đã mở “{name}” · {generations} thế hệ đã commit. Có thể đọc lại dữ liệu sau khi mở lại thư mục.',
   'workspace.status-recovery': 'Workspace “{name}”: {invalid} thế hệ lỗi, {staged} thế hệ chưa commit. Không tự xóa dữ liệu.',

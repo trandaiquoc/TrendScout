@@ -1,6 +1,6 @@
 """Stateless replay tests use the existing v5 unit-test series as input."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from fastapi import FastAPI
@@ -75,6 +75,36 @@ def test_stateless_algorithm_endpoint_rejects_extra_fields_and_oversized_series(
         })
     assert extra.status_code == 422
     assert oversized.status_code == 422
+
+
+def test_stateless_collection_top_hot_reuses_comparable_ranking_without_storage():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.state.settings = SimpleNamespace(environment_profile="test")
+    fetched = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(timezone.utc).date().isoformat()
+    records = [{
+        "id": f"keyword-{index}", "keyword": f"topic {index}",
+        "source": "wikimedia_pageviews_top_per_country", "data_mode": "SYNTHETIC",
+        "eligible": True, "observed_at": now,
+        "evidence": {"views_ceil": index * 100, "snapshot_status": "SUCCESS",
+                     "fetched_at": fetched, "observation_date": now,
+                     "country_scope": "US_TOP_PAGES", "project": "en.wikipedia"},
+    } for index in range(1, 4)]
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post("/api/v1/stateless/collections/top-hot", json={
+            "collection_id": "collection-a", "collection_name": "Outdoor",
+            "records": records,
+        })
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["storage"] == "NONE"
+    assert payload["status"] == "AVAILABLE"
+    assert payload["cohorts"][0]["support_count"] == 3
+    assert payload["cohorts"][0]["items"][0]["keyword"] == "topic 3"
+    assert payload["trend_status"] == "INSUFFICIENT_BASELINE"
+    assert not hasattr(app.state, "collection_service")
 
 
 def test_official_youtube_csv_import_uses_existing_parser_and_returns_workspace_records():
