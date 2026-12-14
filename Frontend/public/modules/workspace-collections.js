@@ -1,4 +1,5 @@
 import { WorkspaceError, commitWorkspaceRecords, queryWorkspaceRecords } from './workspace-storage.js';
+import { requestJson } from './api.js';
 import { getLocale, t } from './i18n.js';
 
 const PAGE_SIZE = 25;
@@ -33,12 +34,13 @@ async function write(root, { puts = [], deletes = [] }) {
 }
 
 export async function readWorkspaceCollections(root) {
-  const [collections, memberships, keywords] = await Promise.all([
+  const [collections, memberships, keywords, ai_jobs] = await Promise.all([
     allRecords(root, 'collection'),
     allRecords(root, 'collection_membership'),
     allRecords(root, 'keyword'),
+    allRecords(root, 'ai_job'),
   ]);
-  return { collections, memberships, keywords };
+  return { collections, memberships, keywords, ai_jobs };
 }
 
 export async function createWorkspaceCollection(root, { name, description = '' }) {
@@ -103,7 +105,7 @@ export async function deleteWorkspaceCollection(root, id) {
 }
 
 export function initializeWorkspaceCollections(rootElement, getWorkspace) {
-  const state = { collections: [], memberships: [], keywords: [], selectedId: '', query: '', page: 0, sequence: 0 };
+  const state = { collections: [], memberships: [], keywords: [], ai_jobs: [], selectedId: '', query: '', page: 0, sequence: 0 };
   const root = rootElement || $('#workbench-root');
 
   async function refresh() {
@@ -116,6 +118,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       state.collections = data.collections;
       state.memberships = data.memberships;
       state.keywords = data.keywords;
+      state.ai_jobs = data.ai_jobs;
       if (!state.collections.some(item => item.id === state.selectedId)) state.selectedId = state.collections[0]?.id || '';
       render();
     } catch (error) {
@@ -146,6 +149,49 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
         await refresh();
       } catch (error) { status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message); }
       finally { create.disabled = false; }
+    });
+
+    const aiPreviewButton = node('button', label('workspace.collections.ai-preview', 'AI classification preview for visible keywords'), 'button button-secondary');
+    aiPreviewButton.type = 'button';
+    aiPreviewButton.disabled = !state.keywords.length;
+    aiPreviewButton.addEventListener('click', async () => {
+      const visibleKeywords = filtered.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE);
+      if (!visibleKeywords.length || visibleKeywords.length > 200) return;
+      aiPreviewButton.disabled = true;
+      status.textContent = label('workspace.collections.ai-preview-running', 'Creating a bounded AI preview…');
+      try {
+        const workspace = getWorkspace();
+        const body = {
+          workspace_id: workspace.workspace_id,
+          keyword_ids: visibleKeywords.map(item => item.id),
+          keywords: visibleKeywords,
+          collections: state.collections.map(({ id, name, description, version, auto_match }) => ({
+            id, name, description, version: Number.isInteger(version) ? version : 1,
+            auto_match: auto_match === true,
+          })),
+          preview: true,
+        };
+        const requestDigest = await crypto.subtle.digest('SHA-256',
+          new TextEncoder().encode(JSON.stringify(body)));
+        const requestFingerprint = [...new Uint8Array(requestDigest)]
+          .map(byte => byte.toString(16).padStart(2, '0')).join('');
+        const result = await requestJson('/api/v1/ai/classifications/reclassify', {
+          method: 'POST', body,
+          headers: { 'Idempotency-Key': `workspace-${workspace.workspace_id}-${requestFingerprint}` },
+        });
+        const jobRecord = {
+          type: 'ai_job', id: result.job_id, task: 'classification', status: result.status,
+          created_at: new Date().toISOString(), mode: result.mode,
+          processed: result.processed || 0, workspace_id: workspace.workspace_id,
+          workspace_keyword_ids: body.keyword_ids,
+        };
+        await write(workspace.root, { puts: [jobRecord] });
+        status.textContent = t('workspace.collections.ai-preview-saved', {
+          job_id: result.job_id, count: result.processed || 0,
+        });
+      } catch (error) {
+        status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message);
+      } finally { aiPreviewButton.disabled = false; }
     });
 
     const collectionSelect = node('select'); collectionSelect.setAttribute('aria-label', label('workspace.collections.select', 'Active Collection'));
@@ -207,7 +253,58 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
     next.addEventListener('click', () => { state.page += 1; render(); });
     const count = node('span', t('workspace.collections.count', { count: filtered.length }));
     paging.append(prev, count, next);
-    root.append(heading, description, status, form, collectionSelect, collectionActions, search, list, paging);
+    const jobsSection = node('section', '', 'workspace-ai-jobs');
+    jobsSection.append(node('h2', label('workspace.collections.ai-jobs', 'AI classification jobs')));
+    const jobsList = node('ul');
+    const jobs = [...state.ai_jobs].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))).slice(0, 10);
+    if (!jobs.length) jobsList.append(node('li', label('workspace.collections.ai-jobs-empty', 'No AI jobs saved in this workspace yet.')));
+    for (const job of jobs) {
+      const item = node('li');
+      const jobStatus = node('span', `${job.status || 'UNKNOWN'} · ${job.id}`);
+      const check = node('button', label('workspace.collections.ai-job-check', 'Check status'), 'button button-secondary');
+      check.type = 'button';
+      check.addEventListener('click', async () => {
+        check.disabled = true;
+        try {
+          const detail = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(job.id)}`);
+          jobStatus.textContent = `${detail.status} · ${detail.progress?.processed || 0}/${detail.progress?.total || 0}`;
+          const latest = { ...job, status: detail.status, processed: detail.progress?.processed || 0 };
+          await write(getWorkspace().root, { puts: [latest] });
+          if (detail.can_resume && !item.querySelector('[data-resume]')) {
+            const resume = node('button', label('workspace.collections.ai-job-resume', 'Resume'), 'button button-secondary');
+            resume.type = 'button'; resume.dataset.resume = 'true';
+            resume.addEventListener('click', async () => {
+              resume.disabled = true;
+              try {
+                const workspace = getWorkspace();
+                const keywords = job.workspace_keyword_ids.map(id => state.keywords.find(keyword => keyword.id === id)).filter(Boolean);
+                if (keywords.length !== job.workspace_keyword_ids.length) throw new WorkspaceError('WORKSPACE_KEYWORD_NOT_FOUND');
+                const result = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(job.id)}/resume`, {
+                  method: 'POST', body: {
+                    workspace_id: workspace.workspace_id, keyword_ids: job.workspace_keyword_ids,
+                    keywords, collections: state.collections.map(({ id, name, description, version, auto_match }) => ({
+                      id, name, description, version: Number.isInteger(version) ? version : 1,
+                      auto_match: auto_match === true,
+                    })), preview: true,
+                  },
+                });
+                const resumed = { ...job, status: result.status, processed: result.processed || 0 };
+                await write(workspace.root, { puts: [resumed] });
+                jobStatus.textContent = `${result.status} · ${result.processed || 0}/${job.workspace_keyword_ids.length}`;
+                resume.remove();
+              } catch (error) { status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message); }
+              finally { resume.disabled = false; }
+            });
+            item.append(resume);
+          }
+        } catch (error) { status.textContent = label(`workspace.error.${error.code || 'UNKNOWN'}`, error.message); }
+        finally { check.disabled = false; }
+      });
+      item.append(jobStatus, check); jobsList.append(item);
+    }
+    jobsSection.append(jobsList);
+    root.append(heading, description, status, form, collectionSelect, collectionActions,
+      aiPreviewButton, search, list, paging, jobsSection);
   }
 
   document.addEventListener('trendscout:locale', () => { if (getWorkspace()) render(); });

@@ -11,7 +11,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
 from app.api.local_workspace_fetch import router as local_workspace_fetch_router
@@ -93,7 +93,8 @@ async def _local_runtime_lifespan(application: FastAPI):
 
 
 def create_local_workspace_app(*, settings: Settings | None = None,
-                               enable_live_fetch: bool | None = None) -> FastAPI:
+                               enable_live_fetch: bool | None = None,
+                               ai_state_directory=None, ai_config=None, ai_provider=None) -> FastAPI:
     """Build the local workspace app without database clients or stores."""
     if enable_live_fetch is not None and type(enable_live_fetch) is not bool:
         raise ValueError("live Fetch opt-in must be boolean")
@@ -105,8 +106,80 @@ def create_local_workspace_app(*, settings: Settings | None = None,
     application.state.enable_live_fetch = (
         settings is None if enable_live_fetch is None else enable_live_fetch
     )
+    application.state.local_ai_state_directory = ai_state_directory
+    application.state.local_ai_config = ai_config
+    application.state.local_ai_provider = ai_provider
     application.include_router(stateless_router, prefix="/api/v1")
     application.include_router(local_workspace_fetch_router, prefix="/api/v1")
+
+    def ai_service():
+        service = getattr(application.state, "local_ai_service", None)
+        if service is None:
+            from app.ai.local_jobs import create_local_ai_service
+
+            service = create_local_ai_service(
+                directory=application.state.local_ai_state_directory,
+                config=application.state.local_ai_config,
+                provider=application.state.local_ai_provider,
+            )
+            application.state.local_ai_service = service
+        return service
+
+    from app.ai.local_jobs import WorkspaceClassificationInput, WorkspaceClassificationStore
+    from app.ai.runtime import AIExecutionError
+
+    @application.post("/api/v1/ai/classifications/reclassify")
+    def classify_workspace_preview(value: WorkspaceClassificationInput,
+                                   idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        if not idempotency_key:
+            raise HTTPException(422, {"code": "AI_IDEMPOTENCY_REQUIRED"})
+        store = WorkspaceClassificationStore(value)
+        try:
+            return ai_service().classify_keyword_ids(
+                store, value.keyword_ids, idempotency_key=idempotency_key,
+                preview=True,
+                scope={"keyword_ids": value.keyword_ids, "collection_ids": [],
+                       "include_unassigned": False},
+            )
+        except AIExecutionError as exc:
+            status = 503 if exc.status in {"DEFERRED", "MODEL_UNAVAILABLE"} else 422
+            raise HTTPException(status, {"code": exc.code, "status": exc.status,
+                                         "retry_at": exc.retry_at}) from None
+        except Exception:
+            raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+
+    @application.get("/api/v1/ai/jobs")
+    def list_local_ai_jobs(request: Request,
+                           task: str | None = Query(default=None),
+                           limit: int = Query(default=20, ge=1, le=100),
+                           offset: int = Query(default=0, ge=0, le=1_000_000)):
+        if task not in {None, "classification", "recommendations"}:
+            raise HTTPException(422, {"code": "AI_JOB_LIST_INVALID"})
+        try:
+            return ai_service().list_jobs(task=task, limit=limit, offset=offset)
+        except Exception:
+            raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+
+    @application.get("/api/v1/ai/jobs/{job_id}")
+    def get_local_ai_job(job_id: str, request: Request):
+        try:
+            result = ai_service().get_job(job_id)
+        except Exception:
+            raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+        if result is None:
+            raise HTTPException(404, {"code": "AI_JOB_NOT_RESUMABLE"})
+        return result
+
+    @application.post("/api/v1/ai/jobs/{job_id}/resume")
+    def resume_local_ai_job(job_id: str, value: WorkspaceClassificationInput):
+        try:
+            return ai_service().resume_job(WorkspaceClassificationStore(value), job_id)
+        except AIExecutionError as exc:
+            status = 503 if exc.status in {"DEFERRED", "MODEL_UNAVAILABLE"} else 422
+            raise HTTPException(status, {"code": exc.code, "status": exc.status,
+                                         "retry_at": exc.retry_at}) from None
+        except Exception:
+            raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
 
     @application.get("/", include_in_schema=False)
     def index():

@@ -201,3 +201,7 @@ node_modules/
 /Backend/*.sqlite
 /Backend/*.sqlite3
 /Backend/*.db
+
+# Local TrendScout application state (keep only its usage note in Git)
+/data/*
+!/data/README.md

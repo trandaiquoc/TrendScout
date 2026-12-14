@@ -76,3 +76,33 @@ def test_file_workspace_fetch_routes_stay_closed_outside_local_live_profile():
     assert submit.json()["detail"]["code"] == "LOCAL_WORKSPACE_FETCH_ONLY"
     assert status.status_code == 404
     assert status.json()["detail"]["code"] == "LOCAL_WORKSPACE_FETCH_ONLY"
+
+
+def test_local_ai_jobs_use_file_checkpoint_and_survive_app_restart(tmp_path):
+    state_directory = tmp_path / "ai-state"
+    app = create_local_workspace_app(settings=Settings.from_environment({}),
+                                    ai_state_directory=state_directory)
+    with TestClient(app, base_url="http://localhost") as client:
+        empty = client.get("/api/v1/ai/jobs")
+        assert empty.status_code == 200
+        job = app.state.local_ai_service._new_job(
+            task="classification", ids=["synthetic-keyword"],
+            request_digest="a" * 64, idempotency_key="workspace-classify-001",
+            constraints={"preview": True},
+        )
+        job_id = job["job"]["job_id"]
+        app.state.local_ai_service._update_job(
+            job_id, status="DEFERRED", lease_token=None, lease_until=None,
+        )
+        listed = client.get("/api/v1/ai/jobs", params={"task": "classification"})
+        assert listed.status_code == 200
+        assert listed.json()["items"][0]["job_id"] == job_id
+
+    restarted = create_local_workspace_app(settings=Settings.from_environment({}),
+                                          ai_state_directory=state_directory)
+    with TestClient(restarted, base_url="http://localhost") as client:
+        recovered = client.get(f"/api/v1/ai/jobs/{job_id}")
+
+    assert recovered.status_code == 200
+    assert recovered.json()["status"] == "DEFERRED"
+    assert recovered.json()["can_resume"] is True
