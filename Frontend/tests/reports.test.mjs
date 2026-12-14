@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { webcrypto } from 'node:crypto';
+import { createWorkspace, commitWorkspaceRecords } from '../public/modules/workspace-storage.js';
+import { listWorkspaceRecommendationJobs } from '../public/modules/reports.js';
+
+class MemoryFile {
+  constructor() { this.kind = 'file'; this.value = ''; }
+  async getFile() { return { text: async () => this.value }; }
+  async createWritable() {
+    let value = '';
+    return { write: async chunk => { value += chunk; }, close: async () => { this.value = value; }, abort: async () => {} };
+  }
+}
+class MemoryDirectory {
+  constructor() { this.kind = 'directory'; this.items = new Map(); }
+  async getDirectoryHandle(name, { create = false } = {}) {
+    let item = this.items.get(name);
+    if (!item && create) { item = new MemoryDirectory(); this.items.set(name, item); }
+    if (!(item instanceof MemoryDirectory)) throw Object.assign(new Error('missing directory'), { name: 'NotFoundError' });
+    return item;
+  }
+  async getFileHandle(name, { create = false } = {}) {
+    let item = this.items.get(name);
+    if (!item && create) { item = new MemoryFile(); this.items.set(name, item); }
+    if (!(item instanceof MemoryFile)) throw Object.assign(new Error('missing file'), { name: 'NotFoundError' });
+    return item;
+  }
+  async *entries() { yield* this.items.entries(); }
+}
+
+test('Reports lists recommendation jobs scoped to the active workspace in newest-first pages', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root);
+  const jobs = [
+    { type: 'ai_job', id: 'job-old', task: 'recommendations', workspace_id: 'workspace-a', status: 'COMPLETED', created_at: '2026-12-01T00:00:00Z', recommendation_count: 1 },
+    { type: 'ai_job', id: 'job-new', task: 'recommendations', workspace_id: 'workspace-a', status: 'COMPLETED', created_at: '2026-12-02T00:00:00Z', recommendation_count: 2 },
+    { type: 'ai_job', id: 'job-other-workspace', task: 'recommendations', workspace_id: 'workspace-b', created_at: '2026-12-03T00:00:00Z' },
+    { type: 'ai_job', id: 'job-classification', task: 'classification', workspace_id: 'workspace-a', created_at: '2026-12-04T00:00:00Z' },
+  ];
+  await commitWorkspaceRecords(root, { puts: jobs, operation_id: webcrypto.randomUUID().replaceAll('-', '') });
+
+  const page = await listWorkspaceRecommendationJobs(root, 'workspace-a', { limit: 1 });
+  assert.equal(page.total, 2);
+  assert.deepEqual(page.items.map(item => item.job_id), ['job-new']);
+  assert.equal(page.items[0].recommendation_count, 2);
+  assert.deepEqual(page.pointers.map(item => item.id), ['job-new', 'job-old']);
+});

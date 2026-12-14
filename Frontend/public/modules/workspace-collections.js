@@ -342,6 +342,8 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
           type: 'ai_job', id: result.job_id, task: 'recommendations', status: result.status,
           created_at: new Date().toISOString(), mode: 'RECOMMENDATIONS',
           processed: result.processed || 0, workspace_id: workspace.workspace_id,
+          recommendation_count: Array.isArray(result.recommendations) ? result.recommendations.length : null,
+          lineage: result.lineage && typeof result.lineage === 'object' ? result.lineage : {},
           request_fingerprint: fingerprint, workspace_keyword_ids: body.keyword_ids,
           research_constraints: body.research_constraints,
         };

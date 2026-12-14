@@ -1,6 +1,9 @@
 import { getJson, requestJson } from './api.js';
 import { getLocale, t } from './i18n.js';
 import { formatNumber, formatTimestamp } from './format.js';
+import { currentWorkspace } from './workspace-manager.js';
+import { queryWorkspaceRecords } from './workspace-storage.js';
+import { saveWorkspaceProductRecommendation } from './workspace-products.js';
 
 const $ = (selector) => document.querySelector(selector);
 const PAGE_SIZE = 20;
@@ -16,8 +19,31 @@ const time = (value) => {
   return result === '—' ? t('common.unavailable') : result;
 };
 
+export async function listWorkspaceRecommendationJobs(root, workspaceId, { limit = PAGE_SIZE, offset = 0 } = {}) {
+  const items = [];
+  let after_id = null;
+  do {
+    const records = await queryWorkspaceRecords(root, { type: 'ai_job', limit: 500, after_id });
+    items.push(...records.items);
+    if (items.length > 5000) throw new Error('WORKSPACE_QUERY_LIMIT');
+    after_id = records.next_after_id;
+  } while (after_id !== null);
+  const jobs = items.filter(item => item.task === 'recommendations' && item.workspace_id === workspaceId)
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  return {
+    items: jobs.slice(offset, offset + limit).map(item => ({
+      job_id: item.id, created_at: item.created_at, status: item.status,
+      result_available: Number.isInteger(item.recommendation_count),
+      recommendation_count: item.recommendation_count, lineage: item.lineage || {},
+    })),
+    total: jobs.length,
+    pointers: jobs,
+  };
+}
+
 export function initializeReports() {
-  const state = { items: [], offset: 0, total: 0, loading: false, sequence: 0 };
+  const state = { items: [], offset: 0, total: 0, loading: false, sequence: 0,
+    workspaceId: '', workspaceJobs: new Map(), details: new Map() };
   const list = $('#reports-list');
   const detail = $('#report-detail');
   const status = $('#reports-status');
@@ -208,7 +234,16 @@ export function initializeReports() {
     detail.hidden = false;
     detail.replaceChildren(element('p', t('common.loading'), 'fine-print'));
     try {
+      const workspace = currentWorkspace();
+      if (workspace) {
+        const pointer = state.workspaceJobs.get(jobId);
+        if (!pointer || pointer.workspace_id !== workspace.workspace_id
+            || state.workspaceId !== workspace.workspace_id) {
+          throw new Error(t('reports.load-error'));
+        }
+      }
       const job = await getJson(`/api/v1/ai/jobs/${encodeURIComponent(jobId)}`, { locale: getLocale() });
+      state.details.set(jobId, job);
       renderDetail(job);
     } catch (error) {
       renderDetail({ job_id: jobId }, error?.message || t('reports.load-error'));
@@ -227,9 +262,33 @@ export function initializeReports() {
       state.total = 0;
     }
     try {
-      const page = await getJson(`/api/v1/ai/jobs?task=recommendations&limit=${PAGE_SIZE}&offset=${state.offset}`, {
-        locale: getLocale(),
-      });
+      const workspace = currentWorkspace();
+      let page;
+      if (workspace) {
+        if (append && state.workspaceId !== workspace.workspace_id) {
+          state.items = [];
+          state.offset = 0;
+          state.total = 0;
+          append = false;
+        }
+        if (!append) {
+          const workspacePage = await listWorkspaceRecommendationJobs(
+            workspace.root, workspace.workspace_id, { limit: PAGE_SIZE, offset: 0 });
+          state.workspaceId = workspace.workspace_id;
+          state.workspaceJobs = new Map(workspacePage.pointers.map(item => [item.id, item]));
+          page = workspacePage;
+        } else {
+          page = await listWorkspaceRecommendationJobs(workspace.root, workspace.workspace_id,
+            { limit: PAGE_SIZE, offset: state.offset });
+          state.workspaceJobs = new Map([...state.workspaceJobs, ...page.pointers.map(item => [item.id, item])]);
+        }
+      } else {
+        state.workspaceId = '';
+        state.workspaceJobs.clear();
+        page = await getJson(`/api/v1/ai/jobs?task=recommendations&limit=${PAGE_SIZE}&offset=${state.offset}`, {
+          locale: getLocale(),
+        });
+      }
       if (sequence !== state.sequence) return;
       state.items = append ? [...state.items, ...(page.items || [])] : (page.items || []);
       state.offset = state.items.length;
@@ -260,11 +319,28 @@ export function initializeReports() {
     if (!button) return;
     button.disabled = true;
     try {
-      const saved = await requestJson('/api/v1/ai/product-ideas', {
-        method: 'POST', locale: getLocale(),
-        body: { job_id: button.dataset.saveReportJob,
-          recommendation_index: Number(button.dataset.recommendationIndex) },
-      });
+      const jobId = button.dataset.saveReportJob;
+      const recommendationIndex = Number(button.dataset.recommendationIndex);
+      const workspace = currentWorkspace();
+      let saved;
+      if (workspace) {
+        const pointer = state.workspaceJobs.get(jobId);
+        const job = state.details.get(jobId);
+        const recommendation = job?.report_result?.recommendations?.[recommendationIndex];
+        if (!pointer || pointer.workspace_id !== workspace.workspace_id
+            || state.workspaceId !== workspace.workspace_id || !recommendation) {
+          throw new Error(t('reports.save-error'));
+        }
+        saved = await saveWorkspaceProductRecommendation(workspace.root, {
+          recommendation, lineage: job.lineage || {}, source_job_id: jobId,
+          recommendation_index: recommendationIndex,
+        });
+      } else {
+        saved = await requestJson('/api/v1/ai/product-ideas', {
+          method: 'POST', locale: getLocale(),
+          body: { job_id: jobId, recommendation_index: recommendationIndex },
+        });
+      }
       const link = element('a', t('reports.saved-product'), 'button button-secondary');
       link.href = `/products?idea_id=${encodeURIComponent(saved.id)}`;
       button.replaceWith(link);
