@@ -154,3 +154,33 @@ test('workspace v5 turns repeated official YouTube Top imports into dated input 
     globalThis.fetch = originalFetch;
   }
 });
+
+test('workspace v5 can replay the same scope again without an idempotency conflict or duplicate result', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root, options);
+  const dates = ['2026-10-11', '2026-10-18', '2026-10-25', '2026-11-01',
+    '2026-11-08', '2026-11-15', '2026-11-22', '2026-11-29'];
+  await commitWorkspaceRecords(root, { puts: dates.map((date, index) => ({
+    type: 'observation', id: `repeat-${index}`, source_id: 'google_trends_top_terms',
+    metric: 'relative_search_interest', unit: 'index_0_100', date, geography: 'US',
+    keyword: 'repeat topic', value: index * 10,
+  })), operation_id: '6'.repeat(32), ...options });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ status: 'COMPLETED',
+    algorithm_id: 'source-trend-state', algorithm_version: '5', storage: 'NONE',
+    result: { status: 'COMPLETED', state: 'RISING' } }),
+  { status: 200, headers: { 'content-type': 'application/json' } });
+  let timestamp = 0;
+  const now = () => new Date(`2026-12-14T01:00:${String(timestamp++).padStart(2, '0')}.000Z`);
+  const scope = { keyword: 'repeat topic', source_id: 'google_trends_top_terms',
+    metric: 'relative_search_interest', unit: 'index_0_100', analysis_date: '2026-11-29' };
+  try {
+    await replayWorkspaceV5(root, scope, { ...options, now });
+    await replayWorkspaceV5(root, scope, { ...options, now });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const saved = await queryWorkspaceRecords(root, { type: 'algorithm_result', cryptoImpl });
+  assert.equal(saved.total, 1);
+  assert.equal(saved.items[0].completed_at, '2026-12-14T01:00:02.000Z');
+});

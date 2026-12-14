@@ -146,7 +146,7 @@ export async function replayWorkspaceV5(root, scope, {
     completed_at: now().toISOString(),
     input_sha256: requestHash,
   };
-  const operation_id = requestHash.slice(0, 32);
+  const operation_id = (await digestText(`${requestHash}:${record.completed_at}`, cryptoImpl)).slice(0, 32);
   const persisted = await commitWorkspaceRecords(root, {
     puts: [record], operation_id, now: now(), cryptoImpl, lockManager,
   });
