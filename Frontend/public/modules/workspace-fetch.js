@@ -189,10 +189,15 @@ export async function persistWorkspaceFetchResult(root, result, fetchId, started
   if (!result || typeof result !== 'object') {
     throw new WorkspaceError('WORKSPACE_FETCH_RESPONSE_INVALID');
   }
-  const sources = Array.isArray(result.sources) ? result.sources : [];
+  const sources = result.sources;
   if (!TERMINAL.has(String(result.status || '').toUpperCase())
       || !['LIVE', 'SYNTHETIC'].includes(result.data_mode)
-      || sources.some(source => !SOURCES.has(source.source_id)
+      || !Array.isArray(sources)
+      || sources.some(source => !source || typeof source !== 'object' || Array.isArray(source)
+        || !SOURCES.has(source.source_id) || typeof source.status !== 'string'
+        || (source.records !== undefined && !Array.isArray(source.records))
+        || (source.record_count !== undefined
+          && (!Number.isInteger(source.record_count) || source.record_count < 0))
         || source.data_mode && source.data_mode !== result.data_mode)) {
     throw new WorkspaceError('WORKSPACE_FETCH_RESPONSE_INVALID');
   }
@@ -201,13 +206,16 @@ export async function persistWorkspaceFetchResult(root, result, fetchId, started
   const run = {
     type: 'fetch_run', id: fetchId, fetch_id: fetchId,
     run_type: 'FETCH', status: 'PROCESSING', outcome_status: 'PROCESSING',
-    data_mode: dataMode, mode: dataMode, sources: [...SOURCES], source_ids: [...SOURCES],
+    data_mode: dataMode, mode: dataMode,
+    sources: sources.map(source => source.source_id),
+    source_ids: sources.map(source => source.source_id),
     started_at: startedAt, run_at: startedAt, observation_start: null, observation_end: null,
     source_snapshot_ids: [], source_manifest: [], received_record_count: 0,
     retained_record_count: 0, request_count: 0,
   };
   await commit(root, [run]);
   let totalRecords = 0;
+  let receivedRecords = 0;
   let providerRequests = 0;
   const snapshots = [];
   for (const source of sources) {
@@ -218,10 +226,13 @@ export async function persistWorkspaceFetchResult(root, result, fetchId, started
       await commit(root, [run, ...batch]);
     }
     totalRecords += mapped.keywords.length;
+    receivedRecords += Number.isInteger(source.record_count) && source.record_count >= 0
+      ? source.record_count : (Array.isArray(source.records) ? source.records.length : 0);
     if (Number.isInteger(source.provider_request_count)) providerRequests += source.provider_request_count;
     manifest.push({
       source_id: source.source_id, status: source.status,
-      record_count: mapped.keywords.length,
+      record_count: Number.isInteger(source.record_count) && source.record_count >= 0
+        ? source.record_count : mapped.keywords.length,
       coverage: source.coverage || {},
       source_snapshot_id: mapped.sourceSnapshot.id,
       error_code: source.error_code || null,
@@ -231,8 +242,9 @@ export async function persistWorkspaceFetchResult(root, result, fetchId, started
   Object.assign(run, {
     status: result.status, outcome_status: result.status,
     completed_at: completedAt, run_at: completedAt,
-    processed: totalRecords, available: totalRecords,
-    received_record_count: totalRecords, retained_record_count: totalRecords,
+    processed: totalRecords, available: receivedRecords,
+    received_record_count: receivedRecords,
+    retained_record_count: totalRecords, retained_keyword_count: totalRecords,
     request_count: providerRequests, source_manifest: manifest,
     source_snapshot_ids: snapshots.map(snapshot => snapshot.id),
   });

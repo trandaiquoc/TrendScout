@@ -77,6 +77,11 @@ test('workspace Fetch persists separate Google Trends and Wikimedia evidence fro
   const runs = await queryWorkspaceRecords(root, { type: 'fetch_run' });
   assert.equal(runs.total, 1);
   assert.equal(runs.items[0].status, 'PARTIAL');
+  assert.equal(runs.items[0].received_record_count, 2);
+  assert.equal(runs.items[0].retained_keyword_count, 2);
+  assert.deepEqual(runs.items[0].sources, [
+    'google_trends_bulk', 'wikimedia_pageviews_top_per_country',
+  ]);
   const observations = (await queryWorkspaceRecords(root, { type: 'source_observation' })).items;
   assert.ok(observations.some(item => item.metric === 'relative_search_interest'
     && item.unit === 'index_0_100' && item.value === 48.5));
@@ -104,15 +109,40 @@ test('workspace Fetch preserves source failure status without inventing records'
   const run = (await queryWorkspaceRecords(root, { type: 'fetch_run' })).items[0];
   const snapshots = await queryWorkspaceRecords(root, { type: 'source_snapshot' });
   assert.equal(run.status, 'FAILED');
+  assert.deepEqual(run.sources, ['google_trends_bulk']);
   assert.equal(run.source_manifest[0].error_code, 'FIXTURE_FAILURE');
   assert.equal(snapshots.items[0].fetch_status, 'FAILED');
   assert.equal((await queryWorkspaceRecords(root, { type: 'keyword' })).total, 0);
+});
+
+test('workspace Fetch keeps provider-received counts separate from retained keyword records', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const result = {
+    status: 'PARTIAL', data_mode: 'SYNTHETIC', terminal: true,
+    sources: [{ source_id: 'wikimedia_pageviews_top_per_country', status: 'PARTIAL',
+      record_count: 2, records: [
+        { canonical_keyword: 'valid keyword', observation_date: '2026-12-09', views_ceil: 10 },
+        { canonical_keyword: '   ', observation_date: '2026-12-09', views_ceil: 20 },
+      ] }],
+  };
+  const persisted = await persistWorkspaceFetchResult(root, result, 'a'.repeat(32), '2026-12-11T00:00:00Z');
+  const run = (await queryWorkspaceRecords(root, { type: 'fetch_run' })).items[0];
+  assert.equal(persisted.stored_record_count, 1);
+  assert.equal(run.received_record_count, 2);
+  assert.equal(run.retained_keyword_count, 1);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'keyword' })).total, 1);
 });
 
 test('workspace Fetch rejects a missing response with a typed workspace error', async () => {
   const root = new MemoryDirectory(); await createWorkspace(root);
   await assert.rejects(
     persistWorkspaceFetchResult(root, null, 'd'.repeat(32), '2026-12-11T00:00:00Z'),
+    error => error instanceof WorkspaceError && error.code === 'WORKSPACE_FETCH_RESPONSE_INVALID',
+  );
+  await assert.rejects(
+    persistWorkspaceFetchResult(root, {
+      status: 'COMPLETED', data_mode: 'SYNTHETIC', sources: [null],
+    }, 'd'.repeat(32), '2026-12-11T00:00:00Z'),
     error => error instanceof WorkspaceError && error.code === 'WORKSPACE_FETCH_RESPONSE_INVALID',
   );
 });
