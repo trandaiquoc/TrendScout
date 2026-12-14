@@ -155,21 +155,31 @@ class FileAtomicStateStore:
         def __enter__(self):
             if not self.thread_lock.acquire(timeout=self.timeout_seconds):
                 raise TimeoutError("timed out acquiring in-process file-state lock")
-            flags = os.O_CREAT | os.O_RDWR
-            if os.name != "nt":
-                flags |= getattr(os, "O_NOFOLLOW", 0)
-            descriptor = os.open(self.path, flags, 0o600)
-            self.stream = os.fdopen(descriptor, "r+b", buffering=0)
+            descriptor = None
             try:
+                flags = os.O_CREAT | os.O_RDWR
+                if os.name != "nt":
+                    flags |= getattr(os, "O_NOFOLLOW", 0)
+                descriptor = os.open(self.path, flags, 0o600)
+                self.stream = os.fdopen(descriptor, "r+b", buffering=0)
+                descriptor = None  # ownership transferred to the stream
                 verify_private_file(self.path)
-                if os.name == "nt" and os.fstat(descriptor).st_size == 0:
+                if os.name == "nt" and os.fstat(self.stream.fileno()).st_size == 0:
                     self.stream.write(b"\0")
                     self.stream.flush()
                 self._acquire()
-            except Exception:
-                self.stream.close()
-                self.stream = None
-                self.thread_lock.release()
+            except BaseException:
+                try:
+                    try:
+                        if self.stream is not None:
+                            self.stream.close()
+                        elif descriptor is not None:
+                            os.close(descriptor)
+                    except Exception:
+                        pass
+                finally:
+                    self.stream = None
+                    self.thread_lock.release()
                 raise
             return self
 

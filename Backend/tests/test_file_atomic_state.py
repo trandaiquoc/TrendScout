@@ -1,6 +1,7 @@
 """Tests for the database-free local atomic state adapter."""
 
 import multiprocessing
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -86,6 +87,42 @@ def test_file_atomic_state_fails_closed_on_invalid_envelope(tmp_path):
 
     with pytest.raises(ValueError, match="envelope is invalid"):
         store.read("ledger")
+
+
+@pytest.mark.parametrize("failure_stage", ["open", "fdopen"])
+def test_file_atomic_state_releases_thread_lock_when_setup_fails(
+        tmp_path, monkeypatch, failure_stage):
+    store = FileAtomicStateStore(tmp_path / "private-state", timeout_seconds=0.1)
+    _state_path, lock_path = store._paths("ledger")
+    real_open = os.open
+    real_fdopen = os.fdopen
+    opened_descriptors = []
+
+    def fail_lock_open(path, flags, mode=0o777):
+        if path == lock_path and failure_stage == "open":
+            raise OSError("simulated lock-file open failure")
+        descriptor = real_open(path, flags, mode)
+        if path == lock_path:
+            opened_descriptors.append(descriptor)
+        return descriptor
+
+    def fail_fdopen(*args, **kwargs):
+        if failure_stage == "fdopen":
+            raise OSError("simulated lock-file open failure")
+        return real_fdopen(*args, **kwargs)
+
+    monkeypatch.setattr("app.storage.file_atomic_state.os.open", fail_lock_open)
+    monkeypatch.setattr("app.storage.file_atomic_state.os.fdopen", fail_fdopen)
+    with pytest.raises(OSError, match="simulated lock-file open failure"):
+        store.read("ledger")
+
+    monkeypatch.setattr("app.storage.file_atomic_state.os.open", real_open)
+    monkeypatch.setattr("app.storage.file_atomic_state.os.fdopen", real_fdopen)
+    if opened_descriptors:
+        with pytest.raises(OSError):
+            os.fstat(opened_descriptors[0])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert pool.submit(store.read, "ledger").result(timeout=2) == {}
 
 
 def test_file_atomic_state_surfaces_ambiguous_commit(tmp_path, monkeypatch):
