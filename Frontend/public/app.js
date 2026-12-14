@@ -1285,8 +1285,10 @@ function renderFilteredAnalysisHistory(data) {
   const rows = filteredAnalysisHistoryRows(data);
   renderCoverageHeatmap(rows);
   renderObservationHistoryChart(rows);
-  renderDataTable($('#analysis-history'), [t('analysis.date'), t('analysis.source'), t('analysis.observed'), t('analysis.unavailable')],
-    rows.map((row) => [row.observation_date, localizedSourceName(row.source), number(row.observed), number(row.unavailable)]),
+  renderDataTable($('#analysis-history'), [t('analysis.date'), t('analysis.source'), t('analysis.measurement'),
+    t('analysis.observed'), t('analysis.unavailable')],
+    rows.map((row) => [row.observation_date, localizedSourceName(row.source), `${row.metric} (${row.unit})`,
+      number(row.observed), number(row.unavailable)]),
     t('analysis.history-note'));
 }
 

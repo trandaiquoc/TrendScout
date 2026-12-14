@@ -261,7 +261,7 @@ export const en = {
   'analysis.ops.failed': 'Failed',
   'analysis.ops.unavailable': 'Unavailable',
   'analysis.ops.other': 'Other status',
-  'analysis.history-note': 'The chart sums record counts across available sources per day; it is not a demand or audience trend. The table below keeps source-level counts. Missing and unavailable observations are not zero.',
+  'analysis.history-note': 'The chart sums observation record counts across sources and measures per day; it is not a demand or audience trend. The table keeps each source, metric, and unit separate. Missing and unavailable observations are not zero.',
   'analysis.date': 'Observation date',
   'analysis.observed': 'Observed',
   'analysis.unavailable': 'Unavailable',

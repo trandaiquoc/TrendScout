@@ -261,7 +261,7 @@ export const vi = {
   'analysis.ops.failed': 'Thất bại',
   'analysis.ops.unavailable': 'Không khả dụng',
   'analysis.ops.other': 'Trạng thái khác',
-  'analysis.history-note': 'Biểu đồ cộng số bản ghi của các nguồn hiện có theo ngày; không thể hiện nhu cầu hay lượng người xem. Bảng bên dưới giữ số liệu riêng từng nguồn. Quan sát thiếu hoặc không khả dụng không được tính là 0.',
+  'analysis.history-note': 'Biểu đồ cộng số bản ghi quan sát theo nguồn và phép đo trong ngày; không thể hiện nhu cầu hay lượng người xem. Bảng bên dưới giữ riêng từng nguồn, metric và unit. Quan sát thiếu hoặc không khả dụng không được tính là 0.',
   'analysis.date': 'Ngày quan sát',
   'analysis.observed': 'Đã quan sát',
   'analysis.unavailable': 'Không khả dụng',

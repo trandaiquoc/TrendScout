@@ -84,9 +84,9 @@ export async function summarizeWorkspace(root) {
     if (typeof observation.observation_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(observation.observation_date)) {
       if (!profile.first_seen || observation.observation_date < profile.first_seen) profile.first_seen = observation.observation_date;
       if (!profile.last_seen || observation.observation_date > profile.last_seen) profile.last_seen = observation.observation_date;
-      const historyKey = `${source}\u0000${observation.observation_date}`;
+      const historyKey = `${source}\u0000${metric}\u0000${unit}\u0000${observation.observation_date}`;
       const history = historyBuckets.get(historyKey) || {
-        source, observation_date: observation.observation_date, observed: 0, unavailable: 0,
+        source, metric, unit, observation_date: observation.observation_date, observed: 0, unavailable: 0,
       };
       if (typeof observation.value === 'number' && Number.isFinite(observation.value)) history.observed += 1;
       else history.unavailable += 1;
@@ -168,7 +168,8 @@ export async function summarizeWorkspace(root) {
     })).sort((a, b) => `${a.source_id}\u0000${a.metric}\u0000${a.unit}`
       .localeCompare(`${b.source_id}\u0000${b.metric}\u0000${b.unit}`)),
     observations_over_time: [...historyBuckets.values()].sort((a, b) =>
-      a.observation_date.localeCompare(b.observation_date) || a.source.localeCompare(b.source)),
+      a.observation_date.localeCompare(b.observation_date) || a.source.localeCompare(b.source)
+        || a.metric.localeCompare(b.metric) || a.unit.localeCompare(b.unit)),
     algorithm_distribution: [...algorithmCounts.entries()].map(([key, count]) => {
       const [algorithm_id, status] = key.split('\u0000');
       return { algorithm_id, status, count };

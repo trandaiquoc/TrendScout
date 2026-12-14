@@ -91,6 +91,7 @@ test('workspace dashboard summarizes saved records without treating source metri
     unavailable_values: 1, keyword_count: 1, geography_count: 1, data_modes: ['LIVE'],
   }]);
   assert.deepEqual(summary.observations_over_time, [{ source: 'wikimedia_pageviews_top_per_country',
+    metric: 'views_ceil', unit: 'approx_pageviews_upper_bound',
     observation_date: '2026-12-02', observed: 1, unavailable: 1 }]);
   assert.deepEqual(summary.algorithm_distribution, [{ algorithm_id: 'source-trend-state', status: 'COMPLETED', count: 1 }]);
   assert.deepEqual(summary.multi_source_coverage.sources, [{ source: 'wikimedia_pageviews_top_per_country',
@@ -98,4 +99,24 @@ test('workspace dashboard summarizes saved records without treating source metri
   assert.equal(summary.source_operations[0].source_manifest[0].record_count, 2);
   assert.equal(summary.keywords[0].evidence.top.relative_search_interest, 82);
   assert.equal(summary.keywords[0].evidence.rising.growth, 'Breakout');
+});
+
+test('workspace observation history keeps different metrics and units in separate rows', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root);
+  await commitWorkspaceRecords(root, {
+    operation_id: webcrypto.randomUUID().replaceAll('-', ''),
+    puts: [
+      { type: 'source_observation', id: 'views-a', source_id: 'source-a', keyword_id: 'keyword-a',
+        metric: 'page_views', unit: 'views', value: 0, observation_date: '2026-12-14' },
+      { type: 'source_observation', id: 'interest-a', source_id: 'source-a', keyword_id: 'keyword-a',
+        metric: 'relative_interest', unit: 'index', value: null, observation_date: '2026-12-14' },
+    ],
+  });
+
+  const summary = await summarizeWorkspace(root);
+  assert.deepEqual(summary.observations_over_time, [
+    { source: 'source-a', metric: 'page_views', unit: 'views', observation_date: '2026-12-14', observed: 1, unavailable: 0 },
+    { source: 'source-a', metric: 'relative_interest', unit: 'index', observation_date: '2026-12-14', observed: 0, unavailable: 1 },
+  ]);
 });
