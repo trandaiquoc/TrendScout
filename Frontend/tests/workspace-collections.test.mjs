@@ -8,6 +8,7 @@ import {
   applyWorkspaceClassificationResult,
   deleteWorkspaceCollection,
   generateWorkspaceCollectionTopHot,
+  importWorkspaceCollection,
   readWorkspaceCollections,
   setWorkspaceMembership,
   setWorkspaceMemberships,
@@ -196,4 +197,65 @@ test('workspace Top Hot reuses stateless ranking and saves its result to the sel
   const stored = await queryWorkspaceRecords(root, { type: 'collection_top_hot' });
   assert.equal(stored.total, 1);
   assert.equal(stored.items[0].result.status, 'INSUFFICIENT_COMPARABLE_SUPPORT');
+});
+
+test('Collection import copies linked business records from an independent workspace idempotently', async () => {
+  const source = new MemoryDirectory(); const target = new MemoryDirectory();
+  const sourceWorkspace = await createWorkspace(source); const targetWorkspace = await createWorkspace(target);
+  await commitWorkspaceRecords(source, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
+    { type: 'collection', id: 'collection-source', name: 'Outdoor gear', description: 'Reviewed signals' },
+    { type: 'collection', id: 'collection-unused', name: 'Not selected' },
+    { type: 'collection_membership', id: 'membership-source', collection_id: 'collection-source',
+      keyword_id: 'keyword-source', origin: 'USER', pinned: true },
+    { type: 'keyword', id: 'keyword-source', keyword: 'camping lantern', fetch_id: 'run-source',
+      source_snapshot_id: 'snapshot-source', evidence: { views_ceil: 43 } },
+    { type: 'keyword', id: 'keyword-unused', keyword: 'unused keyword' },
+    { type: 'source_observation', id: 'observation-source', keyword_id: 'keyword-source',
+      fetch_id: 'run-source', value: 43 },
+    { type: 'source_observation', id: 'observation-unused', keyword_id: 'keyword-unused', value: 99 },
+    { type: 'source_snapshot', id: 'snapshot-source', source_id: 'wikimedia_pageviews_top_per_country' },
+    { type: 'fetch_run', id: 'run-source', fetch_id: 'run-source', status: 'COMPLETED',
+      source_snapshot_ids: ['snapshot-source'] },
+    { type: 'collection_top_hot', id: 'top-hot-source', collection_id: 'collection-source',
+      generated_at: '2026-12-14T00:00:00Z', result: { status: 'AVAILABLE' } },
+  ] });
+
+  const imported = await importWorkspaceCollection(target, source, 'collection-source', {
+    sourceWorkspaceId: sourceWorkspace.workspace_id, targetWorkspaceId: targetWorkspace.workspace_id,
+  });
+  const repeated = await importWorkspaceCollection(target, source, 'collection-source', {
+    sourceWorkspaceId: sourceWorkspace.workspace_id, targetWorkspaceId: targetWorkspace.workspace_id,
+  });
+  const collections = await readWorkspaceCollections(target);
+
+  assert.equal(imported.imported_count, 7);
+  assert.equal(repeated.imported_count, 0);
+  assert.equal(repeated.unchanged_count, 7);
+  assert.deepEqual(collections.collections.map(item => item.id), ['collection-source']);
+  assert.deepEqual(collections.memberships.map(item => item.keyword_id), ['keyword-source']);
+  assert.deepEqual(collections.keywords.map(item => item.id), ['keyword-source']);
+  assert.deepEqual((await queryWorkspaceRecords(target, { type: 'source_observation' })).items.map(item => item.id),
+    ['observation-source']);
+  assert.equal((await queryWorkspaceRecords(target, { type: 'source_snapshot' })).total, 1);
+  assert.equal((await queryWorkspaceRecords(target, { type: 'fetch_run' })).total, 1);
+  assert.equal((await queryWorkspaceRecords(target, { type: 'collection_top_hot' })).total, 1);
+});
+
+test('Collection import rejects the active workspace and name collisions before writing', async () => {
+  const source = new MemoryDirectory(); const target = new MemoryDirectory();
+  const sourceWorkspace = await createWorkspace(source); const targetWorkspace = await createWorkspace(target);
+  await commitWorkspaceRecords(source, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
+    { type: 'collection', id: 'collection-source', name: 'Outdoor gear' },
+  ] });
+  await assert.rejects(importWorkspaceCollection(source, source, 'collection-source'),
+    error => error.code === 'WORKSPACE_COLLECTION_IMPORT_SAME_WORKSPACE');
+  await commitWorkspaceRecords(target, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
+    { type: 'collection', id: 'collection-existing', name: 'outdoor GEAR' },
+  ] });
+
+  await assert.rejects(importWorkspaceCollection(target, source, 'collection-source', {
+    sourceWorkspaceId: sourceWorkspace.workspace_id, targetWorkspaceId: targetWorkspace.workspace_id,
+  }), error => error.code === 'WORKSPACE_COLLECTION_NAME_EXISTS');
+  assert.deepEqual((await queryWorkspaceRecords(target, { type: 'collection' })).items.map(item => item.id),
+    ['collection-existing']);
 });

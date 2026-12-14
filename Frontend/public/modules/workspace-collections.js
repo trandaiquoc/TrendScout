@@ -1,4 +1,6 @@
-import { WorkspaceError, commitWorkspaceRecords, queryWorkspaceRecords } from './workspace-storage.js';
+import { WorkspaceError, commitWorkspaceRecords, openWorkspace, pickWorkspaceDirectory,
+  queryWorkspaceRecords } from './workspace-storage.js';
+import { importWorkspaceRecords } from './workspace-transfer.js';
 import { requestJson } from './api.js';
 import { saveWorkspaceProductRecommendation } from './workspace-products.js';
 import { getLocale, t } from './i18n.js';
@@ -102,6 +104,56 @@ export async function readWorkspaceCollections(root) {
     allRecords(root, 'collection_top_hot'),
   ]);
   return { collections, memberships, keywords, ai_jobs, proposals, top_hot_reports };
+}
+
+export async function importWorkspaceCollection(targetRoot, sourceRoot, collectionId, {
+  sourceWorkspaceId = null, targetWorkspaceId = null,
+} = {}) {
+  if (targetRoot === sourceRoot
+      || sourceWorkspaceId && targetWorkspaceId && sourceWorkspaceId === targetWorkspaceId) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SAME_WORKSPACE');
+  }
+  const sourceCollections = await allRecords(sourceRoot, 'collection');
+  const collection = sourceCollections.find(item => item.id === collectionId);
+  if (!collection) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
+  if (typeof collection.name !== 'string' || !collection.name.trim() || collection.name.length > 120) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INVALID');
+  }
+  const [sourceMemberships, sourceKeywords, targetCollections] = await Promise.all([
+    allRecords(sourceRoot, 'collection_membership'), allRecords(sourceRoot, 'keyword'),
+    allRecords(targetRoot, 'collection'),
+  ]);
+  const memberships = sourceMemberships.filter(item => item.collection_id === collectionId);
+  const keywordIds = new Set(memberships.map(item => item.keyword_id));
+  const keywords = sourceKeywords.filter(item => keywordIds.has(item.id));
+  if (keywords.length !== keywordIds.size) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+  const duplicateName = targetCollections.find(item => typeof item.name === 'string'
+    && item.name.trim().toLocaleLowerCase()
+    === collection.name?.trim().toLocaleLowerCase());
+  if (duplicateName && duplicateName.id !== collection.id) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_NAME_EXISTS');
+  }
+
+  const keywordIdsWithMembership = new Set(keywords.map(item => item.id));
+  const observations = (await allRecords(sourceRoot, 'source_observation'))
+    .filter(item => keywordIdsWithMembership.has(item.keyword_id));
+  const fetchIds = new Set([...keywords, ...observations].map(item => item.fetch_id).filter(Boolean));
+  const [sourceSnapshots, sourceFetchRuns] = await Promise.all([
+    allRecords(sourceRoot, 'source_snapshot'), allRecords(sourceRoot, 'fetch_run'),
+  ]);
+  const fetchRuns = sourceFetchRuns.filter(item => fetchIds.has(item.fetch_id || item.id));
+  const snapshotIds = new Set([
+    ...keywords.map(item => item.source_snapshot_id).filter(Boolean),
+    ...fetchRuns.flatMap(item => Array.isArray(item.source_snapshot_ids) ? item.source_snapshot_ids : []),
+  ]);
+  const topHotReports = (await allRecords(sourceRoot, 'collection_top_hot'))
+    .filter(item => item.collection_id === collectionId);
+  const records = [collection, ...memberships, ...keywords, ...observations,
+    ...sourceSnapshots.filter(item => snapshotIds.has(item.id)), ...fetchRuns, ...topHotReports];
+  if (records.length > MAX_LOCAL_RECORDS) throw new WorkspaceError('WORKSPACE_QUERY_LIMIT');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(records)));
+  const file_sha256 = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return importWorkspaceRecords(targetRoot, { records, file_sha256, duplicate_count: 0, format: 'COLLECTION' });
 }
 
 export async function generateWorkspaceCollectionTopHot(root, collectionId, request = requestJson) {
@@ -392,6 +444,57 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       } catch (error) { status.textContent = workspaceErrorMessage(error); }
       finally { create.disabled = false; }
     });
+
+    const importPanel = node('details', '', 'workspace-collection-import');
+    importPanel.append(node('summary', label('workspace.collections.import-title', 'Import a Collection from another workspace')));
+    const chooseSource = node('button', label('workspace.collections.import-choose', 'Choose source folder'), 'button button-secondary');
+    chooseSource.type = 'button';
+    const sourceCollection = node('select');
+    sourceCollection.setAttribute('aria-label', label('workspace.collections.import-select', 'Collection to import'));
+    sourceCollection.hidden = true;
+    const importSelected = node('button', label('workspace.collections.import-action', 'Import selected Collection'), 'button button-secondary');
+    importSelected.type = 'button'; importSelected.hidden = true; importSelected.disabled = true;
+    let sourceWorkspace = null;
+    chooseSource.addEventListener('click', async () => {
+      chooseSource.disabled = true;
+      try {
+        const sourceRoot = await pickWorkspaceDirectory({ mode: 'readwrite' });
+        const opened = await openWorkspace(sourceRoot);
+        if (opened.workspace_id === getWorkspace()?.workspace_id) {
+          throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SAME_WORKSPACE');
+        }
+        const source = await readWorkspaceCollections(sourceRoot);
+        sourceWorkspace = opened;
+        sourceCollection.replaceChildren(new Option(label('workspace.collections.import-select', 'Choose a Collection'), ''));
+        for (const collection of [...source.collections].sort((a, b) => a.name.localeCompare(b.name))) {
+          sourceCollection.append(new Option(collection.name, collection.id));
+        }
+        sourceCollection.hidden = false;
+        importSelected.hidden = false;
+        importSelected.disabled = !source.collections.length;
+        status.textContent = source.collections.length
+          ? label('workspace.collections.import-ready', 'Choose a Collection from the selected folder.')
+          : label('workspace.collections.import-empty', 'The selected folder has no Collections to import.');
+      } catch (error) { status.textContent = workspaceErrorMessage(error); }
+      finally { chooseSource.disabled = false; }
+    });
+    sourceCollection.addEventListener('change', () => { importSelected.disabled = !sourceCollection.value; });
+    importSelected.addEventListener('click', async () => {
+      if (!sourceWorkspace || !sourceCollection.value) return;
+      importSelected.disabled = true;
+      try {
+        const targetWorkspace = getWorkspace();
+        const result = await importWorkspaceCollection(targetWorkspace.root, sourceWorkspace.root,
+          sourceCollection.value, { sourceWorkspaceId: sourceWorkspace.workspace_id,
+            targetWorkspaceId: targetWorkspace.workspace_id });
+        state.selectedId = sourceCollection.value;
+        await refresh();
+        const refreshedStatus = $('#workspace-collections-status', root);
+        if (refreshedStatus) refreshedStatus.textContent = t('workspace.collections.imported', { count: result.imported_count });
+      } catch (error) { status.textContent = workspaceErrorMessage(error); }
+      finally { importSelected.disabled = !sourceCollection.value; }
+    });
+    importPanel.append(chooseSource, sourceCollection, importSelected);
 
     const aiPreviewButton = node('button', label('workspace.collections.ai-preview', 'AI classification preview for visible keywords'), 'button button-secondary');
     aiPreviewButton.type = 'button';
@@ -721,7 +824,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       item.append(accept); proposalsList.append(item);
     }
     proposalsSection.append(proposalsList);
-    root.append(heading, description, status, form, collectionSelect, collectionActions,
+    root.append(heading, description, status, form, importPanel, collectionSelect, collectionActions,
       aiPreviewButton, productIdeasButton, search, list, paging, bulkActions,
       topHotSection, jobsSection, proposalsSection);
   }
