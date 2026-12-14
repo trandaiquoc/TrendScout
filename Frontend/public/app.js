@@ -94,6 +94,8 @@ const state = {
   backendConnected: null,
   backendFailureCode: null,
   cachedDashboardSummary: null,
+  workspaceSummary: null,
+  workspaceSummaryId: '',
 };
 let schedulerListSequence = 0;
 let schedulerEditId = null;
@@ -600,8 +602,17 @@ async function loadAnalytics(preloadedData = null, { includeDetails = true } = {
       $('#metric-topics-found-note').textContent = getLocale() === 'vi' ? 'Keyword có phân loại đã lưu' : 'Keywords with saved classification';
       $('#metric-unclassified').textContent = number(Math.max(0, summary.keyword_count - classifiedCount));
       $('#metric-unclassified-note').textContent = getLocale() === 'vi' ? 'Chưa có phân loại đã lưu' : 'Without saved classification';
-      $('#metric-last-fetch').textContent = '—';
-      $('#metric-last-fetch-note').textContent = getLocale() === 'vi' ? 'Workspace hiện chỉ có import thủ công' : 'Workspace currently has manual imports only';
+      const latestFetch = summary.latest_fetch;
+      const latestFetchAt = latestFetch?.completed_at || latestFetch?.run_at || latestFetch?.started_at;
+      const received = latestFetch?.received_record_count ?? latestFetch?.available;
+      $('#metric-last-fetch').textContent = latestFetchAt ? compactTimestamp(latestFetchAt) : '—';
+      $('#metric-last-fetch-note').textContent = latestFetch
+        ? `${localizedStatus('status.', latestFetch.outcome_status || latestFetch.status || 'UNKNOWN')} · ${latestFetch.data_mode || 'UNKNOWN'}`
+        : (getLocale() === 'vi' ? 'Chưa có Fetch được lưu trong workspace' : 'No saved workspace Fetch');
+      $('#metric-records-returned').textContent = Number.isFinite(received) ? number(received) : '—';
+      $('#metric-records-returned-note').textContent = getLocale() === 'vi'
+        ? `${summary.fetch_run_count} lần Fetch đã lưu · ${summary.source_observation_count} quan sát nguồn`
+        : `${summary.fetch_run_count} saved Fetch runs · ${summary.source_observation_count} source observations`;
       renderDataTable($('#analysis-source-volume'),
         [t('analysis.source'), getLocale() === 'vi' ? 'Số keyword' : 'Keyword records'],
         summary.source_counts.map((row) => [localizedSourceName(row.source_id), number(row.records)]),
@@ -775,6 +786,8 @@ function loadDashboardView() {
   state.workspaceMode = Boolean(workspace);
   if (workspace) {
     return summarizeWorkspace(workspace.root).then((summary) => {
+      state.workspaceSummary = summary;
+      state.workspaceSummaryId = workspace.workspace_id;
       const classifiedCount = summary.keywords.filter((item) =>
         item.classification_status?.toUpperCase?.() === 'CLASSIFIED').length;
       $('#metric-records-stored').textContent = number(summary.keyword_count);
@@ -783,12 +796,19 @@ function loadDashboardView() {
       $('#metric-topics-found-note').textContent = getLocale() === 'vi' ? 'Keyword có phân loại đã lưu' : 'Keywords with saved classification';
       $('#metric-unclassified').textContent = number(Math.max(0, summary.keyword_count - classifiedCount));
       $('#metric-unclassified-note').textContent = getLocale() === 'vi' ? 'Chưa có phân loại đã lưu' : 'Without saved classification';
-      $('#metric-records-returned').textContent = '—';
-      $('#metric-records-returned-note').textContent = getLocale() === 'vi' ? 'Fetch chưa được nối' : 'Fetch is not connected';
+      const latestFetch = summary.latest_fetch;
+      const received = latestFetch?.received_record_count ?? latestFetch?.available;
+      $('#metric-records-returned').textContent = Number.isFinite(received) ? number(received) : '—';
+      $('#metric-records-returned-note').textContent = latestFetch
+        ? `${localizedStatus('status.', latestFetch.outcome_status || latestFetch.status || 'UNKNOWN')} · ${latestFetch.data_mode || 'UNKNOWN'}`
+        : (getLocale() === 'vi' ? 'Chưa có Fetch được lưu trong workspace' : 'No saved workspace Fetch');
       $('#metric-active-sources').textContent = number(summary.source_counts.filter((item) => item.source_id !== 'UNKNOWN_SOURCE').length);
       $('#metric-active-sources-note').textContent = getLocale() === 'vi' ? 'Nguồn có record đã lưu' : 'Sources with saved records';
-      $('#metric-last-fetch').textContent = '—';
-      $('#metric-last-fetch-note').textContent = getLocale() === 'vi' ? 'Fetch chưa được nối vào workspace' : 'Fetch is not connected to the workspace';
+      const lastFetchAt = latestFetch?.completed_at || latestFetch?.run_at || latestFetch?.started_at;
+      $('#metric-last-fetch').textContent = lastFetchAt ? compactTimestamp(lastFetchAt) : '—';
+      $('#metric-last-fetch-note').textContent = latestFetch
+        ? `${localizedStatus('status.', latestFetch.outcome_status || latestFetch.status || 'UNKNOWN')} · ${latestFetch.data_mode || 'UNKNOWN'}`
+        : (getLocale() === 'vi' ? 'Chưa có Fetch được lưu trong workspace' : 'No saved workspace Fetch');
       const dashboardKeywords = summary.keywords.map((item) => ({
         ...item,
         source: item.source_id,
@@ -811,8 +831,8 @@ function loadDashboardView() {
       if (notice) {
         notice.hidden = false;
         notice.textContent = getLocale() === 'vi'
-          ? `Workspace cục bộ · ${summary.youtube_import_count} lần import YouTube · ${summary.algorithm_result_count} kết quả v5 đã lưu · ${summary.report_count} report.`
-          : `Local workspace · ${summary.youtube_import_count} YouTube imports · ${summary.algorithm_result_count} saved v5 results · ${summary.report_count} reports.`;
+          ? `Workspace cục bộ · ${summary.youtube_import_count} lần import YouTube · ${summary.algorithm_result_count} kết quả v5 đã lưu · ${summary.report_count} report/job gợi ý · ${summary.source_observation_count} quan sát nguồn.`
+          : `Local workspace · ${summary.youtube_import_count} YouTube imports · ${summary.algorithm_result_count} saved v5 results · ${summary.report_count} reports/recommendation jobs · ${summary.source_observation_count} source observations.`;
       }
       if (state.activeNav === 'keywords') void loadKeywords();
       else void loadDashboardHighlights();
@@ -2063,7 +2083,10 @@ function applyPublicCapabilities(capabilities) {
       || state.fetchPresentation.kind === 'policy-consent-required') {
     state.fetchPresentation = { kind: 'disabled', busy: false };
   }
-  renderSourceCapabilities(capabilities, t, { stale: state.capabilitiesStale });
+  renderSourceCapabilities(capabilities, t, {
+    stale: state.capabilitiesStale, workspaceSummary: state.workspaceSummary,
+  });
+  if (currentWorkspace()) void loadWorkspaceSourceEvidence();
   openSourceDetail(state.activeRoute);
   renderFetchDefaults(capabilities, t);
   renderFetchPresentation();
@@ -3474,6 +3497,7 @@ function renderRoute(route, { refresh = true, loadDashboard = true } = {}) {
     state.sourceDetailPath = null;
     $$('#source-registry-list .source-capability-details').forEach((details) => { details.open = false; });
   } else state.sourceDetailPath = null;
+  if (selected === 'sources') void loadWorkspaceSourceEvidence();
   const shouldLoadView = viewChanged || refresh;
   if (shouldLoadView && selected === 'overview' && loadDashboard) loadDashboardView();
   if (shouldLoadView && selected === 'collections') loadCollections();
@@ -3495,6 +3519,29 @@ function openSourceDetail(route = state.activeRoute) {
     $('#source-center-detail')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   return true;
+}
+
+async function loadWorkspaceSourceEvidence() {
+  const workspace = currentWorkspace();
+  if (!workspace) {
+    state.workspaceSummary = null;
+    state.workspaceSummaryId = '';
+    if (state.capabilities) renderSourceCapabilities(state.capabilities, t, { stale: state.capabilitiesStale });
+    openSourceDetail(state.activeRoute);
+    return;
+  }
+  try {
+    const summary = await summarizeWorkspace(workspace.root);
+    if (currentWorkspace()?.workspace_id !== workspace.workspace_id) return;
+    state.workspaceSummary = summary;
+    state.workspaceSummaryId = workspace.workspace_id;
+    if (state.capabilities) renderSourceCapabilities(state.capabilities, t, {
+      stale: state.capabilitiesStale, workspaceSummary: summary,
+    });
+    openSourceDetail(state.activeRoute);
+  } catch (error) {
+    setNotice('#keyword-notice', getErrorMessage(error, 'analysis.error'));
+  }
 }
 
 function setDashboardTab(tab, updateRoute = true, focus = false) {
@@ -4154,7 +4201,9 @@ function bindEvents() {
       renderDetail(state.detail);
     }
     if (state.capabilities) {
-      renderSourceCapabilities(state.capabilities, t, { stale: state.capabilitiesStale });
+      renderSourceCapabilities(state.capabilities, t, {
+        stale: state.capabilitiesStale, workspaceSummary: state.workspaceSummary,
+      });
     }
     if (state.persistedDataset) renderPersistedDataset(state.persistedDataset);
     if (state.run) updateRun(state.run);
@@ -4172,8 +4221,11 @@ function bindEvents() {
 
 initializeLocale();
 document.addEventListener('trendscout:workspace', () => {
+  state.workspaceSummary = null;
+  state.workspaceSummaryId = '';
   if (state.activeNav === 'collections') void loadCollections();
   if (state.activeView === 'overview') void loadDashboardView();
+  if (state.activeView === 'sources') void loadWorkspaceSourceEvidence();
 });
 initializeWorkspaceManager();
 initializeTheme();

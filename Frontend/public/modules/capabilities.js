@@ -301,7 +301,7 @@ function scheduleTimestamp(value, timezone) {
     : null;
 }
 
-export function renderSourceCapabilities(capabilities, translate, { stale = false } = {}) {
+export function renderSourceCapabilities(capabilities, translate, { stale = false, workspaceSummary = null } = {}) {
   sourceCapabilitiesStale = stale === true;
   const allSources = [
     ...(Array.isArray(capabilities?.sources) ? capabilities.sources : []),
@@ -430,6 +430,21 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
           capabilityRow(list, translate('source.refresh-last'),
             scheduleTimestamp(schedule.last_attempt_at, schedule.timezone || policy.timezone)
               || translate('common.unavailable'));
+        }
+      }
+      if (workspaceSummary) {
+        const evidence = workspaceSummary.source_observation_counts?.find(item => item.source_id === descriptor.source_id);
+        const records = Number.isInteger(evidence?.records) ? evidence.records : 0;
+        const number = new Intl.NumberFormat(document.documentElement.lang || 'vi');
+        capabilityRow(list, translate('sources.workspace-observations'), number.format(records));
+        if (records) {
+          capabilityRow(list, translate('sources.workspace-latest-observation'),
+            evidence.latest_observation_date || translate('common.unavailable'));
+          capabilityRow(list, translate('sources.workspace-collected-at'),
+            evidence.latest_collected_at || translate('common.unavailable'));
+          capabilityRow(list, translate('sources.workspace-data-modes'),
+            Array.isArray(evidence.data_modes) && evidence.data_modes.length
+              ? evidence.data_modes.join(', ') : translate('common.unavailable'));
         }
       }
       const categoryLabel=translate(`sources.category.${descriptor.category}`);

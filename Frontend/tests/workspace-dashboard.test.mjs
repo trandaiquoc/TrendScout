@@ -45,6 +45,12 @@ test('workspace dashboard summarizes saved records without treating source metri
       { type: 'collection_membership', id: 'member-a', collection_id: 'collection-a', keyword_id: 'kw-b' },
       { type: 'product_idea', id: 'idea-a', display: { product_name: 'Portable camp lantern' } },
       { type: 'report', id: 'report-a', status: 'SAVED' },
+      { type: 'ai_job', id: 'job-a', task: 'recommendations', workspace_id: 'workspace-a', status: 'COMPLETED' },
+      { type: 'ai_job', id: 'job-b', task: 'classification', workspace_id: 'workspace-a', status: 'COMPLETED' },
+      { type: 'fetch_run', id: 'fetch-a', fetch_id: 'fetch-a', status: 'COMPLETED',
+        run_at: '2026-12-03T00:00:00Z', received_record_count: 2 },
+      { type: 'source_observation', id: 'obs-a', source_id: 'wikimedia_pageviews_top_per_country',
+        observation_date: '2026-12-02', collected_at: '2026-12-03T00:00:00Z', data_mode: 'LIVE' },
     ],
   });
 
@@ -55,7 +61,17 @@ test('workspace dashboard summarizes saved records without treating source metri
   assert.equal(summary.collection_count, 1);
   assert.equal(summary.membership_count, 1);
   assert.equal(summary.product_idea_count, 1);
-  assert.equal(summary.report_count, 1);
+  assert.equal(summary.report_count, 2);
+  assert.equal(summary.recommendation_job_count, 1);
+  assert.equal(summary.classification_job_count, 1);
+  assert.equal(summary.fetch_run_count, 1);
+  assert.equal(summary.latest_fetch.fetch_id, 'fetch-a');
+  assert.equal(summary.source_observation_count, 1);
+  assert.deepEqual(summary.source_observation_counts, [{
+    source_id: 'wikimedia_pageviews_top_per_country', records: 1,
+    latest_observation_date: '2026-12-02', latest_collected_at: '2026-12-03T00:00:00Z',
+    data_modes: ['LIVE'],
+  }]);
   assert.deepEqual(summary.source_counts, [
     { source_id: 'google_trends_youtube_search', records: 1 },
     { source_id: 'wikimedia_pageviews_top_per_country', records: 1 },
