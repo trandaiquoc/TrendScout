@@ -128,6 +128,36 @@ test('invalid and missing provider observation dates stay unavailable without ab
   assert.ok(observations.some(item => item.quality_flags.includes('OBSERVATION_DATE_UNAVAILABLE')));
 });
 
+test('invalid terminal source evidence is rejected before creating a PROCESSING receipt', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const result = {
+    status: 'COMPLETED', data_mode: 'SYNTHETIC', terminal: true,
+    sources: [{ source_id: 'wikimedia_pageviews_top_per_country', status: 'SUCCESS',
+      records: [{ canonical_keyword: 'unsafe record', observation_date: '2026-12-14',
+        views_ceil: 10, provider_record: { access_token: 'must-not-enter-workspace' } }] }],
+  };
+  await assert.rejects(persistWorkspaceFetchResult(root, result, '8'.repeat(32), '2026-12-14T00:00:00Z'),
+    error => error.code === 'CREDENTIAL_FIELD_FORBIDDEN');
+  assert.equal((await queryWorkspaceRecords(root, { type: 'fetch_run' })).total, 0);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'keyword' })).total, 0);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'source_snapshot' })).total, 0);
+});
+
+test('workspace Fetch chunks large terminal responses under the workspace operation count limit', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const records = Array.from({ length: 1001 }, (_, index) => ({
+    canonical_keyword: `term-${index}`, article_display: `Term ${index}`,
+    observation_date: '2026-12-14', views_ceil: index,
+  }));
+  await persistWorkspaceFetchResult(root, {
+    status: 'COMPLETED', data_mode: 'SYNTHETIC', terminal: true,
+    sources: [{ source_id: 'wikimedia_pageviews_top_per_country', status: 'SUCCESS',
+      record_count: records.length, records }],
+  }, '7'.repeat(32), '2026-12-14T00:00:00Z');
+  assert.equal((await queryWorkspaceRecords(root, { type: 'keyword', limit: 1000 })).total, 1001);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'source_observation', limit: 1000 })).total, 1001);
+});
+
 test('workspace resumes a persisted processing Fetch job and commits its terminal result', async () => {
   const root = new MemoryDirectory(); await createWorkspace(root);
   const fetchId = 'b'.repeat(32);

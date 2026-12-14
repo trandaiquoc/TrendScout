@@ -398,6 +398,33 @@ function validRecord(record) {
   return { record, partitionDate, encoded };
 }
 
+export function validateWorkspaceRecordBatch(puts = [], deletes = []) {
+  if (!Array.isArray(puts) || !Array.isArray(deletes) || puts.length + deletes.length > 1000) {
+    throw new WorkspaceError('COMMIT_BATCH_TOO_LARGE');
+  }
+  const inputBytes = puts.reduce((total, item) => total + bytesOf(item).byteLength, 0);
+  if (inputBytes > MAX_BATCH_BYTES) throw new WorkspaceError('COMMIT_BATCH_TOO_LARGE');
+  const identities = new Set();
+  for (const item of puts) {
+    if (!object(item) || !RECORD_TYPE.test(item.type || '') || !RECORD_ID.test(item.id || '')) {
+      throw new WorkspaceError('RECORD_IDENTITY_INVALID');
+    }
+    const key = `${item.type}\u0000${item.id}`;
+    if (identities.has(key)) throw new WorkspaceError('DUPLICATE_RECORD_IDENTITY');
+    identities.add(key);
+    validRecord(item);
+  }
+  for (const item of deletes) {
+    if (!object(item) || !RECORD_TYPE.test(item.type || '') || !RECORD_ID.test(item.id || '')) {
+      throw new WorkspaceError('RECORD_IDENTITY_INVALID');
+    }
+    const key = `${item.type}\u0000${item.id}`;
+    if (identities.has(key)) throw new WorkspaceError('CONFLICTING_RECORD_OPERATIONS');
+    identities.add(key);
+  }
+  return true;
+}
+
 async function latestChain(state) {
   const chain = [];
   let id = state.generation_id;
@@ -442,29 +469,9 @@ export async function commitWorkspaceRecords(root, { puts = [], deletes = [], op
       }
     }
 
-    const inputBytes = puts.reduce((total, item) => total + bytesOf(item).byteLength, 0);
-    if (inputBytes > MAX_BATCH_BYTES || puts.length + deletes.length > 1000) {
-      throw new WorkspaceError('COMMIT_BATCH_TOO_LARGE');
-    }
-    const identities = new Set();
-    for (const item of puts) {
-      if (!object(item) || !RECORD_TYPE.test(item.type || '') || !RECORD_ID.test(item.id || '')) {
-        throw new WorkspaceError('RECORD_IDENTITY_INVALID');
-      }
-      const key = `${item.type}\u0000${item.id}`;
-      if (identities.has(key)) throw new WorkspaceError('DUPLICATE_RECORD_IDENTITY');
-      identities.add(key);
-    }
-    for (const item of deletes) {
-      if (!object(item) || !RECORD_TYPE.test(item.type || '') || !RECORD_ID.test(item.id || '')) {
-        throw new WorkspaceError('RECORD_IDENTITY_INVALID');
-      }
-      const key = `${item.type}\u0000${item.id}`;
-      if (identities.has(key)) throw new WorkspaceError('CONFLICTING_RECORD_OPERATIONS');
-      identities.add(key);
-    }
     // Validate the entire batch before the first file write. A later invalid record must not
     // leave earlier valid records as orphan files in an otherwise uncommitted workspace.
+    validateWorkspaceRecordBatch(puts, deletes);
     const validatedPuts = puts.map(validRecord);
     const generationId = cryptoImpl.randomUUID().replaceAll('-', '');
     const operations = [];

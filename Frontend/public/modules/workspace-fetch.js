@@ -1,5 +1,6 @@
 import { requestJson } from './api.js';
-import { WorkspaceError, commitWorkspaceRecords, queryWorkspaceRecords } from './workspace-storage.js';
+import { WorkspaceError, commitWorkspaceRecords, queryWorkspaceRecords,
+  validateWorkspaceRecordBatch } from './workspace-storage.js';
 import { getLocale } from './i18n.js';
 
 const SOURCES = new Set(['google_trends_bulk', 'wikimedia_pageviews_top_per_country']);
@@ -199,7 +200,7 @@ function batchBySize(records) {
   for (const record of records) {
     const size = new TextEncoder().encode(JSON.stringify(record)).length + (batch.length ? 1 : 0);
     if (size > MAX_CHUNK_BYTES) throw new WorkspaceError('WORKSPACE_RECORD_TOO_LARGE');
-    if (batch.length && bytes + size > MAX_CHUNK_BYTES) {
+    if (batch.length && (batch.length >= 1000 || bytes + size > MAX_CHUNK_BYTES)) {
       batches.push(batch);
       batch = [];
       bytes = 2;
@@ -241,17 +242,33 @@ export async function persistWorkspaceFetchResult(root, result, fetchId, started
     source_snapshot_ids: [], source_manifest: [], received_record_count: 0,
     retained_record_count: 0, request_count: 0,
   };
+
+  // Fully map and validate the terminal response before publishing a PROCESSING receipt.
+  // Deterministic response errors must not leave a run that can only fail on every resume.
+  const preparedSources = [];
+  const identities = new Set();
+  for (const source of sources) {
+    const mapped = await workspaceSourceRecords(source, fetchId, startedAt, dataMode);
+    const rows = [mapped.sourceSnapshot, ...mapped.keywords, ...mapped.observations];
+    const batches = batchBySize(rows);
+    for (const record of rows) {
+      const identity = `${record.type}\u0000${record.id}`;
+      if (identities.has(identity)) throw new WorkspaceError('DUPLICATE_RECORD_IDENTITY');
+      identities.add(identity);
+    }
+    for (const batch of batches) validateWorkspaceRecordBatch(batch);
+    preparedSources.push({ source, mapped, batches });
+  }
+
   await commit(root, [run]);
   let totalRecords = 0;
   let receivedRecords = 0;
   let providerRequests = 0;
   const snapshots = [];
-  for (const source of sources) {
-    const mapped = await workspaceSourceRecords(source, fetchId, startedAt, dataMode);
+  for (const { source, mapped, batches } of preparedSources) {
     snapshots.push(mapped.sourceSnapshot);
-    const rows = [mapped.sourceSnapshot, ...mapped.keywords, ...mapped.observations];
-    for (const batch of batchBySize(rows)) {
-      await commit(root, [run, ...batch]);
+    for (const batch of batches) {
+      await commit(root, batch);
     }
     totalRecords += mapped.keywords.length;
     receivedRecords += Number.isInteger(source.record_count) && source.record_count >= 0
