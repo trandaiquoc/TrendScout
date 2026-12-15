@@ -158,11 +158,12 @@ function validateGeneration(manifest, workspaceId) {
   return manifest;
 }
 
-async function ensureLayout(root) {
-  const generations = await root.getDirectoryHandle('generations', { create: true });
-  const records = await root.getDirectoryHandle('records', { create: true });
-  const commits = await root.getDirectoryHandle('commits', { create: true });
-  const indexes = await root.getDirectoryHandle('indexes', { create: true });
+async function ensureLayout(root, { create = true } = {}) {
+  const options = { create };
+  const generations = await root.getDirectoryHandle('generations', options);
+  const records = await root.getDirectoryHandle('records', options);
+  const commits = await root.getDirectoryHandle('commits', options);
+  const indexes = await root.getDirectoryHandle('indexes', options);
   return { generations, records, commits, indexes };
 }
 
@@ -229,9 +230,9 @@ function currentGeneration(committed) {
   return head;
 }
 
-async function inspect(root, cryptoImpl) {
+async function inspect(root, cryptoImpl, { createLayout = true } = {}) {
   const workspaceManifest = validateWorkspaceManifest(await readJson(root, 'workspace.json'));
-  const layout = await ensureLayout(root);
+  const layout = await ensureLayout(root, { create: createLayout });
   const { committed, invalid, staged } = await listCommitted(layout, workspaceManifest.workspace_id, cryptoImpl);
   let generationId = null;
   let integrityError = null;
@@ -298,10 +299,11 @@ export async function createWorkspace(root, { name = 'TrendScout Workspace', now
   }, lockManager);
 }
 
-export async function openWorkspace(root, { cryptoImpl = globalThis.crypto } = {}) {
+export async function openWorkspace(root, { cryptoImpl = globalThis.crypto, mode = 'readwrite' } = {}) {
   if (!root?.getDirectoryHandle || !root?.getFileHandle) throw new WorkspaceError('DIRECTORY_HANDLE_REQUIRED');
-  await assertPermission(root, 'readwrite');
-  const state = await inspect(root, cryptoImpl);
+  if (!['read', 'readwrite'].includes(mode)) throw new WorkspaceError('WORKSPACE_PERMISSION_MODE_INVALID');
+  await assertPermission(root, mode);
+  const state = await inspect(root, cryptoImpl, { createLayout: mode === 'readwrite' });
   return Object.freeze({
     name: state.workspace.name,
     workspace_id: state.workspace.workspace_id,
@@ -567,12 +569,16 @@ function resolveRecordPath(root, relative) {
   return parts;
 }
 
-async function loadRecord(root, operation, cryptoImpl) {
+async function loadRecord(root, operation, cryptoImpl, prefetchedText = undefined) {
   const parts = resolveRecordPath(root, operation.path);
-  const recordsDir = await root.getDirectoryHandle('records');
-  const typeDir = await recordsDir.getDirectoryHandle(parts[1]);
-  const dateDir = await typeDir.getDirectoryHandle(parts[2]);
-  const bytes = bytesOf(await readText(dateDir, parts[3]));
+  let text = prefetchedText;
+  if (text === undefined) {
+    const recordsDir = await root.getDirectoryHandle('records');
+    const typeDir = await recordsDir.getDirectoryHandle(parts[1]);
+    const dateDir = await typeDir.getDirectoryHandle(parts[2]);
+    text = await readText(dateDir, parts[3]);
+  }
+  const bytes = bytesOf(text);
   if (bytes.byteLength !== operation.byte_length || await sha256(bytes, cryptoImpl) !== operation.sha256) {
     throw new WorkspaceError('RECORD_CHECKSUM_MISMATCH');
   }
@@ -594,7 +600,7 @@ export async function queryWorkspaceRecords(root, { type, limit = 100, after_id 
     throw new WorkspaceError('QUERY_INVALID');
   }
   await assertPermission(root, 'read');
-  const state = await inspect(root, cryptoImpl);
+  const state = await inspect(root, cryptoImpl, { createLayout: false });
   assertRecoverable(state);
   const latest = new Map();
   const index = await readCurrentIndex(state, cryptoImpl);
@@ -619,7 +625,10 @@ export async function queryWorkspaceRecords(root, { type, limit = 100, after_id 
     .filter((item) => after_id === null || item.record_id > after_id);
   const page = operations.slice(0, limit);
   const items = [];
-  for (const operation of page) items.push(await loadRecord(root, operation, cryptoImpl));
+  const prefetched = typeof root.readFiles === 'function'
+    ? await root.readFiles(page.map(operation => operation.path)) : null;
+  for (const operation of page) items.push(await loadRecord(root, operation, cryptoImpl,
+    prefetched?.records?.[operation.path]));
   return {
     items,
     next_after_id: operations.length > limit ? page.at(-1).record_id : null,

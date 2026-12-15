@@ -110,7 +110,12 @@ test('workspace Collections create, update, link keywords, and delete without re
     source_id: 'google_trends_youtube_search', evidence: { top: { relative_search_interest: 25 } },
   };
   await commitWorkspaceRecords(root, {
-    puts: [keyword], operation_id: webcrypto.randomUUID().replaceAll('-', ''),
+    puts: [keyword,
+      { type: 'source_observation', id: 'obs-term', keyword_id: keyword.id, value: 25 },
+      { type: 'source_snapshot', id: 'snapshot-term', data_mode: 'SYNTHETIC' },
+      { type: 'fetch_run', id: 'fetch-term', status: 'COMPLETED' },
+      { type: 'algorithm_result', id: 'v5-term', keyword: keyword.keyword, algorithm_version: '5' },
+    ], operation_id: webcrypto.randomUUID().replaceAll('-', ''),
   });
   const created = await createWorkspaceCollection(root, { name: 'Lunch gear', description: 'Review physical product signals' });
   assert.equal(created.committed.readback_verified, true);
@@ -123,12 +128,44 @@ test('workspace Collections create, update, link keywords, and delete without re
   assert.deepEqual(linked.keywords[0].evidence, keyword.evidence);
   await setWorkspaceMembership(root, created.record.id, keyword.id, false);
   await setWorkspaceMembership(root, created.record.id, keyword.id, true);
-  await deleteWorkspaceCollection(root, created.record.id);
+  await commitWorkspaceRecords(root, { puts: [{ type: 'collection_top_hot', id: 'top-hot-term',
+    collection_id: created.record.id, result: { status: 'AVAILABLE' } }],
+  operation_id: webcrypto.randomUUID().replaceAll('-', '') });
+  await commitWorkspaceRecords(root, { puts: [{ type: 'collection_proposal', id: 'proposal-accepted-term',
+    status: 'ACCEPTED', accepted_collection_id: created.record.id, support_ids: [keyword.id] }],
+  operation_id: webcrypto.randomUUID().replaceAll('-', '') });
+  const beforeDelete = (await openWorkspace(root)).generation_count;
+  const deleted = await deleteWorkspaceCollection(root, created.record.id);
+  assert.equal(deleted.readback_verified, true);
+  assert.equal((await openWorkspace(root)).generation_count, beforeDelete + 1);
   const afterDelete = await readWorkspaceCollections(root);
   assert.equal(afterDelete.collections.length, 0);
   assert.equal(afterDelete.memberships.length, 0);
+  assert.equal(afterDelete.top_hot_reports.length, 0);
+  assert.equal(afterDelete.proposals.length, 0);
   assert.deepEqual(afterDelete.keywords, [keyword]);
   assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword' })).items, [keyword]);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'source_observation' })).total, 1);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'source_snapshot' })).total, 1);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'fetch_run' })).total, 1);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'algorithm_result' })).total, 1);
+});
+
+test('Collection delete rejects an over-limit atomic batch before changing any record', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const memberships = Array.from({ length: 1000 }, (_, index) => ({ type: 'collection_membership',
+    id: `membership-limit-${index}`, collection_id: 'collection-limit', keyword_id: `keyword-${index}` }));
+  await commitWorkspaceRecords(root, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
+    { type: 'collection', id: 'collection-limit', name: 'Limit' }, ...memberships.slice(0, 999),
+  ] });
+  await commitWorkspaceRecords(root, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [memberships[999]] });
+  const before = (await openWorkspace(root)).generation_count;
+  await assert.rejects(deleteWorkspaceCollection(root, 'collection-limit'),
+    error => error.code === 'WORKSPACE_COLLECTION_DELETE_LIMIT');
+  assert.equal((await openWorkspace(root)).generation_count, before);
+  const state = await readWorkspaceCollections(root);
+  assert.equal(state.collections.length, 1);
+  assert.equal(state.memberships.length, 1000);
 });
 
 test('accepting an AI collection proposal saves the collection and pinned memberships together', async () => {
@@ -178,13 +215,19 @@ test('AI apply reconciles only unpinned AI memberships and saves reviewable prop
     collection_id: 'collection-old', keyword_id: 'keyword-one', origin: 'LOCAL_AI', pinned: false };
   const ownerMembership = { type: 'collection_membership', id: 'membership-owner',
     collection_id: 'collection-old', keyword_id: 'keyword-two', origin: 'USER', pinned: true };
+  const pinnedAiMembership = { type: 'collection_membership', id: 'membership-ai-pinned',
+    collection_id: 'collection-old', keyword_id: 'keyword-three', origin: 'LOCAL_AI', pinned: true, reason: 'owner pinned' };
+  const ownerUnpinnedMembership = { type: 'collection_membership', id: 'membership-owner-unpinned',
+    collection_id: 'collection-old', keyword_id: 'keyword-four', origin: 'USER', pinned: false };
   await commitWorkspaceRecords(root, {
     puts: [
       { type: 'keyword', id: 'keyword-one', keyword: 'camping lantern' },
       { type: 'keyword', id: 'keyword-two', keyword: 'solar lantern' },
+      { type: 'keyword', id: 'keyword-three', keyword: 'tent lantern' },
+      { type: 'keyword', id: 'keyword-four', keyword: 'camp light' },
       { type: 'collection', id: 'collection-old', name: 'Old lighting' },
       { type: 'collection', id: 'collection-new', name: 'Outdoor lighting' },
-      priorMembership, ownerMembership,
+      priorMembership, ownerMembership, pinnedAiMembership, ownerUnpinnedMembership,
     ], operation_id: webcrypto.randomUUID().replaceAll('-', ''),
   });
   const job = { type: 'ai_job', id: 'job-one', status: 'COMPLETED',
@@ -193,11 +236,17 @@ test('AI apply reconciles only unpinned AI memberships and saves reviewable prop
   await applyWorkspaceClassificationResult(root, {
     job,
     result: { mode: 'APPLIED', processed: 1,
-      assigned: [{ keyword_id: 'keyword-one', collection_id: 'collection-new', score: 0.9, reason: 'related' }],
+      assigned: [
+        { keyword_id: 'keyword-one', collection_id: 'collection-new', score: 0.9, reason: 'related' },
+        { keyword_id: 'keyword-three', collection_id: 'collection-old', score: 0.2, reason: 'replace pin' },
+        { keyword_id: 'keyword-four', collection_id: 'collection-old', score: 0.3, reason: 'replace owner' },
+      ],
       proposal_ids: ['proposal-from-ai'],
       classification_outcomes: [
         { keyword_id: 'keyword-one', outcome: 'ASSIGNED_EXISTING_COLLECTION' },
         { keyword_id: 'keyword-two', outcome: 'USER_PROTECTED' },
+        { keyword_id: 'keyword-three', outcome: 'ASSIGNED_EXISTING_COLLECTION' },
+        { keyword_id: 'keyword-four', outcome: 'ASSIGNED_EXISTING_COLLECTION' },
       ] },
     preview: { proposals: [{ name: 'Travel lights', description: 'Portable lights',
       support_ids: ['keyword-one', 'keyword-two'], reason: 'shared context', score: 0.8 }] },
@@ -206,6 +255,8 @@ test('AI apply reconciles only unpinned AI memberships and saves reviewable prop
 
   assert.ok(!state.memberships.some(item => item.id === priorMembership.id));
   assert.ok(state.memberships.some(item => item.id === ownerMembership.id));
+  assert.deepEqual(state.memberships.find(item => item.id === pinnedAiMembership.id), pinnedAiMembership);
+  assert.deepEqual(state.memberships.find(item => item.id === ownerUnpinnedMembership.id), ownerUnpinnedMembership);
   assert.ok(state.memberships.some(item => item.collection_id === 'collection-new'
     && item.keyword_id === 'keyword-one' && item.origin === 'LOCAL_AI'));
   assert.equal(state.proposals[0].status, 'PENDING_OWNER_REVIEW');
@@ -217,6 +268,30 @@ test('workspace Collection names are unique case-insensitively', async () => {
   await createWorkspaceCollection(root, { name: 'Home & Garden' });
   await assert.rejects(createWorkspaceCollection(root, { name: 'home & garden' }),
     error => error.code === 'WORKSPACE_COLLECTION_NAME_EXISTS');
+  await createWorkspaceCollection(root, { name: 'Ｆｏｏ' });
+  await assert.rejects(createWorkspaceCollection(root, { name: 'foo' }),
+    error => error.code === 'WORKSPACE_COLLECTION_NAME_EXISTS');
+});
+
+test('AI reconciliation rejects duplicate semantic memberships before changing ownership', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  await commitWorkspaceRecords(root, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
+    { type: 'collection', id: 'collection-duplicate', name: 'Duplicate check' },
+    { type: 'keyword', id: 'keyword-duplicate', keyword: 'synthetic duplicate check' },
+    { type: 'collection_membership', id: 'membership-owner-duplicate', collection_id: 'collection-duplicate',
+      keyword_id: 'keyword-duplicate', origin: 'USER', pinned: true },
+    { type: 'collection_membership', id: 'membership-ai-duplicate', collection_id: 'collection-duplicate',
+      keyword_id: 'keyword-duplicate', origin: 'LOCAL_AI', pinned: false },
+  ] });
+  const before = (await openWorkspace(root)).generation_count;
+  await assert.rejects(applyWorkspaceClassificationResult(root, {
+    job: { id: 'job-duplicate' },
+    result: { classification_outcomes: [{ keyword_id: 'keyword-duplicate', outcome: 'ASSIGNED_EXISTING_COLLECTION' }],
+      assigned: [{ keyword_id: 'keyword-duplicate', collection_id: 'collection-duplicate' }] },
+    preview: { proposals: [] },
+  }), error => error.code === 'WORKSPACE_COLLECTION_MEMBERSHIP_CONFLICT');
+  assert.equal((await openWorkspace(root)).generation_count, before);
+  assert.equal((await queryWorkspaceRecords(root, { type: 'collection_membership' })).total, 2);
 });
 
 test('bulk page membership commits once and pins selected AI memberships as USER-owned', async () => {
@@ -224,24 +299,36 @@ test('bulk page membership commits once and pins selected AI memberships as USER
   const digest = await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode('collection-a\nkeyword-a'));
   const membershipId = `membership-${[...new Uint8Array(digest)].slice(0, 24)
     .map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
+  const pinnedMembershipId = 'membership-ai-pinned';
+  const otherCollectionMembership = { type: 'collection_membership', id: 'membership-other-collection',
+    collection_id: 'collection-b', keyword_id: 'keyword-a', origin: 'USER', pinned: true };
   await commitWorkspaceRecords(root, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
     { type: 'collection', id: 'collection-a', name: 'Kitchen' },
+    { type: 'collection', id: 'collection-b', name: 'Storage' },
     { type: 'keyword', id: 'keyword-a', keyword: 'Reusable bags' },
     { type: 'keyword', id: 'keyword-b', keyword: 'Produce wrap' },
     { type: 'collection_membership', id: membershipId, collection_id: 'collection-a',
       keyword_id: 'keyword-a', origin: 'LOCAL_AI', pinned: false },
+    { type: 'collection_membership', id: pinnedMembershipId, collection_id: 'collection-a',
+      keyword_id: 'keyword-b', origin: 'LOCAL_AI', pinned: true },
+    otherCollectionMembership,
   ] });
   const before = (await openWorkspace(root)).generation_count;
 
-  await setWorkspaceMemberships(root, 'collection-a', ['keyword-a', 'keyword-b'], true);
+  const added = await setWorkspaceMemberships(root, 'collection-a', ['keyword-a', 'keyword-b'], true);
 
   const after = (await openWorkspace(root)).generation_count;
   const memberships = (await readWorkspaceCollections(root)).memberships;
+  assert.equal(added.readback_verified, true);
   assert.equal(after, before + 1);
-  assert.equal(memberships.length, 2);
-  assert.ok(memberships.every(item => item.origin === 'USER' && item.pinned === true));
+  assert.equal(memberships.length, 3);
+  assert.ok(memberships.filter(item => item.collection_id === 'collection-a')
+    .every(item => item.origin === 'USER' && item.pinned === true));
+  assert.equal(memberships.find(item => item.id === pinnedMembershipId).origin, 'USER');
+  await setWorkspaceMemberships(root, 'collection-a', ['keyword-a', 'keyword-b'], true);
+  assert.equal((await openWorkspace(root)).generation_count, after);
   await setWorkspaceMemberships(root, 'collection-a', ['keyword-a', 'keyword-b'], false);
-  assert.equal((await readWorkspaceCollections(root)).memberships.length, 0);
+  assert.deepEqual((await readWorkspaceCollections(root)).memberships, [otherCollectionMembership]);
 });
 
 test('workspace Top Hot reuses stateless ranking and saves its result to the selected workspace', async () => {
@@ -281,23 +368,45 @@ test('workspace Top Hot reuses stateless ranking and saves its result to the sel
 test('Collection import copies linked business records from an independent workspace idempotently', async () => {
   const source = new MemoryDirectory(); const target = new MemoryDirectory();
   const sourceWorkspace = await createWorkspace(source); const targetWorkspace = await createWorkspace(target);
+  const sourcePermissionModes = [];
+  source.queryPermission = async ({ mode }) => { sourcePermissionModes.push(mode); return 'granted'; };
   await commitWorkspaceRecords(source, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
     { type: 'collection', id: 'collection-source', name: 'Outdoor gear', description: 'Reviewed signals' },
     { type: 'collection', id: 'collection-unused', name: 'Not selected' },
     { type: 'collection_membership', id: 'membership-source', collection_id: 'collection-source',
       keyword_id: 'keyword-source', origin: 'USER', pinned: true },
     { type: 'keyword', id: 'keyword-source', keyword: 'camping lantern', fetch_id: 'run-source',
-      source_snapshot_id: 'snapshot-source', evidence: { views_ceil: 43 } },
-    { type: 'keyword', id: 'keyword-unused', keyword: 'unused keyword' },
+      source_id: 'google_trends_bulk', source_snapshot_id: 'snapshot-source', data_mode: 'SYNTHETIC',
+      evidence: { relative_search_interest: 43 } },
+    { type: 'keyword', id: 'keyword-cohort', keyword: 'solar lantern', fetch_id: 'run-source',
+      source_id: 'google_trends_bulk', source_snapshot_id: 'snapshot-cohort', data_mode: 'SYNTHETIC' },
+    { type: 'keyword', id: 'keyword-unused', keyword: 'unused keyword', source_id: 'wikimedia_pageviews_top_per_country' },
     { type: 'source_observation', id: 'observation-source', keyword_id: 'keyword-source',
-      fetch_id: 'run-source', value: 43 },
+      fetch_id: 'run-source', source_snapshot_id: 'snapshot-source', source_id: 'google_trends_bulk',
+      metric: 'relative_search_interest', unit: 'index_0_100', observation_date: '2026-11-29', value: 43 },
+    { type: 'source_observation', id: 'observation-cohort', keyword_id: 'keyword-cohort',
+      fetch_id: 'run-source', source_snapshot_id: 'snapshot-cohort', source_id: 'google_trends_bulk',
+      metric: 'relative_search_interest', unit: 'index_0_100', observation_date: '2026-11-29', value: 35 },
     { type: 'source_observation', id: 'observation-unused', keyword_id: 'keyword-unused', value: 99 },
-    { type: 'source_snapshot', id: 'snapshot-source', source_id: 'wikimedia_pageviews_top_per_country' },
+    { type: 'source_snapshot', id: 'snapshot-source', fetch_id: 'run-source',
+      source_id: 'google_trends_bulk', data_mode: 'SYNTHETIC' },
+    { type: 'source_snapshot', id: 'snapshot-cohort', fetch_id: 'run-source',
+      source_id: 'google_trends_bulk', data_mode: 'SYNTHETIC' },
     { type: 'fetch_run', id: 'run-source', fetch_id: 'run-source', status: 'COMPLETED',
-      source_snapshot_ids: ['snapshot-source'] },
+      source_snapshot_ids: ['snapshot-source', 'snapshot-cohort'] },
+    { type: 'algorithm_result', id: 'v5-source', algorithm_id: 'source-trend-state', algorithm_version: '5',
+      source_id: 'google_trends_top_terms', data_source_id: 'google_trends_bulk', keyword: 'camping lantern',
+      metric: 'relative_search_interest', unit: 'index_0_100', analysis_date: '2026-11-29', data_mode: 'SYNTHETIC',
+      input_observation_ids: ['observation-source'], cohort_observation_ids: ['observation-source', 'observation-cohort'],
+      input_sha256: 'a'.repeat(64), result: { status: 'COMPLETED', state: 'RISING' } },
     { type: 'collection_top_hot', id: 'top-hot-source', collection_id: 'collection-source',
       generated_at: '2026-12-14T00:00:00Z', result: { status: 'AVAILABLE' } },
+    { type: 'collection_proposal', id: 'proposal-source-accepted', status: 'ACCEPTED',
+      accepted_collection_id: 'collection-source', support_ids: ['keyword-source'],
+      evidence_ids: ['observation-source'] },
   ] });
+  sourcePermissionModes.length = 0;
+  const sourceGenerationBefore = (await openWorkspace(source, { mode: 'read' })).generation_id;
 
   const imported = await importWorkspaceCollection(target, source, 'collection-source', {
     sourceWorkspaceId: sourceWorkspace.workspace_id, targetWorkspaceId: targetWorkspace.workspace_id,
@@ -307,17 +416,72 @@ test('Collection import copies linked business records from an independent works
   });
   const collections = await readWorkspaceCollections(target);
 
-  assert.equal(imported.imported_count, 7);
+  assert.equal(imported.imported_count, 12);
+  assert.equal(imported.readback_verified, true);
   assert.equal(repeated.imported_count, 0);
-  assert.equal(repeated.unchanged_count, 7);
+  assert.equal(repeated.unchanged_count, 12);
+  assert.equal(repeated.readback_verified, true);
   assert.deepEqual(collections.collections.map(item => item.id), ['collection-source']);
   assert.deepEqual(collections.memberships.map(item => item.keyword_id), ['keyword-source']);
-  assert.deepEqual(collections.keywords.map(item => item.id), ['keyword-source']);
+  assert.deepEqual(collections.keywords.map(item => item.id).sort(), ['keyword-cohort', 'keyword-source']);
   assert.deepEqual((await queryWorkspaceRecords(target, { type: 'source_observation' })).items.map(item => item.id),
-    ['observation-source']);
-  assert.equal((await queryWorkspaceRecords(target, { type: 'source_snapshot' })).total, 1);
+    ['observation-cohort', 'observation-source']);
+  assert.equal((await queryWorkspaceRecords(target, { type: 'source_snapshot' })).total, 2);
   assert.equal((await queryWorkspaceRecords(target, { type: 'fetch_run' })).total, 1);
   assert.equal((await queryWorkspaceRecords(target, { type: 'collection_top_hot' })).total, 1);
+  assert.equal((await queryWorkspaceRecords(target, { type: 'collection_proposal' })).total, 1);
+  const result = (await queryWorkspaceRecords(target, { type: 'algorithm_result' })).items[0];
+  assert.equal(result.input_sha256, 'a'.repeat(64));
+  assert.equal(result.algorithm_version, '5');
+  const importedObservationIds = new Set((await queryWorkspaceRecords(target, { type: 'source_observation' })).items.map(item => item.id));
+  assert.ok(result.input_observation_ids.every(id => importedObservationIds.has(id)));
+  assert.ok(result.cohort_observation_ids.every(id => importedObservationIds.has(id)));
+  assert.ok(sourcePermissionModes.length > 0 && sourcePermissionModes.every(mode => mode === 'read'));
+  assert.equal((await openWorkspace(source, { mode: 'read' })).generation_id, sourceGenerationBefore);
+  assert.equal(targetWorkspace.workspace_id, (await openWorkspace(target)).workspace_id);
+});
+
+test('Collection import resumes after an interrupted later chunk and verifies every record', async () => {
+  const source = new MemoryDirectory(); const target = new MemoryDirectory();
+  await createWorkspace(source); await createWorkspace(target);
+  const records = [{ type: 'collection', id: 'collection-large', name: 'Large collection' }];
+  for (let index = 0; index < 251; index += 1) {
+    const suffix = String(index).padStart(3, '0');
+    records.push({ type: 'collection_membership', id: `membership-${suffix}`,
+      collection_id: 'collection-large', keyword_id: `keyword-${suffix}`, origin: 'USER', pinned: true });
+    records.push({ type: 'keyword', id: `keyword-${suffix}`, keyword: `synthetic ${suffix}`,
+      source_id: 'wikimedia_pageviews_top_per_country', data_mode: 'SYNTHETIC' });
+  }
+  const sourceBefore = (await openWorkspace(source)).generation_id;
+  await commitWorkspaceRecords(source, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: records });
+  const sourceAfterSeed = (await openWorkspace(source)).generation_id;
+  const commits = await target.getDirectoryHandle('commits');
+  const originalGetFileHandle = commits.getFileHandle.bind(commits);
+  let createCount = 0;
+  commits.getFileHandle = async (name, options) => {
+    if (options?.create && ++createCount === 2) {
+      throw Object.assign(new Error('synthetic second-chunk interruption'), { name: 'NotAllowedError' });
+    }
+    return originalGetFileHandle(name, options);
+  };
+
+  await assert.rejects(importWorkspaceCollection(target, source, 'collection-large'), error => {
+    assert.equal(error.import_report.status, 'PARTIAL_FAILURE');
+    assert.equal(error.import_report.imported_count, 500);
+    return true;
+  });
+  assert.equal((await queryWorkspaceRecords(target, { type: 'collection_membership' })).total, 251);
+  commits.getFileHandle = originalGetFileHandle;
+
+  const retried = await importWorkspaceCollection(target, source, 'collection-large');
+  assert.equal(retried.status, 'IMPORTED');
+  assert.equal(retried.imported_count, 3);
+  assert.equal(retried.unchanged_count, 500);
+  assert.equal(retried.readback_verified, true);
+  assert.equal((await queryWorkspaceRecords(target, { type: 'collection_membership' })).total, 251);
+  assert.equal((await queryWorkspaceRecords(target, { type: 'keyword' })).total, 251);
+  assert.equal((await openWorkspace(source)).generation_id, sourceAfterSeed);
+  assert.notEqual(sourceBefore, sourceAfterSeed);
 });
 
 test('Collection import rejects the active workspace and name collisions before writing', async () => {
@@ -328,6 +492,9 @@ test('Collection import rejects the active workspace and name collisions before 
   ] });
   await assert.rejects(importWorkspaceCollection(source, source, 'collection-source'),
     error => error.code === 'WORKSPACE_COLLECTION_IMPORT_SAME_WORKSPACE');
+  const sameWorkspaceHandle = Object.assign(Object.create(Object.getPrototypeOf(source)), { items: source.items });
+  await assert.rejects(importWorkspaceCollection(source, sameWorkspaceHandle, 'collection-source'),
+    error => error.code === 'WORKSPACE_COLLECTION_IMPORT_SAME_WORKSPACE');
   await commitWorkspaceRecords(target, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
     { type: 'collection', id: 'collection-existing', name: 'outdoor GEAR' },
   ] });
@@ -337,4 +504,23 @@ test('Collection import rejects the active workspace and name collisions before 
   }), error => error.code === 'WORKSPACE_COLLECTION_NAME_EXISTS');
   assert.deepEqual((await queryWorkspaceRecords(target, { type: 'collection' })).items.map(item => item.id),
     ['collection-existing']);
+});
+
+test('Collection import rejects a target identity conflict before changing its generation', async () => {
+  const source = new MemoryDirectory(); const target = new MemoryDirectory();
+  await createWorkspace(source); await createWorkspace(target);
+  await commitWorkspaceRecords(source, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [
+    { type: 'collection', id: 'collection-conflict', name: 'Conflict check' },
+    { type: 'collection_membership', id: 'membership-conflict', collection_id: 'collection-conflict',
+      keyword_id: 'keyword-conflict', origin: 'USER', pinned: true },
+    { type: 'keyword', id: 'keyword-conflict', keyword: 'source value' },
+  ] });
+  const targetRecord = { type: 'keyword', id: 'keyword-conflict', keyword: 'target value' };
+  await commitWorkspaceRecords(target, { operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: [targetRecord] });
+  const before = (await openWorkspace(target)).generation_count;
+  await assert.rejects(importWorkspaceCollection(target, source, 'collection-conflict'),
+    error => error.code === 'IMPORT_IDENTITY_COLLISION');
+  assert.equal((await openWorkspace(target)).generation_count, before);
+  assert.deepEqual((await queryWorkspaceRecords(target, { type: 'keyword' })).items, [targetRecord]);
+  assert.equal((await queryWorkspaceRecords(target, { type: 'collection' })).total, 0);
 });

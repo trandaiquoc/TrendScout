@@ -113,3 +113,13 @@ When finishing an implementation task, report what changed, how it was checked a
 - Do not use Computer Use, desktop UI automation, operating-system mouse/keyboard automation, or another browser automation tool as a substitute for CDP.
 - If CDP is unavailable, ask the owner to open Chrome with the required configuration before continuing browser work. Do not open Chrome or run browser tests in documentation-only tasks.
 - Native folder pickers and native permission dialogs require owner action. Continue any remaining browser verification through CDP. Mocked filesystems do not replace native filesystem acceptance.
+
+## 13. Configured local workspace and test data
+
+- In the local runtime, configure the primary workspace in **Settings → Data Storage**. Persist that path in the machine's private application configuration, outside the repository; do not depend on `localStorage` or a persisted Chrome directory handle as the storage authority.
+- The proposed default is `data/Workspace/`. A configured path must resolve inside this repository's `data/` directory. Local backend filesystem endpoints must take only relative paths beneath the configured root, verify containment on each operation, reject traversal and symlink/junction escapes, and retain same-origin loopback protections. They must not be exposed by Vercel.
+- Reopen and validate the configured workspace automatically on app load/reload and local backend startup. Preserve the existing manifest, workspace ID, generation chain, commit markers, hashes, atomic publication, idempotency, recovery behavior, provenance, and records. Do not replace the workspace file format or overwrite/move an existing owner workspace.
+- Do not use Chrome native folder pickers or permission regrant for the ordinary primary-workspace flow. If a rare operation truly needs another local workspace, make the owner action explicit and ask once for that operation; never launch or click a picker without telling the owner.
+- Keep fixtures, probes, and test workspaces under `data/`. Prefer the existing synthetic T10 workspaces; the stable future layout is `data/test/Workspace/` and, only when isolation/import requires it, `data/test/SourceWorkspace/`. Reuse stable fixtures instead of making a new directory per task. Record provenance and confirm a fixture is synthetic before deleting it.
+- Never delete, move, or overwrite LIVE, owner, mixed-mode, or unknown-provenance data. In particular, preserve the T07 workspace that contains LIVE Fetch data. Exclude all workspace records and generated probes from commits.
+- Use the G01–G09 roadmap grouping index for task organization while preserving finite task boundaries and explicit acceptance. A grouping does not authorize starting its later tasks.

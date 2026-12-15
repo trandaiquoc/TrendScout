@@ -6,6 +6,26 @@
 
 ## Roadmap and task boundaries
 
+### G01–G09 execution grouping
+
+This index groups the existing finite T01–T38 tasks for owner reporting; it does not change their acceptance criteria or authorize starting a later task. The earlier G01 Keywords/Evidence/V5 checkpoint remains the T08–T09 subgoal within G01.
+
+| Group | Included tasks | Boundary |
+|---|---|---|
+| G01 | T01–T09 | Foundations, local file storage, Fetch/Run History, keywords/evidence and Algorithm v5 |
+| G02 | T10 | Collections and the owner-requested configured-workspace access/UX amendment; complete T10 acceptance before moving on |
+| G03 | T11–T14 | AI jobs, product ideas, reports, dashboard and sources |
+| G04 | T15–T18 | Database-free local runtime, environment cleanup, desktop packaging and local acceptance |
+| G05 | T19–T26 | Provider and AI integrations |
+| G06 | T27 | Multi-source LIVE Fetch |
+| G07 | T28–T31 | Trend research, product discovery and opportunity analysis |
+| G08 | T32–T36 | Release, architecture, production configuration, deployment and production workspace |
+| G09 | T37–T38 | Production LIVE verification and final acceptance |
+
+### Owner amendment — configured local workspace (T10 WIP)
+
+The owner has paused T10 acceptance to replace repeated browser folder permission with a machine-persisted configured workspace path in Settings. For local runtime, the backend owns filesystem access, confines operations to the repository `data/` tree and configured root, validates workspace identity on startup, and reuses the current workspace file contract. The proposed initial path is `data/Workspace/`; existing T10 synthetic fixtures should be reused for acceptance. Vercel must not access local files. This is an owner-requested implementation amendment, not a completed acceptance or authorization to deploy. T10 remains open until the configured runtime and the two remaining Collection checks pass.
+
 ### Phase 1 — File Storage
 
 | ID | Task | Scope and acceptance criteria | Depends on |

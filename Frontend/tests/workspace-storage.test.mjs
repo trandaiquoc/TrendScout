@@ -58,13 +58,19 @@ test('workspace creation refuses a non-empty folder without modifying it', async
 test('revoked workspace access blocks reads and explicit user-gesture regrant restores access', async () => {
   const root = new MemoryDirectory();
   let permission = 'granted';
-  root.queryPermission = async () => permission;
+  const queriedModes = [];
+  root.queryPermission = async ({ mode }) => { queriedModes.push(mode); return permission; };
   root.requestPermission = async () => { permission = 'granted'; return permission; };
   await createWorkspace(root, { cryptoImpl, ...lockOptions });
   permission = 'prompt';
   await assert.rejects(openWorkspace(root, { cryptoImpl }), error => error.code === 'WORKSPACE_PERMISSION_DENIED');
   assert.equal(await requestWorkspacePermission(root, 'readwrite'), true);
+  assert.equal((await openWorkspace(root, { cryptoImpl, mode: 'read' })).generation_id, null);
+  assert.equal(queriedModes.at(-1), 'read');
   assert.equal((await openWorkspace(root, { cryptoImpl })).generation_id, null);
+  assert.equal(queriedModes.at(-1), 'readwrite');
+  await assert.rejects(openWorkspace(root, { cryptoImpl, mode: 'delete' }),
+    error => error.code === 'WORKSPACE_PERMISSION_MODE_INVALID');
 });
 
 test('workspace records commit with verified readback and survive reopening', async () => {

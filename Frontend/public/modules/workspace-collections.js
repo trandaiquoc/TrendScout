@@ -21,6 +21,14 @@ const workspaceErrorMessage = error => label(
   `workspace.error.${error?.code || error?.body?.detail?.code || error?.body?.code || 'UNKNOWN'}`,
   error?.message || 'Could not complete the workspace operation.',
 );
+const collectionNameKey = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase('en-US');
+const keywordKey = (sourceId, keyword) => `${sourceId || ''}\u0000${String(keyword || '').normalize('NFKC').trim().toLocaleLowerCase('en-US')}`;
+function stableRecordJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableRecordJson).join(',')}]`;
+  if (value && typeof value === 'object') return `{${Object.keys(value).sort()
+    .map(key => `${JSON.stringify(key)}:${stableRecordJson(value[key])}`).join(',')}}`;
+  return JSON.stringify(value);
+}
 
 export function canResumeWorkspaceAIJob(status) {
   return RESUMABLE_AI_JOB_STATUSES.has(status);
@@ -141,14 +149,22 @@ export async function readWorkspaceCollections(root) {
 export async function importWorkspaceCollection(targetRoot, sourceRoot, collectionId, {
   sourceWorkspaceId = null, targetWorkspaceId = null,
 } = {}) {
-  if (targetRoot === sourceRoot
-      || sourceWorkspaceId && targetWorkspaceId && sourceWorkspaceId === targetWorkspaceId) {
+  if (targetRoot === sourceRoot) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SAME_WORKSPACE');
+  }
+  const [sourceWorkspace, targetWorkspace] = await Promise.all([
+    openWorkspace(sourceRoot, { mode: 'read' }), openWorkspace(targetRoot),
+  ]);
+  if (sourceWorkspace.workspace_id === targetWorkspace.workspace_id
+      || sourceWorkspaceId && sourceWorkspaceId !== sourceWorkspace.workspace_id
+      || targetWorkspaceId && targetWorkspaceId !== targetWorkspace.workspace_id) {
     throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SAME_WORKSPACE');
   }
   const sourceCollections = await allRecords(sourceRoot, 'collection');
   const collection = sourceCollections.find(item => item.id === collectionId);
   if (!collection) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
-  if (typeof collection.name !== 'string' || !collection.name.trim() || collection.name.length > 120) {
+  if (collection.type !== 'collection' || typeof collection.name !== 'string'
+      || !collection.name.trim() || collection.name.trim().length > 120) {
     throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INVALID');
   }
   const [sourceMemberships, sourceKeywords, targetCollections] = await Promise.all([
@@ -158,34 +174,146 @@ export async function importWorkspaceCollection(targetRoot, sourceRoot, collecti
   const memberships = sourceMemberships.filter(item => item.collection_id === collectionId);
   const keywordIds = new Set(memberships.map(item => item.keyword_id));
   const keywords = sourceKeywords.filter(item => keywordIds.has(item.id));
-  if (keywords.length !== keywordIds.size) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+  if (keywords.length !== keywordIds.size || memberships.some(item => item.type !== 'collection_membership'
+      || !item.id || !item.keyword_id || !item.collection_id)
+      || new Set(memberships.map(item => item.keyword_id)).size !== memberships.length) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+  }
   const duplicateName = targetCollections.find(item => typeof item.name === 'string'
-    && item.name.trim().toLocaleLowerCase()
-    === collection.name?.trim().toLocaleLowerCase());
+    && collectionNameKey(item.name) === collectionNameKey(collection.name));
   if (duplicateName && duplicateName.id !== collection.id) {
     throw new WorkspaceError('WORKSPACE_COLLECTION_NAME_EXISTS');
   }
 
-  const keywordIdsWithMembership = new Set(keywords.map(item => item.id));
-  const observations = (await allRecords(sourceRoot, 'source_observation'))
-    .filter(item => keywordIdsWithMembership.has(item.keyword_id));
-  const fetchIds = new Set([...keywords, ...observations].map(item => item.fetch_id).filter(Boolean));
-  const [sourceSnapshots, sourceFetchRuns] = await Promise.all([
+  const [sourceObservations, savedObservations, youtubeQueries, algorithmResults,
+    sourceSnapshots, sourceFetchRuns, sourceTopHotReports, sourceProposals] = await Promise.all([
+    allRecords(sourceRoot, 'source_observation'), allRecords(sourceRoot, 'observation'),
+    allRecords(sourceRoot, 'youtube_query'), allRecords(sourceRoot, 'algorithm_result'),
     allRecords(sourceRoot, 'source_snapshot'), allRecords(sourceRoot, 'fetch_run'),
+    allRecords(sourceRoot, 'collection_top_hot'), allRecords(sourceRoot, 'collection_proposal'),
   ]);
+  const importedKeywordIds = new Set(keywords.map(item => item.id));
+  const relatedProposals = sourceProposals.filter(item => item.accepted_collection_id === collectionId);
+  const additionalKeywordIds = new Set();
+  const additionalObservationIds = new Set();
+  for (const proposal of relatedProposals) {
+    if (proposal.status !== 'ACCEPTED' || !Array.isArray(proposal.support_ids)) {
+      throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+    }
+    for (const id of proposal.support_ids) additionalKeywordIds.add(id);
+  }
+  const directlyRelatedKeywordIds = new Set([...importedKeywordIds, ...additionalKeywordIds]);
+  const memberIdentity = new Set(sourceKeywords.filter(item => directlyRelatedKeywordIds.has(item.id))
+    .map(item => keywordKey(item.source_id, item.keyword)));
+  const relatedResults = algorithmResults.filter(item => memberIdentity.has(
+    keywordKey(item.data_source_id || item.source_id, item.keyword)));
+  const observationRecords = [...sourceObservations, ...savedObservations, ...youtubeQueries];
+  const observationById = new Map();
+  for (const record of observationRecords) {
+    if (observationById.has(record.id)) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+    observationById.set(record.id, record);
+  }
+  for (const result of relatedResults) {
+    if (!Array.isArray(result.input_observation_ids) || !result.input_observation_ids.length
+        || !Array.isArray(result.cohort_observation_ids)) {
+      throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+    }
+    for (const id of [...result.input_observation_ids, ...result.cohort_observation_ids]) {
+      const observation = observationById.get(id);
+      if (!observation) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+      additionalObservationIds.add(id);
+      if (observation.type === 'source_observation') {
+        if (!observation.keyword_id) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+        additionalKeywordIds.add(observation.keyword_id);
+      } else if (typeof observation.keyword === 'string') {
+        const relatedKeyword = sourceKeywords.find(item => keywordKey(item.source_id, item.keyword)
+          === keywordKey(observation.data_source_id || observation.source_id, observation.keyword));
+        if (relatedKeyword) additionalKeywordIds.add(relatedKeyword.id);
+      }
+    }
+  }
+  for (const proposal of relatedProposals) {
+    for (const id of Array.isArray(proposal.evidence_ids) ? proposal.evidence_ids : []) {
+      const observation = observationById.get(id);
+      if (!observation) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+      additionalObservationIds.add(id);
+      if (observation.type === 'source_observation') {
+        if (!observation.keyword_id) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+        additionalKeywordIds.add(observation.keyword_id);
+      } else if (typeof observation.keyword === 'string') {
+        const relatedKeyword = sourceKeywords.find(item => keywordKey(item.source_id, item.keyword)
+          === keywordKey(observation.data_source_id || observation.source_id, observation.keyword));
+        if (!relatedKeyword) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+        additionalKeywordIds.add(relatedKeyword.id);
+      }
+    }
+  }
+  for (const id of additionalKeywordIds) {
+    if (!sourceKeywords.some(item => item.id === id)) {
+      throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+    }
+  }
+  const allImportedKeywordIds = new Set([...importedKeywordIds, ...additionalKeywordIds]);
+  const observations = sourceObservations.filter(item => allImportedKeywordIds.has(item.keyword_id)
+    || additionalObservationIds.has(item.id));
+  const observationsById = new Map(observations.map(item => [item.id, item]));
+  for (const id of additionalObservationIds) {
+    const record = observationById.get(id);
+    if (record && record.type !== 'source_observation') observationsById.set(id, record);
+  }
+  const observationClosure = [...observationsById.values()];
+  const closureKeywords = sourceKeywords.filter(item => allImportedKeywordIds.has(item.id));
+  if (closureKeywords.length !== allImportedKeywordIds.size) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+  }
+  const fetchIds = new Set([...closureKeywords, ...observationClosure]
+    .map(item => item.fetch_id).filter(Boolean));
   const fetchRuns = sourceFetchRuns.filter(item => fetchIds.has(item.fetch_id || item.id));
+  const foundFetchIds = new Set(fetchRuns.flatMap(item => [item.fetch_id, item.id]).filter(Boolean));
+  if ([...fetchIds].some(id => !foundFetchIds.has(id))) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+  }
   const snapshotIds = new Set([
-    ...keywords.map(item => item.source_snapshot_id).filter(Boolean),
+    ...closureKeywords.map(item => item.source_snapshot_id).filter(Boolean),
+    ...observationClosure.map(item => item.source_snapshot_id).filter(Boolean),
     ...fetchRuns.flatMap(item => Array.isArray(item.source_snapshot_ids) ? item.source_snapshot_ids : []),
   ]);
-  const topHotReports = (await allRecords(sourceRoot, 'collection_top_hot'))
+  for (const observation of observationClosure) {
+    if (observation.type === 'source_observation' && observation.source_snapshot_id) {
+      snapshotIds.add(observation.source_snapshot_id);
+    }
+  }
+  const relatedSnapshots = sourceSnapshots.filter(item => snapshotIds.has(item.id)
+    || fetchIds.has(item.fetch_id));
+  const foundSnapshotIds = new Set(relatedSnapshots.map(item => item.id));
+  if ([...snapshotIds].some(id => !foundSnapshotIds.has(id))) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+  }
+  const topHotReports = sourceTopHotReports
     .filter(item => item.collection_id === collectionId);
-  const records = [collection, ...memberships, ...keywords, ...observations,
-    ...sourceSnapshots.filter(item => snapshotIds.has(item.id)), ...fetchRuns, ...topHotReports];
+  const recordsByIdentity = new Map();
+  for (const record of [collection, ...memberships, ...closureKeywords, ...observationClosure,
+    ...relatedResults, ...relatedSnapshots, ...fetchRuns, ...topHotReports, ...relatedProposals]) {
+    const key = `${record.type}\u0000${record.id}`;
+    const previous = recordsByIdentity.get(key);
+    if (previous && stableRecordJson(previous) !== stableRecordJson(record)) {
+      throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+    }
+    recordsByIdentity.set(key, record);
+  }
+  const records = [...recordsByIdentity.values()];
   if (records.length > MAX_LOCAL_RECORDS) throw new WorkspaceError('WORKSPACE_QUERY_LIMIT');
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(records)));
   const file_sha256 = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
-  return importWorkspaceRecords(targetRoot, { records, file_sha256, duplicate_count: 0, format: 'COLLECTION' });
+  const imported = await importWorkspaceRecords(targetRoot,
+    { records, file_sha256, duplicate_count: 0, format: 'COLLECTION' });
+  const targetRecords = new Map();
+  for (const type of new Set(records.map(record => record.type))) {
+    for (const record of await allRecords(targetRoot, type)) targetRecords.set(`${type}\u0000${record.id}`, record);
+  }
+  if (records.some(record => stableRecordJson(targetRecords.get(`${record.type}\u0000${record.id}`))
+      !== stableRecordJson(record))) throw new WorkspaceError('WORKSPACE_READBACK_FAILED');
+  return { ...imported, readback_verified: true };
 }
 
 export async function generateWorkspaceCollectionTopHot(root, collectionId, request = requestJson) {
@@ -256,29 +384,34 @@ export async function generateWorkspaceCollectionTopHot(root, collectionId, requ
 
 export async function createWorkspaceCollection(root, { name, description = '' }) {
   const normalizedName = String(name || '').trim();
-  if (!normalizedName || normalizedName.length > 120 || String(description).length > 2000) {
+  const normalizedDescription = String(description).trim();
+  if (!normalizedName || normalizedName.length > 120 || normalizedName.normalize('NFKC').length > 120
+      || normalizedDescription.length > 2000) {
     throw new WorkspaceError('WORKSPACE_COLLECTION_INVALID');
   }
   const collections = await allRecords(root, 'collection');
-  if (collections.some(item => item.name?.trim().toLocaleLowerCase() === normalizedName.toLocaleLowerCase())) {
+  if (collections.some(item => collectionNameKey(item.name) === collectionNameKey(normalizedName))) {
     throw new WorkspaceError('WORKSPACE_COLLECTION_NAME_EXISTS');
   }
   const record = {
     type: 'collection', id: `collection-${crypto.randomUUID()}`,
-    name: normalizedName, description: String(description).trim(), created_at: new Date().toISOString(),
+    name: normalizedName, description: normalizedDescription, created_at: new Date().toISOString(),
   };
   const committed = await write(root, { puts: [record] });
   return { record, committed };
 }
 
 export async function updateWorkspaceCollection(root, id, updates) {
-  const current = (await allRecords(root, 'collection')).find(item => item.id === id);
+  const collections = await allRecords(root, 'collection');
+  const current = collections.find(item => item.id === id);
   if (!current) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
   const name = updates?.name === undefined ? current.name : String(updates.name).trim();
   const description = updates?.description === undefined ? current.description : String(updates.description).trim();
-  if (!name || name.length > 120 || description.length > 2000) throw new WorkspaceError('WORKSPACE_COLLECTION_INVALID');
-  const duplicate = (await allRecords(root, 'collection')).some(item => item.id !== id
-    && item.name?.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
+  if (!name || name.length > 120 || name.normalize('NFKC').length > 120 || description.length > 2000) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_INVALID');
+  }
+  const duplicate = collections.some(item => item.id !== id
+    && collectionNameKey(item.name) === collectionNameKey(name));
   if (duplicate) throw new WorkspaceError('WORKSPACE_COLLECTION_NAME_EXISTS');
   const record = { ...current, name, description, updated_at: new Date().toISOString() };
   const committed = await write(root, { puts: [record] });
@@ -286,13 +419,16 @@ export async function updateWorkspaceCollection(root, id, updates) {
 }
 
 export async function setWorkspaceMembership(root, collectionId, keywordId, included = true) {
+  if (typeof included !== 'boolean') throw new WorkspaceError('WORKSPACE_BULK_MEMBERSHIP_INVALID');
   const { collections, memberships, keywords } = await readWorkspaceCollections(root);
   if (!collections.some(item => item.id === collectionId)) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
   if (!keywords.some(item => item.id === keywordId)) throw new WorkspaceError('WORKSPACE_KEYWORD_NOT_FOUND');
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${collectionId}\n${keywordId}`));
   const deterministicId = `membership-${[...new Uint8Array(digest)].slice(0, 24)
     .map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
-  const existing = memberships.find(item => item.collection_id === collectionId && item.keyword_id === keywordId);
+  const existingRows = memberships.filter(item => item.collection_id === collectionId && item.keyword_id === keywordId);
+  if (existingRows.length > 1) throw new WorkspaceError('WORKSPACE_COLLECTION_MEMBERSHIP_CONFLICT');
+  const [existing] = existingRows;
   if (included && !existing) {
     const record = { type: 'collection_membership', id: deterministicId, collection_id: collectionId,
       keyword_id: keywordId, origin: 'USER', pinned: true, added_at: new Date().toISOString() };
@@ -317,6 +453,9 @@ export async function setWorkspaceMemberships(root, collectionId, keywordIds, in
   const existingKeywordIds = new Set(keywords.map(item => item.id));
   if (keywordIds.some(id => !existingKeywordIds.has(id))) throw new WorkspaceError('WORKSPACE_KEYWORD_NOT_FOUND');
   const byCollectionKeyword = new Map(memberships.map(item => [`${item.collection_id}\u0000${item.keyword_id}`, item]));
+  if (byCollectionKeyword.size !== memberships.length) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_MEMBERSHIP_CONFLICT');
+  }
   const puts = [];
   const deletes = [];
   const now = new Date().toISOString();
@@ -350,7 +489,19 @@ export async function applyWorkspaceClassificationResult(root, { job, result, pr
   ]);
   const collectionIds = new Set(collections.map(item => item.id));
   const keywordIds = new Set(keywords.map(item => item.id));
-  const targets = assignments.filter(item => safeIds.has(item.keyword_id));
+  const currentByPair = new Map(memberships.map(item => [`${item.collection_id}\u0000${item.keyword_id}`, item]));
+  if (currentByPair.size !== memberships.length) throw new WorkspaceError('WORKSPACE_COLLECTION_MEMBERSHIP_CONFLICT');
+  const assignmentPairs = new Set();
+  for (const item of assignments) {
+    const pair = `${item.collection_id}\u0000${item.keyword_id}`;
+    if (assignmentPairs.has(pair)) throw new WorkspaceError('AI_PREVIEW_INVALID');
+    assignmentPairs.add(pair);
+  }
+  const targets = assignments.filter(item => {
+    if (!safeIds.has(item.keyword_id)) return false;
+    const current = currentByPair.get(`${item.collection_id}\u0000${item.keyword_id}`);
+    return !current || (current.origin !== 'USER' && current.pinned !== true);
+  });
   if (targets.some(item => !keywordIds.has(item.keyword_id) || !collectionIds.has(item.collection_id))) {
     throw new WorkspaceError('AI_INPUT_CHANGED');
   }
@@ -359,10 +510,12 @@ export async function applyWorkspaceClassificationResult(root, { job, result, pr
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${item.collection_id}\n${item.keyword_id}`));
     const id = `membership-${[...new Uint8Array(digest)].slice(0, 24)
       .map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
-    targetMemberships.set(id, {
-      type: 'collection_membership', id, collection_id: item.collection_id,
+    const current = currentByPair.get(`${item.collection_id}\u0000${item.keyword_id}`);
+    const membershipId = current?.id || id;
+    targetMemberships.set(membershipId, {
+      ...(current || {}), type: 'collection_membership', id: membershipId, collection_id: item.collection_id,
       keyword_id: item.keyword_id, origin: 'LOCAL_AI', pinned: false,
-      score: item.score, reason: item.reason, added_at: new Date().toISOString(),
+      score: item.score, reason: item.reason, added_at: current?.added_at || new Date().toISOString(),
     });
   }
   const deletes = memberships.filter(item => safeIds.has(item.keyword_id)
@@ -396,7 +549,7 @@ export async function acceptWorkspaceCollectionProposal(root, proposalId) {
       || supportIds.some(id => !keywords.some(item => item.id === id))) {
     throw new WorkspaceError('COLLECTION_PROPOSAL_INVALID');
   }
-  if (collections.some(item => item.name?.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
+  if (collections.some(item => collectionNameKey(item.name) === collectionNameKey(name))) {
     throw new WorkspaceError('WORKSPACE_COLLECTION_NAME_EXISTS');
   }
   const collection = { type: 'collection', id: `collection-${crypto.randomUUID()}`,
@@ -427,16 +580,25 @@ export async function rejectWorkspaceCollectionProposal(root, proposalId) {
 }
 
 export async function deleteWorkspaceCollection(root, id) {
-  const { collections, memberships } = await readWorkspaceCollections(root);
+  const { collections, memberships, top_hot_reports, proposals } = await readWorkspaceCollections(root);
   if (!collections.some(item => item.id === id)) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
-  const linked = memberships.filter(item => item.collection_id === id)
+  const linkedMemberships = memberships.filter(item => item.collection_id === id)
     .map(item => ({ type: 'collection_membership', id: item.id }));
-  let last = null;
-  for (let offset = 0; offset < linked.length; offset += 1000) {
-    last = await write(root, { deletes: linked.slice(offset, offset + 1000) });
+  const linkedReports = top_hot_reports.filter(item => item.collection_id === id)
+    .map(item => ({ type: 'collection_top_hot', id: item.id }));
+  const linkedProposals = proposals.filter(item => item.accepted_collection_id === id)
+    .map(item => ({ type: 'collection_proposal', id: item.id }));
+  const deletes = [...linkedMemberships, ...linkedReports, ...linkedProposals, { type: 'collection', id }];
+  if (deletes.length > 1000) throw new WorkspaceError('WORKSPACE_COLLECTION_DELETE_LIMIT');
+  const committed = await write(root, { deletes });
+  const after = await readWorkspaceCollections(root);
+  if (after.collections.some(item => item.id === id)
+      || after.memberships.some(item => item.collection_id === id)
+      || after.top_hot_reports.some(item => item.collection_id === id)
+      || after.proposals.some(item => item.accepted_collection_id === id)) {
+    throw new WorkspaceError('WORKSPACE_READBACK_FAILED');
   }
-  last = await write(root, { deletes: [{ type: 'collection', id }] });
-  return last;
+  return committed;
 }
 
 export function initializeWorkspaceCollections(rootElement, getWorkspace) {
@@ -501,8 +663,8 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
     chooseSource.addEventListener('click', async () => {
       chooseSource.disabled = true;
       try {
-        const sourceRoot = await pickWorkspaceDirectory({ mode: 'readwrite' });
-        const opened = await openWorkspace(sourceRoot);
+        const sourceRoot = await pickWorkspaceDirectory({ mode: 'read' });
+        const opened = await openWorkspace(sourceRoot, { mode: 'read' });
         if (opened.workspace_id === getWorkspace()?.workspace_id) {
           throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SAME_WORKSPACE');
         }
@@ -647,11 +809,25 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
     }
 
     const search = node('input'); search.type = 'search'; search.maxLength = 120; search.value = state.query;
+    search.id = 'workspace-collection-keyword-search';
     search.placeholder = label('keywords.search-placeholder', 'Search keywords');
     search.setAttribute('aria-label', label('keywords.search-label', 'Search keywords'));
-    search.addEventListener('input', () => { state.query = search.value.trim(); state.page = 0; render(); });
+    search.addEventListener('input', () => {
+      const selectionStart = search.selectionStart;
+      const selectionEnd = search.selectionEnd;
+      state.query = search.value.trim(); state.page = 0; render();
+      const replacement = $('#workspace-collection-keyword-search', root);
+      replacement?.focus();
+      if (replacement && Number.isInteger(selectionStart) && Number.isInteger(selectionEnd)) {
+        const start = Math.min(selectionStart, replacement.value.length);
+        const end = Math.min(selectionEnd, replacement.value.length);
+        replacement.setSelectionRange(start, end);
+      }
+    });
     const currentMembers = new Set(state.memberships.filter(item => item.collection_id === state.selectedId).map(item => item.keyword_id));
-    const filtered = state.keywords.filter(item => String(item.keyword || '').toLocaleLowerCase().includes(state.query.toLocaleLowerCase()));
+    const queryKey = state.query.normalize('NFKC').toLocaleLowerCase('en-US');
+    const filtered = state.keywords.filter(item => String(item.keyword || '').normalize('NFKC')
+      .toLocaleLowerCase('en-US').includes(queryKey));
     const page = filtered.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE);
     const list = node('div', '', 'workspace-keyword-list');
     for (const keyword of page) {

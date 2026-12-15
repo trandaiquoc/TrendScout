@@ -4476,15 +4476,24 @@ function bindEvents() {
   });
 }
 
+function refreshWorkspaceBoundView() {
+  window.setTimeout(() => {
+    state.workspaceSummary = null;
+    state.workspaceSummaryId = '';
+    if (state.activeNav === 'collections') void loadCollections();
+    if (state.activeView === 'overview') void loadDashboardView();
+    if (state.activeNav === 'keywords') void loadKeywords();
+    if (state.activeNav === 'products') void loadProductLibrary();
+    if (state.activeNav === 'sources') void loadWorkspaceSourceEvidence();
+  }, 0);
+}
+
 initializeLocale();
-document.addEventListener('trendscout:workspace', () => {
-  state.workspaceSummary = null;
-  state.workspaceSummaryId = '';
-  if (state.activeNav === 'collections') void loadCollections();
-  if (state.activeView === 'overview') void loadDashboardView();
-  if (state.activeView === 'sources') void loadWorkspaceSourceEvidence();
+document.addEventListener('trendscout:workspace', refreshWorkspaceBoundView);
+// The initial route and the asynchronous local workspace config can resolve in either order.
+document.addEventListener('trendscout:route', () => {
+  if (currentWorkspace()) refreshWorkspaceBoundView();
 });
-initializeWorkspaceManager();
 initializeTheme();
 initializeSettingsTabs();
 initializeScheduleForm();
@@ -4495,6 +4504,7 @@ const runHistory = initializeRunHistory({
 });
 const reports = initializeReports();
 bindEvents();
+initializeWorkspaceManager();
 setMobileNav(false);
 document.documentElement.classList.remove('js-pending');
 applyLastKnownCapabilities();

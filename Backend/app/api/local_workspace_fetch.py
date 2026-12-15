@@ -63,7 +63,7 @@ def local_workspace_capabilities(request: Request, response: Response):
         and getattr(distributed, "data_mode", None) == "LIVE"
     )
     return {
-        "storage": "BROWSER_FILE_WORKSPACE",
+        "storage": "LOCAL_BACKEND_FILESYSTEM",
         "database_dependency": "NONE",
         "fetch": {
             "available": available,

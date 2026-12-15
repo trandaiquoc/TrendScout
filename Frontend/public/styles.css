@@ -460,6 +460,13 @@ button:disabled { cursor: not-allowed; }
 .workspace-v5 input:not([type="checkbox"]) { width: 100%; min-height: 34px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--ink); }
 .workspace-v5-censored { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .72rem; }
 .workspace-v5 button { min-height: 34px; padding: 6px 10px; font-size: .76rem; }
+.topbar-actions #workspace-import, .topbar-actions #workspace-export { min-height: 34px; padding: 6px 10px; font-size: .78rem; }
+.topbar-actions .workspace-export-format select { min-height: 34px; max-width: 105px; padding: 5px 8px; }
+.settings-workspace-form { display: grid; gap: 10px; max-width: 760px; }
+.settings-workspace-form > label { display: grid; gap: 6px; color: var(--ink); font-size: .84rem; font-weight: 600; }
+.settings-workspace-form input { min-height: 42px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+.settings-workspace-form p { margin: 0; }
+.workspace-status-inline { margin: 0; padding: 6px 14px; color: var(--muted); font-size: .78rem; }
 .fetch-help { margin: 10px 1px 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .fetch-status { margin: 8px 1px 0; color: var(--accent-strong); font-size: 11px; line-height: 1.5; }
 .fetch-capabilities-retry { justify-self: start; }

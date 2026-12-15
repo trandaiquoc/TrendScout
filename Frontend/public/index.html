@@ -64,6 +64,12 @@
           <div class="breadcrumbs"><span data-i18n="nav.section"></span><span class="crumb-slash">/</span><strong id="breadcrumb-current" data-i18n="nav.overview"></strong></div>
         </div>
         <div class="topbar-actions">
+          <label class="workspace-export-format"><span class="sr-only" data-i18n="workspace.export-format"></span><select id="workspace-export-format" aria-label="Export format">
+            <option value="ZIP" data-i18n="workspace.format-zip"></option><option value="JSON" data-i18n="workspace.format-json"></option><option value="JSONL" data-i18n="workspace.format-jsonl"></option><option value="CSV" data-i18n="workspace.format-csv"></option>
+          </select></label>
+          <button id="workspace-import" class="button button-secondary" type="button" data-i18n="workspace.import" disabled></button>
+          <button id="workspace-export" class="button button-secondary" type="button" data-i18n="workspace.export" disabled></button>
+          <input id="workspace-import-file" type="file" accept=".json,.jsonl,.csv,.zip,application/json,text/csv,application/x-ndjson,application/zip" hidden>
           <div class="connection" role="status" aria-live="polite"><span id="connection-dot" class="status-dot status-dot--muted"></span><span id="connection-text" data-i18n="connection.checking"></span></div>
           <span class="toolbar-divider" aria-hidden="true"></span>
           <button class="toolbar-toggle" type="button" data-theme-toggle aria-label="Change color theme"><span class="toggle-icon" aria-hidden="true">☼</span><span data-theme-label>Light</span></button>
@@ -71,51 +77,7 @@
         </div>
       </header>
 
-      <section class="workspace-manager" aria-labelledby="workspace-heading">
-        <div class="workspace-manager-copy">
-          <strong id="workspace-heading" data-i18n="workspace.title"></strong>
-          <span id="workspace-status" role="status" aria-live="polite" data-i18n="workspace.status-empty"></span>
-        </div>
-        <div class="workspace-manager-actions">
-          <button id="workspace-create" class="button button-secondary" type="button" data-i18n="workspace.create"></button>
-          <button id="workspace-open" class="button button-secondary" type="button" data-i18n="workspace.open"></button>
-          <button id="workspace-permission-regrant" class="button button-secondary" type="button" data-i18n="workspace.permission-regrant" hidden></button>
-          <button id="workspace-fetch-wikimedia" class="button button-secondary" type="button" data-i18n="workspace.fetch-wikimedia" disabled></button>
-          <button id="workspace-import" class="button button-secondary" type="button" data-i18n="workspace.import" disabled></button>
-          <fieldset id="workspace-youtube-scope" class="workspace-import-scope" disabled>
-            <legend data-i18n="workspace.youtube-scope"></legend>
-            <label><span data-i18n="workspace.youtube-start"></span><input id="workspace-youtube-start" type="date"></label>
-            <label><span data-i18n="workspace.youtube-end"></span><input id="workspace-youtube-end" type="date"></label>
-            <label><span data-i18n="workspace.youtube-language"></span><select id="workspace-youtube-language">
-              <option value="unknown" data-i18n="workspace.youtube-language-unknown"></option>
-              <option value="English requested; provider language unfiltered" data-i18n="workspace.youtube-language-unfiltered"></option>
-            </select></label>
-          </fieldset>
-          <label class="workspace-export-format"><span data-i18n="workspace.export-format"></span><select id="workspace-export-format">
-            <option value="ZIP" data-i18n="workspace.format-zip"></option>
-            <option value="JSON" data-i18n="workspace.format-json"></option>
-            <option value="JSONL" data-i18n="workspace.format-jsonl"></option>
-            <option value="CSV" data-i18n="workspace.format-csv"></option>
-          </select></label>
-          <button id="workspace-export" class="button button-secondary" type="button" data-i18n="workspace.export" disabled></button>
-          <input id="workspace-import-file" type="file" accept=".json,.jsonl,.csv,.zip,application/json,text/csv,application/x-ndjson,application/zip" hidden>
-        </div>
-      </section>
-      <details class="workspace-v5" id="workspace-v5">
-        <summary data-i18n="workspace.v5.summary"></summary>
-        <p data-i18n="workspace.v5.description"></p>
-        <form id="workspace-v5-form">
-          <fieldset id="workspace-v5-fields" disabled>
-            <label><span data-i18n="workspace.v5.keyword"></span><input name="keyword" maxlength="256" required></label>
-            <label><span data-i18n="workspace.v5.source"></span><input name="source_id" maxlength="100" required></label>
-            <label><span data-i18n="workspace.v5.metric"></span><input name="metric" maxlength="100" required></label>
-            <label><span data-i18n="workspace.v5.unit"></span><input name="unit" maxlength="100" required></label>
-            <label><span data-i18n="workspace.v5.analysis-date"></span><input name="analysis_date" type="date" required></label>
-            <label class="workspace-v5-censored"><input name="top_list_censored" type="checkbox"><span data-i18n="workspace.v5.top-list-censored"></span></label>
-            <button id="workspace-v5-run" class="button button-primary" type="submit" data-i18n="workspace.v5.run"></button>
-          </fieldset>
-        </form>
-      </details>
+      <p id="workspace-status" class="workspace-status-inline" role="status" aria-live="polite"></p>
 
       <div class="content">
         <div id="backend-status-banner" class="notice notice--warning" role="status" aria-live="polite" hidden></div>
@@ -225,7 +187,7 @@
           <div id="workbench-root" class="workbench" aria-live="off"></div>
         </section>
         <section class="view-panel" data-view="sources" hidden aria-labelledby="sources-heading">
-          <div class="page-heading"><div><p class="section-kicker" data-i18n="sources.kicker"></p><h1 id="sources-heading" data-i18n="sources.title"></h1><p data-i18n="sources.description"></p></div><span class="page-heading-mark" aria-hidden="true">◎</span></div>
+          <div class="page-heading"><div><p class="section-kicker" data-i18n="sources.kicker"></p><h1 id="sources-heading" data-i18n="sources.title"></h1><p data-i18n="sources.description"></p></div><button id="workspace-fetch-wikimedia" class="button button-primary" type="button" data-i18n="workspace.fetch-wikimedia" disabled></button></div>
           <div class="source-center" id="source-center">
             <section class="source-center-list" data-i18n-aria="sources.groups" aria-label="Nguồn dữ liệu">
               <div class="source-group"><h2 id="source-ready-title" data-i18n="sources.ready"></h2><div id="source-ready-list" class="source-source-list"></div></div>
@@ -342,6 +304,10 @@
             <details class="settings-details" open><summary data-i18n="phoenix.settings-details"></summary><dl id="ai-capabilities" class="detail-list" aria-live="polite"><div><dt data-i18n="ai.settings.status"></dt><dd data-i18n="common.loading"></dd></div></dl><dl id="settings-runtime-details" class="detail-list"><div><dt data-i18n="settings.runtime-status"></dt><dd data-i18n="common.loading"></dd></div></dl><p class="fine-print" data-i18n="settings.ai-help"></p></details>
           </section>
           <section id="settings-panel-data" class="settings-panel panel" role="tabpanel" aria-labelledby="settings-tab-data" data-settings-panel="data" tabindex="0" hidden>
+          <article class="panel settings-operations"><div class="panel-heading"><div><p class="section-kicker" data-i18n="settings.storage-access"></p><h2 data-i18n="settings.workspace-title"></h2></div><span id="settings-workspace-connection" class="pill pill--gray" data-i18n="workspace.disconnected"></span></div>
+            <form id="settings-workspace-form" class="settings-workspace-form"><label><span data-i18n="settings.workspace-path"></span><input id="settings-workspace-path" name="path" type="text" autocomplete="off" spellcheck="false" required></label><p class="fine-print" data-i18n="settings.workspace-path-help"></p><p id="settings-workspace-status" role="status" aria-live="polite"></p><p id="settings-workspace-feedback" role="status" aria-live="polite"></p><button class="button button-primary" type="submit" data-i18n="settings.workspace-save"></button></form>
+            <dl id="settings-workspace-info" class="detail-list" aria-live="polite"><div><dt data-i18n="workspace.title"></dt><dd id="workspace-settings-name" data-i18n="common.loading"></dd></div><div><dt data-i18n="workspace.status"></dt><dd id="workspace-settings-id" data-i18n="common.loading"></dd></div></dl>
+          </article>
           <article class="panel settings-operations"><div class="panel-heading"><div><p class="section-kicker" data-i18n="settings.operations-kicker"></p><h2 data-i18n="settings.system-storage-title"></h2></div></div><details class="settings-details"><summary data-i18n="phoenix.settings-details"></summary><dl id="settings-system-details" class="detail-list"><div><dt data-i18n="settings.runtime-status"></dt><dd data-i18n="common.loading"></dd></div></dl></details></article>
           </section>
           <section id="settings-panel-schedule" class="settings-panel panel" role="tabpanel" aria-labelledby="settings-tab-schedule" data-settings-panel="schedule" tabindex="0" hidden>
@@ -356,6 +322,14 @@
       </div>
     </main>
   </div>
+
+  <dialog id="workspace-youtube-import-dialog" aria-labelledby="workspace-youtube-import-title">
+    <form id="workspace-youtube-import-form" method="dialog">
+      <div class="dialog-head"><div><p class="section-kicker" data-i18n="workspace.youtube-scope"></p><h2 id="workspace-youtube-import-title" data-i18n="workspace.youtube-scope"></h2></div><button class="icon-button dialog-close" type="button" data-close="workspace-youtube-import-dialog" data-i18n-aria="common.close" aria-label="Close">×</button></div>
+      <fieldset id="workspace-youtube-scope" class="workspace-import-scope"><label><span data-i18n="workspace.youtube-start"></span><input id="workspace-youtube-start" type="date"></label><label><span data-i18n="workspace.youtube-end"></span><input id="workspace-youtube-end" type="date"></label><label><span data-i18n="workspace.youtube-language"></span><select id="workspace-youtube-language"><option value="unknown" data-i18n="workspace.youtube-language-unknown"></option><option value="English requested; provider language unfiltered" data-i18n="workspace.youtube-language-unfiltered"></option></select></label></fieldset>
+      <div class="dialog-actions"><button class="button button-secondary" type="button" data-close="workspace-youtube-import-dialog" data-i18n="common.cancel"></button><button id="workspace-youtube-import-confirm" class="button button-primary" type="submit" data-i18n="workspace.import"></button></div>
+    </form>
+  </dialog>
 
   <dialog id="detail-dialog" aria-labelledby="detail-title">
     <div class="dialog-head"><div><p class="section-kicker" data-i18n="detail.kicker"></p><h2 id="detail-title" data-i18n="detail.loading"></h2><p id="detail-subtitle"></p></div><button class="icon-button dialog-close" type="button" data-close="detail-dialog" data-i18n-aria="common.close" aria-label="Close">×</button></div>

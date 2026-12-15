@@ -1,13 +1,13 @@
-import { createWorkspace, openWorkspace, pickWorkspaceDirectory, requestWorkspacePermission, workspaceCapabilities } from './workspace-storage.js';
+import { createWorkspace, openWorkspace } from './workspace-storage.js';
+import { getConfiguredWorkspaceRoot, saveConfiguredWorkspacePath } from './workspace-local-filesystem.js';
 import { exportWorkspaceRecords, importWorkspaceRecords, parseWorkspaceImport } from './workspace-transfer.js';
-import { replayWorkspaceV5 } from './workspace-v5.js';
-import { fetchSourcesIntoWorkspace } from './workspace-fetch.js';
 import { importOfficialYoutubeTrendsCsv, looksLikeOfficialYoutubeTrendsCsv } from './workspace-youtube-import.js';
+import { fetchSourcesIntoWorkspace } from './workspace-fetch.js';
 import { requestJson } from './api.js';
 import { getLocale, t } from './i18n.js';
 
 let activeWorkspace = null;
-let suspendedWorkspace = null;
+let pendingYoutubeFile = null;
 let workspaceFetchAvailable = false;
 
 function workspaceRecoveryBlocked(workspace) {
@@ -21,22 +21,22 @@ function render(status, error = false) {
   const hasWorkspace = Boolean(activeWorkspace);
   const importButton = document.querySelector('#workspace-import');
   const exportButton = document.querySelector('#workspace-export');
-  const youtubeScope = document.querySelector('#workspace-youtube-scope');
-  const v5Fields = document.querySelector('#workspace-v5-fields');
   const fetchButton = document.querySelector('#workspace-fetch-wikimedia');
-  const permissionButton = document.querySelector('#workspace-permission-regrant');
   if (importButton) importButton.disabled = !hasWorkspace;
   if (exportButton) exportButton.disabled = !hasWorkspace;
-  if (youtubeScope) youtubeScope.disabled = !hasWorkspace;
-  if (v5Fields) v5Fields.disabled = !hasWorkspace || workspaceRecoveryBlocked(activeWorkspace);
   if (fetchButton) fetchButton.disabled = !hasWorkspace || !workspaceFetchAvailable
     || workspaceRecoveryBlocked(activeWorkspace);
-  if (permissionButton) permissionButton.hidden = !suspendedWorkspace;
+  const connection = document.querySelector('#settings-workspace-connection');
+  if (connection) connection.textContent = hasWorkspace ? t('workspace.connected') : t('workspace.disconnected');
   node.textContent = status;
   node.classList.toggle('workspace-status--error', error);
   document.dispatchEvent(new CustomEvent('trendscout:workspace', {
     detail: { active: Boolean(activeWorkspace), workspace: activeWorkspace },
   }));
+  const workspaceName = document.querySelector('#workspace-settings-name');
+  const workspaceId = document.querySelector('#workspace-settings-id');
+  if (workspaceName) workspaceName.textContent = activeWorkspace?.name || t('workspace.disconnected');
+  if (workspaceId) workspaceId.textContent = activeWorkspace?.workspace_id || '—';
 }
 
 function localizedError(error) {
@@ -90,80 +90,60 @@ export async function refreshCurrentWorkspace() {
 }
 
 export function initializeWorkspaceManager() {
-  const createButton = document.querySelector('#workspace-create');
-  const openButton = document.querySelector('#workspace-open');
   const importButton = document.querySelector('#workspace-import');
   const exportButton = document.querySelector('#workspace-export');
   const fileInput = document.querySelector('#workspace-import-file');
-  const v5Form = document.querySelector('#workspace-v5-form');
+  const youtubeImportForm = document.querySelector('#workspace-youtube-import-form');
+  const youtubeImportDialog = document.querySelector('#workspace-youtube-import-dialog');
   const fetchButton = document.querySelector('#workspace-fetch-wikimedia');
-  const capabilities = workspaceCapabilities();
-  if (!capabilities.persistent_local_workspace) {
-    createButton.disabled = true;
-    openButton.disabled = true;
-    importButton.disabled = true;
-    exportButton.disabled = true;
-    if (fetchButton) fetchButton.disabled = true;
-    render(t('workspace.unsupported'));
-    return;
-  }
+  const settingsForm = document.querySelector('#settings-workspace-form');
+  const pathInput = document.querySelector('#settings-workspace-path');
+  const configStatus = document.querySelector('#settings-workspace-status');
+  const configFeedback = document.querySelector('#settings-workspace-feedback');
+
+  // The local backend owns filesystem access and persists this setting outside the repo.
+  void (async () => {
+    try {
+      const { root, config } = await getConfiguredWorkspaceRoot();
+      if (pathInput) pathInput.value = config.path;
+      activeWorkspace = config.status === 'NOT_INITIALIZED'
+        ? await createWorkspace(root) : await openWorkspace(root);
+      renderCurrent();
+      // The router may still be restoring its initial route during app boot.
+      window.setTimeout(() => document.dispatchEvent(new CustomEvent('trendscout:workspace')), 250);
+      if (configStatus) configStatus.textContent = config.status === 'NOT_INITIALIZED'
+        ? t('workspace.initialized') : t('workspace.connected');
+    } catch (error) {
+      render(localizedError(error), true);
+      if (configStatus) configStatus.textContent = t('workspace.disconnected');
+    }
+  })();
 
   requestJson('/api/v1/local-workspace/capabilities', { locale: getLocale(), timeoutMs: 5000 })
     .then(result => {
       workspaceFetchAvailable = result?.fetch?.available === true
-        && result.storage === 'BROWSER_FILE_WORKSPACE'
+        && result.storage === 'LOCAL_BACKEND_FILESYSTEM'
         && result.database_dependency === 'NONE';
       if (activeWorkspace) renderCurrent();
-    })
-    .catch(() => {
-      workspaceFetchAvailable = false;
-      if (activeWorkspace) renderCurrent();
-    });
+    }).catch(() => { workspaceFetchAvailable = false; if (activeWorkspace) renderCurrent(); });
 
-  createButton.addEventListener('click', async () => {
-    createButton.disabled = true;
+  settingsForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const submit = settingsForm.querySelector('[type="submit"]');
+    submit.disabled = true;
     try {
-      const root = await pickWorkspaceDirectory({ mode: 'readwrite' });
-      const workspace = await createWorkspace(root);
-      activeWorkspace = workspace;
-      suspendedWorkspace = null;
+      const config = await saveConfiguredWorkspacePath(pathInput.value);
+      const { root } = await getConfiguredWorkspaceRoot();
+      activeWorkspace = config.status === 'NOT_INITIALIZED'
+        ? await createWorkspace(root) : await openWorkspace(root);
       renderCurrent();
+      if (configStatus) configStatus.textContent = t('workspace.connected');
+      if (configFeedback) configFeedback.textContent = t('workspace.settings-saved');
     } catch (error) {
+      if (configStatus) configStatus.textContent = t('workspace.disconnected');
+      if (configFeedback) configFeedback.textContent = localizedError(error);
       render(localizedError(error), true);
-    } finally {
-      createButton.disabled = false;
-    }
-  });
-
-  openButton.addEventListener('click', async () => {
-    openButton.disabled = true;
-    try {
-      const root = await pickWorkspaceDirectory({ mode: 'readwrite' });
-      const workspace = await openWorkspace(root);
-      activeWorkspace = workspace;
-      suspendedWorkspace = null;
-      renderCurrent();
-    } catch (error) {
-      render(localizedError(error), true);
-    } finally {
-      openButton.disabled = false;
-    }
-  });
-
-  document.querySelector('#workspace-permission-regrant')?.addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    if (!suspendedWorkspace) return;
-    button.disabled = true;
-    try {
-      await requestWorkspacePermission(suspendedWorkspace.root, 'readwrite');
-      activeWorkspace = await openWorkspace(suspendedWorkspace.root);
-      suspendedWorkspace = null;
-      renderCurrent();
-    } catch (error) {
-      render(localizedError(error), true);
-    } finally {
-      button.disabled = !suspendedWorkspace;
-    }
+    } finally { submit.disabled = false; }
   });
 
   importButton.addEventListener('click', () => fileInput.click());
@@ -175,19 +155,8 @@ export function initializeWorkspaceManager() {
       let result;
       const csvText = file.name.toLowerCase().endsWith('.csv') ? await file.text() : '';
       if (csvText && looksLikeOfficialYoutubeTrendsCsv(csvText)) {
-        const language_scope = document.querySelector('#workspace-youtube-language').value;
-        const parsed = await importOfficialYoutubeTrendsCsv(activeWorkspace.root, file, {
-          period_start: document.querySelector('#workspace-youtube-start').value,
-          period_end: document.querySelector('#workspace-youtube-end').value,
-          language_scope,
-        }, { locale: getLocale() });
-        result = parsed.persisted;
-        activeWorkspace = await openWorkspace(activeWorkspace.root);
-        render(t('workspace.youtube-import-complete', {
-          count: parsed.parsed.query_count,
-          top: parsed.parsed.top_row_count,
-          rising: parsed.parsed.rising_row_count,
-        }));
+        pendingYoutubeFile = file;
+        youtubeImportDialog?.showModal();
         return;
       }
       const parsed = await parseWorkspaceImport(file);
@@ -205,6 +174,26 @@ export function initializeWorkspaceManager() {
       fileInput.value = '';
       importButton.disabled = !activeWorkspace;
     }
+  });
+
+  youtubeImportForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!pendingYoutubeFile || !activeWorkspace) return;
+    const file = pendingYoutubeFile;
+    const submit = document.querySelector('#workspace-youtube-import-confirm');
+    submit.disabled = true;
+    try {
+      const parsed = await importOfficialYoutubeTrendsCsv(activeWorkspace.root, file, {
+        period_start: document.querySelector('#workspace-youtube-start').value,
+        period_end: document.querySelector('#workspace-youtube-end').value,
+        language_scope: document.querySelector('#workspace-youtube-language').value,
+      }, { locale: getLocale() });
+      activeWorkspace = await openWorkspace(activeWorkspace.root);
+      youtubeImportDialog.close(); pendingYoutubeFile = null;
+      render(t('workspace.youtube-import-complete', { count: parsed.parsed.query_count,
+        top: parsed.parsed.top_row_count, rising: parsed.parsed.rising_row_count }));
+    } catch (error) { render(localizedError(error), true); }
+    finally { submit.disabled = false; }
   });
 
   exportButton.addEventListener('click', async () => {
@@ -232,69 +221,21 @@ export function initializeWorkspaceManager() {
     }
   });
 
-  if (fetchButton) fetchButton.addEventListener('click', async () => {
+  fetchButton?.addEventListener('click', async () => {
     if (!activeWorkspace) return;
     fetchButton.disabled = true;
     try {
       const result = await fetchSourcesIntoWorkspace(activeWorkspace.root, { locale: getLocale() });
       activeWorkspace = await openWorkspace(activeWorkspace.root);
-      const summary = `${result.status} · ${result.stored_record_count} ${t('workspace.fetch-keyword-count')}`;
       render(t('workspace.fetch-complete', {
-        summary, mode: result.data_mode,
+        summary: `${result.status} · ${result.stored_record_count} ${t('workspace.fetch-keyword-count')}`,
+        mode: result.data_mode,
       }), result.status === 'FAILED' || result.status === 'PARTIAL');
-    } catch (error) {
-      render(localizedError(error), true);
-    } finally {
-      fetchButton.disabled = !activeWorkspace || !workspaceFetchAvailable
-        || workspaceRecoveryBlocked(activeWorkspace);
-    }
-  });
-
-  v5Form.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (!activeWorkspace || !v5Form.reportValidity()) return;
-    const submitButton = document.querySelector('#workspace-v5-run');
-    const formData = new FormData(v5Form);
-    const scope = {
-      keyword: String(formData.get('keyword') || ''),
-      source_id: String(formData.get('source_id') || ''),
-      metric: String(formData.get('metric') || ''),
-      unit: String(formData.get('unit') || ''),
-      analysis_date: String(formData.get('analysis_date') || ''),
-      top_list_censored: formData.has('top_list_censored'),
-    };
-    submitButton.disabled = true;
-    try {
-      const result = await replayWorkspaceV5(activeWorkspace.root, scope, { locale: getLocale() });
-      activeWorkspace = await openWorkspace(activeWorkspace.root);
-      render(t('workspace.v5.complete', {
-        version: result.computation.algorithm_version,
-        status: result.computation.result.status || 'UNKNOWN',
-        state: result.computation.result.state || '—',
-        generation: result.persisted.generation_id,
-      }));
-    } catch (error) {
-      render(localizedError(error), true);
-    } finally {
-      submitButton.disabled = false;
-    }
+    } catch (error) { render(localizedError(error), true); }
+    finally { fetchButton.disabled = !activeWorkspace || !workspaceFetchAvailable
+      || workspaceRecoveryBlocked(activeWorkspace); }
   });
 
   document.addEventListener('trendscout:locale', renderCurrent);
-  window.addEventListener('focus', async () => {
-    if (!activeWorkspace) return;
-    try {
-      const permission = await activeWorkspace.root.queryPermission?.({ mode: 'readwrite' });
-      if (permission && permission !== 'granted') {
-        suspendedWorkspace = activeWorkspace;
-        activeWorkspace = null;
-        render(t('workspace.permission-revoked'), true);
-      }
-    } catch (_) {
-      suspendedWorkspace = activeWorkspace;
-      activeWorkspace = null;
-      render(t('workspace.permission-revoked'), true);
-    }
-  });
   renderCurrent();
 }

@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 
 from app.api.fetches import validate_public_request_origin
 from app.api.local_workspace_fetch import router as local_workspace_fetch_router
+from app.api.local_workspace_storage import router as local_workspace_storage_router
 from app.api.stateless import router as stateless_router
 from app.settings import Settings
 from app.sources.catalog import (
@@ -52,6 +53,13 @@ def _legacy_provider_state_database() -> Path:
 @asynccontextmanager
 async def _local_runtime_lifespan(application: FastAPI):
     settings = application.state.settings
+    if settings.environment_profile == "local" and not os.environ.get("VERCEL"):
+        try:
+            from app.api.local_workspace_storage import validate_configured_workspace_on_startup
+
+            validate_configured_workspace_on_startup()
+        except Exception as exc:
+            _logger.warning("Configured local workspace could not be opened (%s)", type(exc).__name__)
     required_sources = {GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID}
     if (application.state.enable_live_fetch is not True
             or settings.environment_profile != "local" or settings.run_mode != "live"
@@ -131,6 +139,7 @@ def create_local_workspace_app(*, settings: Settings | None = None,
     application.state.local_ai_provider = ai_provider
     application.include_router(stateless_router, prefix="/api/v1")
     application.include_router(local_workspace_fetch_router, prefix="/api/v1")
+    application.include_router(local_workspace_storage_router, prefix="/api/v1")
 
     @application.get("/api/v1/capabilities")
     def local_source_capabilities(request: Request):

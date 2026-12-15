@@ -122,11 +122,13 @@ async function sendRequestJson(path, {
   headers = {},
   locale = 'vi',
   timeoutMs = null,
+  binaryBody = false,
+  binaryResponse = false,
 } = {}) {
   if (typeof path !== 'string' || !path.startsWith('/api/')) {
     throw new ApiError(locale === 'en' ? 'Only same-origin API requests are allowed.' : 'Chỉ cho phép yêu cầu API cùng nguồn gốc.');
   }
-  if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(method)) {
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
     throw new ApiError(locale === 'en' ? 'This request method is not allowed.' : 'Phương thức yêu cầu này không được phép.');
   }
   const effectiveTimeoutMs = requestTimeoutMs(path, timeoutMs);
@@ -137,10 +139,10 @@ async function sendRequestJson(path, {
       method,
       headers: {
         Accept: 'application/json',
-        ...(requestBody === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(requestBody === undefined ? {} : { 'Content-Type': binaryBody ? 'application/octet-stream' : 'application/json' }),
         ...headers,
       },
-      ...(requestBody === undefined ? {} : { body: JSON.stringify(requestBody) }),
+      ...(requestBody === undefined ? {} : { body: binaryBody ? requestBody : JSON.stringify(requestBody) }),
       signal: controller.signal,
       credentials: 'same-origin',
       cache: 'no-store',
@@ -149,6 +151,8 @@ async function sendRequestJson(path, {
     let body;
     if (response.status === 204) {
       body = null;
+    } else if (binaryResponse && response.ok) {
+      body = await response.arrayBuffer();
     } else {
       try {
         body = await response.json();
@@ -231,6 +235,11 @@ export async function requestJson(path, options = {}) {
   } finally {
     if (inFlightGets.get(key) === operation) inFlightGets.delete(key);
   }
+}
+
+export async function requestBinary(path, options = {}) {
+  return sendRequestJson(path, { ...options, binaryBody: options.body !== undefined,
+    binaryResponse: options.responseType === 'arrayBuffer' });
 }
 
 export async function getJson(path, options = {}) {
