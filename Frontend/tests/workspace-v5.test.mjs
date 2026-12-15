@@ -80,6 +80,7 @@ test('workspace v5 replay sends bounded scoped rows to stateless compute and per
     assert.equal(saved.items.length, 1);
     assert.equal(saved.items[0].algorithm_version, '5');
     assert.equal(saved.items[0].result.state, 'RISING');
+    assert.equal(saved.items[0].data_mode, 'UNKNOWN');
     assert.equal(saved.items[0].input_observation_ids.length, 8);
   } finally {
     globalThis.fetch = originalFetch;
@@ -96,14 +97,18 @@ test('workspace v5 adapts Fetch source observations to the unchanged source metr
   ];
   const observations = dates.flatMap((date, index) => [
     { type: 'source_observation', id: `google-${index}`, source_id: 'google_trends_bulk',
-      provider_metric_source: 'google_trends_top_terms', keyword_id: 'kw-google',
+      provider_metric_source: 'google_trends_top_terms', keyword_id: 'kw-google', fetch_id: 'fetch-google',
       metric: 'relative_search_interest', unit: 'index_0_100', observation_date: date,
       geography: 'US', value: index + 10 },
     { type: 'source_observation', id: `wiki-${index}`, source_id: 'wikimedia_pageviews_top_per_country',
-      keyword_id: 'kw-wiki', metric: 'views_ceil', unit: 'approx_pageviews_upper_bound',
+      keyword_id: 'kw-wiki', fetch_id: 'fetch-wiki', metric: 'views_ceil', unit: 'approx_pageviews_upper_bound',
       observation_date: date, geography: 'US', value: index + 100 },
   ]);
-  await commitWorkspaceRecords(root, { puts: [...keywords, ...observations], operation_id: '8'.repeat(32), ...options });
+  const snapshots = [
+    { type: 'source_snapshot', id: 'snapshot-google', fetch_id: 'fetch-google', data_mode: 'LIVE' },
+    { type: 'source_snapshot', id: 'snapshot-wiki', fetch_id: 'fetch-wiki', data_mode: 'SYNTHETIC' },
+  ];
+  await commitWorkspaceRecords(root, { puts: [...keywords, ...observations, ...snapshots], operation_id: '8'.repeat(32), ...options });
   const originalFetch = globalThis.fetch;
   const submitted = [];
   globalThis.fetch = async (_url, request) => {
@@ -123,6 +128,8 @@ test('workspace v5 adapts Fetch source observations to the unchanged source metr
     assert.equal(submitted[1].observations.length, 8);
     assert.equal(submitted[1].observations[0].metric, 'pageviews');
     assert.equal(submitted[1].observations[0].source_id, 'wikimedia_pageviews_top_per_country');
+    const results = await queryWorkspaceRecords(root, { type: 'algorithm_result', cryptoImpl });
+    assert.deepEqual(results.items.map(item => item.data_mode).sort(), ['LIVE', 'SYNTHETIC']);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -17,11 +17,12 @@ import { initializeRunHistory } from './modules/run-history.js';
 import { initializeReports } from './modules/reports.js';
 import { pathForView, resolveLocation } from './modules/router.js';
 import { createSourceMark } from './modules/source-brand.js';
-import { currentWorkspace, initializeWorkspaceManager } from './modules/workspace-manager.js';
+import { currentWorkspace, initializeWorkspaceManager, refreshCurrentWorkspace } from './modules/workspace-manager.js';
 import { initializeWorkspaceCollections, readWorkspaceCollections } from './modules/workspace-collections.js';
 import { summarizeWorkspace } from './modules/workspace-dashboard.js';
 import { queryWorkspaceKeywords } from './modules/workspace-keywords.js';
 import { queryWorkspaceRecords } from './modules/workspace-storage.js';
+import { replayWorkspaceV5 } from './modules/workspace-v5.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -3127,6 +3128,202 @@ function detailField(container, label, value, full = false) {
   container.append(field);
 }
 
+async function readWorkspaceType(root, type) {
+  const items = [];
+  let after_id = null;
+  do {
+    const page = await queryWorkspaceRecords(root, { type, limit: 500, after_id });
+    items.push(...page.items);
+    if (items.length > 5000) throw new Error('WORKSPACE_DETAIL_LIMIT');
+    after_id = page.next_after_id;
+  } while (after_id !== null);
+  return items;
+}
+
+function workspaceV5Profile(record) {
+  let source_id = record.source_id;
+  let metric = record.metric;
+  if (source_id === 'google_trends_bulk'
+      && ['google_trends_top_terms', 'google_trends_top_rising_terms'].includes(record.provider_metric_source)) {
+    source_id = record.provider_metric_source;
+  } else if (source_id === 'google_trends_bulk') {
+    return null;
+  } else if (source_id === 'wikimedia_pageviews_top_per_country' && metric === 'views_ceil') {
+    metric = 'pageviews';
+  }
+  const profile = { source_id, metric, unit: record.unit };
+  const supported = new Set([
+    'google_trends_top_terms\u0000relative_search_interest\u0000index_0_100',
+    'google_trends_top_rising_terms\u0000relative_search_interest\u0000index_0_100',
+    'google_trends_youtube_related\u0000relative_search_interest\u0000index_0_100',
+    'google_trends_youtube_search\u0000relative_search_interest\u0000index_0_100',
+    'wikimedia_pageviews_top_per_country\u0000pageviews\u0000approx_pageviews_upper_bound',
+    'microsoft_advertising_search_network\u0000monthly_search_count\u0000searches_per_month',
+  ]);
+  return [profile.source_id, profile.metric, profile.unit].every(value => typeof value === 'string' && value)
+      && supported.has(`${profile.source_id}\u0000${profile.metric}\u0000${profile.unit}`)
+    ? profile : null;
+}
+
+function renderWorkspaceAlgorithmResults(container, results) {
+  const section = element('section', null, 'detail-item detail-item--wide workspace-keyword-v5-results');
+  section.append(element('small', t('workspace.v5.saved-results')));
+  if (!results.length) {
+    section.append(element('p', t('workspace.v5.no-results')));
+  }
+  results.forEach(item => {
+    const result = item.result && typeof item.result === 'object' ? item.result : {};
+    const article = element('article', null, 'workspace-keyword-v5-result');
+    article.append(element('strong', `source-trend-state v${item.algorithm_version || '?'}`));
+    article.append(element('p', [item.source_id, item.metric, item.unit, item.analysis_date].filter(Boolean).join(' · ')));
+    article.append(element('p', `${result.status || 'UNKNOWN'} · ${result.state || t('workspace.v5.no-classification')}${result.hot_status ? ` · ${result.hot_status}` : ''}`));
+    if (Array.isArray(result.labels) && result.labels.length) {
+      article.append(element('p', `${t('workspace.v5.labels')}: ${result.labels.join(' · ')}`));
+    }
+    if (result.trend_score !== null && result.trend_score !== undefined) {
+      article.append(element('p', `Trend Score: ${number(result.trend_score)}${result.trend_score_metric ? ` · ${result.trend_score_metric}` : ''}`));
+    }
+    if (result.reason_code) article.append(element('p', `${t('workspace.v5.reason')}: ${result.reason_code}`));
+    if (result.explanation) article.append(element('p', result.explanation));
+    if (Array.isArray(result.quality_flags) && result.quality_flags.length) {
+      article.append(element('p', `${t('detail.quality-flags')}: ${result.quality_flags.join(' · ')}`));
+    }
+    article.append(element('p', `${t('workspace.v5.mode')}: ${item.data_mode || 'UNKNOWN'}`));
+    article.append(element('p', `${t('workspace.v5.lineage')}: ${item.input_observation_ids?.length || 0} / ${item.cohort_observation_ids?.length || 0} · SHA-256 ${item.input_sha256 || '—'}`));
+    section.append(article);
+  });
+  container.append(section);
+}
+
+function renderWorkspaceV5Runner(container, detail) {
+  const records = Array.isArray(detail.source_observations) ? detail.source_observations : [];
+  const profiles = new Map();
+  records.forEach(record => {
+    const profile = workspaceV5Profile(record);
+    if (!profile) return;
+    const key = JSON.stringify(profile);
+    const profileRows = profiles.get(key) || { ...profile, rows: [] };
+    profileRows.rows.push({ id: record.id, date: record.observation_date, geography: record.geography,
+      value: record.value, record });
+    profiles.set(key, profileRows);
+  });
+  (Array.isArray(detail.youtube_queries) ? detail.youtube_queries : []).forEach(record => {
+    if (!Number.isFinite(record.top?.relative_search_interest)) return;
+    const profile = { source_id: record.source_id, metric: 'relative_search_interest', unit: 'index_0_100' };
+    const key = JSON.stringify(profile);
+    const profileRows = profiles.get(key) || { ...profile, rows: [] };
+    profileRows.rows.push({ id: record.id, date: record.observation_date, geography: record.geography,
+      value: record.top.relative_search_interest, record });
+    profiles.set(key, profileRows);
+  });
+
+  const evidenceSection = element('section', null, 'detail-item detail-item--wide workspace-keyword-source-evidence');
+  evidenceSection.append(element('small', t('workspace.v5.source-evidence')));
+  if (!records.length && !(detail.youtube_queries || []).length) {
+    evidenceSection.append(element('p', t('workspace.v5.no-source-evidence')));
+  }
+  const snapshotByFetch = new Map((detail.source_snapshots || []).map(item => [item.fetch_id, item]));
+  const snapshotById = new Map((detail.source_snapshots || []).map(item => [item.id, item]));
+  [...records.map(record => ({ ...record, metric: record.metric, date: record.observation_date })),
+    ...(detail.youtube_queries || []).map(record => ({ ...record, metric: 'relative_search_interest',
+      unit: 'index_0_100', date: record.observation_date, value: record.top?.relative_search_interest }))]
+    .forEach(record => {
+      const snapshot = (record.source_snapshot_id && snapshotById.get(record.source_snapshot_id))
+        || snapshotByFetch.get(record.fetch_id);
+      const mode = snapshot?.data_mode || record.data_mode || 'UNKNOWN';
+      const value = record.value === null || record.value === undefined ? t('workspace.v5.unavailable') : number(record.value);
+      const summary = [record.source_id, record.provider_id, `${record.metric || 'UNKNOWN'} (${record.unit || 'UNKNOWN'})`,
+        `${record.date || '—'} · ${record.collected_at || '—'}`, `${value}`, record.geography || 'UNKNOWN',
+        record.query || record.cohort || record.project || record.article
+          || (record.provenance && JSON.stringify(record.provenance)) || '', mode,
+        ...(record.quality_flags || [])].filter(Boolean).join(' · ');
+      evidenceSection.append(element('p', summary));
+      const lineage = [record.id, record.keyword_id, record.fetch_id, snapshot?.id].filter(Boolean).join(' → ');
+      if (lineage) evidenceSection.append(element('small', lineage));
+    });
+  container.append(evidenceSection);
+
+  const profilesList = [...profiles.values()].map(profile => ({ ...profile,
+    rows: profile.rows.filter(row => typeof row.date === 'string' && row.date <= new Date().toISOString().slice(0, 10)),
+  })).filter(profile => profile.rows.length);
+  if (!profilesList.length) {
+    container.append(element('p', t('workspace.v5.no-compatible-evidence'), 'detail-item detail-item--wide'));
+    return;
+  }
+  const section = element('section', null, 'detail-item detail-item--wide workspace-keyword-v5-runner');
+  section.append(element('h3', t('workspace.v5.run-from-detail')));
+  const form = element('form');
+  const fieldset = element('fieldset');
+  const profileLabel = element('label');
+  profileLabel.append(element('span', t('workspace.v5.profile')));
+  const profileSelect = element('select');
+  profilesList.forEach((profile, index) => {
+    const option = element('option', `${profile.source_id} · ${profile.metric} · ${profile.unit}`);
+    option.value = String(index);
+    profileSelect.append(option);
+  });
+  profileLabel.append(profileSelect);
+  const dateLabel = element('label');
+  dateLabel.append(element('span', t('workspace.v5.analysis-date')));
+  const dateSelect = element('select');
+  dateLabel.append(dateSelect);
+  const censoredLabel = element('label', null, 'workspace-v5-censored');
+  const censored = document.createElement('input');
+  censored.type = 'checkbox';
+  censoredLabel.append(censored, element('span', t('workspace.v5.top-list-censored')));
+  const run = element('button', t('workspace.v5.run'), 'button button-primary');
+  run.type = 'submit';
+  const status = element('p', '', 'workspace-keyword-v5-status');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  const refreshDates = () => {
+    const profile = profilesList[Number(profileSelect.value)];
+    censored.checked = profile.source_id.startsWith('google_trends_')
+      || profile.source_id === 'wikimedia_pageviews_top_per_country';
+    const dates = [...new Set(profile.rows.map(row => row.date))].sort((left, right) => right.localeCompare(left));
+    dateSelect.replaceChildren(...dates.map(value => {
+      const option = element('option', value);
+      option.value = value;
+      return option;
+    }));
+  };
+  profileSelect.addEventListener('change', refreshDates);
+  refreshDates();
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (run.disabled) return;
+    const profile = profilesList[Number(profileSelect.value)];
+    run.disabled = true;
+    status.textContent = t('workspace.v5.processing');
+    try {
+      const workspace = currentWorkspace();
+      const outcome = await replayWorkspaceV5(workspace.root, {
+        keyword: detail.keyword, source_id: profile.source_id, metric: profile.metric, unit: profile.unit,
+        analysis_date: dateSelect.value, top_list_censored: censored.checked,
+      }, { locale: getLocale() });
+      await refreshCurrentWorkspace();
+      detail.algorithm_results = [outcome.record,
+        ...(detail.algorithm_results || []).filter(item => item.id !== outcome.record.id)];
+      status.textContent = t('workspace.v5.complete', {
+        version: outcome.computation.algorithm_version,
+        status: outcome.computation.result.status || 'UNKNOWN',
+        state: outcome.computation.result.state || '—',
+        generation: outcome.persisted.generation_id,
+      });
+      container.querySelectorAll('.workspace-keyword-v5-results').forEach(node => node.remove());
+      renderWorkspaceAlgorithmResults(container, detail.algorithm_results);
+    } catch (error) {
+      status.textContent = error?.code || error?.message || t('workspace.v5.failed');
+    } finally {
+      run.disabled = false;
+    }
+  });
+  fieldset.append(profileLabel, dateLabel, censoredLabel, run, status);
+  form.append(fieldset);
+  section.append(form);
+  container.append(section);
+}
+
 function appendKeywordHistory(container, label, observations, emptyText) {
   const entries = Array.isArray(observations) ? observations.filter((item) => (
     typeof item?.date === 'string' && Number.isFinite(Date.parse(item.date))
@@ -3296,6 +3493,9 @@ function renderPersistedKeywordDetail(detail) {
   }
   detailField(content, t('detail.source-evidence'), metrics.length
     ? metrics.join(' · ') : t('detail.no-observations'), true);
+  const savedAlgorithmResults = Array.isArray(detail.algorithm_results) ? detail.algorithm_results : [];
+  renderWorkspaceAlgorithmResults(content, savedAlgorithmResults);
+  renderWorkspaceV5Runner(content, detail);
   const categories = Array.isArray(detail.classified_topic_categories)
     ? detail.classified_topic_categories.map((item) => item.name || item.id)
     : [];
@@ -3328,16 +3528,6 @@ function renderPersistedKeywordDetail(detail) {
     recommend.addEventListener('click', () => $('#detail-dialog').close());
     content.append(recommend);
   }
-  const algorithms = Array.isArray(detail.algorithm_results) ? detail.algorithm_results : [];
-  if (algorithms.length) {
-    const rows = algorithms.map((item) => {
-      const result = item.result && typeof item.result === 'object' ? item.result : {};
-      const measured = result.current_value ?? item.value;
-      return [localizedAlgorithmName(item.algorithm_id), translatedAlgorithmCode('result', item.status),
-        measured == null ? t('common.unavailable') : `${number(measured)} ${item.unit || ''}`.trim()];
-    });
-    renderDataTable(content, [t('detail.algorithm'), t('table.status'), t('table.evidence')], rows);
-  }
   if (detail.user_decision?.decision) {
     detailField(content, t('detail.user-decision'), detail.user_decision.decision);
   }
@@ -3364,6 +3554,32 @@ async function openDetail(id) {
       } while (after_id !== null && !record);
       if (!record) throw new Error('WORKSPACE_KEYWORD_NOT_FOUND');
       if (sequence !== state.detailSequence || !dialog.open || currentWorkspace()?.root !== workspace.root) return;
+      const [sourceObservations, sourceSnapshots, youtubeQueries, allResults] = await Promise.all([
+        readWorkspaceType(workspace.root, 'source_observation'),
+        readWorkspaceType(workspace.root, 'source_snapshot'),
+        readWorkspaceType(workspace.root, 'youtube_query'),
+        readWorkspaceType(workspace.root, 'algorithm_result'),
+      ]);
+      const normalizeKeyword = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase('en-US');
+      const relatedObservations = sourceObservations.filter(item => item.keyword_id === record.id);
+      const relatedYoutube = youtubeQueries.filter(item => item.source_id === record.source_id
+        && normalizeKeyword(item.keyword) === normalizeKeyword(record.keyword));
+      const fetchIds = new Set([...relatedObservations, ...relatedYoutube].map(item => item.fetch_id).filter(Boolean));
+      const relatedSnapshots = sourceSnapshots.filter(item => fetchIds.has(item.fetch_id)
+        && item.source_id === record.source_id);
+      const relatedResults = allResults.filter(item => normalizeKeyword(item.keyword) === normalizeKeyword(record.keyword)
+        && (item.data_source_id || item.source_id) === record.source_id);
+      const observationById = new Map([...relatedObservations, ...relatedYoutube].map(item => [item.id, item]));
+      relatedResults.forEach(result => {
+        if (result.data_mode) return;
+        const modes = new Set((result.input_observation_ids || []).map(id => {
+          const observation = observationById.get(id);
+          const snapshot = observation && relatedSnapshots.find(item => item.fetch_id === observation.fetch_id);
+          return snapshot?.data_mode || observation?.data_mode || null;
+        }).filter(Boolean));
+        result.data_mode = modes.size > 1 ? 'MIXED' : modes.values().next().value || 'UNKNOWN';
+      });
+      if (sequence !== state.detailSequence || !dialog.open || currentWorkspace()?.root !== workspace.root) return;
       state.detail = {
         ...record,
         display_keyword: record.keyword,
@@ -3371,6 +3587,10 @@ async function openDetail(id) {
         source: record.source_id,
         project: [record.provider_id, record.property].filter(Boolean).join(' · '),
         observed_at: record.observation_date || record.observed_at,
+        source_observations: relatedObservations,
+        source_snapshots: relatedSnapshots,
+        youtube_queries: relatedYoutube,
+        algorithm_results: relatedResults,
         __persistedKeyword: true,
       };
       renderDetail(state.detail);

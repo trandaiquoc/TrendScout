@@ -82,6 +82,13 @@ function renderCurrent() {
 
 export function currentWorkspace() { return activeWorkspace; }
 
+export async function refreshCurrentWorkspace() {
+  if (!activeWorkspace) return null;
+  activeWorkspace = await openWorkspace(activeWorkspace.root);
+  renderCurrent();
+  return activeWorkspace;
+}
+
 export function initializeWorkspaceManager() {
   const createButton = document.querySelector('#workspace-create');
   const openButton = document.querySelector('#workspace-open');

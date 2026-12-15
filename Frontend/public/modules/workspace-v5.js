@@ -58,6 +58,8 @@ export async function replayWorkspaceV5(root, scope, {
   const keywords = new Map((await readAll(root, 'keyword', cryptoImpl)).map(record => [record.id, record]));
   const existingV5Rows = await readAll(root, 'observation', cryptoImpl);
   const sourceObservations = await readAll(root, 'source_observation', cryptoImpl);
+  const sourceSnapshots = await readAll(root, 'source_snapshot', cryptoImpl);
+  const snapshotModes = new Map(sourceSnapshots.map(record => [record.fetch_id, record.data_mode]));
   const youtubeQueries = await readAll(root, 'youtube_query', cryptoImpl);
   const addObservation = (record) => {
     if (record.source_id === source_id && record.metric === metric && record.unit === unit
@@ -68,6 +70,7 @@ export async function replayWorkspaceV5(root, scope, {
         data_source_id: record.data_source_id || record.source_id,
         date: record.date, geography: record.geography,
         value: record.value === undefined ? null : record.value,
+        data_mode: record.data_mode,
         ...(record.geography_count === undefined ? {} : { geography_count: record.geography_count }),
         ...(typeof record.keyword === 'string' ? { keyword: record.keyword } : {}),
       });
@@ -89,7 +92,7 @@ export async function replayWorkspaceV5(root, scope, {
     addObservation({
       id: record.id, source_id: mappedSource, metric: mappedMetric, unit: record.unit,
       data_source_id: record.source_id, date: record.observation_date, geography: record.geography,
-      value: record.value, keyword,
+      value: record.value, keyword, data_mode: record.data_mode || snapshotModes.get(record.fetch_id),
     });
   }
   for (const record of youtubeQueries) {
@@ -97,7 +100,7 @@ export async function replayWorkspaceV5(root, scope, {
     addObservation({
       id: record.id, source_id: record.source_id, metric: 'relative_search_interest',
       data_source_id: record.source_id, unit: 'index_0_100', date: record.observation_date, geography: record.geography,
-      value: record.top.relative_search_interest, keyword: record.keyword,
+      value: record.top.relative_search_interest, keyword: record.keyword, data_mode: record.data_mode,
     });
   }
   if (observationRows.length > MAX_INPUT_ROWS * 2) throw new WorkspaceError('WORKSPACE_V5_INPUT_LIMIT');
@@ -132,6 +135,9 @@ export async function replayWorkspaceV5(root, scope, {
 
   const requestHash = await digestText(JSON.stringify(payload), cryptoImpl);
   const id = await digestText(`${requestHash}:source-trend-state:5`, cryptoImpl);
+  const inputModes = [...targetRows, ...cohortRows].map(row => row.data_mode);
+  const supportedInputModes = new Set(['LIVE', 'SYNTHETIC']);
+  const knownInputModes = new Set(inputModes.filter(mode => supportedInputModes.has(mode)));
   const record = {
     type: 'algorithm_result', id,
     schema_version: 1,
@@ -141,6 +147,8 @@ export async function replayWorkspaceV5(root, scope, {
     dataset_id: requestHash,
     source_id, data_source_id: targetRows[0].data_source_id || source_id,
     keyword, metric, unit, analysis_date,
+    data_mode: inputModes.some(mode => !supportedInputModes.has(mode)) ? 'UNKNOWN'
+      : knownInputModes.size > 1 ? 'MIXED' : knownInputModes.values().next().value || 'UNKNOWN',
     input_observation_ids: targetRows.map(row => row.id),
     cohort_observation_ids: cohortRows.map(row => row.id),
     result: computation.result,
