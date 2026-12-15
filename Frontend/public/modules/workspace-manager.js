@@ -67,6 +67,7 @@ function renderCurrent() {
   const stagedCount = activeWorkspace.recovery.uncommitted_generations.length;
   if (recoveryCount || stagedCount) {
     render(t('workspace.status-recovery', {
+      name: activeWorkspace.name,
       invalid: recoveryCount,
       staged: stagedCount,
       details: workspaceRecoveryDetails(activeWorkspace.recovery),
