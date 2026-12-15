@@ -52,7 +52,7 @@ STATE_KEY = "trendscout-ai-engine-v1"
 PRIMARY_MODEL_ID = "openai/gpt-oss-20b"
 FALLBACK_MODEL_ID = "@cf/openai/gpt-oss-20b"
 PROMPT_VERSION = "trendscout-semantic-v11-location-evidence"
-RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v15-two-items"
+RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v16-list-contract"
 RECOMMENDATION_SCHEMA_VERSION = "trendscout-product-schema-v2-two-items"
 SCHEMA_VERSION = "trendscout-ai-json-v4-compact-classification"
 POLICY_VERSION = "free-source-transfer-public-data-v1"
@@ -2443,8 +2443,6 @@ class AIService:
             "alone. Do not use protected names, logos, likenesses, or fictional elements in a proposed product. "
             "If the product would depend on a person, brand, franchise, game, media property, or event rights, "
             "return no recommendation. Every recommendation must name a target consumer hypothesis in "
-            "ip_risks must contain at least one concise, product-specific rights or clearance check; "
-            "when no protected element is evident, state that names, logos, and protected designs still need review. "
             "consumer_segment; prefix it with 'Unvalidated research hypothesis:' or include 'potential', "
             "'hypothesis', 'unvalidated', 'to be validated', or 'validate through research'. Never state a buyer "
             "segment as an observed audience. Keep why_this_product focused on the physical product fit supported "
@@ -2462,8 +2460,18 @@ class AIService:
             "establish product demand. Return concise, distinct opportunities only when supported by the "
             "supplied keywords and evidence. Treat each possible material as a candidate option to assess, not a "
             "verified specification. Use research_steps only for open market-validation questions and make each "
-            "item an actual question ending in '?'. Keep each narrative sentence under 120 characters and each list to no more than two "
-            "concise items; include every required field without repeating caveats. "
+            "item an actual question ending in '?'. Keep each narrative sentence under 120 characters. "
+            "Follow these exact field rules: recommendations is an array with zero through one item per eligible input keyword; "
+            "related_keyword_ids and supporting_evidence_ids are non-empty arrays of unique supplied IDs; "
+            "possible_materials, manufacturing_considerations, export_considerations, ip_risks, and research_steps "
+            "each require one or two concise string items; competition_risks and regulatory_risks each allow zero, "
+            "one, or two string items. Each possible_materials item is at most 120 characters; each item in the "
+            "other listed arrays is at most 300 characters. Do not return these required arrays empty or replace "
+            "an unknown fact with invented content; if the opportunity cannot be supported without invention, "
+            "return an empty recommendations array. consumer_segment must independently state a labeled, "
+            "unvalidated target-consumer hypothesis. ip_risks must independently contain a product-specific "
+            "rights or clearance research check. These are separate fields with separate content. Include every "
+            "required field and do not repeat caveats. "
             "For seasonality, only report a pattern if the supplied evidence directly measures and supports it. "
             "If it does not, use exactly 'Seasonality is unknown; assess it through market research.' "
             "Never describe peak, high, rising, or seasonal demand, sales, or buyer interest as a fact. "
@@ -3016,29 +3024,50 @@ class AIService:
             if not self.config.recommendation_model:
                 return self._complete_with_error(job_id, "AI_MODEL_UNAVAILABLE", "MODEL_UNAVAILABLE")
             messages = self._recommendation_messages(model_context, research_constraints)
-            content, usage, _provider_latency_ms, verified = self._call_json(
-                job_id=job_id, task="recommendations", model_id=self.config.recommendation_model,
-                messages=messages, schema=recommendation_schema_for(
-                    keyword_ids={item["keyword_id"] for item in model_context},
-                    evidence_ids=model_evidence_ids,
-                ),
-                output_cap=1_000_000,
+            schema = recommendation_schema_for(
+                keyword_ids={item["keyword_id"] for item in model_context},
+                evidence_ids=model_evidence_ids,
             )
-            model_provider_lineage = self._recommendation_model_lineage(
-                verified, self.provider, include_response=True,
-            )
-            parsed = parse_json(content)
             groups_by_id = {group["id"]: group for group in keyword_groups}
             context_by_group_id = {item["keyword_id"]: item for item in model_context}
             evidence_by_keyword = {item["keyword_id"]: set(item.get("evidence_ids", []))
                                   for item in model_context}
-            from app.taxonomy.registry import resolve
-            output = validate_recommendations(
-                parsed, keyword_ids=set(context_by_group_id), evidence_ids=model_evidence_ids,
-                evidence_by_keyword=evidence_by_keyword,
-                keyword_text_by_id={item["keyword_id"]: item.get("keyword", "")
-                                    for item in model_context},
+            def parse_and_validate(raw):
+                parsed = parse_json(raw)
+                return validate_recommendations(
+                    parsed, keyword_ids=set(context_by_group_id), evidence_ids=model_evidence_ids,
+                    evidence_by_keyword=evidence_by_keyword,
+                    keyword_text_by_id={item["keyword_id"]: item.get("keyword", "")
+                                        for item in model_context},
+                )
+
+            content, usage, _provider_latency_ms, verified = self._call_json(
+                job_id=job_id, task="recommendations", model_id=self.config.recommendation_model,
+                messages=messages, schema=schema, output_cap=1_000_000,
             )
+            try:
+                output = parse_and_validate(content)
+            except InvalidAIOutput as first_error:
+                safe_diagnostics = sanitize_validation_diagnostics(first_error.diagnostics)
+                correction_messages = [*messages, {
+                    "role": "user",
+                    "content": (
+                        "Your previous response failed application validation. Return a fresh complete JSON "
+                        "object that follows the original schema and field instructions. Do not invent missing "
+                        "facts or fill a field with unsupported content; if no supported recommendation can "
+                        "satisfy the contract, return {\"recommendations\": []}. Fix only these content-free "
+                        "validation diagnostics: " + _canonical(safe_diagnostics)
+                    ),
+                }]
+                content, usage, _provider_latency_ms, verified = self._call_json(
+                    job_id=job_id, task="recommendations", model_id=self.config.recommendation_model,
+                    messages=correction_messages, schema=schema, output_cap=1_000_000,
+                )
+                output = parse_and_validate(content)
+            model_provider_lineage = self._recommendation_model_lineage(
+                verified, self.provider, include_response=True,
+            )
+            from app.taxonomy.registry import resolve
             recommendations = []
             for item in output["recommendations"]:
                 related_groups = [groups_by_id[group_id] for group_id in item["related_keyword_ids"]]

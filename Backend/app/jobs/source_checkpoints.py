@@ -45,6 +45,26 @@ class CheckpointMetadataTooLarge(ValueError):
 class CheckpointBlobRejected(ValueError):
     """The bounded source payload store rejected checkpoint records."""
 
+    def __init__(self, reason_code="STORAGE_REJECTED", *, size_bytes=None,
+                 limit_bytes=None, item_count=None):
+        super().__init__("checkpoint record blob rejected")
+        self.reason_code = reason_code if reason_code in {
+            "RECORD_LIST_INVALID", "ITEM_LIMIT", "RETENTION_EXPIRED", "SERIALIZATION_INVALID",
+            "RESOLVED_BYTE_LIMIT", "SINGLE_RECORD_BYTE_LIMIT", "INDEX_CAPACITY",
+            "STORAGE_REJECTED",
+        } else "STORAGE_REJECTED"
+        self.size_bytes = size_bytes if type(size_bytes) is int and size_bytes >= 0 else None
+        self.limit_bytes = limit_bytes if type(limit_bytes) is int and limit_bytes >= 0 else None
+        self.item_count = item_count if type(item_count) is int and item_count >= 0 else None
+        components = ["BIGQUERY_CHECKPOINT", self.reason_code]
+        if self.size_bytes is not None:
+            components.append(str(self.size_bytes))
+        if self.limit_bytes is not None:
+            components.append(str(self.limit_bytes))
+        if self.item_count is not None:
+            components.append(str(self.item_count))
+        self.safe_diagnostic_code = "_".join(components)
+
 
 def _utc(value):
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
@@ -389,8 +409,13 @@ class SourceCheckpointJournal:
                 reference = self.snapshot_blobs.put(
                     item["records"], now=item["now"], retain_until=item["retain_until"],
                 )
-            except ValueError:
-                raise CheckpointBlobRejected("checkpoint record blob rejected") from None
+            except ValueError as exc:
+                raise CheckpointBlobRejected(
+                    getattr(exc, "safe_reason_code", "STORAGE_REJECTED"),
+                    size_bytes=getattr(exc, "size_bytes", None),
+                    limit_bytes=getattr(exc, "limit_bytes", None),
+                    item_count=getattr(exc, "item_count", None),
+                ) from None
             return {**reference, "path": item["record_path"]}
 
         if pending_blob_uploads:

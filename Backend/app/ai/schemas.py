@@ -596,9 +596,12 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                                       expected_constraint=f"utf8_string_{minimum}_to_{maximum}")
         for field, maximum_item_length in item_limits.items():
             values = row[field]
-            if not isinstance(values, list) or len(values) > 2:
-                raise InvalidAIOutput("INVALID_LIST_LENGTH_OR_ITEM", field_path=f"{base_path}.{field}",
-                                      expected_constraint="zero_to_two_items")
+            if not isinstance(values, list):
+                raise InvalidAIOutput("INVALID_LIST_TYPE", field_path=f"{base_path}.{field}",
+                                      expected_constraint="array_of_strings")
+            if len(values) > 2:
+                raise InvalidAIOutput("LIST_TOO_LONG", field_path=f"{base_path}.{field}",
+                                      expected_constraint="at_most_two_items")
             if field in {"possible_materials", "manufacturing_considerations",
                          "export_considerations", "ip_risks", "research_steps"} and not values:
                 raise InvalidAIOutput(
@@ -606,10 +609,15 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                     expected_constraint="one_or_more_researchable_items",
                 )
             for item_index, item in enumerate(values):
+                item_path = f"{base_path}.{field}[{item_index}]"
+                if not isinstance(item, str):
+                    raise InvalidAIOutput(
+                        "INVALID_LIST_ITEM_TYPE", field_path=item_path,
+                        expected_constraint="utf8_string_item",
+                    )
                 if not _bounded_text(item, maximum_item_length, minimum=1):
                     raise InvalidAIOutput(
-                        "INVALID_LIST_LENGTH_OR_ITEM",
-                        field_path=f"{base_path}.{field}[{item_index}]",
+                        "INVALID_LIST_ITEM_LENGTH_OR_ENCODING", field_path=item_path,
                         expected_constraint=f"utf8_string_1_to_{maximum_item_length}",
                     )
         related, refs = row["related_keyword_ids"], row["supporting_evidence_ids"]
@@ -711,18 +719,6 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                     raise InvalidAIOutput(
                         claim_reason, field_path=f"{base_path}.{field}[{item_index}]",
                         expected_constraint="no_unverified_numeric_or_commercial_claim",
-                    )
-                if field == "research_steps" and not item.rstrip().endswith("?"):
-                    raise InvalidAIOutput(
-                        "INVALID_MARKET_VALIDATION_QUESTION",
-                        field_path=f"{base_path}.{field}[{item_index}]",
-                        expected_constraint="market_validation_question_ends_with_question_mark",
-                    )
-                if field == "research_steps" and not item.rstrip().endswith("?"):
-                    raise InvalidAIOutput(
-                        "INVALID_MARKET_VALIDATION_QUESTION",
-                        field_path=f"{base_path}.{field}[{item_index}]",
-                        expected_constraint="market_validation_question_ends_with_question_mark",
                     )
                 if field == "research_steps" and not item.rstrip().endswith("?"):
                     raise InvalidAIOutput(

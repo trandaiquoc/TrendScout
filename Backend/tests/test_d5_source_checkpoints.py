@@ -14,6 +14,8 @@ from test_d5_public_admission import policy as admission_policy
 from app.jobs.public_admission import AdmissionDenied, PublicAdmission
 from app.jobs.source_checkpoints import CheckpointGrant, SourceCheckpointJournal
 from app.sources.catalog import BING_SOURCE_ID, GOOGLE_SOURCE_ID
+from app.storage.file_atomic_state import FileAtomicStateStore
+from app.storage.file_snapshot_blobs import FileSnapshotBlobs
 from app.storage.firestore_atomic_state import CommitOutcomeUnknown
 
 
@@ -216,6 +218,30 @@ class SourceCheckpointTests(unittest.TestCase):
             restored["snapshot"]["progress"]["google_bulk_receipt"]
             ["bigquery"]["snapshot"]["rows"], rows,
         )
+
+    def test_large_bigquery_rows_checkpoint_round_trips_through_chunk_manifest(self):
+        blobs = FileSnapshotBlobs(FileAtomicStateStore(Path(self.directory.name) / "snapshot-state"))
+        journal = SourceCheckpointJournal(self.admission, snapshot_blobs=blobs)
+        rows = [{"week": f"2026-{index % 52 + 1:02d}", "payload": "x" * 10_000}
+                for index in range(500)]
+        snapshot = {
+            "schema": 1, "source_id": GOOGLE_SOURCE_ID, "data_mode": "SYNTHETIC",
+            "plan_fingerprint": self.admission.policy.plan_fingerprint,
+            "phase": "RUNNING", "progress": {"google_bulk_receipt": {
+                "bigquery": {"snapshot": {"rows": rows}},
+            }},
+        }
+
+        self.assertEqual(journal.save(
+            self.job, self.owner, self.fence, source_id=GOOGLE_SOURCE_ID,
+            grant=grant(), now=NOW, expected_revision=0, snapshot=snapshot,
+        ), 1)
+        restored = journal.load(
+            self.job, self.owner, self.fence, source_id=GOOGLE_SOURCE_ID,
+            grant=grant(), now=NOW,
+        )
+        self.assertEqual(restored["snapshot"]["progress"]["google_bulk_receipt"]
+                         ["bigquery"]["snapshot"]["rows"], rows)
 
     def test_unknown_checkpoint_commit_is_reconciled_without_losing_receipt(self):
         underlying = self.admission.store

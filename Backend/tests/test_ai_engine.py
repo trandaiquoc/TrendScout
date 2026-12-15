@@ -389,7 +389,9 @@ class OutputContractTests(unittest.TestCase):
         self.assertIn("A commerce event may support one adjacent tangible good only when its",
                       prompt[0]["content"])
         self.assertIn("Every recommendation must name a target consumer hypothesis", prompt[0]["content"])
-        self.assertIn("ip_risks must contain at least one concise", prompt[0]["content"])
+        self.assertIn("consumer_segment; prefix it", prompt[0]["content"])
+        self.assertIn("ip_risks must independently contain", prompt[0]["content"])
+        self.assertIn("each require one or two concise string items", prompt[0]["content"])
         self.assertIn("a distinct commercial_opportunity_hypothesis", prompt[0]["content"])
         self.assertIn("make each item an actual question ending in '?'", prompt[0]["content"])
         self.assertIn(
@@ -644,6 +646,68 @@ class OutputContractTests(unittest.TestCase):
         self.assertEqual(caught.exception.diagnostics["reason_code"], "PRODUCT_ECHOES_KEYWORD")
         self.assertEqual(caught.exception.diagnostics["field_path"],
                          "recommendations[0].product_name")
+
+    def test_all_recommendation_list_fields_report_type_count_and_item_length(self):
+        for field in ("possible_materials", "manufacturing_considerations", "export_considerations",
+                      "competition_risks", "ip_risks", "regulatory_risks", "research_steps"):
+            candidate = self.recommendation()
+            candidate["recommendations"][0][field] = "not-an-array"
+            with self.subTest(field=field), self.assertRaises(InvalidAIOutput) as wrong_type:
+                validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                         evidence_ids={"evidence-1"})
+            self.assertEqual(wrong_type.exception.diagnostics["reason_code"], "INVALID_LIST_TYPE")
+            candidate["recommendations"][0][field] = ["x"] * 3
+            with self.subTest(field=field), self.assertRaises(InvalidAIOutput) as too_many:
+                validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                         evidence_ids={"evidence-1"})
+            self.assertEqual(too_many.exception.diagnostics["reason_code"], "LIST_TOO_LONG")
+        candidate = self.recommendation()
+        candidate["recommendations"][0]["possible_materials"] = ["x" * 121]
+        with self.assertRaises(InvalidAIOutput) as overlong:
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
+        self.assertEqual(overlong.exception.diagnostics["reason_code"],
+                         "INVALID_LIST_ITEM_LENGTH_OR_ENCODING")
+        self.assertEqual(overlong.exception.diagnostics["field_path"],
+                         "recommendations[0].possible_materials[0]")
+        candidate["recommendations"][0]["possible_materials"] = [None]
+        with self.assertRaises(InvalidAIOutput) as invalid_item_type:
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
+        self.assertEqual(invalid_item_type.exception.diagnostics["reason_code"],
+                         "INVALID_LIST_ITEM_TYPE")
+
+    def test_recommendation_application_validation_uses_one_bounded_correction(self):
+        def invalid_materials(messages):
+            output = json.loads(recommendation_response(messages))
+            output["recommendations"][0]["possible_materials"] = ["cotton", "linen", "wool"]
+            return json.dumps(output)
+
+        provider = FakeProvider([invalid_materials, recommendation_response])
+        provider.data_profile = PUBLIC_DATA
+        service = AIService(MemoryAtomicState(), config=public_data_config(), provider=provider,
+                            utcnow=lambda: NOW)
+        result = service.recommend(FakeCollectionStore(), ["keyword-1"],
+                                   idempotency_key="recommend-correction-bounded")
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(len(provider.calls), 2)
+        self.assertIn("LIST_TOO_LONG", provider.calls[1]["messages"][-1]["content"])
+
+    def test_recommendation_stops_after_one_invalid_correction(self):
+        def invalid_materials(messages):
+            output = json.loads(recommendation_response(messages))
+            output["recommendations"][0]["possible_materials"] = ["cotton", "linen", "wool"]
+            return json.dumps(output)
+
+        provider = FakeProvider([invalid_materials, invalid_materials])
+        provider.data_profile = PUBLIC_DATA
+        service = AIService(MemoryAtomicState(), config=public_data_config(), provider=provider,
+                            utcnow=lambda: NOW)
+        result = service.recommend(FakeCollectionStore(), ["keyword-1"],
+                                   idempotency_key="recommend-correction-stops")
+        self.assertEqual(result["status"], "INVALID_OUTPUT")
+        self.assertEqual(result["error_code"], "AI_INVALID_OUTPUT")
+        self.assertEqual(len(provider.calls), 2)
 
     def test_recommendation_name_must_be_a_concrete_physical_good(self):
         for product_name in (

@@ -18,10 +18,25 @@ from app.storage.local_file_security import (
 )
 
 _MAX_BLOB_BYTES = 3_500_000
+_CHUNK_TARGET_BYTES = 1_500_000
+_MAX_RESOLVED_BYTES = 30_000_000
+_MAX_RESOLVED_ITEMS = 100_000
 _MAX_COMPRESSED_BYTES = _MAX_BLOB_BYTES + 64 * 1024
 _MAX_STORED_BYTES = 128 * 1024 * 1024
 _MAX_BLOBS = 256
 _INDEX_KEY = "source-snapshot-index"
+
+
+class SnapshotBlobError(ValueError):
+    """A rejected snapshot with a bounded, content-free diagnostic."""
+
+    def __init__(self, reason_code, message, *, size_bytes=None, limit_bytes=None,
+                 item_count=None):
+        super().__init__(message)
+        self.safe_reason_code = reason_code
+        self.size_bytes = size_bytes
+        self.limit_bytes = limit_bytes
+        self.item_count = item_count
 
 
 def _utc(value):
@@ -43,15 +58,63 @@ class FileSnapshotBlobs:
 
     def put(self, records, *, now, retain_until):
         now, retain_until = _utc(now), _utc(retain_until)
-        if not isinstance(records, list) or len(records) > 5000 or retain_until <= now:
-            raise ValueError("bounded records and a future retention deadline are required")
+        if not isinstance(records, list):
+            raise SnapshotBlobError("RECORD_LIST_INVALID", "bounded records are required")
+        if len(records) > _MAX_RESOLVED_ITEMS:
+            raise SnapshotBlobError("ITEM_LIMIT", "resolved snapshot item count exceeds its bounded budget",
+                                    item_count=len(records), limit_bytes=_MAX_RESOLVED_ITEMS)
+        if retain_until <= now:
+            raise SnapshotBlobError("RETENTION_EXPIRED", "a future retention deadline is required")
         try:
             raw = json.dumps(records, ensure_ascii=False, allow_nan=False,
                              separators=(",", ":")).encode("utf-8")
         except (TypeError, ValueError, UnicodeError):
-            raise ValueError("snapshot records must be finite UTF-8 JSON") from None
-        if len(raw) > _MAX_BLOB_BYTES:
-            raise ValueError("snapshot record blob exceeds its bounded storage budget")
+            raise SnapshotBlobError("SERIALIZATION_INVALID",
+                                    "snapshot records must be finite UTF-8 JSON") from None
+        if len(raw) > _MAX_RESOLVED_BYTES:
+            raise SnapshotBlobError("RESOLVED_BYTE_LIMIT",
+                                    "resolved snapshot records exceed their bounded storage budget",
+                                    size_bytes=len(raw), limit_bytes=_MAX_RESOLVED_BYTES,
+                                    item_count=len(records))
+        if len(raw) <= _MAX_BLOB_BYTES and len(records) <= 5000:
+            return self._put_single(records, raw, now=now, retain_until=retain_until)
+
+        chunks, current, current_bytes = [], [], 2
+        for record in records:
+            encoded = json.dumps(record, ensure_ascii=False, allow_nan=False,
+                                 separators=(",", ":")).encode("utf-8")
+            addition = len(encoded) + (1 if current else 0)
+            if current and (current_bytes + addition > _CHUNK_TARGET_BYTES or len(current) >= 5000):
+                chunks.append(current)
+                current, current_bytes = [], 2
+                addition = len(encoded)
+            if len(encoded) + 2 > _MAX_BLOB_BYTES:
+                raise SnapshotBlobError("SINGLE_RECORD_BYTE_LIMIT",
+                                        "single snapshot record exceeds the bounded blob size",
+                                        size_bytes=len(encoded), limit_bytes=_MAX_BLOB_BYTES,
+                                        item_count=1)
+            current.append(record)
+            current_bytes += addition
+        if current:
+            chunks.append(current)
+        chunk_refs = [self._put_single(
+            chunk, json.dumps(chunk, ensure_ascii=False, allow_nan=False,
+                              separators=(",", ":")).encode("utf-8"),
+            now=now, retain_until=retain_until,
+        ) for chunk in chunks]
+        manifest = {"version": 1, "raw_bytes": len(raw), "item_count": len(records),
+                    "chunk_refs": chunk_refs}
+        manifest_bytes = json.dumps(manifest, sort_keys=True, ensure_ascii=False,
+                                    allow_nan=False, separators=(",", ":")).encode("utf-8")
+        reference = {"digest": hashlib.sha256(manifest_bytes).hexdigest(), **manifest}
+        # Verify each durable chunk and the full manifest before exposing its reference.
+        if self.get(reference, now=now) != records:
+            raise ValueError("chunked snapshot readback did not match its input")
+        return reference
+
+    def _put_single(self, records, raw, *, now, retain_until):
+        if len(raw) > _MAX_BLOB_BYTES or len(records) > 5000:
+            raise ValueError("snapshot chunk exceeds its bounded storage budget")
         digest = hashlib.sha256(raw).hexdigest()
         compressed = zlib.compress(raw, level=3)
         path = self.directory / f"{digest}.blob"
@@ -93,7 +156,10 @@ class FileSnapshotBlobs:
                     if isinstance(value, dict)
                 )
                 if count >= _MAX_BLOBS or stored_bytes + len(compressed) > _MAX_STORED_BYTES:
-                    raise ValueError("snapshot blob staging capacity is full")
+                    raise SnapshotBlobError("INDEX_CAPACITY",
+                                            "snapshot blob staging capacity is full",
+                                            size_bytes=stored_bytes + len(compressed),
+                                            limit_bytes=_MAX_STORED_BYTES, item_count=count + 1)
                 expiry = retain_until
             entries[digest] = {
                 "raw_bytes": len(raw), "item_count": len(records),
@@ -160,6 +226,30 @@ class FileSnapshotBlobs:
 
     def get(self, reference, *, now):
         now = _utc(now)
+        if isinstance(reference, dict) and reference.get("version") == 1:
+            chunks = reference.get("chunk_refs")
+            raw_bytes, item_count = reference.get("raw_bytes"), reference.get("item_count")
+            manifest = {"version": 1, "raw_bytes": raw_bytes, "item_count": item_count,
+                        "chunk_refs": chunks}
+            encoded_manifest = json.dumps(manifest, sort_keys=True, ensure_ascii=False,
+                                          allow_nan=False, separators=(",", ":")).encode("utf-8")
+            if (not isinstance(chunks, list) or not chunks or len(chunks) > _MAX_BLOBS
+                    or type(raw_bytes) is not int or not 0 <= raw_bytes <= _MAX_RESOLVED_BYTES
+                    or type(item_count) is not int or not 0 <= item_count <= _MAX_RESOLVED_ITEMS
+                    or hashlib.sha256(encoded_manifest).hexdigest() != reference.get("digest")):
+                raise ValueError("invalid chunked snapshot manifest")
+            records = []
+            for chunk_ref in chunks:
+                if not isinstance(chunk_ref, dict) or "chunk_refs" in chunk_ref:
+                    raise ValueError("invalid snapshot chunk reference")
+                records.extend(self.get(chunk_ref, now=now))
+                if len(records) > _MAX_RESOLVED_ITEMS:
+                    raise ValueError("resolved snapshot item count exceeds its bounded budget")
+            raw = json.dumps(records, ensure_ascii=False, allow_nan=False,
+                             separators=(",", ":")).encode("utf-8")
+            if len(records) != item_count or len(raw) != raw_bytes or len(raw) > _MAX_RESOLVED_BYTES:
+                raise ValueError("chunked snapshot manifest readback failed integrity checks")
+            return records
         digest = _digest(reference.get("digest")) if isinstance(reference, dict) else None
         if (digest is None or type(reference.get("raw_bytes")) is not int
                 or not 0 <= reference["raw_bytes"] <= _MAX_BLOB_BYTES
@@ -315,6 +405,11 @@ def _collect_references(value, output):
         digest = _digest(reference.get("digest")) if isinstance(reference, dict) else None
         if digest:
             output.add(digest)
+        if isinstance(reference, dict):
+            for chunk in reference.get("chunk_refs", []):
+                chunk_digest = _digest(chunk.get("digest")) if isinstance(chunk, dict) else None
+                if chunk_digest:
+                    output.add(chunk_digest)
         for child in value.values():
             _collect_references(child, output)
     elif isinstance(value, list):
