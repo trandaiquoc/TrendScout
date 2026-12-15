@@ -8,6 +8,7 @@ Legacy persistence services are not composed.
 
 import logging
 import os
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from app.api.fetches import validate_public_request_origin
 from app.api.local_workspace_fetch import router as local_workspace_fetch_router
 from app.api.local_workspace_storage import router as local_workspace_storage_router
 from app.api.stateless import router as stateless_router
+from app.local_environment import LocalEnvironmentError, load_local_environment
 from app.settings import Settings
 from app.sources.catalog import (
     GOOGLE_SOURCE_ID,
@@ -29,6 +31,36 @@ from app.sources.catalog import (
 PUBLIC_DIRECTORY = Path(__file__).resolve().parents[2] / "Frontend" / "public"
 INDEX_FILE = PUBLIC_DIRECTORY / "index.html"
 _logger = logging.getLogger(__name__)
+
+
+def _load_local_workspace_environment(*, env_file: Path | None = None,
+                                       allow_test_runtime: bool = False) -> tuple[str, ...]:
+    """Load the repository-local dotenv before creating the local runtime.
+
+    Existing process variables (including empty ones) retain precedence. Tests
+    avoid importing owner credentials into their process; the loader itself is
+    covered independently by `test_local_environment.py`.
+    """
+    is_uvicorn_entrypoint = "app.local_workspace_main:app" in sys.argv
+    if os.environ.get("VERCEL") or (
+            not allow_test_runtime and (not is_uvicorn_entrypoint or "pytest" in sys.modules
+                                        or os.environ.get("TREND_SCOUT_ENVIRONMENT", "").casefold() == "test")):
+        return ()
+    repository_root = Path(__file__).resolve().parents[2]
+    path = env_file or repository_root / ".env"
+    try:
+        return load_local_environment(path)
+    except LocalEnvironmentError:
+        raise RuntimeError("Local workspace environment is unavailable or invalid") from None
+
+
+def _local_workspace_settings() -> Settings:
+    """Build settings without inheriting the legacy database runtime switch."""
+    environment = os.environ.copy()
+    # This entrypoint owns browser-folder records and file-backed AI state. A
+    # legacy PostgreSQL opt-in in the shared .env must not select a DB runtime.
+    environment["TREND_SCOUT_POSTGRES_RUNTIME_ENABLED"] = "false"
+    return Settings.from_environment(environment)
 
 
 def _provider_state_directory() -> Path:
@@ -110,6 +142,8 @@ def create_local_workspace_app(*, settings: Settings | None = None,
                                enable_live_fetch: bool | None = None,
                                ai_state_directory=None, ai_config=None, ai_provider=None) -> FastAPI:
     """Build the local workspace app without database clients or stores."""
+    if settings is None:
+        _load_local_workspace_environment()
     if enable_live_fetch is not None and type(enable_live_fetch) is not bool:
         raise ValueError("live Fetch opt-in must be boolean")
     application = FastAPI(
@@ -130,7 +164,7 @@ def create_local_workspace_app(*, settings: Settings | None = None,
             response.headers["Cache-Control"] = "no-cache"
         return response
 
-    application.state.settings = settings or Settings.from_environment()
+    application.state.settings = settings or _local_workspace_settings()
     application.state.enable_live_fetch = (
         settings is None if enable_live_fetch is None else enable_live_fetch
     )

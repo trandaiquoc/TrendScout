@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app import local_workspace_main
 from app.local_workspace_main import create_local_workspace_app
 from app.settings import Settings
 
@@ -22,6 +23,25 @@ def _observations(values, latest=date(2026, 11, 29)):
         "geography": "DMA-1",
         "value": value,
     } for index, value in enumerate(values)]
+
+
+def test_default_local_workspace_loads_environment_before_settings(monkeypatch):
+    events = []
+
+    class SettingsBoundary:
+        @staticmethod
+        def from_environment(environment):
+            assert events == ["load-env"]
+            assert environment["TREND_SCOUT_POSTGRES_RUNTIME_ENABLED"] == "false"
+            return Settings.from_environment({})
+
+    monkeypatch.setattr(local_workspace_main, "_load_local_workspace_environment",
+                        lambda: events.append("load-env"))
+    monkeypatch.setattr(local_workspace_main, "Settings", SettingsBoundary)
+
+    local_workspace_main.create_local_workspace_app()
+
+    assert events == ["load-env"]
 
 
 def test_local_workspace_runtime_imports_without_database_clients():
