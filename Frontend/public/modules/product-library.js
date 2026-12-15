@@ -145,6 +145,8 @@ export function initializeProductLibrary() {
       count: new Intl.NumberFormat(getLocale()).format(references.length),
     })));
     const list = create('div', '', 'product-reference-items');
+    list.append(create('p', label('product-library.reference.notice',
+      'User-entered marketplace references; not independently verified.'), 'product-idea-meta'));
     const errorStatus = create('p', '', 'product-idea-meta'); errorStatus.setAttribute('role', 'status');
     references.forEach((reference) => {
       const form = create('form', '', 'product-reference-form');
@@ -194,7 +196,9 @@ export function initializeProductLibrary() {
       form.append(save, remove); list.append(form);
     });
     const add = create('form', '', 'product-reference-form product-reference-add');
-    add.append(create('h4', label('product-library.reference.add', 'Add a checked listing')));
+    add.append(create('h4', label('product-library.reference.heading', 'Add a marketplace reference')));
+    add.append(create('p', label('product-library.reference.notice',
+      'User-entered marketplace references; not independently verified.'), 'product-idea-meta'));
     const fields = {};
     const addField = (key, type, required = false) => {
       const wrapper = create('label'); wrapper.append(create('span', label(`product-library.reference.${key}`)));
