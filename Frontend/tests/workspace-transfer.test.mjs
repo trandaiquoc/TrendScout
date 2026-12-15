@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { commitWorkspaceRecords, createWorkspace, queryWorkspaceRecords } from '../public/modules/workspace-storage.js';
 import { exportWorkspaceRecords, importWorkspaceRecords, parseWorkspaceImport } from '../public/modules/workspace-transfer.js';
+import { en } from '../public/modules/i18n/en.js';
+import { vi } from '../public/modules/i18n/vi.js';
 
 class MemoryFile {
   constructor() { this.kind = 'file'; this.value = ''; }
@@ -34,6 +37,18 @@ const lockManager = { request: (_name, _options, callback) => callback() };
 const options = { cryptoImpl, lockManager };
 const makeFile = (name, text) => ({ name, size: new TextEncoder().encode(text).byteLength, arrayBuffer: async () => new TextEncoder().encode(text).buffer });
 const makeBinaryFile = (name, bytes) => ({ name, size: bytes.byteLength, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+
+test('transfer validation errors have specific Vietnamese and English UI messages', async () => {
+  const source = await readFile(new URL('../public/modules/workspace-transfer.js', import.meta.url), 'utf8');
+  const codes = [...source.matchAll(/new WorkspaceError\('([A-Z0-9_]+)'/g)].map((match) => match[1]);
+  for (const code of [...new Set([...codes, 'RECORD_TOO_LARGE', 'CREDENTIAL_FIELD_FORBIDDEN'])]) {
+    const key = `workspace.error.${code}`;
+    assert.ok(vi[key], `Missing Vietnamese message for ${code}`);
+    assert.ok(en[key], `Missing English message for ${code}`);
+  }
+  assert.match(vi['workspace.error.IMPORT_ZIP_FILE_CHECKSUM_MISMATCH'], /SHA-256/);
+  assert.match(en['workspace.error.IMPORT_ZIP_FILE_CHECKSUM_MISMATCH'], /SHA-256/);
+});
 
 test('JSONL export and import are exact and repeat imports do not duplicate records', async () => {
   const source = new MemoryDirectory();
