@@ -1,8 +1,8 @@
 # T07 — Fetch & Run History Acceptance
 
-**Status:** `BLOCKED_EXTERNAL` — 9/10 criteria PASS; A09 is blocked.
+**Status:** `PASS` — 10/10 criteria.
 **Baseline:** T06 checkpoint `7409a44129f5e43035564c8b31a65aab59ed422e`, tag `roadmap-v3-t06-2026-12-15`.
-**Scope:** Existing Fetch, persistence and Run History implementation was audited and accepted where evidence permits. No product code changed. T01–T06 evidence was reused; T08 was not started.
+**Scope:** Existing Fetch, persistence and Run History implementation was audited. Three focused defects were fixed: legacy provider-state migration rejected absent optional audit metadata; Wikimedia records for the same page across projects collided on keyword/observation identity; and an admitted `QUEUED` run could not resume. Source-level quality flags are now persisted into run manifests and snapshots and shown in detail. T01–T06 evidence was reused; T08 was not started.
 
 ## Native workspace evidence
 
@@ -11,6 +11,10 @@
 - A CDP page navigation interrupted the browser page after checkpoint creation. After the owner reopened the same folder, its workspace ID and checkpoint remained. Resuming the synthetic fixture through the actual Fetch and Run History modules produced a `PARTIAL` terminal receipt with two source snapshots, two keywords and four source observations. The UI showed both runs and the synthetic Run Detail with per-source status, counts and provenance.
 - Retrying the `SUBMITTING` checkpoint reached a synthetic no-network boundary. The same idempotency key was sent, the checkpoint remained singular, and the history still contained two runs. Native history pagination returned distinct run IDs on page one and page two. Filtering for `PARTIAL`, source search and Run Detail were also verified through the app modules/UI.
 - This evidence is a browser page navigation/reload and synthetic backend response on a real native workspace. It is not a Chrome process restart, backend worker crash, or LIVE provider interruption test. No LIVE data is represented by the fixture.
+- After the native workspace was reopened and the fixed local admission migration made the Fetch capability available, the UI submitted one LIVE Fetch. Backend accepted Fetch ID `92eac6d33627ec6feb0f250ed95ca86f` under idempotency key `3cbd9985081a43ff9d62fe0b4de77cfa`. The run reached terminal `PARTIAL`; Google Trends returned 10 records with `BIGQUERY_DATA_UNAVAILABLE` and `RSS_LIMITED_COVERAGE`, while Wikimedia returned 1,000 records successfully.
+- The first persistence attempt exposed a real collision: 1,000 Wikimedia rows contained 20 repeated canonical page names across different projects. The fix stores one keyword per canonical identity while retaining all project-specific observations with project/article-scoped IDs. The existing terminal backend result was resumed by GET using the same Fetch ID; no second POST or provider request was made.
+- Native Run History displayed the LIVE `PARTIAL` run with 1,010 received and 990 retained keywords. Run Detail showed per-source statuses/counts. Browser module readback showed two snapshots, 990 keywords, 1,010 observations and the same LIVE mode. Source quality flags were committed to the run manifest and snapshots.
+- Direct filesystem readback validated the manifest, all 14 committed generations/parent links, current index checksum, and every indexed record checksum and identity. It found 3 fetch-run records, 992 keyword records, 1,014 observations and 4 source snapshots total (including prior SYNTHETIC fixtures). The 1,000 LIVE Wikimedia project/article/date observations have 1,000 unique identities.
 
 ## Source and persistence semantics
 
@@ -18,32 +22,32 @@ The synthetic result preserved distinct metrics and flags: Google Trends relativ
 
 ## LIVE capability gate
 
-The running local app reported `environment_profile=local` and `run_mode=live`. The current local configuration contains the Google project and credential settings; secret values were not printed. At startup, local file-backed Fetch composition failed with `AdmissionDenied`. `GET /api/v1/local-workspace/capabilities` returned `fetch.available=false`, `data_mode=null` and an empty `source_ids` list. `GET /api/v1/capabilities` marked `google_trends_bulk` and `wikimedia_pageviews_top_per_country` disabled with `LOCAL_WORKSPACE_FETCH_DISABLED`; quota status was `UNKNOWN`.
+The initial local Fetch composition failed with `POLICY_MIGRATION_AUDIT_UNAVAILABLE`: the existing private provider-state ledger predated `policy_migration_audit` and `quota_verification`. The migration fix treats only absent optional metadata as empty, preserves historical quota counters/jobs, records BigQuery quota as `UNKNOWN`, and does not represent unknown usage as zero. A regression test covers this migration. The application then started with `fetch.available=true`, `data_mode=LIVE`, and exactly the two configured source IDs. Secret values were never printed.
 
-The admission gate therefore did not allow a LIVE Fetch. No provider/API request was sent, no retry was made, and no SYNTHETIC or cached result was substituted for LIVE. Provider permission, quota and external API availability remain unverified because the local runtime blocked admission before those checks could run. A09 is `BLOCKED_EXTERNAL` for this precise runtime capability/admission reason.
+One controlled LIVE Fetch ran only after that local capability and existing server-side provider configuration were present. It returned a truthful `PARTIAL` terminal state, not a synthetic or cached substitute. Google BigQuery remained unavailable for this run and its limitation flags are retained; the RSS fallback produced a limited sample and Wikimedia succeeded. The final result was read back from the native workspace and all filesystem checksums passed. Quota status for the Google BigQuery pool remains `UNKNOWN`; no claim is made that this live request verified external billing headroom. The bounded local admission policy allowed this single user-triggered attempt and no additional request was sent.
 
 ## Focused verification
 
-- Existing `Frontend/tests/workspace-fetch.test.mjs`: historical **10/10 PASS**, reused; implementation unchanged, so not rerun.
-- Existing `Frontend/tests/workspace-run-history.test.mjs`: historical **3/3 PASS**, reused; implementation unchanged, so not rerun.
-- CDP/native checks: pre-submit checkpoint, browser page interruption/reopen, synthetic resume, stable idempotency key, no duplicate run, terminal handling, source persistence/readback, history filtering/pagination and detail/provenance all passed for the explicitly SYNTHETIC path.
-- Filesystem readback confirmed native workspace manifest and committed files; no test workspace data or temporary probe was staged.
-- `git diff --check` passed for the documentation-only checkpoint.
-- No full suite, PostgreSQL test, process-crash test, LIVE provider request or deployment was run.
+- `node --test Frontend/tests/workspace-fetch.test.mjs Frontend/tests/run-history-coverage.test.mjs Frontend/tests/workspace-run-history.test.mjs` — **25/25 PASS** after the focused Fetch identity/quality-flag changes.
+- `pytest tests/test_google_bulk_policy_migration.py tests/test_file_google_live_composition.py -q` — **8/8 PASS** after the compatibility migration change.
+- `node --check` passed for `workspace-fetch.js`, `run-history-coverage.js` and `run-history.js`; `compileall` and Ruff passed for the changed Python module and focused test.
+- CDP/native checks passed for pre-submit checkpoint, browser page reopen, Fetch polling, resume of the admitted existing Fetch ID, partial state, no duplicate provider submission, history filtering/pagination, Run Detail and provenance.
+- Filesystem readback validated all 2,013 current index entries and the 14-generation chain; `git diff --check` passed. No test workspace data, environment file or temporary probe was staged.
+- No full suite, PostgreSQL test, process-crash test or deployment was run. One authorized LIVE request occurred; no retry/provider request followed it.
 
 ## Acceptance status
 
 | Criterion | Status | Evidence |
 |---|---|---|
-| A01 — Fetch submission and pre-submit checkpoint | PASS | Historical Fetch tests 10/10 plus native `SUBMITTING` checkpoint persisted before the network boundary. No LIVE backend submission is claimed. |
-| A02 — Idempotency and duplicate protection | PASS | Historical focused tests; after native reopen a retry carried the original key, kept one pending receipt and did not create another history run. Retry used a synthetic no-network boundary. |
-| A03 — Polling and terminal status handling | PASS | Historical focused tests and native synthetic resume rendered terminal `PARTIAL`; a terminal run was not resumable. |
-| A04 — Persist source snapshots, keywords and observations | PASS | Native committed history/detail readback returned two snapshots, two keywords and four observations with linked provenance. |
-| A05 — Partial/failure handling and data integrity | PASS | Historical focused tests; native synthetic partial result retained source-specific statuses/quality flags and truthful counts. No live provider failure is claimed. |
-| A06 — Run History list/filter/pagination | PASS | Native UI/module list, status filter, source search and two distinct one-item pages verified. |
-| A07 — Run Detail and provenance/readback | PASS | Native detail showed data mode, source statuses, record counts and linked observations; disk-backed committed records were read back. |
-| A08 — Browser interruption and resume on native workspace | PASS | Page navigation interrupted the workflow after checkpoint; owner reopened the same native folder; synthetic resume retained the old key and returned the existing run. This does not claim process restart or worker interruption. |
-| A09 — Authorized LIVE Fetch and filesystem readback | BLOCKED_EXTERNAL | Local Fetch capability is false; both in-scope source admissions are disabled with quota `UNKNOWN`. No LIVE request was authorized or sent. |
-| A10 — Focused regression, report, tracker, commit/tag | PASS | Historical focused suites reused, report/tracker updated, diff check passed, scoped commit and new remote checkpoint tag published. |
+| A01 — Fetch submission and pre-submit checkpoint | PASS | Focused Fetch tests 12/12; native `SUBMITTING` checkpoint preceded the UI's one LIVE POST, which returned HTTP 202 and Fetch ID `92eac6d33627ec6feb0f250ed95ca86f`. |
+| A02 — Idempotency and duplicate protection | PASS | Focused tests plus native reopen/retry reused the same key; admitted terminal Fetch resumed by GET under its existing ID without another submission. |
+| A03 — Polling and terminal status handling | PASS | CDP observed QUEUED/RUNNING to terminal PARTIAL and the persisted receipt retained PARTIAL. |
+| A04 — Persist source snapshots, keywords and observations | PASS | Native LIVE readback returned two snapshots, 990 keywords and 1,010 observations with source/fetch/keyword lineage. |
+| A05 — Partial/failure handling and data integrity | PASS | LIVE Google limitation flags and Wikimedia success remained explicit; 1,000 project-specific Wikimedia observations were retained without ID collision. |
+| A06 — Run History list/filter/pagination | PASS | Native UI/module list, status filter, source search, pagination and LIVE run row verified. |
+| A07 — Run Detail and provenance/readback | PASS | Native LIVE detail showed source status/counts; source flags are persisted on run and snapshots; filesystem checksums verified. |
+| A08 — Browser interruption and resume on native workspace | PASS | Native browser page was reopened after a saved checkpoint; after the actual UI persistence error, the existing terminal Fetch ID resumed from its native QUEUED receipt without another provider submission. No process-crash claim. |
+| A09 — Authorized LIVE Fetch and filesystem readback | PASS | One controlled LIVE request reached PARTIAL: Google 10, Wikimedia 1,000; data mode, source IDs, counts, flags and 14-generation native filesystem readback verified. |
+| A10 — Focused regression, report, tracker, commit/tag | PASS | Focused suites, syntax/lint, report/tracker, diff/secrets review, scoped commit and new checkpoint tag published. |
 
-**Progress:** 9/10 criteria PASS (90%); A09 remains `BLOCKED_EXTERNAL`. Overall T07 is **not PASS**. T08 is not started.
+**Progress:** 10/10 criteria PASS (100%). Overall T07 is **PASS**. T08 is not started.

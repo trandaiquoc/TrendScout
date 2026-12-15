@@ -55,6 +55,9 @@ export function extractRunSourceCoverage(item) {
     const sourceCoverage = {
       sourceId,
       status: typeof source?.status === 'string' ? source.status : 'UNKNOWN',
+      ...(Array.isArray(source?.quality_flags)
+        && source.quality_flags.some(value => typeof value === 'string')
+        ? { qualityFlags: source.quality_flags.filter(value => typeof value === 'string') } : {}),
       providerReturnedRecords: firstCount(
         coverage.provider_returned_records,
         coverage.item_count,

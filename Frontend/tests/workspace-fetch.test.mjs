@@ -39,6 +39,7 @@ function syntheticFetchResult() {
     sources: [
       {
         source_id: 'google_trends_bulk', status: 'SUCCESS', data_mode: 'SYNTHETIC',
+        quality_flags: ['RSS_LIMITED_COVERAGE'],
         record_count: 1, provider_request_count: 1,
         coverage: { providers: { google_trends_rss: { status: 'SUCCESS' } } },
         records: [{
@@ -81,6 +82,7 @@ test('workspace Fetch persists separate Google Trends and Wikimedia evidence fro
   assert.equal(runs.items[0].status, 'PARTIAL');
   assert.equal(runs.items[0].received_record_count, 2);
   assert.equal(runs.items[0].retained_keyword_count, 2);
+  assert.deepEqual(runs.items[0].quality_flags, ['RSS_LIMITED_COVERAGE']);
   assert.deepEqual(runs.items[0].sources, [
     'google_trends_bulk', 'wikimedia_pageviews_top_per_country',
   ]);
@@ -98,6 +100,9 @@ test('workspace Fetch persists separate Google Trends and Wikimedia evidence fro
     'google_trends_bulk', 'wikimedia_pageviews_top_per_country',
   ]);
   assert.equal(detail.source_observations.length, observations.length);
+  assert.deepEqual(detail.source_manifest[0].quality_flags, ['RSS_LIMITED_COVERAGE']);
+  assert.deepEqual(detail.source_snapshots.find(item => item.source_id === 'google_trends_bulk').quality_flags,
+    ['RSS_LIMITED_COVERAGE']);
 });
 
 test('invalid and missing provider observation dates stay unavailable without aborting Fetch persistence', async () => {
@@ -158,6 +163,36 @@ test('workspace Fetch chunks large terminal responses under the workspace operat
   assert.equal((await queryWorkspaceRecords(root, { type: 'source_observation', limit: 1000 })).total, 1001);
 });
 
+test('Wikimedia repeats across projects retain separate observations under one keyword', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const persisted = await persistWorkspaceFetchResult(root, {
+    status: 'COMPLETED', data_mode: 'SYNTHETIC', terminal: true,
+    sources: [{ source_id: 'wikimedia_pageviews_top_per_country', status: 'SUCCESS',
+      record_count: 2, records: [
+        { canonical_keyword: 'Main Page', canonical_keyword_identity: 'main-page',
+          observation_date: '2026-12-14', article_display: 'Main Page', article_original: 'Main_Page',
+          project: 'en.wikipedia', views_ceil: 100, provider_rank: 1 },
+        { canonical_keyword: 'Main Page', canonical_keyword_identity: 'main-page',
+          observation_date: '2026-12-14', article_display: 'Main Page', article_original: 'Main_Page',
+          project: 'commons.wikimedia', views_ceil: 40, provider_rank: 2 },
+      ] }],
+  }, '6'.repeat(32), '2026-12-14T00:00:00Z');
+
+  const keywords = await queryWorkspaceRecords(root, { type: 'keyword' });
+  const observations = await queryWorkspaceRecords(root, { type: 'source_observation' });
+  assert.equal(persisted.stored_record_count, 1);
+  assert.equal(keywords.total, 1);
+  assert.equal(observations.total, 2);
+  assert.equal(new Set(observations.items.map(item => item.id)).size, 2);
+  assert.deepEqual(observations.items.map(item => item.project).sort(), [
+    'commons.wikimedia', 'en.wikipedia',
+  ]);
+  const detail = await readWorkspaceRunDetail(root, '6'.repeat(32));
+  assert.equal(detail.source_observations.length, 2);
+  assert.equal(detail.received_record_count, 2);
+  assert.equal(detail.retained_keyword_count, 1);
+});
+
 test('workspace resumes a persisted processing Fetch job and commits its terminal result', async () => {
   const root = new MemoryDirectory(); await createWorkspace(root);
   const fetchId = 'b'.repeat(32);
@@ -186,6 +221,38 @@ test('workspace resumes a persisted processing Fetch job and commits its termina
   assert.equal(run.status, 'PARTIAL');
   assert.equal(result.fetch_id, fetchId);
   assert.equal((await queryWorkspaceRecords(root, { type: 'keyword' })).total, 1);
+});
+
+test('workspace resumes an admitted queued Fetch by polling its existing fetch ID', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const fetchId = '5'.repeat(32);
+  const pending = {
+    type: 'fetch_run', id: fetchId, fetch_id: fetchId, idempotency_key: '4'.repeat(32),
+    run_type: 'FETCH', status: 'QUEUED', outcome_status: 'QUEUED', data_mode: 'LIVE',
+    sources: ['google_trends_bulk'], started_at: '2026-12-14T00:00:00Z',
+    run_at: '2026-12-14T00:00:00Z',
+  };
+  const { commitWorkspaceRecords } = await import('../public/modules/workspace-storage.js');
+  await commitWorkspaceRecords(root, {
+    puts: [pending], operation_id: webcrypto.randomUUID().replaceAll('-', ''),
+  });
+  const requests = [];
+  const result = await resumeWorkspaceFetchIntoWorkspace(root, fetchId, {
+    request: async (path, options) => {
+      requests.push({ path, method: options?.method || 'GET' });
+      return { ...syntheticFetchResult(), fetch_id: fetchId };
+    },
+    sleep: async () => assert.fail('terminal Fetch must not wait'),
+  });
+
+  assert.deepEqual(requests, [{
+    path: `/api/v1/local-workspace/fetches/${fetchId}`, method: 'GET',
+  }]);
+  assert.equal(result.fetch_id, fetchId);
+  const runs = (await queryWorkspaceRecords(root, { type: 'fetch_run' })).items;
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].status, 'PARTIAL');
+  assert.equal(runs[0].fetch_id, fetchId);
 });
 
 test('workspace Fetch checkpoints its idempotency key before submit and resumes after a lost response', async () => {

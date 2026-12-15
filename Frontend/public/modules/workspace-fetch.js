@@ -133,6 +133,7 @@ async function workspaceSourceRecords(source, fetchId, startedAt, dataMode) {
   const collectedAt = stableTime(source.fetched_at, startedAt);
   const snapshotId = `snapshot-${fetchId}-${sourceId}`;
   const keywords = [];
+  const keywordIds = new Set();
   const observations = [];
   for (const item of records) {
     const keyword = typeof item.canonical_keyword === 'string'
@@ -156,9 +157,18 @@ async function workspaceSourceRecords(source, fetchId, startedAt, dataMode) {
       evidence: { ...evidence, provider_record: item },
       quality_flags: withDateQuality(item.quality_flags, date),
     };
-    keywords.push(base);
+    // A source can return multiple observations for one canonical keyword
+    // (for example the same Wikimedia page in different projects). Keep one
+    // workspace keyword record while retaining every project-level observation.
+    if (!keywordIds.has(keywordId)) {
+      keywordIds.add(keywordId);
+      keywords.push(base);
+    }
     if (sourceId === 'wikimedia_pageviews_top_per_country') {
-      const observationId = await id('obs', `${fetchId}\n${sourceId}\n${canonical}\n${date || 'undated'}`);
+      const observationScope = [item.project, item.article_original]
+        .map(value => typeof value === 'string' ? value.normalize('NFKC').trim() : '')
+        .join('\n');
+      const observationId = await id('obs', `${fetchId}\n${sourceId}\n${canonical}\n${date || 'undated'}\n${observationScope}`);
       observations.push({
         type: 'source_observation', id: observationId, source_id: sourceId,
         provider_id: 'wikimedia_aqs', keyword_id: keywordId, fetch_id: fetchId,
@@ -187,6 +197,7 @@ async function workspaceSourceRecords(source, fetchId, startedAt, dataMode) {
     item_count: source.record_count ?? records.length,
     rejected_count: source.coverage?.rejected_record_count ?? 0,
     request_count: source.provider_request_count ?? null,
+    quality_flags: Array.isArray(source.quality_flags) ? [...source.quality_flags] : [],
     coverage: source.coverage || {},
     source_manifest: source.source_manifest || null,
   };
@@ -238,6 +249,9 @@ export async function persistWorkspaceFetchResult(root, result, fetchId, started
     data_mode: dataMode, mode: dataMode,
     sources: sources.map(source => source.source_id),
     source_ids: sources.map(source => source.source_id),
+    quality_flags: [...new Set(sources.flatMap(source => (
+      Array.isArray(source.quality_flags) ? source.quality_flags : []
+    )))],
     started_at: startedAt, run_at: startedAt, observation_start: null, observation_end: null,
     source_snapshot_ids: [], source_manifest: [], received_record_count: 0,
     retained_record_count: 0, request_count: 0,
@@ -281,6 +295,7 @@ export async function persistWorkspaceFetchResult(root, result, fetchId, started
       coverage: source.coverage || {},
       source_snapshot_id: mapped.sourceSnapshot.id,
       error_code: source.error_code || null,
+      quality_flags: Array.isArray(source.quality_flags) ? [...source.quality_flags] : [],
     });
   }
   const completedAt = stableTime(result.completed_at, new Date().toISOString());
@@ -339,7 +354,7 @@ export async function resumeWorkspaceFetchIntoWorkspace(root, fetchId, options =
       && /^[a-f0-9]{32}$/.test(run.idempotency_key || '')) {
     return submitPendingWorkspaceFetch(root, run, options);
   }
-  if (String(run.status).toUpperCase() !== 'PROCESSING') {
+  if (!['PROCESSING', 'QUEUED', 'RUNNING'].includes(String(run.status).toUpperCase())) {
     throw new WorkspaceError('WORKSPACE_FETCH_RUN_NOT_RESUMABLE');
   }
   return pollWorkspaceFetch(root, fetchId, run.started_at || run.run_at, {

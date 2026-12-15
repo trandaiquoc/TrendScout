@@ -176,6 +176,7 @@ function renderRunHistoryDetail(item, errorMessage = null) {
       source.queryScopes.length ? `${t('runs.source-scope')}: ${source.queryScopes.join(', ')}` : null,
       source.marketFilter ? `${t('runs.source-market')}: ${source.marketFilter}` : null,
       source.languageFilter ? `${t('runs.source-language')}: ${source.languageFilter}` : null,
+      source.qualityFlags?.length ? `${t('runs.quality')}: ${source.qualityFlags.join(', ')}` : null,
     ].filter(Boolean).join(' · ');
     return `${localizedSourceName(source.sourceId)}: ${counts || t('common.unavailable')}`;
   }).join(' | ') || t('common.unavailable');

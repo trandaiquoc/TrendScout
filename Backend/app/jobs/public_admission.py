@@ -622,8 +622,12 @@ class PublicAdmission:
                 if pool_name == "google_bigquery" and (requests or cost):
                     raise AdmissionDenied("POLICY_MIGRATION_QUOTA_INCOMPATIBLE")
 
+            # Older local ledgers predate both optional metadata fields. Their
+            # historical counters and jobs remain authoritative; seed only an
+            # empty audit/verification structure, then explicitly record the
+            # new BigQuery baseline as UNKNOWN below.
             audit = state.get("policy_migration_audit", [])
-            verifications = state.get("quota_verification")
+            verifications = state.get("quota_verification", {})
             if (not isinstance(audit, list) or len(audit) >= 32
                     or not isinstance(verifications, dict)):
                 raise AdmissionDenied("POLICY_MIGRATION_AUDIT_UNAVAILABLE")
@@ -655,6 +659,7 @@ class PublicAdmission:
             }
             state["policy_digest"] = self.policy_digest
             state["policy_migration_audit"] = [*audit, record]
+            state["quota_verification"] = verifications
             return state, record
 
         return self.store.transact(self.state_key, operation)

@@ -82,6 +82,35 @@ def test_cutover_preserves_history_and_requires_new_pool_evidence():
     ) == ()
 
 
+def test_cutover_initializes_missing_legacy_audit_metadata_without_losing_state():
+    store = _MemoryStore()
+    previous, current = _policies()
+    old_admission = PublicAdmission(store, previous, state_key=GOOGLE_STATE_KEY)
+    old_admission.initialize_operational_state(now=NOW)
+    store.state["quota"]["serpapi:month:2026-12"] = {"requests": 7, "cost": 7}
+    store.state["jobs"]["completed-job"] = {
+        "state": "COMPLETED", "expires_at": "2026-12-05T00:00:00+00:00",
+    }
+    store.state.pop("policy_migration_audit", None)
+    store.state.pop("quota_verification", None)
+    old_quota = deepcopy(store.state["quota"])
+    new_admission = PublicAdmission(store, current, state_key=GOOGLE_STATE_KEY)
+
+    result = new_admission.migrate_legacy_google_bulk_cutover(
+        previous, authorization_note="GOAL_AUTHORIZED_GOOGLE_BULK_CUTOVER_V1",
+        now=NOW,
+    )
+
+    assert result["historical_quota_preserved"] is True
+    assert store.state["quota"] == old_quota
+    assert store.state["jobs"]["completed-job"]["state"] == "COMPLETED"
+    assert store.state["policy_migration_audit"] == [result]
+    assert store.state["quota_verification"]["google_bigquery"] == {
+        "daily": {"window": "google_bigquery:day:2026-12-06", "status": "UNKNOWN"},
+        "monthly": {"window": "google_bigquery:month:2026-12", "status": "UNKNOWN"},
+    }
+
+
 def test_rss_internal_quota_uses_exact_preserved_ledger_after_cutover():
     store = _MemoryStore()
     previous, current = _policies()
