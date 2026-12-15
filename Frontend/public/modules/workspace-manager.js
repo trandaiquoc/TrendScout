@@ -1,4 +1,4 @@
-import { createWorkspace, openWorkspace } from './workspace-storage.js';
+import { WorkspaceError, createWorkspace, openWorkspace } from './workspace-storage.js';
 import { getConfiguredWorkspaceRoot, saveConfiguredWorkspacePath } from './workspace-local-filesystem.js';
 import { exportWorkspaceRecords, importWorkspaceRecords, parseWorkspaceImport } from './workspace-transfer.js';
 import { importOfficialYoutubeTrendsCsv, looksLikeOfficialYoutubeTrendsCsv } from './workspace-youtube-import.js';
@@ -200,18 +200,24 @@ export function initializeWorkspaceManager() {
     if (!activeWorkspace) return;
     exportButton.disabled = true;
     try {
-      const format = document.querySelector('#workspace-export-format').value;
-      const result = await exportWorkspaceRecords(activeWorkspace.root, { format });
+      const selectedFormat = document.querySelector('#workspace-export-format').value;
+      const collectionExport = selectedFormat === 'ZIP_COLLECTION';
+      const format = collectionExport ? 'ZIP' : selectedFormat;
+      const collectionId = collectionExport && location.pathname.split('/')[1] === 'collections'
+        ? document.querySelector('#workbench-root')?.dataset.selectedCollectionId : null;
+      if (collectionExport && !collectionId) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
+      const result = await exportWorkspaceRecords(activeWorkspace.root, { format, collectionId });
       const body = result.bytes || result.text;
       const blob = new Blob([body], { type: result.media_type || 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      const suffix = format === 'ZIP' ? '-backup' : '-records';
+      const suffix = collectionExport ? '-collection' : format === 'ZIP' ? '-backup' : '-records';
       link.download = `${activeWorkspace.name.replace(/[^A-Za-z0-9._-]/g, '_')}${suffix}.${result.extension}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      render(t(format === 'ZIP' ? 'workspace.backup-complete' : 'workspace.export-complete', {
+      render(t(collectionExport ? 'workspace.collection-export-complete'
+        : format === 'ZIP' ? 'workspace.backup-complete' : 'workspace.export-complete', {
         count: result.records_count, format,
       }));
     } catch (error) {

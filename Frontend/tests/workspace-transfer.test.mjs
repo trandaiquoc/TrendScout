@@ -124,6 +124,46 @@ test('ZIP backup restores records into a new workspace and repeat restore stays 
   assert.equal((await importWorkspaceRecords(target, parsed, options)).status, 'ALREADY_PRESENT');
 });
 
+test('Collection ZIP includes its relationship closure and repeat import preserves unrelated records', async () => {
+  const source = new MemoryDirectory();
+  await createWorkspace(source, options);
+  const selected = [
+    { type: 'collection', id: 'collection-selected', name: 'Selected' },
+    { type: 'collection_membership', id: 'membership-selected', collection_id: 'collection-selected', keyword_id: 'keyword-selected' },
+    { type: 'keyword', id: 'keyword-selected', source_id: 'synthetic', keyword: 'alpha', fetch_id: 'fetch-selected', source_snapshot_id: 'snapshot-selected' },
+    { type: 'source_observation', id: 'source-observation-selected', keyword_id: 'keyword-selected', fetch_id: 'fetch-selected', source_snapshot_id: 'snapshot-selected' },
+    { type: 'observation', id: 'observation-selected', source_id: 'synthetic', keyword: 'alpha', fetch_id: 'fetch-selected', source_snapshot_id: 'snapshot-selected' },
+    { type: 'algorithm_result', id: 'algorithm-selected', data_source_id: 'synthetic', keyword: 'alpha', input_observation_ids: ['observation-selected'], cohort_observation_ids: ['observation-selected'] },
+    { type: 'fetch_run', id: 'fetch-selected', fetch_id: 'fetch-selected', source_snapshot_ids: ['snapshot-selected'] },
+    { type: 'source_snapshot', id: 'snapshot-selected', fetch_id: 'fetch-selected' },
+    { type: 'collection_top_hot', id: 'top-hot-selected', collection_id: 'collection-selected' },
+  ];
+  const unrelated = [
+    { type: 'collection', id: 'collection-other', name: 'Other' },
+    { type: 'keyword', id: 'keyword-other', source_id: 'synthetic', keyword: 'unrelated' },
+  ];
+  await commitWorkspaceRecords(source, { puts: [...selected, ...unrelated], operation_id: '2'.repeat(32), ...options });
+  const backup = await exportWorkspaceRecords(source, { format: 'ZIP', collectionId: 'collection-selected', cryptoImpl });
+  const parsed = await parseWorkspaceImport(makeBinaryFile('selected-collection.zip', backup.bytes), { cryptoImpl });
+  assert.deepEqual(new Set(parsed.records.map(record => record.id)), new Set(selected.map(record => record.id)));
+
+  const target = new MemoryDirectory();
+  await createWorkspace(target, options);
+  const preserved = { type: 'keyword', id: 'target-only', source_id: 'target', keyword: 'keep-me' };
+  await commitWorkspaceRecords(target, { puts: [preserved], operation_id: '3'.repeat(32), ...options });
+  const imported = await importWorkspaceRecords(target, parsed, options);
+  assert.equal(imported.status, 'IMPORTED');
+  assert.equal(imported.readback_verified, true);
+  const repeated = await importWorkspaceRecords(target, parsed, options);
+  assert.equal(repeated.status, 'ALREADY_PRESENT');
+  assert.equal(repeated.imported_count, 0);
+  assert.equal(repeated.unchanged_count, selected.length);
+  assert.deepEqual((await queryWorkspaceRecords(target, { type: 'keyword', cryptoImpl })).items.sort((a, b) => a.id.localeCompare(b.id)),
+    [selected[2], preserved].sort((a, b) => a.id.localeCompare(b.id)));
+  assert.equal((await queryWorkspaceRecords(target, { type: 'collection_membership', cryptoImpl })).total, 1);
+  assert.equal((await queryWorkspaceRecords(target, { type: 'algorithm_result', cryptoImpl })).total, 1);
+});
+
 test('partial import resumes after a later chunk fails without reusing an earlier operation ID', async () => {
   const target = new MemoryDirectory();
   await createWorkspace(target, options);

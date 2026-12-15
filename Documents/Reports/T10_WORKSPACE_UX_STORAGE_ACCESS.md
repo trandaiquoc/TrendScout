@@ -1,46 +1,40 @@
-# T10 — Configured Workspace UX and Local Storage Access
+# T10 — Configured Workspace and Collection ZIP Transfer
 
-**Status:** `MANUAL_VERIFICATION_PENDING` — this report does not mark T10 PASS.
+**Status:** `PASS` — all owner-requested acceptance checks recorded below passed.
 **Date:** 2026-12-15
-**Scope:** Owner-requested T10 amendment to replace the ordinary Chrome directory-handle flow with machine-local backend filesystem access, and resume only the two outstanding T10 Collection checks after the new access path is available.
+**Checkpoint base:** `cb90ac223f3b2b2e84d9552bd9c4d9ecee3bff2b`
+**Scope:** Finish T10 only. Preserve the configured local workspace, replace Collection folder picking with the existing ZIP Import/Export contract, and complete repeated-import, atomic-delete and Chrome-restart acceptance.
 
 ## Implementation
 
-- Added a same-origin local backend filesystem bridge. The primary workspace path is saved in the user's private application configuration (`%LOCALAPPDATA%/TrendScout/Workspace/workspace.json` on Windows), outside the repository. The proposed first-use path is `data/Workspace/`; the acceptance run configured the existing synthetic `data/T10-SYNTHETIC-2026-12-15/TargetWorkspace` instead.
-- Local storage operations accept relative paths only. The backend resolves them below the configured root, rejects traversal and resolved symlink/junction escapes, bounds file/batch sizes, atomically replaces file contents, and rejects the local filesystem routes when running under Vercel. Existing same-origin loopback/origin checks are applied.
-- The browser uses a backend-backed directory/file adapter with the existing `workspace-storage.js` routines. Workspace manifest, ID, generation chain, operation idempotency, commit marker, SHA-256, index, recovery and record format remain the existing contract. Record reads use a bounded batch endpoint for practical performance.
-- The workspace manager opens and validates the configured workspace on app load. Settings → Data Storage now contains the path, connection state, workspace identity, save control and validation feedback.
-- Removed the large workspace manager and top-of-page replay form. Import/Export remain compact in the top bar; Fetch is on Sources; YouTube CSV date/language inputs are in an import dialog; Algorithm v5 remains in Keyword Detail.
-- Source-workspace import still requires an explicit source selection because it is a separate workspace. The picker is invoked only by the import panel's owner-initiated action; it is not opened automatically during ordinary use.
+- Retained the configured local backend filesystem bridge and existing workspace storage contract. The configured Target path was not changed and no filesystem access scope was added.
+- Removed the separate Collection source-folder picker panel. Collection transfer now uses the existing compact top-bar Import and Export controls. The export format selector includes **ZIP bộ sưu tập**; it exports the selected Collection and related memberships, keywords, observations/evidence, algorithm lineage, fetch runs, snapshots, accepted proposals and Collection reports in the existing ZIP backup format.
+- Collection ZIP import uses the existing ZIP parser, record import, commit and readback path. No new storage format or import engine was added. Re-import preserves identical records and rejects identity conflicts instead of overwriting them.
+- Added focused coverage for Collection ZIP closure/idempotency and interrupted Collection deletion/retry.
 
 ## Acceptance evidence
 
-| Check | Result | Evidence / remaining limit |
+| Check | Result | Evidence |
 |---|---|---|
-| Configure path in Settings | PASS | CDP used Settings to save the existing T10 Target path; UI displayed the workspace name and ID. |
-| Persist configuration on this machine | PASS | Backend configuration was read after backend restart from the private per-machine settings file. |
-| Auto-open after app reload | PASS | Reloaded `/collections` through CDP; workspace ID `c96bc9af2bf6465aa06587c183bb7859` and the existing Collections/keywords loaded without a picker. |
-| Auto-open after backend restart | PASS | Restarted local Uvicorn, read the saved path, then reloaded the app. The same workspace ID and 313 keyword records were available. |
-| Auto-open without prior Chrome handle state | PASS | Opened a CDP page in a new isolated browser context with no prior IndexedDB/permission state; it loaded the configured workspace and Collections automatically. |
-| Auto-open after Chrome process restart | PENDING | Reload and isolated-context checks passed. A full Chrome process restart was not performed in this checkpoint. |
-| Workspace identity and data preserved | PASS | Target filesystem readback: 11 commit markers, head `7b8f4c152124458ba73535f2e9da3e48`, index SHA-256 `94d1faf2f109fb2ee9b894d5aa1aaca96f80fae87b6d4401ee81aa6659466b7f`, 940 visible records, workspace ID unchanged. Export/parse/import returned 0 added and 940 unchanged. |
-| Main workspace UI simplified | PASS | CDP DOM inspection found only Import and Export workspace actions; Create/Open/Regrant controls were absent. Fetch is in Sources and the replay block is gone from the page header. |
-| Import and Export work | PASS | On the actual synthetic T10 target filesystem, JSON export produced 940 records, parsing returned 940, and same-workspace import safely preserved all 940. |
-| Existing business/storage contracts | PARTIAL | Collections loaded from the configured backend adapter; v5 detail code remains in Keyword Detail. Focused storage/Collections/transfer tests passed. Full UI behavior parity and interruption/delete acceptance remain open. |
-| Integrity, recovery and path isolation | PARTIAL | Backend tests exercised real temporary filesystem paths, rejection of traversal/out-of-root paths and symlink escape, plus same-root read/write. Existing T10 target reports one pre-existing uncommitted generation (`6ff947abcb944f3799a4ae4748da64ad`); it was retained. The legacy T10 atomic-delete interruption scenario has not yet been run through the new access layer. |
+| Settings path persists; app reload, backend restart and isolated context reopen the workspace | PASS | Reuse prior CDP evidence from checkpoint `cb90ac2`; workspace ID `c96bc9af2bf6465aa06587c183bb7859`. No repeated picker or workspace switch. |
+| Chrome process restart | PASS | Closed and reopened the dedicated `TrendScout-CDP-9223` test profile. CDP returned a new browser session and the Collections page auto-opened the configured Target. Workspace ID and selected Collection remained the same; 5 Collections, 296 memberships, 313 keywords and 313 source observations loaded without a picker. |
+| Re-import the same Collection from a ZIP | PASS | Exported `T10 import · Google synthetic` from the existing synthetic SourceWorkspace using the existing ZIP exporter: 758 records. Imported through the main Import control against the configured Target filesystem. Result: 0 added, 758 unchanged. All 940 pre-existing Target records remained identical on readback; no records were missing or modified, Collection count remained 5, membership count remained 296, and no duplicate membership pairs appeared. This also confirms no unrelated record was overwritten. |
+| Atomic delete interruption and retry | PASS | On the real synthetic Target filesystem, injected one 503 for the commit-marker `PUT` while deleting a temporary Collection linked to a keyword, evidence and report. The committed generation ID stayed unchanged; Collection, membership and report remained visible; keyword and source evidence remained intact. The UI reported 2 uncommitted generations (the pre-existing `6ff947abcb944f3799a4ae4748da64ad` and the new injected interruption `0b817da036d141a59f240407b1fdeae2`). Retrying committed successfully, removed the Collection/membership/report, and preserved the keyword and source evidence. Both uncommitted generations remain retained and reported. |
+| Collection ZIP Import/Export UX on the configured filesystem | PASS | On `/collections`, selected **ZIP bộ sưu tập** and clicked the existing top-bar Export button. The UI produced a ZIP named for the Target Collection; the existing ZIP parser read back the selected Collection, memberships and keyword records (6 total). The Import button was verified to open the file input; the synthetic Source ZIP was supplied to that same input handler and parsed/committed on the real Target. The export link was intercepted in-page, so no download file or native picker was opened. |
+| Existing Target workspace identity and data | PASS | Filesystem readback after all acceptance: path `data/T10-SYNTHETIC-2026-12-15/TargetWorkspace`, workspace ID `c96bc9af2bf6465aa06587c183bb7859`, head `a061647320b1410e8638ac574c96bed4`, 15 commit markers, 940 visible records, index SHA-256 `e50f66effd6fbd00c5fa8bccdb7e14c699a22d6a96fc88edeafd633d9044d6d3`. No Target or Source workspace was recreated. |
+| Existing Collection/storage contracts | PASS | Reused the prior 44/44 focused frontend and 20 backend tests + 46 subtests. New affected frontend suites passed 28/28, including Collection ZIP readback/idempotency, conflict protection, membership/evidence preservation and commit-marker interruption/retry. No unrelated acceptance suite was rerun. |
+| Main workspace UI | PASS | CDP inspection after app reload/restart showed the two compact Import/Export actions, the Collection ZIP option and no Collection source-folder picker panel. Import and Export remained on the configured workspace. |
 
 ## Verification run
 
-- Frontend focused suites: 44/44 passed (`workspace-storage`, `workspace-collections`, `workspace-transfer`).
-- Backend focused suites: 20 tests and 46 subtests passed (`test_local_workspace_storage`, `test_workspace_security`, `test_workspace_ui`).
-- JavaScript syntax checks, Python compile checks and `git diff --check` passed.
-- CDP at `127.0.0.1:9223`: configured target path, opened the same workspace after app/backend reload and in a new isolated browser context, inspected the UI, and performed an export/import round trip against the actual synthetic workspace on disk.
+- Focused frontend tests after the implementation change: `workspace-transfer.test.mjs` and `workspace-collections.test.mjs` — **28/28 passed**.
+- Reused prior checkpoint evidence without rerunning unaffected suites: frontend storage/Collections/transfer **44/44**; backend local-workspace/security/UI **20 tests + 46 subtests**.
+- JavaScript syntax checks and `git diff --check` passed.
+- CDP `127.0.0.1:9223`: exercised ZIP import/export and injected/retried delete against the existing configured Target; restarted the dedicated Chrome test profile and confirmed configured-workspace auto-open.
 
-## T10 remaining acceptance
+## Data and limitations
 
-T10 stays `MANUAL_VERIFICATION_PENDING`. Complete these two checks on the configured workspace path and retain the source as SYNTHETIC:
-
-1. Import the same Collection again and verify idempotent readback with no duplicate memberships or lineage records.
-2. Inject an atomic-delete interruption/failure, verify the last committed state remains readable and the app reports recovery truthfully, then retry and verify safe completion.
-
-The source workspace import panel currently requires one owner-initiated source-folder selection. The ordinary active-workspace flow does not require one. No T11/T12 task was started, no Vercel deployment was made, and no workspace data or generated probe was staged.
+- All temporary ZIP and probe files were created under `data/test/`; the two files created for this acceptance were removed after readback. The existing synthetic workspaces remain in place.
+- The pre-existing and injected uncommitted generations remain in Target. They were not deleted to conceal recovery state.
+- No LIVE/T07 data was accessed or changed. `Documents/DEMO_ACCEPTANCE.md` remains owner-modified and untouched.
+- No branch was pushed and no deployment was made. No T11/T12 work was started.

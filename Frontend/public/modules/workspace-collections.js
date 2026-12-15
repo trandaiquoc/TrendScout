@@ -1,5 +1,4 @@
-import { WorkspaceError, commitWorkspaceRecords, openWorkspace, pickWorkspaceDirectory,
-  queryWorkspaceRecords } from './workspace-storage.js';
+import { WorkspaceError, commitWorkspaceRecords, openWorkspace, queryWorkspaceRecords } from './workspace-storage.js';
 import { importWorkspaceRecords } from './workspace-transfer.js';
 import { requestJson } from './api.js';
 import { saveWorkspaceProductRecommendation } from './workspace-products.js';
@@ -619,6 +618,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       state.proposals = data.proposals;
       state.top_hot_reports = data.top_hot_reports;
       if (!state.collections.some(item => item.id === state.selectedId)) state.selectedId = state.collections[0]?.id || '';
+      root.dataset.selectedCollectionId = state.selectedId;
       render();
     } catch (error) {
       root.replaceChildren(node('p', workspaceErrorMessage(error), 'notice notice--error'));
@@ -649,64 +649,6 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       } catch (error) { status.textContent = workspaceErrorMessage(error); }
       finally { create.disabled = false; }
     });
-
-    const importPanel = node('details', '', 'workspace-collection-import');
-    importPanel.append(node('summary', label('workspace.collections.import-title', 'Import a Collection from another workspace')));
-    const chooseSource = node('button', label('workspace.collections.import-choose', 'Choose source folder'), 'button button-secondary');
-    chooseSource.type = 'button';
-    const sourceCollection = node('select');
-    sourceCollection.setAttribute('aria-label', label('workspace.collections.import-select', 'Collection to import'));
-    sourceCollection.hidden = true;
-    const importSelected = node('button', label('workspace.collections.import-action', 'Import selected Collection'), 'button button-secondary');
-    importSelected.type = 'button'; importSelected.hidden = true; importSelected.disabled = true;
-    let sourceWorkspace = null;
-    chooseSource.addEventListener('click', async () => {
-      chooseSource.disabled = true;
-      try {
-        const sourceRoot = await pickWorkspaceDirectory({ mode: 'read' });
-        const opened = await openWorkspace(sourceRoot, { mode: 'read' });
-        if (opened.workspace_id === getWorkspace()?.workspace_id) {
-          throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SAME_WORKSPACE');
-        }
-        const sourceCollections = await allRecords(sourceRoot, 'collection');
-        sourceWorkspace = opened;
-        sourceCollection.replaceChildren(new Option(label('workspace.collections.import-select', 'Choose a Collection'), ''));
-        for (const collection of [...sourceCollections].sort((a, b) => a.name.localeCompare(b.name))) {
-          sourceCollection.append(new Option(collection.name, collection.id));
-        }
-        sourceCollection.hidden = false;
-        importSelected.hidden = false;
-        importSelected.disabled = !sourceCollections.length;
-        status.textContent = sourceCollections.length
-          ? label('workspace.collections.import-ready', 'Choose a Collection from the selected folder.')
-          : label('workspace.collections.import-empty', 'The selected folder has no Collections to import.');
-      } catch (error) { status.textContent = workspaceErrorMessage(error); }
-      finally { chooseSource.disabled = false; }
-    });
-    sourceCollection.addEventListener('change', () => { importSelected.disabled = !sourceCollection.value; });
-    importSelected.addEventListener('click', async () => {
-      if (!sourceWorkspace || !sourceCollection.value) return;
-      importSelected.disabled = true;
-      try {
-        const targetWorkspace = getWorkspace();
-        const result = await importWorkspaceCollection(targetWorkspace.root, sourceWorkspace.root,
-          sourceCollection.value, { sourceWorkspaceId: sourceWorkspace.workspace_id,
-            targetWorkspaceId: targetWorkspace.workspace_id });
-        state.selectedId = sourceCollection.value;
-        await refresh();
-        const refreshedStatus = $('#workspace-collections-status', root);
-        if (refreshedStatus) refreshedStatus.textContent = t('workspace.collections.imported', { count: result.imported_count });
-      } catch (error) {
-        status.textContent = error.import_report
-          ? t('workspace.collections.import-partial', {
-            imported: error.import_report.imported_count || 0,
-            error: error.import_report.error_code || 'IMPORT_COMMIT_FAILED',
-          })
-          : workspaceErrorMessage(error);
-      }
-      finally { importSelected.disabled = !sourceCollection.value; }
-    });
-    importPanel.append(chooseSource, sourceCollection, importSelected);
 
     const aiPreviewButton = node('button', label('workspace.collections.ai-preview', 'AI classification preview for visible keywords'), 'button button-secondary');
     aiPreviewButton.type = 'button';
@@ -787,6 +729,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       collectionSelect.append(new Option(item.name, item.id));
     }
     collectionSelect.value = state.selectedId;
+    root.dataset.selectedCollectionId = state.selectedId;
     collectionSelect.addEventListener('change', () => { state.selectedId = collectionSelect.value; state.page = 0; render(); });
     const collectionActions = node('div', '', 'workspace-collection-actions');
     if (state.selectedId) {
@@ -1069,7 +1012,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       item.append(accept, reject); proposalsList.append(item);
     }
     proposalsSection.append(proposalsList);
-    root.append(heading, description, status, form, importPanel, collectionSelect, collectionActions,
+    root.append(heading, description, status, form, collectionSelect, collectionActions,
       aiPreviewButton, productIdeasButton, search, list, paging, bulkActions,
       topHotSection, jobsSection, proposalsSection);
   }

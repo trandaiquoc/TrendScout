@@ -168,6 +168,46 @@ test('Collection delete rejects an over-limit atomic batch before changing any r
   assert.equal(state.memberships.length, 1000);
 });
 
+test('Collection delete keeps the committed state intact when the marker write fails, then retries atomically', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const collection = { type: 'collection', id: 'collection-interrupted', name: 'Interrupted delete' };
+  const membership = { type: 'collection_membership', id: 'membership-interrupted',
+    collection_id: collection.id, keyword_id: 'keyword-interrupted' };
+  const keyword = { type: 'keyword', id: 'keyword-interrupted', keyword: 'synthetic term',
+    source_id: 'synthetic', evidence: { observation_id: 'source-evidence-interrupted' } };
+  const evidence = { type: 'source_observation', id: 'source-evidence-interrupted',
+    keyword_id: keyword.id, value: 0, observed_at: '2026-12-14T00:00:00.000Z' };
+  await commitWorkspaceRecords(root, { puts: [collection, membership, keyword, evidence],
+    operation_id: webcrypto.randomUUID().replaceAll('-', '') });
+  const before = await openWorkspace(root);
+  const commits = await root.getDirectoryHandle('commits');
+  const originalGetFileHandle = commits.getFileHandle.bind(commits);
+  commits.getFileHandle = async (name, options) => {
+    if (options?.create) throw Object.assign(new Error('injected before commit marker'), { name: 'NotAllowedError' });
+    return originalGetFileHandle(name, options);
+  };
+  await assert.rejects(deleteWorkspaceCollection(root, collection.id), /injected before commit marker/);
+  commits.getFileHandle = originalGetFileHandle;
+
+  const afterFailure = await openWorkspace(root);
+  assert.equal(afterFailure.generation_id, before.generation_id);
+  assert.equal(afterFailure.recovery.uncommitted_generations.length, 1);
+  assert.deepEqual((await readWorkspaceCollections(root)).collections, [collection]);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'collection_membership' })).items, [membership]);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword' })).items, [keyword]);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'source_observation' })).items, [evidence]);
+
+  const retried = await deleteWorkspaceCollection(root, collection.id);
+  assert.equal(retried.readback_verified, true);
+  const afterRetry = await openWorkspace(root);
+  assert.notEqual(afterRetry.generation_id, before.generation_id);
+  assert.equal(afterRetry.recovery.uncommitted_generations.length, 1);
+  assert.deepEqual((await readWorkspaceCollections(root)).collections, []);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'collection_membership' })).items, []);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword' })).items, [keyword]);
+  assert.deepEqual((await queryWorkspaceRecords(root, { type: 'source_observation' })).items, [evidence]);
+});
+
 test('accepting an AI collection proposal saves the collection and pinned memberships together', async () => {
   const root = new MemoryDirectory();
   await createWorkspace(root);

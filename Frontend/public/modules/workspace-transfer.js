@@ -458,7 +458,106 @@ export async function importWorkspaceRecords(root, parsed, {
   };
 }
 
-export async function exportWorkspaceRecords(root, { format = 'JSONL', cryptoImpl = globalThis.crypto } = {}) {
+async function exportCollectionRecords(root, records, collectionId) {
+  const byType = new Map();
+  for (const record of records) {
+    if (!byType.has(record.type)) byType.set(record.type, []);
+    byType.get(record.type).push(record);
+  }
+  const ofType = type => byType.get(type) || [];
+  const collection = ofType('collection').find(item => item.id === collectionId);
+  if (!collection) throw new WorkspaceError('WORKSPACE_COLLECTION_NOT_FOUND');
+  const memberships = ofType('collection_membership').filter(item => item.collection_id === collectionId);
+  if (new Set(memberships.map(item => item.keyword_id)).size !== memberships.length) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_MEMBERSHIP_CONFLICT');
+  }
+  const keywordById = new Map(ofType('keyword').map(item => [item.id, item]));
+  const keywordIds = new Set(memberships.map(item => item.keyword_id));
+  if ([...keywordIds].some(id => !keywordById.has(id))) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+  const relatedProposals = ofType('collection_proposal').filter(item => item.accepted_collection_id === collectionId);
+  for (const proposal of relatedProposals) {
+    if (proposal.status !== 'ACCEPTED' || !Array.isArray(proposal.support_ids)) {
+      throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+    }
+    for (const id of proposal.support_ids) keywordIds.add(id);
+  }
+  if ([...keywordIds].some(id => !keywordById.has(id))) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+  const keywordKey = (source, keyword) => `${String(source || '').trim().toLocaleLowerCase('en-US')}\u0000${String(keyword || '').normalize('NFKC').trim().toLocaleLowerCase('en-US')}`;
+  const memberKeys = new Set([...keywordIds].map(id => {
+    const item = keywordById.get(id);
+    return keywordKey(item.source_id, item.keyword);
+  }));
+  const relatedResults = ofType('algorithm_result').filter(item => memberKeys.has(
+    keywordKey(item.data_source_id || item.source_id, item.keyword)));
+  const observationRecords = [...ofType('source_observation'), ...ofType('observation'), ...ofType('youtube_query')];
+  const observationById = new Map();
+  for (const item of observationRecords) {
+    if (observationById.has(item.id)) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+    observationById.set(item.id, item);
+  }
+  const observationIds = new Set();
+  for (const result of relatedResults) {
+    if (!Array.isArray(result.input_observation_ids) || !result.input_observation_ids.length
+        || !Array.isArray(result.cohort_observation_ids)) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+    for (const id of [...result.input_observation_ids, ...result.cohort_observation_ids]) {
+      if (!observationById.has(id)) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+      observationIds.add(id);
+    }
+  }
+  for (const proposal of relatedProposals) {
+    for (const id of Array.isArray(proposal.evidence_ids) ? proposal.evidence_ids : []) {
+      if (!observationById.has(id)) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+      observationIds.add(id);
+    }
+  }
+  for (const id of observationIds) {
+    const observation = observationById.get(id);
+    if (observation.type === 'source_observation') {
+      if (!observation.keyword_id || !keywordById.has(observation.keyword_id)) {
+        throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+      }
+      keywordIds.add(observation.keyword_id);
+    } else if (typeof observation.keyword === 'string') {
+      const relatedKeyword = [...keywordById.values()].find(item => keywordKey(item.source_id, item.keyword)
+        === keywordKey(observation.data_source_id || observation.source_id, observation.keyword));
+      if (!relatedKeyword) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+      keywordIds.add(relatedKeyword.id);
+    }
+  }
+  const keywords = [...keywordIds].map(id => keywordById.get(id));
+  for (const item of keywords) memberKeys.add(keywordKey(item.source_id, item.keyword));
+  const observations = observationRecords.filter(item => item.type === 'source_observation'
+    ? keywordIds.has(item.keyword_id)
+    : memberKeys.has(keywordKey(item.data_source_id || item.source_id, item.keyword)) || observationIds.has(item.id));
+  for (const id of observationIds) if (!observations.some(item => item.id === id)) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+  }
+  const fetchIds = new Set([...keywords, ...observations].map(item => item.fetch_id).filter(Boolean));
+  const fetchRuns = ofType('fetch_run').filter(item => fetchIds.has(item.fetch_id || item.id));
+  const foundFetchIds = new Set(fetchRuns.flatMap(item => [item.fetch_id, item.id]).filter(Boolean));
+  if ([...fetchIds].some(id => !foundFetchIds.has(id))) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+  const snapshotIds = new Set([
+    ...keywords.map(item => item.source_snapshot_id).filter(Boolean),
+    ...observations.map(item => item.source_snapshot_id).filter(Boolean),
+    ...fetchRuns.flatMap(item => Array.isArray(item.source_snapshot_ids) ? item.source_snapshot_ids : []),
+  ]);
+  const snapshots = ofType('source_snapshot').filter(item => snapshotIds.has(item.id) || fetchIds.has(item.fetch_id));
+  if ([...snapshotIds].some(id => !snapshots.some(item => item.id === id))) {
+    throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+  }
+  const selected = [collection, ...memberships, ...keywords, ...observations, ...relatedResults, ...fetchRuns,
+    ...snapshots, ...ofType('collection_top_hot').filter(item => item.collection_id === collectionId), ...relatedProposals];
+  const unique = new Map();
+  for (const item of selected) {
+    const key = `${item.type}\u0000${item.id}`;
+    const previous = unique.get(key);
+    if (previous && stableJson(previous) !== stableJson(item)) throw new WorkspaceError('WORKSPACE_COLLECTION_IMPORT_SOURCE_INCOMPLETE');
+    unique.set(key, item);
+  }
+  return [...unique.values()].sort((a, b) => a.type < b.type ? -1 : a.type > b.type ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+export async function exportWorkspaceRecords(root, { format = 'JSONL', collectionId = null, cryptoImpl = globalThis.crypto } = {}) {
   const normalizedFormat = format.toUpperCase();
   if (!['JSON', 'JSONL', 'CSV', 'ZIP'].includes(normalizedFormat)) throw new WorkspaceError('EXPORT_FORMAT_UNSUPPORTED');
   const recordsDirectory = await root.getDirectoryHandle('records');
@@ -476,6 +575,10 @@ export async function exportWorkspaceRecords(root, { format = 'JSONL', cryptoImp
       }
       after_id = page.next_after_id;
     } while (after_id !== null);
+  }
+  if (collectionId !== null) {
+    if (normalizedFormat !== 'ZIP') throw new WorkspaceError('EXPORT_COLLECTION_ZIP_REQUIRED');
+    records.splice(0, records.length, ...await exportCollectionRecords(root, records, collectionId));
   }
   records.sort((a, b) => a.type < b.type ? -1 : a.type > b.type ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   if (normalizedFormat === 'ZIP') {
