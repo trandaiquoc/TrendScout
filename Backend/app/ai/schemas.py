@@ -89,7 +89,8 @@ RECOMMENDATION_SCHEMA = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["product_name", "product_category", "related_keyword_ids",
+                "required": ["product_name", "product_category", "product_physicality",
+                             "physical_form", "intended_use", "related_keyword_ids",
                              "supporting_evidence_ids", "why_this_product", "consumer_segment",
                              "consumer_use_case_hypothesis", "commercial_opportunity_hypothesis",
                              "seasonality", "possible_materials", "manufacturing_considerations",
@@ -98,6 +99,11 @@ RECOMMENDATION_SCHEMA = {
                 "properties": {
                     "product_name": {"type": "string", "minLength": 2, "maxLength": 120},
                     "product_category": {"type": "string", "minLength": 2, "maxLength": 120},
+                    "product_physicality": {"type": "string", "enum": [
+                        "PHYSICAL_PRODUCT", "NONPHYSICAL_PRODUCT", "UNKNOWN",
+                    ]},
+                    "physical_form": {"type": "string", "minLength": 3, "maxLength": 300},
+                    "intended_use": {"type": "string", "minLength": 3, "maxLength": 300},
                     "related_keyword_ids": {"type": "array", "minItems": 1,
                                              "uniqueItems": True,
                                              "items": {"type": "string"}},
@@ -144,32 +150,23 @@ _UNSUPPORTED_NUMERIC_METRIC = re.compile(
     re.IGNORECASE,
 )
 _NUMERIC_LITERAL = re.compile(r"\b\d{2,}\b")
-_CONCRETE_PHYSICAL_PRODUCT_TYPE = re.compile(
-    r"\b(?:totes?|bags?|backpacks?|baskets?|bottles?|mugs?|cups?|cookware|pans?|pots?|"
-    r"containers?|lunch boxes|chairs?|tables?|shelves|storage units|beds?|mattresses?|"
-    r"lamps?|lights?|rugs?|curtains?|blankets?|pillows?|candles?|ornaments?|"
-    r"shirts?|jackets?|coats?|dresses?|trousers|pants|shorts?|socks?|gloves?|shoes?|sandals?|boots?|scarves?|hats?|"
-    r"jewelry|watches|wallets?|suitcases?|cosmetics?|skincare products?|soaps?|shampoos?|"
-    r"conditioners?|lotions?|cleansers?|"
-    r"coffee beans|tea leaves|chocolates?|snacks?|spices?|dog food|cat food|pet food|"
-    r"hot sauce|barbecue sauce|tomato sauce|soy sauce|soya sauce|pasta sauce|"
-    r"dishware|drinkware|helmets?|phone cases?|monitors?|keyboards?|graphics cards?|projectors?|"
-    r"headphones?|earbuds?|speakers?|chargers?|power banks?|smartphones?|mobile phones?|"
-    r"laptops?|tablets?|computers?|game consoles?|game controllers?|vr headsets?|"
-    r"cameras?|drones?|routers?|televisions?|smart tvs?|smartwatches?|solar panels?|generators?|"
-    r"air purifiers?|air fryers?|vacuum cleaners?|robot vacuums?|water filters?|"
-    r"coffee makers?|espresso machines?|blenders?|toasters?|dishwashers?|washing machines?|"
-    r"refrigerators?|ovens?|electric cars?|automobiles?|electric vehicles?|"
-    r"bicycles?|e-bikes?|motorcycles?|scooters?|strollers?|car seats?|pet carriers?|"
-    r"pet toys?|leashes?|baby monitors?|diapers?|kayaks?|surfboards?|paddleboards?|"
-    r"snowboards?|tents?|sleeping bags?|camping stoves?|"
-    r"3d printers?|laser cutters?|cnc machines?)\b",
+_NONPHYSICAL_PRODUCT_CONCEPT = re.compile(
+    r"\b(?:software|mobile application|web application|apps?|online services?|platforms?|"
+    r"consulting|consultancy|services?|courses?|training programs?|e-books?|ebooks?|"
+    r"digital downloads?|digital products?|webinars?|subscriptions?|SaaS|"
+    r"streaming content| downloadable templates?)\b",
     re.IGNORECASE,
 )
-_NONPHYSICAL_PRODUCT_CONCEPT = re.compile(
-    r"\b(?:software|applications?|online services?|platforms?|consulting|consultancy|"
-    r"courses?|e-books?|ebooks?|digital downloads?|webinars?|subscriptions?|SaaS)\b",
+_PHYSICAL_FORM_DESCRIPTION_CUE = re.compile(
+    r"\b(?:solid|liquid|powder(?:ed)?|granular|woven|knit(?:ted)?|molded|moulded|"
+    r"machined|assembled|shaped|pressed|cast|extruded|printed|cut|formed|fabricated|"
+    r"handheld|wearable|portable|rigid|flexible|hollow|contoured|edible|consumable|"
+    r"made\s+(?:from|of)|built\s+(?:from|of)|constructed\s+(?:from|of)|"
+    r"manufactured\s+(?:from|of)|composed\s+of|consisting\s+of)\b",
     re.IGNORECASE,
+)
+_AMBIGUOUS_PRODUCT_CONCEPT = re.compile(
+    r"\b(?:solution|concept|idea|platform|offering|experience)\b", re.IGNORECASE,
 )
 _UNSUPPORTED_COMMERCIAL_ASSERTION = re.compile(
     r"\bguarantee(?:d)?(?:\s+\w+){0,3}\s+(?:sales?|revenue|buyers?|profits?|margins?)\b|"
@@ -582,19 +579,22 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                               expected_constraint="between_0_and_keyword_count")
     result = []
     required = {
-        "product_name", "product_category", "related_keyword_ids", "supporting_evidence_ids",
+        "product_name", "product_category", "product_physicality", "physical_form",
+        "intended_use", "related_keyword_ids", "supporting_evidence_ids",
         "why_this_product", "consumer_segment", "consumer_use_case_hypothesis",
         "commercial_opportunity_hypothesis", "seasonality", "possible_materials",
         "manufacturing_considerations", "export_considerations", "competition_risks", "ip_risks",
         "regulatory_risks", "uncertainty", "research_steps",
     }
-    text_fields = ("product_name", "product_category", "why_this_product", "consumer_segment",
+    text_fields = ("product_name", "product_category", "physical_form", "intended_use",
+                   "why_this_product", "consumer_segment",
                    "consumer_use_case_hypothesis", "commercial_opportunity_hypothesis",
                    "seasonality", "uncertainty")
     list_fields = ("possible_materials", "manufacturing_considerations", "export_considerations",
                    "competition_risks", "ip_risks", "regulatory_risks", "research_steps")
     text_limits = {
         "product_name": (120, 2), "product_category": (120, 2),
+        "physical_form": (300, 3), "intended_use": (300, 3),
         "why_this_product": (700, 1), "consumer_segment": (300, 1),
         "consumer_use_case_hypothesis": (300, 1),
         "commercial_opportunity_hypothesis": (300, 1),
@@ -675,12 +675,40 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                     "PRODUCT_ECHOES_KEYWORD", field_path=f"{base_path}.product_name",
                     expected_constraint="concrete_physical_product_distinct_from_keyword",
                 )
-        if (not _CONCRETE_PHYSICAL_PRODUCT_TYPE.search(row["product_name"])
-                or _NONPHYSICAL_PRODUCT_CONCEPT.search(row["product_name"])):
+        if (not isinstance(row["product_physicality"], str)
+                or row["product_physicality"] not in {
+                "PHYSICAL_PRODUCT", "NONPHYSICAL_PRODUCT", "UNKNOWN"}):
+            raise InvalidAIOutput(
+                "INVALID_PRODUCT_PHYSICALITY_CLASSIFICATION",
+                field_path=f"{base_path}.product_physicality",
+                expected_constraint="physical_nonphysical_or_unknown_enum",
+            )
+        product_identity = " ".join((row["product_name"], row["product_category"],
+                                      row["physical_form"], row["intended_use"]))
+        if (row["product_physicality"] == "NONPHYSICAL_PRODUCT"
+                or _NONPHYSICAL_PRODUCT_CONCEPT.search(product_identity)):
             raise InvalidAIOutput(
                 "NONPHYSICAL_PRODUCT_CONCEPT",
                 field_path=f"{base_path}.product_name",
-                expected_constraint="name_a_concrete_physical_good_not_a_service_or_digital_product",
+                expected_constraint="physical_good_not_service_software_course_or_digital_product",
+            )
+        if row["product_physicality"] == "UNKNOWN":
+            raise InvalidAIOutput(
+                "PRODUCT_PHYSICALITY_REVIEW_REQUIRED",
+                field_path=f"{base_path}.product_physicality",
+                expected_constraint="resolve_physical_form_before_product_idea_persistence",
+            )
+        if _AMBIGUOUS_PRODUCT_CONCEPT.search(row["product_name"]):
+            raise InvalidAIOutput(
+                "PRODUCT_PHYSICALITY_REVIEW_REQUIRED",
+                field_path=f"{base_path}.product_name",
+                expected_constraint="ambiguous_product_name_requires_review",
+            )
+        if not _PHYSICAL_FORM_DESCRIPTION_CUE.search(row["physical_form"]):
+            raise InvalidAIOutput(
+                "PRODUCT_NAME_NOT_RECOGNIZED",
+                field_path=f"{base_path}.product_name",
+                expected_constraint="physical_form_must_describe_material_state_or_construction",
             )
         if not isinstance(refs, list) or not refs:
             raise InvalidAIOutput("MISSING_REFERENCE",

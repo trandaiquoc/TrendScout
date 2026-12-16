@@ -8,6 +8,7 @@ const PAGE_SIZE = 25;
 const MAX_LOCAL_RECORDS = 5000;
 const MAX_AI_CONTEXT_SCAN = 50000;
 const MAX_AI_OBSERVATIONS_PER_KEYWORD = 12;
+const RECOMMENDATION_IDEMPOTENCY_VERSION = 'physicality-v4';
 const RESUMABLE_AI_JOB_STATUSES = new Set(['PENDING', 'DEFERRED', 'MODEL_UNAVAILABLE', 'INVALID_OUTPUT']);
 const $ = (selector, root = document) => root.querySelector(selector);
 const node = (tag, text = '', className = '') => {
@@ -123,6 +124,10 @@ export function recommendationValidationMessage(diagnostics) {
   return message === key
     ? `AI output rejected: ${reason} at ${field}. No Product Idea was saved.`
     : message;
+}
+
+export function recommendationIdempotencyKey(workspaceId, fingerprint) {
+  return `recommend-${workspaceId}-${RECOMMENDATION_IDEMPOTENCY_VERSION}-${fingerprint}`;
 }
 
 async function write(root, { puts = [], deletes = [] }) {
@@ -768,7 +773,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
         const fingerprint = await classificationFingerprint(body);
         const result = await requestJson('/api/v1/ai/recommendations', {
           method: 'POST', body,
-          headers: { 'Idempotency-Key': `recommend-${workspace.workspace_id}-${fingerprint}` },
+          headers: { 'Idempotency-Key': recommendationIdempotencyKey(workspace.workspace_id, fingerprint) },
         });
         const jobRecord = {
           type: 'ai_job', id: result.job_id, task: 'recommendations', status: result.status,

@@ -328,6 +328,9 @@ def recommendation_response(messages):
     return json.dumps({"recommendations": [{
         "product_name": "Handwoven market tote",
         "product_category": "Textile accessories",
+        "product_physicality": "PHYSICAL_PRODUCT",
+        "physical_form": "A woven textile carrying bag made from flexible fabric.",
+        "intended_use": "Carry daily purchases and personal belongings.",
         "related_keyword_ids": [keyword["keyword_id"]],
         "supporting_evidence_ids": keyword["evidence_ids"][:1],
         "why_this_product": "The tote is a distinct physical item linked to the supplied carrying concept.",
@@ -523,6 +526,9 @@ class OutputContractTests(unittest.TestCase):
         return {"recommendations": [{
             "product_name": "Handwoven tote",
             "product_category": "Textile accessories",
+            "product_physicality": "PHYSICAL_PRODUCT",
+            "physical_form": "A woven textile carrying bag made from flexible fabric.",
+            "intended_use": "Carry daily purchases and personal belongings.",
             "related_keyword_ids": ["keyword-1"],
             "supporting_evidence_ids": ["evidence-1"],
             "why_this_product": "The tote is a physical carrying item linked to the supplied topic.",
@@ -742,7 +748,9 @@ class OutputContractTests(unittest.TestCase):
     def test_recommendation_name_must_be_a_concrete_physical_good(self):
         for product_name in (
                 "AI-powered export research service",
-                "Sustainable lifestyle solution",
+                "Inventory management software",
+                "Product sourcing course",
+                "Export planning digital download",
                 "Handwoven tote subscription",
         ):
             candidate = deepcopy(self.recommendation())
@@ -755,6 +763,100 @@ class OutputContractTests(unittest.TestCase):
                              "NONPHYSICAL_PRODUCT_CONCEPT")
             self.assertEqual(caught.exception.diagnostics["field_path"],
                              "recommendations[0].product_name")
+
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0]["product_name"] = "Sustainable lifestyle solution"
+        with self.assertRaises(InvalidAIOutput) as review:
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
+        self.assertEqual(review.exception.diagnostics["reason_code"],
+                         "PRODUCT_PHYSICALITY_REVIEW_REQUIRED")
+
+    def test_structured_physicality_accepts_unlisted_products_across_industries(self):
+        cases = (
+            ("Incense sticks", "Home fragrance materials", "Thin pressed plant-fiber sticks.",
+             "Burn as home fragrance."),
+            ("Incense holder", "Home accessories", "A small heat-resistant vessel formed from ceramic.",
+             "Hold an incense stick while it burns."),
+            ("Aroma diffuser", "Home fragrance appliances",
+             "A molded plastic housing assembled around a small water reservoir.",
+             "Disperse scented vapor into a room."),
+            ("Wooden cutting board", "Kitchen tools", "A solid wood board with a flat food-safe surface.",
+             "Provide a surface for food preparation."),
+            ("Modular acoustic wall tile", "Interior building materials",
+             "A molded fiber panel mounted on a wall.", "Reduce room reverberation."),
+            ("Reusable plant-fiber shipping insert", "Packaging materials",
+             "A shaped pulp insert that cushions goods in a box.", "Protect packaged items in transit."),
+        )
+        for name, category, form, use in cases:
+            candidate = deepcopy(self.recommendation())
+            row = candidate["recommendations"][0]
+            row.update(product_name=name, product_category=category,
+                       physical_form=form, intended_use=use)
+            with self.subTest(product_name=name):
+                accepted = validate_recommendations(
+                    candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+                )
+            self.assertEqual(accepted["recommendations"][0]["product_name"], name)
+
+    def test_physicality_rejection_distinguishes_nonphysical_unknown_and_unrecognized(self):
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0].update(
+            product_name="Product discovery consulting service",
+            product_category="Professional services",
+            product_physicality="PHYSICAL_PRODUCT",
+            physical_form="An online advisory service delivered through video calls.",
+            intended_use="Provide business advice to clients.",
+        )
+        with self.assertRaises(InvalidAIOutput) as nonphysical:
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
+        self.assertEqual(nonphysical.exception.diagnostics["reason_code"],
+                         "NONPHYSICAL_PRODUCT_CONCEPT")
+
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0]["product_physicality"] = "UNKNOWN"
+        with self.assertRaises(InvalidAIOutput) as review:
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
+        self.assertEqual(review.exception.diagnostics["reason_code"],
+                         "PRODUCT_PHYSICALITY_REVIEW_REQUIRED")
+
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0].update(
+            product_name="LumaNest", product_category="Lifestyle solutions",
+            physical_form="A configurable concept with no described material form.",
+            intended_use="Support a possible household activity.",
+        )
+        with self.assertRaises(InvalidAIOutput) as unrecognized:
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
+        self.assertEqual(unrecognized.exception.diagnostics["reason_code"],
+                         "PRODUCT_NAME_NOT_RECOGNIZED")
+
+        candidate = deepcopy(self.recommendation())
+        del candidate["recommendations"][0]["physical_form"]
+        with self.assertRaises(InvalidAIOutput) as invalid_schema:
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
+        self.assertEqual(invalid_schema.exception.diagnostics["reason_code"],
+                         "INVALID_OBJECT_FIELDS")
+        self.assertEqual(invalid_schema.exception.diagnostics["field_path"],
+                         "recommendations[0]")
+
+    def test_physicality_schema_requires_all_structural_fields_and_enum(self):
+        schema = recommendation_schema_for(
+            keyword_ids={"keyword-a"}, evidence_ids={"evidence-a"},
+        )["properties"]["recommendations"]["items"]
+        props = schema["properties"]
+        self.assertEqual(props["product_physicality"]["enum"], [
+            "PHYSICAL_PRODUCT", "NONPHYSICAL_PRODUCT", "UNKNOWN",
+        ])
+        for field in ("product_physicality", "physical_form", "intended_use"):
+            self.assertIn(field, schema["required"])
+            self.assertIn(field, provider_json_schema({"required": ["recommendations"],
+                "properties": {"recommendations": {"items": schema}}})
+                ["properties"]["recommendations"]["items"]["properties"])
 
     def test_recommendation_accepts_a_distinct_physical_product_hypothesis(self):
         accepted = validate_recommendations(
@@ -2871,6 +2973,9 @@ class AIServiceTests(unittest.TestCase):
             keyword = json.loads(messages[1]["content"])["keywords"][0]
             return json.dumps({"recommendations": [{
             "product_name": "Handwoven market tote", "product_category": "Textile accessories",
+            "product_physicality": "PHYSICAL_PRODUCT",
+            "physical_form": "A woven textile carrying bag made from flexible fabric.",
+            "intended_use": "Carry daily purchases and personal belongings.",
             "related_keyword_ids": [keyword["keyword_id"]], "supporting_evidence_ids": ["invented"],
             "why_this_product": "The tote is a physical product concept linked to the keyword.",
             "consumer_segment": "Unvalidated research hypothesis: Craft shoppers may be a group to interview.",
@@ -2885,7 +2990,7 @@ class AIServiceTests(unittest.TestCase):
             "research_steps": ["Which current listings offer comparable totes?"],
         }]})
 
-        provider = FakeProvider([unknown_evidence_response])
+        provider = FakeProvider([unknown_evidence_response, unknown_evidence_response])
         service = AIService(MemoryAtomicState(), config=config(), provider=provider, utcnow=lambda: NOW)
         store = FakeCollectionStore()
         invalid = service.recommend(store, ["keyword-1"], idempotency_key="bad-evidence")
@@ -2894,6 +2999,7 @@ class AIServiceTests(unittest.TestCase):
                          "recommendations[0].supporting_evidence_ids")
         self.assertEqual(invalid["validation_diagnostics"]["reference_category"], "EVIDENCE_ID")
         self.assertEqual(invalid["validation_diagnostics"]["reference_status"], "UNKNOWN")
+        self.assertEqual(len(provider.calls), 2)
         self.assertNotIn("invented", repr(invalid["validation_diagnostics"]))
         persisted = service.get_job(invalid["job_id"])
         self.assertEqual(persisted["validation_diagnostics"], invalid["validation_diagnostics"])

@@ -13,6 +13,7 @@ import {
   importWorkspaceCollection,
   loadWorkspaceAIContext,
   mergeWorkspaceAIJobProgress,
+  recommendationIdempotencyKey,
   rejectWorkspaceCollectionProposal,
   recommendationValidationMessage,
   readWorkspaceCollections,
@@ -93,6 +94,16 @@ test('recommendation output rejection explains the validator field without expos
   assert.match(message, /recommendations\[0\]\.product_name/);
   assert.doesNotMatch(message, /untrusted provider payload/);
   assert.equal(recommendationValidationMessage(null), '');
+});
+
+test('structured physicality contract uses a new recommendation idempotency namespace', () => {
+  const workspaceId = 'w'.repeat(32);
+  const fingerprint = 'f'.repeat(64);
+  const oldKey = `recommend-${workspaceId}-${fingerprint}`;
+  const currentKey = recommendationIdempotencyKey(workspaceId, fingerprint);
+  assert.notEqual(currentKey, oldKey);
+  assert.match(currentKey, /^recommend-w{32}-physicality-v4-f{64}$/);
+  assert.ok(currentKey.length <= 128);
 });
 
 test('AI context refresh includes observations and v5 results committed after the initial load', async () => {
