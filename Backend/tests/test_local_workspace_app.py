@@ -87,6 +87,7 @@ def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
         spa_route = client.get("/keywords")
         robots = client.get("/robots.txt")
         source_capabilities = client.get("/api/v1/capabilities")
+        algorithm_catalog = client.get("/api/v1/algorithms")
         legacy_api = client.get("/api/v1/collections")
         local_capabilities = client.get("/api/v1/local-workspace/capabilities")
 
@@ -108,6 +109,9 @@ def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
     assert source_capabilities.status_code == 200
     assert source_capabilities.headers["cache-control"] == "no-store"
     assert source_capabilities.json()["fetch_enabled"] is False
+    assert algorithm_catalog.status_code == 200
+    assert algorithm_catalog.json()["evaluation_status"] == "NOT_YET_EVALUATED"
+    assert algorithm_catalog.json()["algorithms"]
     assert source_capabilities.json()["data_mode"] is None
     assert all(not source["enabled_for_current_operation"]
                for source in source_capabilities.json()["sources"])

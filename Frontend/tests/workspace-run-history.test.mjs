@@ -52,7 +52,19 @@ test('workspace run detail resolves its snapshot and source-observation lineage'
   const detail = await readWorkspaceRunDetail(root, 'run-1');
   assert.deepEqual(detail.source_snapshots, [snapshot]);
   assert.deepEqual(detail.source_observations, [observations[0]]);
+  assert.equal(detail.source_observations_status, 'LOADED');
   await assert.rejects(readWorkspaceRunDetail(root, 'missing-run'), error => error.code === 'WORKSPACE_FETCH_RUN_NOT_FOUND');
+});
+
+test('workspace Run History bounds observation detail loading in large workspaces', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  const records = [{ type: 'fetch_run', id: 'run-large', fetch_id: 'run-large' },
+    ...Array.from({ length: 501 }, (_, index) => ({ type: 'source_observation', id: `observation-${index}`,
+      fetch_id: 'run-large', value: index }))];
+  await commitWorkspaceRecords(root, { puts: records, operation_id: '3'.repeat(32) });
+  const detail = await readWorkspaceRunDetail(root, 'run-large');
+  assert.deepEqual(detail.source_observations, []);
+  assert.equal(detail.source_observations_status, 'OMITTED_WORKSPACE_LIMIT');
 });
 
 test('workspace Run History exposes a pre-admission Fetch checkpoint for recovery', async () => {

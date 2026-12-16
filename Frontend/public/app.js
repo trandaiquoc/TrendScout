@@ -21,7 +21,7 @@ import { currentWorkspace, initializeWorkspaceManager, refreshCurrentWorkspace }
 import { initializeWorkspaceCollections, readWorkspaceCollections } from './modules/workspace-collections.js';
 import { summarizeWorkspace } from './modules/workspace-dashboard.js';
 import { queryWorkspaceKeywords } from './modules/workspace-keywords.js';
-import { queryWorkspaceRecords } from './modules/workspace-storage.js';
+import { createWorkspaceRecordReader, queryWorkspaceRecords } from './modules/workspace-storage.js';
 import { replayWorkspaceV5 } from './modules/workspace-v5.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -3140,6 +3140,11 @@ async function readWorkspaceType(root, type) {
   return items;
 }
 
+async function readWorkspaceKeywordObservations(root, keywordId) {
+  const reader = await createWorkspaceRecordReader(root);
+  return reader.findSourceObservationsByKeyword(keywordId);
+}
+
 function workspaceV5Profile(record) {
   let source_id = record.source_id;
   let metric = record.metric;
@@ -3555,7 +3560,7 @@ async function openDetail(id) {
       if (!record) throw new Error('WORKSPACE_KEYWORD_NOT_FOUND');
       if (sequence !== state.detailSequence || !dialog.open || currentWorkspace()?.root !== workspace.root) return;
       const [sourceObservations, sourceSnapshots, youtubeQueries, allResults] = await Promise.all([
-        readWorkspaceType(workspace.root, 'source_observation'),
+        readWorkspaceKeywordObservations(workspace.root, record.id),
         readWorkspaceType(workspace.root, 'source_snapshot'),
         readWorkspaceType(workspace.root, 'youtube_query'),
         readWorkspaceType(workspace.root, 'algorithm_result'),
@@ -3929,16 +3934,50 @@ async function loadAlgorithmCatalog() {
   const root = $('#algorithm-catalog');
   root.replaceChildren(element('p', t('algorithms.loading-catalog')));
   try {
-    const [executionResult, runtimeCapabilities] = await Promise.all([
-      getJson('/api/v1/algorithms/results', { locale: getLocale() }).catch(() => null),
-      startupCapabilities
-        ? startupCapabilities.then(() => state.capabilities)
-        : Promise.resolve(state.capabilities),
-    ]);
+    const workspace = currentWorkspace();
+    let executionResult;
+    let catalogResult;
+    let runtimeCapabilities;
+    if (workspace) {
+      const [catalog, records] = await Promise.all([
+        getJson('/api/v1/algorithms', { locale: getLocale() }),
+        readWorkspaceType(workspace.root, 'algorithm_result'),
+      ]);
+      const items = records.map(record => {
+        const result = record.result && typeof record.result === 'object' ? record.result : {};
+        const status = String(result.status || record.status || 'COMPLETED').toUpperCase();
+        return { algorithm_id: record.algorithm_id || 'UNKNOWN_ALGORITHM', status,
+          keyword: record.keyword || '', value: result.trend_score ?? result.value ?? null,
+          unit: result.trend_score_metric || result.unit || null,
+          reason_code: result.reason_code || null, result_json: JSON.stringify(result) };
+      });
+      const summaries = new Map();
+      for (const item of items) {
+        const summary = summaries.get(item.algorithm_id) || { algorithm_id: item.algorithm_id,
+          completed: 0, insufficient_data: 0, skipped: 0, failed: 0 };
+        const countKey = ({ COMPLETED: 'completed', INSUFFICIENT_DATA: 'insufficient_data',
+          SKIPPED: 'skipped' })[item.status] || 'failed';
+        summary[countKey] += 1;
+        summaries.set(item.algorithm_id, summary);
+      }
+      catalogResult = catalog;
+      executionResult = { items, summary: [...summaries.values()] };
+      runtimeCapabilities = startupCapabilities
+        ? await startupCapabilities.then(() => state.capabilities) : state.capabilities;
+    } else {
+      const [execution, capabilities] = await Promise.all([
+        getJson('/api/v1/algorithms/results', { locale: getLocale() }).catch(() => null),
+        startupCapabilities
+          ? startupCapabilities.then(() => state.capabilities)
+          : Promise.resolve(state.capabilities),
+      ]);
+      executionResult = execution;
+      runtimeCapabilities = capabilities;
+    }
     // The results response carries the immutable registry catalogue. Keep the
     // small registry-only request as a resilience fallback when storage is
     // unavailable or an older backend is still serving the page.
-    const catalogResult = executionResult?.catalog
+    catalogResult = catalogResult || executionResult?.catalog
       || await getJson('/api/v1/algorithms', { locale: getLocale() });
     state.algorithmCatalog = catalogResult;
     state.algorithmResults = executionResult;
@@ -4490,11 +4529,15 @@ function refreshWorkspaceBoundView() {
     if (state.activeNav === 'sources') void loadWorkspaceSourceEvidence();
     if (state.activeNav === 'runs') runHistory.load();
     if (state.activeNav === 'reports') void reports.load();
+    if (state.activeNav === 'algorithms') void loadAlgorithmCatalog();
   }, 0);
 }
 
 initializeLocale();
 document.addEventListener('trendscout:workspace', refreshWorkspaceBoundView);
+document.addEventListener('trendscout:workspace-cache-invalidated', () => {
+  if (currentWorkspace()) void refreshCurrentWorkspace().catch(() => {});
+});
 // The initial route and the asynchronous local workspace config can resolve in either order.
 document.addEventListener('trendscout:route', () => {
   if (currentWorkspace()) refreshWorkspaceBoundView();

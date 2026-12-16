@@ -15,6 +15,7 @@ from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 
+from app.api.algorithms import router as algorithms_router
 from app.api.fetches import validate_public_request_origin
 from app.api.local_workspace_fetch import router as local_workspace_fetch_router
 from app.api.local_workspace_storage import router as local_workspace_storage_router
@@ -172,6 +173,7 @@ def create_local_workspace_app(*, settings: Settings | None = None,
     application.state.local_ai_config = ai_config
     application.state.local_ai_provider = ai_provider
     application.include_router(stateless_router, prefix="/api/v1")
+    application.include_router(algorithms_router, prefix="/api/v1")
     application.include_router(local_workspace_fetch_router, prefix="/api/v1")
     application.include_router(local_workspace_storage_router, prefix="/api/v1")
 

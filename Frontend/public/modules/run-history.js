@@ -212,6 +212,8 @@ function renderRunHistoryDetail(item, errorMessage = null) {
     ...(item.recovery_available === true
       ? [[t('runs.recovery'), t('runs.recovery-available'), 'wide']] : []),
     [t('runs.source-coverage'),sourceCoverageSummary,'wide'],
+    ...(item.source_observations_status === 'OMITTED_WORKSPACE_LIMIT'
+      ? [[t('runs.source-observation-detail-limit'), t('runs.source-observation-detail-limit-note'), 'wide']] : []),
     ...(googleSummary?[[t('runs.google-summary'),googleSummary,'wide']]:[]),
     [t('runs.provider-records'),coverage.providerRecordCount],
     [t('runs.observation-window'),observationWindow],

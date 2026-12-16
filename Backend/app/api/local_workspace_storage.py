@@ -5,6 +5,8 @@ in the user's private application data and every operation is resolved beneath
 the repository data directory and that configured root.
 """
 
+import asyncio
+import hashlib
 import json
 import os
 import re
@@ -19,6 +21,13 @@ from app.api.fetches import validate_public_request_origin
 router = APIRouter()
 _SEGMENT = re.compile(r"^[A-Za-z0-9._~-]{1,128}$")
 _MAX_FILE_BYTES = 8 * 1024 * 1024
+_MAX_RECORD_FILE_BYTES = 1024 * 1024
+_MAX_RECORD_BATCH_BYTES = 8 * 1024 * 1024
+_MAX_RECORD_LOOKUP_ITEMS = 1000
+_MAX_SOURCE_SUMMARY_ITEMS = 5000
+_MAX_RECORD_BATCH_REQUEST_BYTES = 2 * 1024 * 1024
+_MAX_CONFIG_REQUEST_BYTES = 8 * 1024
+_MAX_DIRECTORY_ENTRIES = 20_000
 _RECORD_FILE = re.compile(r"^[A-Za-z0-9._~-]{1,128}\.[a-f0-9]{32}\.json$")
 _DATE_PARTITION = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|undated)$")
 
@@ -115,6 +124,25 @@ def _relative_parts(value: str | None) -> tuple[str, ...]:
     return parts
 
 
+async def _read_limited_json(request: Request, limit: int):
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > limit:
+                raise HTTPException(413, {"code": "WORKSPACE_REQUEST_TOO_LARGE"})
+        except ValueError:
+            raise HTTPException(400, {"code": "WORKSPACE_REQUEST_INVALID"}) from None
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            raise HTTPException(413, {"code": "WORKSPACE_REQUEST_TOO_LARGE"})
+        body.extend(chunk)
+    try:
+        return json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(400, {"code": "WORKSPACE_REQUEST_INVALID"}) from None
+
+
 def _resolve(relative: str | None, *, allow_missing: bool = False,
              configured_root: Path | None = None) -> Path:
     root = configured_root if configured_root is not None else _configured_root()
@@ -143,6 +171,22 @@ def _guard(request: Request) -> None:
     validate_public_request_origin(request, request.app.state.settings.environment_profile)
 
 
+def _workspace_root_for_request(request: Request) -> Path:
+    """Bind every filesystem handle to the configured path it was opened for."""
+    _guard(request)
+    supplied = request.headers.getlist("x-trendscout-workspace-path")
+    if len(supplied) != 1 or not supplied[0]:
+        raise HTTPException(409, {"code": "WORKSPACE_CONFIG_CHANGED"})
+    root = _configured_root()
+    try:
+        expected = Path(supplied[0]).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(409, {"code": "WORKSPACE_CONFIG_CHANGED"}) from None
+    if expected != root:
+        raise HTTPException(409, {"code": "WORKSPACE_CONFIG_CHANGED"})
+    return root
+
+
 @router.get("/local-workspace/storage/config")
 def get_workspace_config(request: Request):
     _guard(request)
@@ -153,7 +197,7 @@ def get_workspace_config(request: Request):
 @router.put("/local-workspace/storage/config")
 async def save_workspace_config(request: Request):
     _guard(request)
-    body = await request.json()
+    body = await _read_limited_json(request, _MAX_CONFIG_REQUEST_BYTES)
     raw = body.get("path") if isinstance(body, dict) else None
     if not isinstance(raw, str) or not raw.strip():
         raise HTTPException(422, {"code": "WORKSPACE_PATH_REQUIRED"})
@@ -187,14 +231,26 @@ async def save_workspace_config(request: Request):
 
 @router.get("/local-workspace/storage/entries")
 def list_workspace_entries(request: Request, path: str = ""):
-    _guard(request)
-    directory = _resolve(path)
+    root = _workspace_root_for_request(request)
+    directory = _resolve(path, configured_root=root)
     if not directory.is_dir():
         raise HTTPException(404, {"code": "WORKSPACE_ENTRY_NOT_FOUND"})
     try:
-        items = [{"name": item.name, "kind": "directory" if item.is_dir() else "file"}
-                 for item in directory.iterdir()
-                 if not item.is_symlink() and (item.is_dir() or item.is_file())]
+        items = []
+        visited = 0
+        with os.scandir(directory) as entries:
+            for item in entries:
+                visited += 1
+                if visited > _MAX_DIRECTORY_ENTRIES:
+                    raise HTTPException(413, {"code": "WORKSPACE_DIRECTORY_TOO_LARGE"})
+                if item.is_symlink():
+                    continue
+                if item.is_dir(follow_symlinks=False):
+                    items.append({"name": item.name, "kind": "directory"})
+                elif item.is_file(follow_symlinks=False):
+                    items.append({"name": item.name, "kind": "file"})
+    except HTTPException:
+        raise
     except OSError:
         raise HTTPException(503, {"code": "WORKSPACE_READ_FAILED"}) from None
     return {"entries": items}
@@ -202,8 +258,8 @@ def list_workspace_entries(request: Request, path: str = ""):
 
 @router.get("/local-workspace/storage/file")
 def read_workspace_file(request: Request, path: str):
-    _guard(request)
-    file = _resolve(path)
+    root = _workspace_root_for_request(request)
+    file = _resolve(path, configured_root=root)
     if not file.is_file():
         raise HTTPException(404, {"code": "WORKSPACE_ENTRY_NOT_FOUND"})
     try:
@@ -218,49 +274,211 @@ def read_workspace_file(request: Request, path: str):
 @router.post("/local-workspace/storage/records")
 async def read_workspace_records(request: Request):
     """Read a bounded batch of record files under the active workspace root."""
-    _guard(request)
+    root = _workspace_root_for_request(request)
     try:
-        payload = await request.json()
-    except Exception:
-        raise HTTPException(400, {"code": "WORKSPACE_BATCH_INVALID"}) from None
+        payload = await _read_limited_json(request, _MAX_RECORD_BATCH_REQUEST_BYTES)
+    except HTTPException:
+        raise
     paths = payload.get("paths") if isinstance(payload, dict) else None
     if (not isinstance(paths, list) or not 1 <= len(paths) <= 5000
             or any(not isinstance(path, str) for path in paths)
             or len(set(paths)) != len(paths)):
         raise HTTPException(422, {"code": "WORKSPACE_BATCH_INVALID"})
-    result = {}
-    total = 0
-    configured_root = _configured_root()
-    for relative in paths:
+    def read_one(relative: str) -> bytes:
         parts = _relative_parts(relative)
         if (len(parts) != 4 or parts[0] != "records"
                 or not _SEGMENT.fullmatch(parts[1])
                 or not _DATE_PARTITION.fullmatch(parts[2])
                 or not _RECORD_FILE.fullmatch(parts[3])):
             raise HTTPException(422, {"code": "WORKSPACE_RECORD_PATH_INVALID"})
-        file = _resolve(relative, configured_root=configured_root)
+        file = _resolve(relative, configured_root=root)
         if not file.is_file():
             raise HTTPException(404, {"code": "WORKSPACE_ENTRY_NOT_FOUND"})
         try:
+            if file.stat().st_size > _MAX_RECORD_FILE_BYTES:
+                raise HTTPException(413, {"code": "WORKSPACE_RECORD_TOO_LARGE"})
             content = file.read_bytes()
+        except HTTPException:
+            raise
         except OSError:
             raise HTTPException(503, {"code": "WORKSPACE_READ_FAILED"}) from None
-        total += len(content)
-        if len(content) > _MAX_FILE_BYTES or total > _MAX_FILE_BYTES:
+        if len(content) > _MAX_RECORD_FILE_BYTES:
+            raise HTTPException(413, {"code": "WORKSPACE_RECORD_TOO_LARGE"})
+        return content
+
+    result = {}
+    total = 0
+    for offset in range(0, len(paths), 32):
+        batch = paths[offset:offset + 32]
+        contents = await asyncio.gather(*(asyncio.to_thread(read_one, relative) for relative in batch))
+        batch_total = sum(map(len, contents))
+        if total + batch_total > _MAX_RECORD_BATCH_BYTES:
             raise HTTPException(413, {"code": "WORKSPACE_BATCH_TOO_LARGE"})
+        for relative, content in zip(batch, contents, strict=True):
+            try:
+                result[relative] = content.decode("utf-8")
+            except UnicodeDecodeError:
+                raise HTTPException(422, {"code": "WORKSPACE_RECORD_ENCODING_INVALID"}) from None
+        total += batch_total
+    return {"records": result}
+
+
+@router.post("/local-workspace/storage/records/by-fetch-id")
+async def find_workspace_records_by_fetch_id(request: Request):
+    """Validate a bounded record batch and return only source observations for one fetch."""
+    root = _workspace_root_for_request(request)
+    try:
+        payload = await _read_limited_json(request, _MAX_RECORD_BATCH_REQUEST_BYTES)
+    except HTTPException:
+        raise
+    fetch_id = payload.get("fetch_id") if isinstance(payload, dict) else None
+    records = payload.get("records") if isinstance(payload, dict) else None
+    if (not isinstance(fetch_id, str) or not _SEGMENT.fullmatch(fetch_id)
+            or not isinstance(records, list) or not 1 <= len(records) <= _MAX_RECORD_LOOKUP_ITEMS):
+        raise HTTPException(422, {"code": "WORKSPACE_LOOKUP_INVALID"})
+    paths = []
+    declared_bytes = 0
+    for item in records:
+        if (not isinstance(item, dict) or set(item) != {"path", "id", "sha256", "byte_length"}
+                or not isinstance(item["path"], str) or not isinstance(item["id"], str)
+                or not _SEGMENT.fullmatch(item["id"])
+                or not isinstance(item["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"])
+                or not isinstance(item["byte_length"], int) or isinstance(item["byte_length"], bool)
+                or not 0 <= item["byte_length"] <= _MAX_RECORD_FILE_BYTES):
+            raise HTTPException(422, {"code": "WORKSPACE_LOOKUP_INVALID"})
+        parts = _relative_parts(item["path"])
+        if (len(parts) != 4 or parts[0] != "records" or parts[1] != "source_observation"
+                or not _DATE_PARTITION.fullmatch(parts[2])
+                or not _RECORD_FILE.fullmatch(parts[3])
+                or not parts[3].startswith(f"{item['id']}.")
+                or len(parts[3]) != len(item["id"]) + 38):
+            raise HTTPException(422, {"code": "WORKSPACE_RECORD_PATH_INVALID"})
+        paths.append(item["path"])
+        declared_bytes += item["byte_length"]
+    if len(set(paths)) != len(paths):
+        raise HTTPException(422, {"code": "WORKSPACE_LOOKUP_INVALID"})
+    if declared_bytes > _MAX_RECORD_BATCH_BYTES:
+        raise HTTPException(413, {"code": "WORKSPACE_BATCH_TOO_LARGE"})
+
+    def read_verified(item: dict) -> tuple[str, str | None, str | None]:
+        file = _resolve(item["path"], configured_root=root)
+        if not file.is_file():
+            raise HTTPException(404, {"code": "WORKSPACE_ENTRY_NOT_FOUND"})
         try:
-            result[relative] = content.decode("utf-8")
+            if file.stat().st_size != item["byte_length"]:
+                raise HTTPException(409, {"code": "WORKSPACE_RECORD_CHECKSUM_MISMATCH"})
+            content = file.read_bytes()
+        except HTTPException:
+            raise
+        except OSError:
+            raise HTTPException(503, {"code": "WORKSPACE_READ_FAILED"}) from None
+        if len(content) != item["byte_length"] or hashlib.sha256(content).hexdigest() != item["sha256"]:
+            raise HTTPException(409, {"code": "WORKSPACE_RECORD_CHECKSUM_MISMATCH"})
+        try:
+            record = json.loads(content)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise HTTPException(422, {"code": "WORKSPACE_RECORD_JSON_INVALID"}) from None
+        if (not isinstance(record, dict) or record.get("type") != "source_observation"
+                or record.get("id") != item["id"]):
+            raise HTTPException(409, {"code": "WORKSPACE_RECORD_IDENTITY_MISMATCH"})
+        observed_fetch_id = record.get("fetch_id")
+        if not isinstance(observed_fetch_id, str):
+            return item["path"], None, None
+        if observed_fetch_id != fetch_id:
+            return item["path"], observed_fetch_id, None
+        try:
+            return item["path"], observed_fetch_id, content.decode("utf-8")
         except UnicodeDecodeError:
             raise HTTPException(422, {"code": "WORKSPACE_RECORD_ENCODING_INVALID"}) from None
-    return {"records": result}
+
+    result = {}
+    fetch_index = []
+    records_by_path = {item["path"]: item for item in records}
+    for offset in range(0, len(records), 32):
+        batch = records[offset:offset + 32]
+        matches = await asyncio.gather(*(asyncio.to_thread(read_verified, item) for item in batch))
+        for path, observed_fetch_id, content in matches:
+            if observed_fetch_id is not None:
+                item = records_by_path[path]
+                fetch_index.append({"fetch_id": observed_fetch_id, "path": path, "id": item["id"],
+                                   "sha256": item["sha256"], "byte_length": item["byte_length"]})
+            if content is not None:
+                result[path] = content
+    return {"records": result, "fetch_index": fetch_index}
+
+
+@router.post("/local-workspace/storage/records/source-summary")
+async def read_workspace_source_observation_summaries(request: Request):
+    """Verify source-observation files but return only fields consumed by dashboard summaries."""
+    root = _workspace_root_for_request(request)
+    try:
+        payload = await _read_limited_json(request, _MAX_RECORD_BATCH_REQUEST_BYTES)
+    except HTTPException:
+        raise
+    records = payload.get("records") if isinstance(payload, dict) else None
+    if not isinstance(records, list) or not 1 <= len(records) <= _MAX_SOURCE_SUMMARY_ITEMS:
+        raise HTTPException(422, {"code": "WORKSPACE_LOOKUP_INVALID"})
+    paths = []
+    declared_bytes = 0
+    for item in records:
+        if (not isinstance(item, dict) or set(item) != {"path", "id", "sha256", "byte_length"}
+                or not isinstance(item["path"], str) or not isinstance(item["id"], str)
+                or not _SEGMENT.fullmatch(item["id"])
+                or not isinstance(item["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"])
+                or not isinstance(item["byte_length"], int) or isinstance(item["byte_length"], bool)
+                or not 0 <= item["byte_length"] <= _MAX_RECORD_FILE_BYTES):
+            raise HTTPException(422, {"code": "WORKSPACE_LOOKUP_INVALID"})
+        parts = _relative_parts(item["path"])
+        if (len(parts) != 4 or parts[0] != "records" or parts[1] != "source_observation"
+                or not _DATE_PARTITION.fullmatch(parts[2])
+                or not _RECORD_FILE.fullmatch(parts[3]) or not parts[3].startswith(f"{item['id']}.")
+                or len(parts[3]) != len(item["id"]) + 38):
+            raise HTTPException(422, {"code": "WORKSPACE_RECORD_PATH_INVALID"})
+        paths.append(item["path"])
+        declared_bytes += item["byte_length"]
+    if len(set(paths)) != len(paths):
+        raise HTTPException(422, {"code": "WORKSPACE_LOOKUP_INVALID"})
+    if declared_bytes > _MAX_RECORD_BATCH_BYTES:
+        raise HTTPException(413, {"code": "WORKSPACE_BATCH_TOO_LARGE"})
+
+    def read_summary(item: dict) -> dict:
+        file = _resolve(item["path"], configured_root=root)
+        if not file.is_file():
+            raise HTTPException(404, {"code": "WORKSPACE_ENTRY_NOT_FOUND"})
+        try:
+            if file.stat().st_size != item["byte_length"]:
+                raise HTTPException(409, {"code": "WORKSPACE_RECORD_CHECKSUM_MISMATCH"})
+            content = file.read_bytes()
+        except HTTPException:
+            raise
+        except OSError:
+            raise HTTPException(503, {"code": "WORKSPACE_READ_FAILED"}) from None
+        if len(content) != item["byte_length"] or hashlib.sha256(content).hexdigest() != item["sha256"]:
+            raise HTTPException(409, {"code": "WORKSPACE_RECORD_CHECKSUM_MISMATCH"})
+        try:
+            record = json.loads(content)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise HTTPException(422, {"code": "WORKSPACE_RECORD_JSON_INVALID"}) from None
+        if (not isinstance(record, dict) or record.get("type") != "source_observation"
+                or record.get("id") != item["id"]):
+            raise HTTPException(409, {"code": "WORKSPACE_RECORD_IDENTITY_MISMATCH"})
+        return {"id": item["id"], **{key: record.get(key) for key in (
+            "source_id", "observation_date", "collected_at", "data_mode", "metric", "unit",
+            "value", "keyword_id", "geography")}}
+
+    summaries = []
+    for offset in range(0, len(records), 32):
+        batch = records[offset:offset + 32]
+        summaries.extend(await asyncio.gather(*(asyncio.to_thread(read_summary, item) for item in batch)))
+    return {"records": summaries}
 
 
 @router.put("/local-workspace/storage/file")
 async def write_workspace_file(request: Request, path: str):
-    _guard(request)
+    root = _workspace_root_for_request(request)
     if not _relative_parts(path):
         raise HTTPException(422, {"code": "WORKSPACE_PATH_INVALID"})
-    file = _resolve(path, allow_missing=True)
+    file = _resolve(path, allow_missing=True, configured_root=root)
     chunks = []
     size = 0
     async for chunk in request.stream():
@@ -270,12 +488,12 @@ async def write_workspace_file(request: Request, path: str):
         chunks.append(chunk)
     body = b"".join(chunks)
     file.parent.mkdir(parents=True, exist_ok=True)
-    _resolve("/".join(_relative_parts(path)[:-1]))
+    _resolve("/".join(_relative_parts(path)[:-1]), configured_root=root)
     temporary = file.with_name(f".{file.name}.{secrets.token_hex(8)}.tmp")
     try:
         temporary.write_bytes(body)
         # Resolve again immediately before replacement to catch replaced parents.
-        if _resolve(path, allow_missing=True) != file:
+        if _resolve(path, allow_missing=True, configured_root=root) != file:
             raise HTTPException(403, {"code": "WORKSPACE_PATH_CHANGED"})
         os.replace(temporary, file)
     except HTTPException:
@@ -289,11 +507,13 @@ async def write_workspace_file(request: Request, path: str):
 
 @router.post("/local-workspace/storage/directory")
 async def create_workspace_directory(request: Request, path: str):
-    _guard(request)
-    directory = _resolve(path, allow_missing=True)
+    root = _workspace_root_for_request(request)
+    if request.headers.get("content-length", "0") != "0":
+        raise HTTPException(413, {"code": "WORKSPACE_REQUEST_BODY_NOT_ALLOWED"})
+    directory = _resolve(path, allow_missing=True, configured_root=root)
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        if _resolve(path) != directory or not directory.is_dir():
+        if _resolve(path, configured_root=root) != directory or not directory.is_dir():
             raise ValueError
     except (OSError, RuntimeError, ValueError):
         raise HTTPException(403, {"code": "WORKSPACE_PATH_OUTSIDE_CONFIGURED_ROOT"}) from None

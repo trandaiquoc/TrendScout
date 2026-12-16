@@ -4,14 +4,16 @@ import { requestBinary, requestJson } from './api.js';
 const BASE = '/api/v1/local-workspace/storage';
 const ensuredDirectories = new Set();
 
-async function request(path, options = {}) {
+async function request(path, options = {}, workspacePath = null) {
+  const headers = { ...(options.headers || {}) };
+  if (workspacePath) headers['X-TrendScout-Workspace-Path'] = workspacePath;
   try {
     if (options.binary) {
       return await requestBinary(`${BASE}${path}`, { method: options.method || 'GET',
-        body: options.body, responseType: 'arrayBuffer', headers: options.headers });
+        body: options.body, responseType: 'arrayBuffer', headers });
     }
     return await requestJson(`${BASE}${path}`, { method: options.method || 'GET',
-      body: options.body, headers: options.headers });
+      body: options.body, headers });
   } catch (error) {
     const code = error?.body?.detail?.code || error?.body?.code || error?.code || 'WORKSPACE_BACKEND_UNAVAILABLE';
     throw new WorkspaceError(code, error?.message || code);
@@ -24,10 +26,12 @@ function url(path, query = {}) {
 }
 
 class LocalFileHandle {
-  constructor(path, name) { this.path = path; this.name = name; this.kind = 'file'; }
+  constructor(path, name, rootPath) {
+    this.path = path; this.name = name; this.rootPath = rootPath; this.kind = 'file';
+  }
   async getFile() {
     let bytes;
-    try { bytes = await request(url('/file', { path: this.path }), { binary: true }); }
+    try { bytes = await request(url('/file', { path: this.path }), { binary: true }, this.rootPath); }
     catch (error) {
       if (error.code === 'WORKSPACE_ENTRY_NOT_FOUND') throw new DOMException('File not found', 'NotFoundError');
       throw error;
@@ -41,7 +45,7 @@ class LocalFileHandle {
       write: async value => { content = typeof value === 'string' ? value : value; },
       close: async () => {
         const body = typeof content === 'string' ? new TextEncoder().encode(content) : content;
-        await request(url('/file', { path: this.path }), { method: 'PUT', body, binary: true });
+        await request(url('/file', { path: this.path }), { method: 'PUT', body, binary: true }, this.rootPath);
       },
       abort: async () => { content = ''; },
     };
@@ -59,26 +63,26 @@ class LocalDirectoryHandle {
     return this.path ? `${this.path}/${name}` : name;
   }
   async *entries() {
-    const result = await request(url('/entries', { path: this.path }));
+    const result = await request(url('/entries', { path: this.path }), {}, this.rootPath);
     for (const item of result.entries || []) {
       yield [item.name, item.kind === 'directory'
-        ? new LocalDirectoryHandle(this.child(item.name), item.name)
-        : new LocalFileHandle(this.child(item.name), item.name)];
+        ? new LocalDirectoryHandle(this.child(item.name), item.name, this.rootPath)
+        : new LocalFileHandle(this.child(item.name), item.name, this.rootPath)];
     }
   }
   async getDirectoryHandle(name, { create = false } = {}) {
     const path = this.child(name);
     const cacheKey = `${this.rootPath}\u0000${path}`;
     if (create && !ensuredDirectories.has(cacheKey)) {
-      await request(url('/directory', { path }), { method: 'POST' });
+      await request(url('/directory', { path }), { method: 'POST' }, this.rootPath);
       ensuredDirectories.add(cacheKey);
     }
     return new LocalDirectoryHandle(path, name, this.rootPath);
   }
   async getFileHandle(name, { create = false } = {}) {
     const path = this.child(name);
-    if (create) return new LocalFileHandle(path, name);
-    return new LocalFileHandle(path, name);
+    if (create) return new LocalFileHandle(path, name, this.rootPath);
+    return new LocalFileHandle(path, name, this.rootPath);
   }
   async readFiles(paths, byteLengths = []) {
     const records = {};
@@ -86,7 +90,7 @@ class LocalDirectoryHandle {
     let batchBytes = 0;
     const flush = async () => {
       if (!batch.length) return;
-      const result = await request('/records', { method: 'POST', body: { paths: batch } });
+      const result = await request('/records', { method: 'POST', body: { paths: batch } }, this.rootPath);
       Object.assign(records, result.records || {});
       batch = [];
       batchBytes = 0;
@@ -100,6 +104,16 @@ class LocalDirectoryHandle {
     }
     await flush();
     return { records };
+  }
+  async findRecordsByFetchId(operations, fetchId) {
+    const records = operations.map(operation => ({ path: operation.path, id: operation.record_id,
+      sha256: operation.sha256, byte_length: operation.byte_length }));
+    return request('/records/by-fetch-id', { method: 'POST', body: { fetch_id: fetchId, records } }, this.rootPath);
+  }
+  async summarizeSourceObservations(operations) {
+    const records = operations.map(operation => ({ path: operation.path, id: operation.record_id,
+      sha256: operation.sha256, byte_length: operation.byte_length }));
+    return request('/records/source-summary', { method: 'POST', body: { records } }, this.rootPath);
   }
 }
 

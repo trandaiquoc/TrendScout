@@ -1,6 +1,8 @@
 import { createWorkspaceRecordReader } from './workspace-storage.js';
 import { WorkspaceError } from './workspace-storage.js';
 
+const MAX_RUN_DETAIL_OBSERVATIONS = 500;
+
 async function all(reader, type) {
   const result = [];
   for await (const page of reader.iterate(type, { page_size: 1000 })) {
@@ -34,15 +36,15 @@ export async function readWorkspaceRunDetail(root, fetchId) {
   ]);
   const run = runs.find(item => (item.fetch_id || item.id) === fetchId);
   if (!run) throw new WorkspaceError('WORKSPACE_FETCH_RUN_NOT_FOUND');
-  const observations = [];
-  for await (const page of reader.iterate('source_observation', { page_size: 1000 })) {
-    observations.push(...page.items.filter(item => item.fetch_id === fetchId));
-  }
+  const observationsBounded = reader.count('source_observation') <= MAX_RUN_DETAIL_OBSERVATIONS;
+  const observations = observationsBounded
+    ? await reader.findByFetchId(fetchId, { page_size: 500 }) : [];
   const snapshotIds = new Set(Array.isArray(run.source_snapshot_ids) ? run.source_snapshot_ids : []);
   return {
     ...run,
     provider_record_count: run.received_record_count ?? run.available ?? null,
     source_snapshots: snapshots.filter(item => snapshotIds.has(item.id)),
     source_observations: observations.filter(item => item.fetch_id === fetchId),
+    source_observations_status: observationsBounded ? 'LOADED' : 'OMITTED_WORKSPACE_LIMIT',
   };
 }

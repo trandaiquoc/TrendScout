@@ -9,6 +9,47 @@ const RECORD_ID = /^[A-Za-z0-9._~-]{1,128}$/;
 const GENERATION_ID = /^[a-f0-9]{32}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const FORBIDDEN_CREDENTIAL_FIELD = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|client[_-]?secret|connection[_-]?string|authorization|private[_-]?key)/i;
+let inspectedWorkspaceStates = new WeakMap();
+let workspaceRecordReaders = new WeakMap();
+const workspaceCacheInvalidators = new Set();
+const MAX_FETCH_LOOKUP_OPERATIONS = 50_000;
+
+function workspaceCacheBucket(cache, root, cryptoImpl) {
+  let bucket = cache.get(root);
+  if (!bucket) { bucket = new WeakMap(); cache.set(root, bucket); }
+  return bucket.get(cryptoImpl);
+}
+
+export function registerWorkspaceCacheInvalidator(invalidate) {
+  if (typeof invalidate !== 'function') throw new TypeError('Invalid workspace cache invalidator');
+  workspaceCacheInvalidators.add(invalidate);
+  return () => workspaceCacheInvalidators.delete(invalidate);
+}
+
+function invalidateWorkspaceReadCaches(root = null, announce = false) {
+  if (root) {
+    inspectedWorkspaceStates.delete(root);
+    workspaceRecordReaders.delete(root);
+  } else {
+    inspectedWorkspaceStates = new WeakMap();
+    workspaceRecordReaders = new WeakMap();
+  }
+  for (const invalidate of workspaceCacheInvalidators) invalidate(root);
+  if (announce && typeof window !== 'undefined' && workspaceCacheChannel) {
+    workspaceCacheChannel.postMessage({ type: 'workspace-commit' });
+  }
+}
+
+const workspaceCacheChannel = typeof window !== 'undefined' && typeof BroadcastChannel === 'function'
+  ? new BroadcastChannel('trendscout-workspace-read-cache-v1') : null;
+if (workspaceCacheChannel) {
+  workspaceCacheChannel.addEventListener('message', event => {
+    if (event.data?.type !== 'workspace-commit') return;
+    invalidateWorkspaceReadCaches();
+    document.dispatchEvent(new CustomEvent('trendscout:workspace-cache-invalidated'));
+  });
+  window.addEventListener('pagehide', () => workspaceCacheChannel.close(), { once: true });
+}
 
 export class WorkspaceError extends Error {
   constructor(code, message = code) {
@@ -304,6 +345,15 @@ export async function openWorkspace(root, { cryptoImpl = globalThis.crypto, mode
   if (!['read', 'readwrite'].includes(mode)) throw new WorkspaceError('WORKSPACE_PERMISSION_MODE_INVALID');
   await assertPermission(root, mode);
   const state = await inspect(root, cryptoImpl, { createLayout: mode === 'readwrite' });
+  let states = inspectedWorkspaceStates.get(root);
+  if (!states) { states = new WeakMap(); inspectedWorkspaceStates.set(root, states); }
+  const previousState = states.get(cryptoImpl);
+  if (previousState && previousState.generation_id !== state.generation_id) {
+    invalidateWorkspaceReadCaches(root);
+    states = new WeakMap();
+    inspectedWorkspaceStates.set(root, states);
+  }
+  states.set(cryptoImpl, state);
   return Object.freeze({
     name: state.workspace.name,
     workspace_id: state.workspace.workspace_id,
@@ -558,7 +608,7 @@ export async function commitWorkspaceRecords(root, { puts = [], deletes = [], op
       deleted_count: deletes.length,
       readback_verified: true,
     };
-  }, lockManager);
+  }, lockManager).finally(() => invalidateWorkspaceReadCaches(root, true));
 }
 
 function resolveRecordPath(root, relative) {
@@ -600,7 +650,13 @@ export async function queryWorkspaceRecords(root, { type, limit = 100, after_id 
     throw new WorkspaceError('QUERY_INVALID');
   }
   await assertPermission(root, 'read');
-  const state = await inspect(root, cryptoImpl, { createLayout: false });
+  const cachedStates = inspectedWorkspaceStates.get(root);
+  const state = cachedStates?.get(cryptoImpl) || await inspect(root, cryptoImpl, { createLayout: false });
+  if (!cachedStates?.has(cryptoImpl)) {
+    let states = inspectedWorkspaceStates.get(root);
+    if (!states) { states = new WeakMap(); inspectedWorkspaceStates.set(root, states); }
+    states.set(cryptoImpl, state);
+  }
   assertRecoverable(state);
   const latest = new Map();
   const index = await readCurrentIndex(state, cryptoImpl);
@@ -637,9 +693,15 @@ export async function queryWorkspaceRecords(root, { type, limit = 100, after_id 
   };
 }
 
-export async function createWorkspaceRecordReader(root, { cryptoImpl = globalThis.crypto } = {}) {
+async function buildWorkspaceRecordReader(root, cryptoImpl) {
   await assertPermission(root, 'read');
-  const state = await inspect(root, cryptoImpl, { createLayout: false });
+  const cachedStates = inspectedWorkspaceStates.get(root);
+  const state = cachedStates?.get(cryptoImpl) || await inspect(root, cryptoImpl, { createLayout: false });
+  if (!cachedStates?.has(cryptoImpl)) {
+    let states = inspectedWorkspaceStates.get(root);
+    if (!states) { states = new WeakMap(); inspectedWorkspaceStates.set(root, states); }
+    states.set(cryptoImpl, state);
+  }
   assertRecoverable(state);
   const index = await readCurrentIndex(state, cryptoImpl);
   const indexedOperations = index ? index.map(item => ({
@@ -662,8 +724,40 @@ export async function createWorkspaceRecordReader(root, { cryptoImpl = globalThi
       }
     }
   }
+  const observationsByFetch = new Map();
+  const sourceObservationIdsByKeyword = new Map();
+  let observationLookupComplete = false;
+  let observationLookupDisabled = false;
+  let observationLookupCount = 0;
+  let sourceObservationSummaryComplete = false;
+  const loadOperations = async (operations, pageSize, suppliedRecords = null) => {
+    const records = [];
+    for (let offset = 0; offset < operations.length; offset += pageSize) {
+      const page = operations.slice(offset, offset + pageSize);
+      const prefetched = typeof root.readFiles === 'function'
+        ? suppliedRecords ? { records: suppliedRecords }
+          : await root.readFiles(page.map(operation => operation.path), page.map(operation => operation.byte_length)) : null;
+      records.push(...await Promise.all(page.map(operation => loadRecord(root, operation, cryptoImpl,
+        prefetched?.records?.[operation.path]))));
+    }
+    return records;
+  };
+  const rememberSourceObservationIds = items => {
+    for (const item of items) {
+      if (typeof item.keyword_id !== 'string' || typeof item.id !== 'string') continue;
+      const ids = sourceObservationIdsByKeyword.get(item.keyword_id) || [];
+      ids.push(item.id);
+      sourceObservationIdsByKeyword.set(item.keyword_id, ids);
+    }
+  };
   return {
     generation_id: state.generation_id,
+    count(type) {
+      if (!RECORD_TYPE.test(type || '')) return 0;
+      return indexedOperations
+        ? indexedOperations.reduce((total, item) => total + (item.type === type ? 1 : 0), 0)
+        : (latestByType.get(type)?.size || 0);
+    },
     async *iterate(type, { page_size = 100 } = {}) {
       if (!RECORD_TYPE.test(type || '') || !Number.isInteger(page_size) || page_size < 1 || page_size > 5000) {
         throw new WorkspaceError('QUERY_INVALID');
@@ -674,14 +768,129 @@ export async function createWorkspaceRecordReader(root, { cryptoImpl = globalThi
       operations.sort((a, b) => a.record_id < b.record_id ? -1 : a.record_id > b.record_id ? 1 : 0);
       for (let offset = 0; offset < operations.length; offset += page_size) {
         const page = operations.slice(offset, offset + page_size);
-        const prefetched = typeof root.readFiles === 'function'
-          ? await root.readFiles(page.map(operation => operation.path), page.map(operation => operation.byte_length)) : null;
-        const items = await Promise.all(page.map(operation => loadRecord(root, operation, cryptoImpl,
-          prefetched?.records?.[operation.path])));
+        const items = await loadOperations(page, page_size);
+        if (type === 'source_observation' && !observationLookupComplete && !observationLookupDisabled) {
+          for (let index = 0; index < items.length; index += 1) {
+            const fetchId = items[index].fetch_id;
+            if (typeof fetchId !== 'string' || !fetchId) continue;
+            if (observationLookupCount >= MAX_FETCH_LOOKUP_OPERATIONS) {
+              observationsByFetch.clear();
+              observationLookupDisabled = true;
+              break;
+            }
+            const paths = observationsByFetch.get(fetchId) || [];
+            paths.push(page[index]);
+            observationsByFetch.set(fetchId, paths);
+            observationLookupCount += 1;
+          }
+        }
         yield { items, total: operations.length, generation_id: state.generation_id };
       }
+      if (type === 'source_observation') observationLookupComplete = true;
+    },
+    async *iterateSourceObservationSummaries({ page_size = 1000 } = {}) {
+      if (typeof root.summarizeSourceObservations !== 'function' || !indexedOperations) {
+        for await (const page of this.iterate('source_observation', { page_size })) {
+          rememberSourceObservationIds(page.items);
+          yield page;
+        }
+        sourceObservationSummaryComplete = true;
+        return;
+      }
+      const operations = indexedOperations.filter(item => item.type === 'source_observation')
+        .map(item => item.operation);
+      for (let offset = 0; offset < operations.length;) {
+        const page = [];
+        let byteLength = 0;
+        while (offset < operations.length && page.length < Math.min(page_size, 5000)
+            && (!page.length || byteLength + operations[offset].byte_length <= 6 * 1024 * 1024)) {
+          page.push(operations[offset]);
+          byteLength += operations[offset].byte_length;
+          offset += 1;
+        }
+        const result = await root.summarizeSourceObservations(page);
+        const items = result.records || [];
+        rememberSourceObservationIds(items);
+        yield { items, total: operations.length, generation_id: state.generation_id };
+      }
+      sourceObservationSummaryComplete = true;
+    },
+    async findSourceObservationsByKeyword(keywordId, { page_size = 100 } = {}) {
+      if (typeof keywordId !== 'string' || !keywordId) return [];
+      if (!sourceObservationSummaryComplete) {
+        for await (const _page of this.iterateSourceObservationSummaries({ page_size: 5000 })) { /* build lookup */ }
+      }
+      const matchingIds = new Set(sourceObservationIdsByKeyword.get(keywordId) || []);
+      if (!matchingIds.size) return [];
+      const operations = indexedOperations
+        ? indexedOperations.filter(item => item.type === 'source_observation'
+          && matchingIds.has(item.operation.record_id)).map(item => item.operation)
+        : [...(latestByType.get('source_observation')?.values() || [])]
+          .filter(item => matchingIds.has(item.record_id));
+      return loadOperations(operations, page_size);
+    },
+    async findByFetchId(fetchId, { page_size = 1000 } = {}) {
+      if (typeof fetchId !== 'string' || !fetchId) return [];
+      if (observationLookupComplete && !observationLookupDisabled) {
+        return loadOperations(observationsByFetch.get(fetchId) || [], page_size);
+      }
+      if (typeof root.findRecordsByFetchId === 'function' && indexedOperations) {
+        const operations = indexedOperations.filter(item => item.type === 'source_observation')
+          .map(item => item.operation);
+        const matches = [];
+        for (let offset = 0; offset < operations.length;) {
+          const batch = [];
+          let byteLength = 0;
+          while (offset < operations.length && batch.length < 1000
+              && (!batch.length || byteLength + operations[offset].byte_length <= 6 * 1024 * 1024)) {
+            batch.push(operations[offset]);
+            byteLength += operations[offset].byte_length;
+            offset += 1;
+          }
+          const result = await root.findRecordsByFetchId(batch, fetchId);
+          for (const item of result.fetch_index || []) {
+            observationLookupCount += 1;
+            if (observationLookupCount > MAX_FETCH_LOOKUP_OPERATIONS) {
+              observationLookupDisabled = true;
+              observationsByFetch.clear();
+              continue;
+            }
+            const paths = observationsByFetch.get(item.fetch_id) || [];
+            paths.push({ record_type: 'source_observation', record_id: item.id, path: item.path,
+              sha256: item.sha256, byte_length: item.byte_length });
+            observationsByFetch.set(item.fetch_id, paths);
+          }
+          const matchingOperations = batch.filter(operation => Object.hasOwn(result.records || {}, operation.path));
+          matches.push(...await loadOperations(matchingOperations, page_size, result.records));
+        }
+        observationLookupComplete = true;
+        return matches;
+      }
+      const matches = [];
+      for await (const page of this.iterate('source_observation', { page_size })) {
+        matches.push(...page.items.filter(item => item.fetch_id === fetchId));
+      }
+      return matches;
     },
   };
+}
+
+export async function createWorkspaceRecordReader(root, { cryptoImpl = globalThis.crypto } = {}) {
+  if (!root || (typeof root !== 'object' && typeof root !== 'function')
+      || !cryptoImpl || (typeof cryptoImpl !== 'object' && typeof cryptoImpl !== 'function')) {
+    throw new TypeError('Workspace root and crypto implementation are required');
+  }
+  const existing = workspaceCacheBucket(workspaceRecordReaders, root, cryptoImpl);
+  if (existing) return existing;
+  const building = buildWorkspaceRecordReader(root, cryptoImpl);
+  let bucket = workspaceRecordReaders.get(root);
+  if (!bucket) { bucket = new WeakMap(); workspaceRecordReaders.set(root, bucket); }
+  bucket.set(cryptoImpl, building);
+  try { return await building; }
+  catch (error) {
+    if (workspaceCacheBucket(workspaceRecordReaders, root, cryptoImpl) === building) bucket.delete(cryptoImpl);
+    throw error;
+  }
 }
 
 export async function* iterateWorkspaceRecords(root, { type, page_size = 100,

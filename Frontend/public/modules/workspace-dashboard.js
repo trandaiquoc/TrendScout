@@ -1,7 +1,23 @@
-import { createWorkspaceRecordReader } from './workspace-storage.js';
+import { createWorkspaceRecordReader, registerWorkspaceCacheInvalidator } from './workspace-storage.js';
 
 const PAGE_SIZE = 5000;
-const summariesInFlight = new WeakMap();
+let summariesInFlight = new WeakMap();
+let summariesByWorkspace = new WeakMap();
+let summaryVersions = new WeakMap();
+let summaryEpoch = 0;
+
+registerWorkspaceCacheInvalidator(root => {
+  if (root) {
+    summariesInFlight.delete(root);
+    summariesByWorkspace.delete(root);
+    summaryVersions.set(root, (summaryVersions.get(root) || 0) + 1);
+    return;
+  }
+  summariesInFlight = new WeakMap();
+  summariesByWorkspace = new WeakMap();
+  summaryVersions = new WeakMap();
+  summaryEpoch += 1;
+});
 
 async function readAll(reader, type) {
   const items = [];
@@ -12,7 +28,10 @@ async function readAll(reader, type) {
 }
 
 async function forEachWorkspaceRecord(reader, type, visit) {
-  for await (const page of reader.iterate(type, { page_size: PAGE_SIZE })) {
+  const pages = type === 'source_observation'
+    ? reader.iterateSourceObservationSummaries({ page_size: PAGE_SIZE })
+    : reader.iterate(type, { page_size: PAGE_SIZE });
+  for await (const page of pages) {
     for (const item of page.items) visit(item);
   }
 }
@@ -193,9 +212,20 @@ export function summarizeWorkspace(root) {
   if (!root || (typeof root !== 'object' && typeof root !== 'function')) {
     return Promise.reject(new TypeError('Workspace root is required'));
   }
+  const cachedSummary = summariesByWorkspace.get(root);
+  if (cachedSummary) return Promise.resolve(cachedSummary);
   const pending = summariesInFlight.get(root);
   if (pending) return pending;
-  const request = buildWorkspaceSummary(root).finally(() => {
+  const version = summaryVersions.get(root) || 0;
+  const epoch = summaryEpoch;
+  const request = buildWorkspaceSummary(root).then(summary => {
+    if ((summaryVersions.get(root) || 0) !== version || summaryEpoch !== epoch) {
+      if (summariesInFlight.get(root) === request) summariesInFlight.delete(root);
+      return summarizeWorkspace(root);
+    }
+    summariesByWorkspace.set(root, summary);
+    return summary;
+  }).finally(() => {
     if (summariesInFlight.get(root) === request) summariesInFlight.delete(root);
   });
   summariesInFlight.set(root, request);

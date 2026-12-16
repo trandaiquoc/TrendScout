@@ -39,6 +39,9 @@ class RecommendationProvider(PreviewProvider):
         keyword = payload["keywords"][0]
         response = {"recommendations": [{
             "product_name": "Handwoven market tote", "product_category": "Textile accessories",
+            "product_physicality": "PHYSICAL_PRODUCT",
+            "physical_form": "A flexible woven tote sewn from cotton canvas panels with stitched handles.",
+            "intended_use": "Carry small purchases and personal belongings.",
             "related_keyword_ids": [keyword["keyword_id"]],
             "supporting_evidence_ids": keyword["evidence_ids"][:1],
             "why_this_product": "A distinct physical carry item linked to the supplied outdoor topic.",

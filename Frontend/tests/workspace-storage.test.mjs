@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import test from 'node:test';
 import {
-  WorkspaceError, commitWorkspaceRecords, createWorkspace, openWorkspace, requestWorkspacePermission,
+  WorkspaceError, commitWorkspaceRecords, createWorkspace, createWorkspaceRecordReader, openWorkspace, requestWorkspacePermission,
   queryWorkspaceRecords, workspaceCapabilities,
 } from '../public/modules/workspace-storage.js';
 
@@ -86,6 +86,93 @@ test('workspace records commit with verified readback and survive reopening', as
   assert.deepEqual((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).items, [
     { type: 'keyword', id: 'k-1', fetched_at: '2026-12-11T12:00:00Z', value: 0 },
   ]);
+});
+
+test('record reader caches fetch lookup without duplicates and invalidates after generation changes', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  await commitWorkspaceRecords(root, {
+    puts: [
+      { type: 'source_observation', id: 'obs-1', fetch_id: 'fetch-1', value: 1 },
+      { type: 'source_observation', id: 'obs-2', fetch_id: 'fetch-1', value: 2 },
+    ],
+    operation_id: 'c'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  const reader = await createWorkspaceRecordReader(root, { cryptoImpl });
+  for await (const _page of reader.iterate('source_observation', { page_size: 1 })) { /* build lookup */ }
+  assert.deepEqual((await reader.findByFetchId('fetch-1')).map(item => item.id), ['obs-1', 'obs-2']);
+  for await (const _page of reader.iterate('source_observation', { page_size: 1 })) { /* repeat scan */ }
+  assert.deepEqual((await reader.findByFetchId('fetch-1')).map(item => item.id), ['obs-1', 'obs-2']);
+
+  await commitWorkspaceRecords(root, {
+    puts: [{ type: 'source_observation', id: 'obs-3', fetch_id: 'fetch-1', value: 3 }],
+    operation_id: 'd'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  const refreshedReader = await createWorkspaceRecordReader(root, { cryptoImpl });
+  assert.notEqual(refreshedReader, reader);
+  for await (const _page of refreshedReader.iterate('source_observation', { page_size: 2 })) { /* build lookup */ }
+  assert.deepEqual((await refreshedReader.findByFetchId('fetch-1')).map(item => item.id), ['obs-1', 'obs-2', 'obs-3']);
+});
+
+test('record reader resolves keyword observations without loading the whole record type into the caller', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  let summaryCalls = 0;
+  root.summarizeSourceObservations = async operations => {
+    summaryCalls += 1;
+    return { records: operations.map(item => ({ id: item.record_id,
+      keyword_id: item.record_id === 'obs-other' ? 'keyword-b' : 'keyword-a' })) };
+  };
+  await commitWorkspaceRecords(root, {
+    puts: [
+      { type: 'source_observation', id: 'obs-match', keyword_id: 'keyword-a', fetch_id: 'fetch-a' },
+      { type: 'source_observation', id: 'obs-other', keyword_id: 'keyword-b', fetch_id: 'fetch-b' },
+    ],
+    operation_id: 'b'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  const reader = await createWorkspaceRecordReader(root, { cryptoImpl });
+  assert.deepEqual((await reader.findSourceObservationsByKeyword('keyword-a'))
+    .map(item => item.id), ['obs-match']);
+  assert.deepEqual(await reader.findSourceObservationsByKeyword('keyword-missing'), []);
+  assert.equal(summaryCalls, 1);
+
+  await commitWorkspaceRecords(root, {
+    puts: [{ type: 'source_observation', id: 'obs-new', keyword_id: 'keyword-a' }],
+    operation_id: 'c'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  const refreshedReader = await createWorkspaceRecordReader(root, { cryptoImpl });
+  assert.deepEqual((await refreshedReader.findSourceObservationsByKeyword('keyword-a'))
+    .map(item => item.id), ['obs-match', 'obs-new']);
+  assert.equal(summaryCalls, 2);
+});
+
+test('indexed record queries reuse the validated open state and reload it after a commit', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, { cryptoImpl, ...lockOptions });
+  await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'one', value: 1 }],
+    operation_id: 'e'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  await openWorkspace(root, { cryptoImpl });
+  const generations = await root.getDirectoryHandle('generations');
+  const originalGetFileHandle = generations.getFileHandle.bind(generations);
+  let generationReads = 0;
+  generations.getFileHandle = async (...args) => {
+    generationReads += 1;
+    return originalGetFileHandle(...args);
+  };
+
+  await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl });
+  await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl });
+  assert.equal(generationReads, 0);
+
+  await commitWorkspaceRecords(root, {
+    puts: [{ type: 'keyword', id: 'two', value: 2 }],
+    operation_id: 'f'.repeat(32), ...lockOptions, cryptoImpl,
+  });
+  generationReads = 0;
+  assert.equal((await queryWorkspaceRecords(root, { type: 'keyword', cryptoImpl })).total, 2);
+  assert.ok(generationReads > 0);
 });
 
 test('record updates keep a stable identity and deletes hide the committed record', async () => {

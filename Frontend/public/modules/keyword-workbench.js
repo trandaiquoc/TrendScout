@@ -227,7 +227,7 @@ function collectionPicker(options, label) {
   root.focus = () => trigger.focus();
   return root;
 }
-function status(text, error = false) { const node = $('#workbench-status'); node.textContent = text; node.classList.toggle('notice--error', error); }
+function status(text, error = false) { const node = $('#workbench-status'); if (!node) return; node.textContent = text; node.classList.toggle('notice--error', error); }
 function idsInQuery() { return state.collectionId ? [state.collectionId] : []; }
 
 function sendProductRecommendationRequest(ids) {
