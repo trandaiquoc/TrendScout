@@ -1,8 +1,8 @@
 # G06 — Additional Providers & AI Integration Acceptance
 
-**Checkpoint baseline:** `d56ab4cc46478b50a2e72deab148842c41497191`  
-**Previous checkpoint tag:** `roadmap-v3-g05-automation-blockers-2026-12-16`  
-**Review date:** 2026-12-16  
+**Checkpoint baseline:** `d56ab4cc46478b50a2e72deab148842c41497191`\
+**Previous checkpoint tag:** `roadmap-v3-g05-automation-blockers-2026-12-16`\
+**Review date:** 2026-12-16
 **Scope:** T21 Google Trends Alpha, T22 Microsoft Ads, T25 Groq AI, T26 Cloudflare Workers AI. G07 is not started.
 
 ## Result
