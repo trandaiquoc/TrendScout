@@ -79,6 +79,15 @@ class ProductEligibilityTests(unittest.TestCase):
         self.assertEqual(result["opportunity_type"], "DIRECT_PRODUCT_OPPORTUNITY")
         self.assertIsNone(result["indirect_opportunity_type"])
 
+    def test_palo_santo_material_can_support_a_qualitative_product_hypothesis(self):
+        result = assess_product_eligibility([], keyword="palo santo")
+        self.assertEqual(result["status"], "POTENTIAL_PRODUCT_CATEGORY")
+        self.assertEqual(result["reason_code"], "KEYWORD_NAMES_A_TANGIBLE_PRODUCT_MATERIAL")
+        self.assertEqual(result["opportunity_type"], "DIRECT_PRODUCT_OPPORTUNITY")
+        self.assertTrue(result["recommendation_eligible"])
+        ambiguous = assess_product_eligibility([], keyword="palo santo meaning")
+        self.assertFalse(ambiguous["recommendation_eligible"])
+
     def test_people_media_events_and_digital_topics_are_not_product_candidates(self):
         for category in (
             "celebrity_public_figures.performers", "entertainment.film",

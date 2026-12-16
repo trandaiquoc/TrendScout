@@ -262,6 +262,15 @@ def create_local_workspace_app(*, settings: Settings | None = None,
         WorkspaceRecommendationInput,
     )
     from app.ai.runtime import AIExecutionError
+    from app.api.ai import ProductIdeaInput
+
+    @application.get("/api/v1/ai/capabilities")
+    def local_ai_capabilities(request: Request):
+        validate_public_request_origin(request, request.app.state.settings.environment_profile)
+        try:
+            return ai_service().capabilities()
+        except Exception:
+            raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
 
     @application.post("/api/v1/ai/classifications/reclassify")
     def classify_workspace_preview(value: WorkspaceClassificationInput,
@@ -302,6 +311,27 @@ def create_local_workspace_app(*, settings: Settings | None = None,
             status = 503 if exc.status in {"DEFERRED", "MODEL_UNAVAILABLE"} else 422
             raise HTTPException(status, {"code": exc.code, "status": exc.status,
                                          "retry_at": exc.retry_at}) from None
+        except Exception:
+            raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+
+    @application.get("/api/v1/ai/product-ideas")
+    def list_local_product_ideas(request: Request, q: str = Query(default="", max_length=100),
+                                 limit: int = Query(default=50, ge=1, le=100),
+                                 offset: int = Query(default=0, ge=0, le=100_000)):
+        validate_public_request_origin(request, request.app.state.settings.environment_profile)
+        try:
+            return ai_service().list_product_ideas(query=q, limit=limit, offset=offset)
+        except Exception:
+            raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
+
+    @application.post("/api/v1/ai/product-ideas", status_code=201)
+    def save_local_product_idea(value: ProductIdeaInput, request: Request):
+        validate_public_request_origin(request, request.app.state.settings.environment_profile)
+        try:
+            return ai_service().save_product_idea(value.job_id, value.recommendation_index)
+        except AIExecutionError as exc:
+            status = 409 if exc.code in {"AI_PRODUCT_RESULT_EXPIRED", "AI_JOB_NOT_RESUMABLE"} else 503
+            raise HTTPException(status, {"code": exc.code, "status": exc.status}) from None
         except Exception:
             raise HTTPException(503, {"code": "AI_STORAGE_UNAVAILABLE"}) from None
 

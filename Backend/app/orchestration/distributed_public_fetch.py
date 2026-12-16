@@ -376,10 +376,16 @@ class DistributedPublicFetch:
     def submit(self, idempotency_key: str, *, history_days: int | None = None,
                source_ids: list[str] | None = None,
                manual_source_refresh: bool = False,
-               cache_only: bool = False) -> dict:
+               cache_only: bool = False,
+               google_provider_scope: str | None = None) -> dict:
         self.ensure_postgres_live_state_ready()
         if type(manual_source_refresh) is not bool or type(cache_only) is not bool:
             raise ValueError("Fetch mode flags must be boolean")
+        if (google_provider_scope is not None
+                and (google_provider_scope != "BIGQUERY_ONLY"
+                     or not isinstance(source_ids, list)
+                     or source_ids != ["google_trends_bulk"])):
+            raise AdmissionDenied("REQUEST_SCOPE_INVALID")
         if manual_source_refresh and (history_days is not None or source_ids is None):
             raise AdmissionDenied("MANUAL_REFRESH_NOT_ALLOWED")
         if cache_only and (history_days is not None or source_ids is None
@@ -392,6 +398,8 @@ class DistributedPublicFetch:
             request_metadata = {"kind": "WIKIMEDIA_HISTORY", "history_days": history_days}
         elif source_ids is not None:
             request_metadata = {"sources": source_ids}
+            if google_provider_scope is not None:
+                request_metadata["google_provider_scope"] = google_provider_scope
             if cache_only:
                 request_metadata["cache_only"] = True
             if manual_source_refresh:
@@ -402,7 +410,10 @@ class DistributedPublicFetch:
                 request_metadata["manual_source_refresh"] = MANUAL_SOURCE_REFRESH_MARKER
         else:
             request_metadata = None
-        if self.provider_retry_after_seconds is not None:
+        # The shared local pacing hook protects Wikimedia requests. A BigQuery-only
+        # job has no Wikimedia request boundary and must not consult that ledger.
+        if (self.provider_retry_after_seconds is not None
+                and google_provider_scope != "BIGQUERY_ONLY"):
             try:
                 existing = self.admission.lookup_idempotency(
                     idempotency_key, now=self.utcnow(), request_metadata=request_metadata
@@ -413,7 +424,9 @@ class DistributedPublicFetch:
                 raise AdmissionDenied("ADMISSION_STATE_UNAVAILABLE") from None
         else:
             existing = None
-        if self.provider_retry_after_seconds is not None and existing is None and not cache_only:
+        if (self.provider_retry_after_seconds is not None
+                and google_provider_scope != "BIGQUERY_ONLY"
+                and existing is None and not cache_only):
             try:
                 retry_after = self.provider_retry_after_seconds()
             except Exception:
@@ -716,6 +729,9 @@ class DistributedPublicFetch:
                if job.get("state") == "RUNNING"
                and isinstance(job.get("lease_until"), str) else {}),
             "request_kind": job.get("request_metadata", {}).get("kind", "LATEST"),
+            **({"provider_scope": job["request_metadata"]["google_provider_scope"]}
+               if job.get("request_metadata", {}).get("google_provider_scope")
+               == "BIGQUERY_ONLY" else {}),
             "fetch_mode": ("CACHE_ONLY"
                            if job.get("request_metadata", {}).get("cache_only") is True
                            else "LIVE"),

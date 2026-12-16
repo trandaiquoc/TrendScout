@@ -2063,7 +2063,8 @@ class PublicAdmission:
                 and type(value.get("history_days")) is int
                 and 1 <= value["history_days"] <= 2):
             return {"kind": "WIKIMEDIA_HISTORY", "history_days": value["history_days"]}
-        allowed = {"sources", "owner_fresh_acceptance", "manual_source_refresh", "cache_only"}
+        allowed = {"sources", "owner_fresh_acceptance", "manual_source_refresh", "cache_only",
+                   "google_provider_scope"}
         if (not isinstance(value, dict)
                 or "sources" not in value
                 or not set(value) <= allowed
@@ -2074,6 +2075,12 @@ class PublicAdmission:
                 or not set(value["sources"]) <= self.policy.enabled_sources):
             raise ValueError("invalid bounded Fetch request metadata")
         metadata = {"sources": sorted(value["sources"])}
+        if "google_provider_scope" in value:
+            if (value.get("google_provider_scope") != "BIGQUERY_ONLY"
+                    or metadata["sources"] != ["google_trends_bulk"]
+                    or value.get("cache_only") is True):
+                raise ValueError("invalid Google provider scope")
+            metadata["google_provider_scope"] = "BIGQUERY_ONLY"
         if "cache_only" in value:
             if type(value["cache_only"]) is not bool:
                 raise ValueError("cache-only mode must be boolean")

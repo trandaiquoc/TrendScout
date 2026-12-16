@@ -24,6 +24,7 @@ class LocalWorkspaceFetchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     idempotency_key: str = Field(min_length=16, max_length=128)
+    provider_scope: str | None = Field(default=None, pattern="^BIGQUERY_ONLY$")
 
 
 def _local_request(request: Request) -> bool:
@@ -125,10 +126,14 @@ async def submit_local_workspace_fetch(
     if not _IDEMPOTENCY_KEY.fullmatch(payload.idempotency_key):
         raise HTTPException(422, {"code": "INVALID_IDEMPOTENCY_KEY"})
     distributed = _distributed(request)
-    sources = sorted(distributed.admission.policy.enabled_sources)
+    sources = ([GOOGLE_SOURCE_ID] if payload.provider_scope == "BIGQUERY_ONLY"
+               else sorted(distributed.admission.policy.enabled_sources))
+    if not set(sources) <= distributed.admission.policy.enabled_sources:
+        raise HTTPException(409, {"code": "LOCAL_FETCH_POLICY_UNAVAILABLE"})
     try:
         accepted = await asyncio.to_thread(
             distributed.submit, payload.idempotency_key, source_ids=sources,
+            google_provider_scope=payload.provider_scope,
         )
     except Exception as exc:
         code = getattr(exc, "code", None)
@@ -149,6 +154,7 @@ async def submit_local_workspace_fetch(
         "status": status,
         "data_mode": "LIVE",
         "sources": sources,
+        "provider_scope": payload.provider_scope,
         "status_url": f"/api/v1/local-workspace/fetches/{fetch_id}",
         "idempotent_replay": accepted.get("result") == "REPLAY",
     }

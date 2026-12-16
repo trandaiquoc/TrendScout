@@ -2101,6 +2101,48 @@ class DistributedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(row["phase"] == "COMPLETE" for row in status["sources"]))
         self.assertTrue(all(row["records"] for row in status["sources"]))
 
+    async def test_bigquery_only_scope_skips_wikimedia_pacing_preflight(self):
+        handlers = {}
+        for source in SOURCES:
+            def handler(_context, value=self.source_result(1)):
+                return value
+            handler.__trendscout_data_mode__ = "SYNTHETIC"
+            handlers[source] = handler
+
+        def unexpected_pacing_read():
+            raise AssertionError("BigQuery-only Fetch must not read Wikimedia pacing state")
+
+        admission = coordinator(self.path, self.config)
+        worker = DistributedFetchWorker(
+            admission, handlers=handlers, resolve_grant=self.grant, utcnow=self.clock,
+        )
+        public = DistributedPublicFetch(
+            admission, worker, resolve_grant=self.grant, utcnow=self.clock,
+            provider_retry_after_seconds=unexpected_pacing_read,
+        )
+        accepted = public.submit(
+            "bigquery-only-pacing-idempotency-key",
+            source_ids=[GOOGLE_SOURCE_ID], google_provider_scope="BIGQUERY_ONLY",
+        )
+        status = public.status(accepted["job_id"])
+
+        self.assertEqual(status["selected_sources"], [GOOGLE_SOURCE_ID])
+        self.assertEqual(status["provider_scope"], "BIGQUERY_ONLY")
+        receipt = admission.lookup_idempotency(
+            "bigquery-only-pacing-idempotency-key", now=self.clock(),
+            request_metadata={"sources": [GOOGLE_SOURCE_ID],
+                              "google_provider_scope": "BIGQUERY_ONLY"},
+        )
+        self.assertEqual(receipt["job_id"], accepted["job_id"])
+
+        with self.assertRaises(AdmissionDenied) as raised:
+            public.submit(
+                "bigquery-only-invalid-source-idempotency-key",
+                source_ids=[GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID],
+                google_provider_scope="BIGQUERY_ONLY",
+            )
+        self.assertEqual(raised.exception.code, "REQUEST_SCOPE_INVALID")
+
     async def test_public_status_keeps_unavailable_source_mode_and_diagnostics(self):
         handlers = {}
         for source in SOURCES:

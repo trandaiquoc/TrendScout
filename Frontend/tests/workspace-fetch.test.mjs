@@ -259,9 +259,11 @@ test('workspace Fetch checkpoints its idempotency key before submit and resumes 
   const root = new MemoryDirectory(); await createWorkspace(root);
   let savedKey;
   await assert.rejects(fetchSourcesIntoWorkspace(root, {
+    providerScope: 'BIGQUERY_ONLY',
     request: async (path, options) => {
       assert.equal(path, '/api/v1/local-workspace/fetches');
       savedKey = options.body.idempotency_key;
+      assert.equal(options.body.provider_scope, 'BIGQUERY_ONLY');
       throw new Error('simulated lost response after admission');
     },
   }), /simulated lost response/);
@@ -269,6 +271,7 @@ test('workspace Fetch checkpoints its idempotency key before submit and resumes 
   const pending = (await queryWorkspaceRecords(root, { type: 'fetch_run' })).items[0];
   assert.equal(pending.status, 'SUBMITTING');
   assert.equal(pending.idempotency_key, savedKey);
+  assert.equal(pending.provider_scope, 'BIGQUERY_ONLY');
 
   const fetchId = 'a'.repeat(32);
   const requests = [];
@@ -285,11 +288,31 @@ test('workspace Fetch checkpoints its idempotency key before submit and resumes 
   });
   assert.equal(requests[0].path, '/api/v1/local-workspace/fetches');
   assert.equal(requests[0].options.body.idempotency_key, savedKey);
+  assert.equal(requests[0].options.body.provider_scope, 'BIGQUERY_ONLY');
   assert.equal(resumed.fetch_id, fetchId);
   const runs = (await queryWorkspaceRecords(root, { type: 'fetch_run' })).items;
   assert.equal(runs.length, 1);
   assert.equal(runs[0].id, fetchId);
   assert.equal(runs[0].status, 'COMPLETED');
+});
+
+test('BigQuery-only Fetch snapshot records the actual provider scope', async () => {
+  const root = new MemoryDirectory(); await createWorkspace(root);
+  await persistWorkspaceFetchResult(root, {
+    status: 'COMPLETED', data_mode: 'LIVE', provider_scope: 'BIGQUERY_ONLY',
+    sources: [{ source_id: 'google_trends_bulk', status: 'SUCCESS', data_mode: 'LIVE',
+      record_count: 0, provider_request_count: 1,
+      coverage: { provider_scope: 'BIGQUERY_ONLY', providers: {
+        google_bigquery: { status: 'SUCCESS', refresh_date: '2026-12-15',
+          observation_week: '2026-12-06', provider_request_count: 1 },
+        google_trends_rss: { status: 'NOT_REQUESTED', provider_request_count: 0 },
+      } }, records: [] }],
+  }, 'b'.repeat(32), '2026-12-15T00:00:00Z');
+  const run = (await queryWorkspaceRecords(root, { type: 'fetch_run' })).items[0];
+  const snapshot = (await queryWorkspaceRecords(root, { type: 'source_snapshot' })).items[0];
+  assert.equal(run.provider_scope, 'BIGQUERY_ONLY');
+  assert.equal(snapshot.provider_id, 'google_trends_public_bigquery');
+  assert.equal(snapshot.coverage.provider_scope, 'BIGQUERY_ONLY');
 });
 
 test('workspace Fetch preserves source failure status without inventing records', async () => {

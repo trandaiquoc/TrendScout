@@ -460,6 +460,41 @@ class GoogleBulkHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bigquery.calls, 0)
         self.assertEqual(rss.calls, 0)
 
+    async def test_bigquery_only_fetch_skips_rss_and_resumes_saved_receipt(self):
+        bigquery, rss = _BigQuery(), _RSS()
+        metadata = {"sources": [GOOGLE_SOURCE_ID],
+                    "google_provider_scope": "BIGQUERY_ONLY"}
+        context = _Context(request_metadata=metadata)
+
+        result = await create_handler(
+            bigquery_adapter=bigquery, rss_gateway=rss,
+        )(context)
+
+        self.assertEqual(result["status"], "SUCCESS")
+        self.assertNotIn("provider_scope", result)
+        self.assertEqual(result["coverage"]["provider_scope"], "BIGQUERY_ONLY")
+        self.assertEqual(result["coverage"]["providers"]["google_bigquery"]["status"],
+                         "SUCCESS")
+        self.assertEqual(result["coverage"]["providers"]["google_trends_rss"]["status"],
+                         "NOT_REQUESTED")
+        self.assertEqual(result["provider_request_count"], 2)
+        self.assertEqual(bigquery.calls, 1)
+        self.assertEqual(rss.calls, 0)
+        self.assertGreaterEqual(len(context.checkpoints), 1)
+        self.assertTrue(all(
+            "bigquery" in checkpoint["google_bulk_receipt"]
+            and "rss" not in checkpoint["google_bulk_receipt"]
+            for checkpoint in context.checkpoints
+        ))
+
+        bigquery.calls = 0
+        resumed = await create_handler(
+            bigquery_adapter=bigquery, rss_gateway=rss,
+        )(_Context({"progress": context.checkpoints[-1]}, metadata))
+        self.assertEqual(resumed["status"], "SUCCESS")
+        self.assertEqual(bigquery.calls, 0)
+        self.assertEqual(rss.calls, 0)
+
     async def test_cache_only_miss_makes_no_provider_calls(self):
         bigquery, rss = _BigQuery(), _RSS()
         result = await create_handler(

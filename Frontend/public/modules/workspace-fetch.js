@@ -191,7 +191,9 @@ async function workspaceSourceRecords(source, fetchId, startedAt, dataMode) {
   const sourceSnapshot = {
     type: 'source_snapshot', id: snapshotId, source_id: sourceId,
     provider_id: sourceId === 'wikimedia_pageviews_top_per_country'
-      ? 'wikimedia_aqs' : 'google_trends_public_bigquery+google_trends_rss',
+      ? 'wikimedia_aqs'
+      : source.coverage?.provider_scope === 'BIGQUERY_ONLY'
+        ? 'google_trends_public_bigquery' : 'google_trends_public_bigquery+google_trends_rss',
     data_mode: dataMode, geography: 'US',
     fetch_status: source.status, collected_at: collectedAt,
     item_count: source.record_count ?? records.length,
@@ -255,6 +257,8 @@ export async function persistWorkspaceFetchResult(root, result, fetchId, started
     started_at: startedAt, run_at: startedAt, observation_start: null, observation_end: null,
     source_snapshot_ids: [], source_manifest: [], received_record_count: 0,
     retained_record_count: 0, request_count: 0,
+    ...(result.provider_scope === 'BIGQUERY_ONLY'
+      ? { provider_scope: result.provider_scope } : {}),
   };
 
   // Fully map and validate the terminal response before publishing a PROCESSING receipt.
@@ -364,10 +368,13 @@ export async function resumeWorkspaceFetchIntoWorkspace(root, fetchId, options =
 
 async function submitPendingWorkspaceFetch(root, pending, {
   locale = getLocale(), pollMs = 1200, maxPolls = 250, request = requestJson,
+  providerScope = pending.provider_scope || null,
   sleep = milliseconds => new Promise(resolve => globalThis.setTimeout(resolve, milliseconds)),
 } = {}) {
   const accepted = await request('/api/v1/local-workspace/fetches', {
-    method: 'POST', body: { idempotency_key: pending.idempotency_key }, locale, timeoutMs: 25_000,
+    method: 'POST', body: { idempotency_key: pending.idempotency_key,
+      ...(providerScope === 'BIGQUERY_ONLY' ? { provider_scope: providerScope } : {}) },
+    locale, timeoutMs: 25_000,
   });
   if (!accepted || !/^[a-f0-9]{32}$/.test(accepted.fetch_id || '')
       || accepted.data_mode !== 'LIVE' || !['QUEUED', 'RUNNING', 'COMPLETED', 'PARTIAL', 'FAILED'].includes(accepted.status)
@@ -379,6 +386,8 @@ async function submitPendingWorkspaceFetch(root, pending, {
     ...pending, id: fetchId, fetch_id: fetchId, status: accepted.status,
     outcome_status: accepted.status, data_mode: 'LIVE', mode: 'LIVE',
     sources: accepted.sources, source_ids: accepted.sources,
+    ...(accepted.provider_scope === 'BIGQUERY_ONLY'
+      ? { provider_scope: accepted.provider_scope } : {}),
     source_manifest: [], source_snapshot_ids: [], received_record_count: 0,
     retained_record_count: 0,
   };
@@ -390,10 +399,14 @@ async function submitPendingWorkspaceFetch(root, pending, {
 
 export async function fetchSourcesIntoWorkspace(root, {
   locale = getLocale(), pollMs = 1200, maxPolls = 250, request = requestJson,
+  providerScope = null,
   sleep = milliseconds => new Promise(resolve => globalThis.setTimeout(resolve, milliseconds)),
 } = {}) {
   if (!Number.isInteger(pollMs) || pollMs < 250 || pollMs > 10_000
       || !Number.isInteger(maxPolls) || maxPolls < 1 || maxPolls > 600) {
+    throw new WorkspaceError('WORKSPACE_FETCH_OPTIONS_INVALID');
+  }
+  if (providerScope !== null && providerScope !== 'BIGQUERY_ONLY') {
     throw new WorkspaceError('WORKSPACE_FETCH_OPTIONS_INVALID');
   }
   const startedAt = new Date().toISOString();
@@ -401,11 +414,14 @@ export async function fetchSourcesIntoWorkspace(root, {
   const pending = {
     type: 'fetch_run', id: idempotencyKey, idempotency_key: idempotencyKey,
     run_type: 'FETCH', status: 'SUBMITTING', outcome_status: 'SUBMITTING',
+    ...(providerScope === 'BIGQUERY_ONLY' ? { provider_scope: providerScope } : {}),
     data_mode: null, mode: null, sources: [], source_ids: [],
     started_at: startedAt, run_at: startedAt,
     source_manifest: [], source_snapshot_ids: [], received_record_count: 0,
     retained_record_count: 0,
   };
   await commit(root, [pending]);
-  return submitPendingWorkspaceFetch(root, pending, { locale, pollMs, maxPolls, request, sleep });
+  return submitPendingWorkspaceFetch(root, pending, {
+    locale, pollMs, maxPolls, request, sleep, providerScope,
+  });
 }

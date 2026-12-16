@@ -66,6 +66,31 @@ class GoogleTrendsBulkHandler:
     async def __call__(self, context):
         if context.source_id != GOOGLE_SOURCE_ID:
             raise ValueError("Google Trends handler received a different source")
+        if context.request_metadata.get("google_provider_scope") == "BIGQUERY_ONLY":
+            saved = _saved_receipt(context.resume_snapshot)
+            bigquery_result = saved.get("bigquery") if saved else None
+            if not isinstance(bigquery_result, dict):
+                context.heartbeat()
+                bigquery_result = await self._fetch_bigquery(context)
+                context.checkpoint({"google_bulk_receipt": {
+                    "bigquery": _checkpoint_safe_result(bigquery_result),
+                }})
+            result = _combine(
+                bigquery_result,
+                {"status": "NOT_REQUESTED", "provider_request_count": 0,
+                 "records": []},
+                fetched_at=self.utcnow(),
+            )
+            result["status"] = ("SUCCESS" if bigquery_result.get("status") == "SUCCESS"
+                                else "FAILED")
+            result["coverage"]["provider_scope"] = "BIGQUERY_ONLY"
+            for record in result.get("records", []):
+                record["transport_id"] = "bigquery_rest"
+            result["quality_flags"] = [
+                flag for flag in result.get("quality_flags", [])
+                if flag != "RSS_DATA_UNAVAILABLE"
+            ]
+            return result
         saved = _saved_receipt(context.resume_snapshot)
         if saved is not None and isinstance(saved.get("rss"), dict):
             result = _combine(saved["bigquery"], saved["rss"], fetched_at=self.utcnow())
@@ -755,6 +780,10 @@ def _parse_date(value):
 
 
 def _rss_coverage(result):
+    if result.get("status") == "NOT_REQUESTED":
+        return {"status": "NOT_REQUESTED", "provider_request_count": 0,
+                "provider_record_count": 0, "unique_keywords": 0,
+                "rejected_record_count": 0, "quality_flags": []}
     coverage = {
         "status": result.get("status", "FAILED"),
         "error_code": result.get("error_code"),

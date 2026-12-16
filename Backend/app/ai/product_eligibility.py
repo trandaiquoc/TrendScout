@@ -53,6 +53,7 @@ _TANGIBLE_KEYWORD = re.compile(
     r"snacks?|spices?|hot sauce|barbecue sauce|tomato sauce|soy sauce|soya sauce|pasta sauce)\b",
     re.IGNORECASE,
 )
+_TANGIBLE_MATERIAL_KEYWORD = re.compile(r"^\s*palo santo\s*$", re.IGNORECASE)
 
 # Narrow approved topic families with a plausible consumer-goods bridge.
 # Eligibility permits hypothesis generation; it does not imply demand.
@@ -97,6 +98,7 @@ def assess_product_eligibility(categories, *, keyword="") -> dict:
     event_topics = [item for item in normalized if item.split(".", 1)[0] in _REVIEW_REQUIRED_ROOTS]
     safe_keyword = keyword if isinstance(keyword, str) else ""
     tangible_keyword = bool(_TANGIBLE_KEYWORD.search(safe_keyword))
+    tangible_material = bool(_TANGIBLE_MATERIAL_KEYWORD.fullmatch(safe_keyword))
     keyword_names_non_product = bool(_NON_PRODUCT_KEYWORD_HINT.search(safe_keyword))
     indirect_kind = (None if keyword_names_non_product else next(
         (kind for kind, pattern in _INDIRECT_OPPORTUNITY_RULES
@@ -107,10 +109,11 @@ def assess_product_eligibility(categories, *, keyword="") -> dict:
     elif non_product:
         status = "NOT_PRODUCT_CANDIDATE"
         reason = "TOPIC_IS_NONPHYSICAL_OR_IP_DEPENDENT"
-    elif physical or tangible_keyword:
+    elif physical or tangible_keyword or tangible_material:
         status = "POTENTIAL_PRODUCT_CATEGORY"
         reason = ("CLASSIFIED_TANGIBLE_PRODUCT_CATEGORY" if physical
-                  else "KEYWORD_NAMES_A_TANGIBLE_PRODUCT_TYPE")
+                  else "KEYWORD_NAMES_A_TANGIBLE_PRODUCT_TYPE" if tangible_keyword
+                  else "KEYWORD_NAMES_A_TANGIBLE_PRODUCT_MATERIAL")
     elif indirect_kind:
         status = "POTENTIAL_PRODUCT_CATEGORY"
         reason = ("APPROVED_SEASONAL_OR_EVENT_PRODUCT_LINK" if event_topics
@@ -127,7 +130,8 @@ def assess_product_eligibility(categories, *, keyword="") -> dict:
         "reason_code": reason,
         "supporting_categories": normalized,
         "physical_product_categories": physical,
-        "opportunity_type": ("DIRECT_PRODUCT_OPPORTUNITY" if physical or tangible_keyword
+        "opportunity_type": ("DIRECT_PRODUCT_OPPORTUNITY"
+                             if physical or tangible_keyword or tangible_material
                              else "INDIRECT_PRODUCT_OPPORTUNITY" if indirect_kind else None),
         "indirect_opportunity_type": indirect_kind,
         "non_product_categories": non_product,

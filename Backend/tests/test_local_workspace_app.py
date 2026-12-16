@@ -5,12 +5,15 @@ import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
 from app import local_workspace_main
+from app.api import local_workspace_fetch
 from app.local_workspace_main import create_local_workspace_app
 from app.settings import Settings
+from app.sources.catalog import GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID
 
 
 def _observations(values, latest=date(2026, 11, 29)):
@@ -154,6 +157,81 @@ def test_file_workspace_fetch_routes_stay_closed_outside_local_live_profile():
     assert submit.json()["detail"]["code"] == "LOCAL_WORKSPACE_FETCH_ONLY"
     assert status.status_code == 404
     assert status.json()["detail"]["code"] == "LOCAL_WORKSPACE_FETCH_ONLY"
+
+
+def test_local_fetch_can_submit_explicit_bigquery_only_scope(monkeypatch):
+    submitted = {}
+
+    class Distributed:
+        normal_google_live = True
+        data_mode = "LIVE"
+        admission = SimpleNamespace(policy=SimpleNamespace(
+            enabled=True,
+            enabled_sources=frozenset({GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID}),
+        ))
+
+        def submit(self, key, **kwargs):
+            submitted.update(key=key, **kwargs)
+            return {"job_id": "a" * 32, "status": "COMPLETED", "result": "NEW"}
+
+    monkeypatch.setattr(local_workspace_fetch, "_local_request", lambda _request: True)
+    monkeypatch.setattr(local_workspace_fetch, "_distributed", lambda _request: Distributed())
+    app = create_local_workspace_app(settings=Settings.from_environment({
+        "TREND_SCOUT_ENVIRONMENT": "local", "TREND_SCOUT_RUN_MODE": "live",
+    }))
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post("/api/v1/local-workspace/fetches", json={
+            "idempotency_key": "bigquery-only-submit-0001",
+            "provider_scope": "BIGQUERY_ONLY",
+        }, headers={"Origin": "http://localhost"})
+
+    assert response.status_code == 202
+    assert response.json()["sources"] == [GOOGLE_SOURCE_ID]
+    assert response.json()["provider_scope"] == "BIGQUERY_ONLY"
+    assert submitted["source_ids"] == [GOOGLE_SOURCE_ID]
+    assert submitted["google_provider_scope"] == "BIGQUERY_ONLY"
+
+
+def test_local_product_ideas_can_be_saved_and_read_back(monkeypatch):
+    class AIService:
+        def capabilities(self):
+            return {"enabled": True, "data_profile": "PUBLIC_DATA",
+                    "provider": "GroqCloud"}
+
+        def save_product_idea(self, job_id, recommendation_index):
+            assert job_id == "ai_job_palo_santo"
+            assert recommendation_index == 0
+            return {"id": "a" * 32, "source_ref": f"{job_id}:0", "status": "SAVED"}
+
+        def list_product_ideas(self, *, query, limit, offset):
+            assert query == "palo"
+            assert limit == 10
+            assert offset == 0
+            return {"items": [{"id": "a" * 32, "source_ref": "ai_job_palo_santo:0",
+                               "status": "SAVED"}], "total": 1, "next_offset": None}
+
+    app = create_local_workspace_app(settings=Settings.from_environment({
+        "TREND_SCOUT_ENVIRONMENT": "local", "TREND_SCOUT_RUN_MODE": "live",
+    }))
+    app.state.local_ai_service = AIService()
+    with TestClient(app, base_url="http://localhost") as client:
+        capabilities = client.get("/api/v1/ai/capabilities", headers={
+            "Origin": "http://localhost",
+        })
+        saved = client.post("/api/v1/ai/product-ideas", json={
+            "job_id": "ai_job_palo_santo", "recommendation_index": 0,
+        }, headers={"Origin": "http://localhost"})
+        readback = client.get("/api/v1/ai/product-ideas?q=palo&limit=10", headers={
+            "Origin": "http://localhost",
+        })
+
+    assert capabilities.status_code == 200
+    assert capabilities.json()["enabled"] is True
+    assert saved.status_code == 201
+    assert saved.json()["status"] == "SAVED"
+    assert readback.status_code == 200
+    assert readback.json()["total"] == 1
+    assert readback.json()["items"][0]["source_ref"] == "ai_job_palo_santo:0"
 
 
 def test_local_ai_jobs_use_file_checkpoint_and_survive_app_restart(tmp_path):
