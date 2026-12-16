@@ -64,6 +64,8 @@ export const vi = {
   'workspace.collections.ai-products': 'Nghiên cứu ý tưởng sản phẩm từ trang này',
   'workspace.collections.ai-products-running': 'Đang đánh giá giả thuyết sản phẩm từ bằng chứng đã chọn…',
   'workspace.collections.ai-products-saved': 'Đã lưu tác vụ đề xuất {job_id} với {count} ý tưởng.',
+  'workspace.collections.ai-products-abstained': 'AI chưa tìm thấy giả thuyết sản phẩm đủ căn cứ cho từ khóa này. Kết quả này không đo lường nhu cầu sản phẩm.',
+  'workspace.collections.ai-products-no-candidate': 'Không có ứng viên sản phẩm được gửi tới AI; lý do đánh giá',
   'workspace.collections.ai-product-save': 'Lưu Product Idea này',
   'workspace.collections.ai-product-saved': 'Product Idea đã được lưu và đọc lại từ workspace.',
   'workspace.collections.ai-jobs': 'Tác vụ phân loại AI',

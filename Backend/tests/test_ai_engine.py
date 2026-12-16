@@ -375,36 +375,19 @@ class OutputContractTests(unittest.TestCase):
         self.assertNotIn("keyword-1", prompt[1]["content"])
         self.assertNotIn("evidence-1", prompt[1]["content"])
 
-    def test_recommendation_prompt_disallows_numeric_narrative_claims(self):
+    def test_recommendation_prompt_separates_keyword_attention_from_product_hypotheses(self):
         service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
                             utcnow=lambda: NOW)
         prompt = service._recommendation_messages([{"keyword_id": "keyword-a"}], "")
-        self.assertIn("Do not use digits in any narrative field", prompt[0]["content"])
-        self.assertIn("omit any detail that would require a numeric claim", prompt[0]["content"])
-        self.assertIn("Do not infer a person's interests, values, endorsement, or product affinity",
-                      prompt[0]["content"])
-        self.assertIn("Do not claim shoppers seek, prefer, want, or buy a product",
-                      prompt[0]["content"])
-        self.assertIn("unless that exact capability is supported by supplied evidence",
-                      prompt[0]["content"])
-        self.assertIn("If the input is a person, company, brand, media title", prompt[0]["content"])
-        self.assertIn("A commerce event may support one adjacent tangible good only when its",
-                      prompt[0]["content"])
-        self.assertIn("Every recommendation must name a target consumer hypothesis", prompt[0]["content"])
-        self.assertIn("consumer_segment; prefix it", prompt[0]["content"])
-        self.assertIn("ip_risks must independently contain", prompt[0]["content"])
-        self.assertIn("all seven recommendation list fields allow up to 24 string items each as a resource safety limit",
-                      prompt[0]["content"])
-        self.assertIn("output and saved Product Ideas preserve all validated items", prompt[0]["content"])
-        self.assertIn("a distinct commercial_opportunity_hypothesis", prompt[0]["content"])
-        self.assertIn("make each item an actual question ending in '?'", prompt[0]["content"])
-        self.assertIn(
-            "If it does not, use exactly 'Seasonality is unknown; assess it through market research.'",
-            prompt[0]["content"],
-        )
+        self.assertIn("Product Ideas are hypotheses, not commercial conclusions", prompt[0]["content"])
+        self.assertIn("evidence establishes attention to its keyword only", prompt[0]["content"])
+        self.assertIn("Use general knowledge to reason about plausible direct or indirect product", prompt[0]["content"])
+        self.assertIn("UNVALIDATED HYPOTHESIS", prompt[0]["content"])
+        self.assertIn("Do not invent demand, sales, prices, market share", prompt[0]["content"])
+        self.assertIn("All seven list fields allow up to 24 strings as a resource limit", prompt[0]["content"])
+        self.assertIn("Every research_steps item must be a question ending in '?'", prompt[0]["content"])
         self.assertIn("return an empty recommendations array", prompt[0]["content"])
-        self.assertIn("product_name must name a concrete physical item", prompt[0]["content"])
-
+        self.assertNotIn("must be supported by the supplied keyword and evidence", prompt[0]["content"])
     def test_recommendation_prompt_has_no_fixed_byte_cutoff(self):
         service = AIService(MemoryAtomicState(), config=config(), provider=FakeProvider(),
                             utcnow=lambda: NOW)

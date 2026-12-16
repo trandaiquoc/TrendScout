@@ -6,6 +6,8 @@ import { getLocale, t } from './i18n.js';
 
 const PAGE_SIZE = 25;
 const MAX_LOCAL_RECORDS = 5000;
+const MAX_AI_CONTEXT_SCAN = 50000;
+const MAX_AI_OBSERVATIONS_PER_KEYWORD = 12;
 const RESUMABLE_AI_JOB_STATUSES = new Set(['PENDING', 'DEFERRED', 'MODEL_UNAVAILABLE', 'INVALID_OUTPUT']);
 const $ = (selector, root = document) => root.querySelector(selector);
 const node = (tag, text = '', className = '') => {
@@ -71,6 +73,46 @@ async function allRecords(root, type) {
   return items;
 }
 
+async function latestObservationsForKeywords(root, keywordIds) {
+  const wanted = new Set(keywordIds);
+  const byKeyword = new Map([...wanted].map(id => [id, []]));
+  let after_id = null;
+  let scanned = 0;
+  do {
+    const page = await queryWorkspaceRecords(root, { type: 'source_observation', limit: 1000, after_id });
+    scanned += page.items.length;
+    if (scanned > MAX_AI_CONTEXT_SCAN) throw new WorkspaceError('WORKSPACE_QUERY_LIMIT');
+    for (const item of page.items) {
+      if (!wanted.has(item.keyword_id)) continue;
+      const records = byKeyword.get(item.keyword_id);
+      records.push(item);
+      records.sort((a, b) => observationTimestamp(b).localeCompare(observationTimestamp(a))
+        || String(a.id).localeCompare(String(b.id)));
+      if (records.length > MAX_AI_OBSERVATIONS_PER_KEYWORD) records.length = MAX_AI_OBSERVATIONS_PER_KEYWORD;
+    }
+    after_id = page.next_after_id;
+  } while (after_id !== null);
+  return [...byKeyword.values()].flat();
+}
+
+function observationTimestamp(item) {
+  return String(item.observed_at || item.observation_date || item.week || item.date || item.updated_at || '');
+}
+
+function recommendationAbstentionMessage(assessments = []) {
+  const eligible = assessments.find(item => item.product_analysis_eligible);
+  if (eligible?.recommendation_reason === 'AI_ABSTAINED_NO_SUPPORTED_PRODUCT_HYPOTHESIS') {
+    return label('workspace.collections.ai-products-abstained',
+      'AI found no sufficiently grounded product hypothesis for this keyword. This does not measure product demand.');
+  }
+  const reason = assessments.find(item => item.recommendation_reason || item.analysis_reason_code
+    || item.reason_code)?.recommendation_reason
+    || assessments.find(item => item.analysis_reason_code || item.reason_code)?.analysis_reason_code
+    || assessments.find(item => item.reason_code)?.reason_code;
+  return reason ? `${label('workspace.collections.ai-products-no-candidate',
+    'No product candidate was sent to AI; eligibility reason')}: ${reason}` : '';
+}
+
 async function write(root, { puts = [], deletes = [] }) {
   const operation_id = globalThis.crypto?.randomUUID?.().replaceAll('-', '');
   if (!operation_id) throw new WorkspaceError('CRYPTO_UNAVAILABLE');
@@ -122,14 +164,26 @@ async function classificationFingerprint(body) {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export async function loadWorkspaceAIContext(workspace, state) {
+export async function loadWorkspaceAIContext(workspace, state, keywordIds = []) {
   // Fetch and Algorithm v5 can add evidence while Collections remains mounted.
   // Re-read immediately before each AI request so the provider gets the latest
   // committed workspace context instead of a session-start snapshot.
   const [algorithmResults, sourceObservations] = await Promise.all([
-    allRecords(workspace.root, 'algorithm_result'), allRecords(workspace.root, 'source_observation'),
+    allRecords(workspace.root, 'algorithm_result'), keywordIds.length
+      ? latestObservationsForKeywords(workspace.root, keywordIds)
+      : allRecords(workspace.root, 'source_observation'),
   ]);
-  state.algorithm_results = algorithmResults;
+  const keywordsById = new Map((state.keywords || []).map(item => [item.id, item]));
+  const requested = new Set(keywordIds);
+  const selectedKeywords = keywordIds.map(id => keywordsById.get(id)).filter(Boolean);
+  state.algorithm_results = algorithmResults.filter(result => {
+    if (!requested.size) return true;
+    if (requested.has(result.keyword_id)) return true;
+    return selectedKeywords.some(key =>
+      (result.source_id === key.source_id || result.data_source_id === key.source_id)
+      && String(result.keyword || '').normalize('NFKC').trim().toLocaleLowerCase('en-US')
+        === String(key.keyword || '').normalize('NFKC').trim().toLocaleLowerCase('en-US'));
+  });
   state.source_observations = sourceObservations;
 }
 
@@ -660,7 +714,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
       status.textContent = label('workspace.collections.ai-preview-running', 'Creating a bounded AI preview…');
       try {
         const workspace = getWorkspace();
-        await loadWorkspaceAIContext(workspace, state);
+        await loadWorkspaceAIContext(workspace, state, visibleKeywords.map(item => item.id));
         const body = workspaceClassificationBody(workspace,
           visibleKeywords.map(item => item.id), state);
         const requestFingerprint = await classificationFingerprint(body);
@@ -689,13 +743,14 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
     const productIdeasButton = node('button', label('workspace.collections.ai-products', 'Research product ideas from this page'), 'button button-secondary');
     productIdeasButton.type = 'button'; productIdeasButton.disabled = !state.keywords.length;
     productIdeasButton.addEventListener('click', async () => {
-      const visibleKeywords = filtered.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE);
+      const visibleKeywords = exactProductSearch.length === 1 ? exactProductSearch
+        : filtered.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE);
       if (!visibleKeywords.length) return;
       productIdeasButton.disabled = true;
       status.textContent = label('workspace.collections.ai-products-running', 'Evaluating product hypotheses from the selected evidence…');
       try {
         const workspace = getWorkspace();
-        await loadWorkspaceAIContext(workspace, state);
+        await loadWorkspaceAIContext(workspace, state, visibleKeywords.map(item => item.id));
         const body = { ...workspaceClassificationBody(workspace,
           visibleKeywords.map(item => item.id), state), research_constraints: '', regenerate: false };
         const fingerprint = await classificationFingerprint(body);
@@ -718,7 +773,8 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
         });
         await refresh();
         const refreshedStatus = $('#workspace-collections-status', root);
-        if (refreshedStatus) refreshedStatus.textContent = savedMessage;
+        if (refreshedStatus) refreshedStatus.textContent = result.recommendations?.length
+          ? savedMessage : `${savedMessage} ${recommendationAbstentionMessage(result.candidate_assessments || [])}`;
       } catch (error) { status.textContent = workspaceErrorMessage(error); }
       finally { productIdeasButton.disabled = false; }
     });
@@ -771,6 +827,8 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
     const queryKey = state.query.normalize('NFKC').toLocaleLowerCase('en-US');
     const filtered = state.keywords.filter(item => String(item.keyword || '').normalize('NFKC')
       .toLocaleLowerCase('en-US').includes(queryKey));
+    const exactProductSearch = queryKey ? filtered.filter(item => String(item.keyword || '').normalize('NFKC')
+      .trim().toLocaleLowerCase('en-US') === queryKey.trim()) : [];
     const page = filtered.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE);
     const list = node('div', '', 'workspace-keyword-list');
     for (const keyword of page) {
@@ -897,6 +955,17 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
             item.querySelectorAll('[data-save-idea]').forEach(button => button.remove());
             const recommendations = Array.isArray(detail.report_result?.recommendations)
               ? detail.report_result.recommendations : [];
+            item.querySelector('[data-recommendation-abstention]')?.remove();
+            if (!recommendations.length) {
+              const reason = recommendationAbstentionMessage(
+                detail.report_result?.candidate_assessments || [],
+              );
+              if (reason) {
+                const explanation = node('p', reason, 'notice notice--info');
+                explanation.dataset.recommendationAbstention = 'true';
+                item.append(explanation);
+              }
+            }
             recommendations.forEach((recommendation, recommendationIndex) => {
               const save = node('button', label('workspace.collections.ai-product-save', 'Save this Product Idea'), 'button button-secondary');
               save.type = 'button'; save.dataset.saveIdea = 'true';
@@ -921,7 +990,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
               try {
                 const workspace = getWorkspace();
                 assertWorkspaceAIJobScope(workspace, job);
-                await loadWorkspaceAIContext(workspace, state);
+                await loadWorkspaceAIContext(workspace, state, job.workspace_keyword_ids);
                 const body = workspaceClassificationBody(workspace, job.workspace_keyword_ids, state);
                 if (job.task === 'recommendations') {
                   body.research_constraints = job.research_constraints || '';
@@ -953,7 +1022,7 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
               try {
                 const workspace = getWorkspace();
                 assertWorkspaceAIJobScope(workspace, job);
-                await loadWorkspaceAIContext(workspace, state);
+                await loadWorkspaceAIContext(workspace, state, job.workspace_keyword_ids);
                 const body = workspaceClassificationBody(workspace, job.workspace_keyword_ids, state);
                 if (await classificationFingerprint(body) !== job.request_fingerprint) {
                   throw new WorkspaceError('AI_INPUT_CHANGED');

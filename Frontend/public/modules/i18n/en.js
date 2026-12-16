@@ -67,6 +67,8 @@ export const en = {
   'workspace.collections.ai-products': 'Research product ideas from this page',
   'workspace.collections.ai-products-running': 'Evaluating product hypotheses from the selected evidence…',
   'workspace.collections.ai-products-saved': 'Saved recommendation job {job_id} with {count} ideas.',
+  'workspace.collections.ai-products-abstained': 'AI found no sufficiently grounded product hypothesis for this keyword. This does not measure product demand.',
+  'workspace.collections.ai-products-no-candidate': 'No product candidate was sent to AI; eligibility reason',
   'workspace.collections.ai-product-save': 'Save this Product Idea',
   'workspace.collections.ai-product-saved': 'Product Idea saved and read back from the workspace.',
   'workspace.collections.ai-jobs': 'AI classification jobs',

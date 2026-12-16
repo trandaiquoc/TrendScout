@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-ASSESSMENT_VERSION = "product-opportunity-v6"
+ASSESSMENT_VERSION = "product-opportunity-v7"
 
 _NON_PRODUCT_ROOTS = frozenset({
     "celebrity_public_figures", "entertainment", "news_politics",
@@ -53,7 +53,26 @@ _TANGIBLE_KEYWORD = re.compile(
     r"snacks?|spices?|hot sauce|barbecue sauce|tomato sauce|soy sauce|soya sauce|pasta sauce)\b",
     re.IGNORECASE,
 )
-_TANGIBLE_MATERIAL_KEYWORD = re.compile(r"^\s*palo santo\s*$", re.IGNORECASE)
+
+# A compact material vocabulary is one signal among taxonomy and use-context
+# signals. It intentionally recognizes material families rather than a single
+# acceptance keyword; informational-intent phrases still require review.
+_MATERIAL_ONLY_KEYWORD = re.compile(
+    r"^\s*(?:wood|hardwood|sandalwood|palo santo|bamboo|rattan|cork|linen|"
+    r"hemp|cotton|wool|leather|suede|silk|jute|ceramic|pottery|clay|glass|"
+    r"stainless steel|cast iron|copper|brass|aluminum|stone|marble|granite|"
+    r"coconut oil|coconut|soy wax|beeswax|essential oil|resin|natural rubber)\s*$",
+    re.IGNORECASE,
+)
+_INFORMATIONAL_INTENT = re.compile(
+    r"\b(?:meaning|definition|defined|what is|how to|benefits|history|"
+    r"wiki(?:pedia)?)\b", re.IGNORECASE,
+)
+_EXPLICIT_NON_PRODUCT_TITLE = re.compile(
+    r"\b(?:film|movie|song|album|music|television series|tv series|episode|"
+    r"video game|holiday special)\b|\bvs\.?\b|\((?:19|20)\d{2}\)\s*$",
+    re.IGNORECASE,
+)
 
 # Narrow approved topic families with a plausible consumer-goods bridge.
 # Eligibility permits hypothesis generation; it does not imply demand.
@@ -70,13 +89,20 @@ _INDIRECT_OPPORTUNITY_RULES = (
         r"\b(?:winter storm|blizzard|ice storm|extreme cold|heat wave|heatwave)\b",
         re.IGNORECASE,
     )),
+    ("PRACTICAL_NEED", re.compile(
+        r"\b(?:organization|organizing|storage|comfort|sleep|hydration|"
+        r"meal prep|food storage|travel|commuting|mobility|accessibility|"
+        r"home improvement|home repair|cleaning|safety|preparedness|"
+        r"restaurant|cafe|coffee shop|bakery|food truck|hospitality)\b",
+        re.IGNORECASE,
+    )),
 )
 _NON_PRODUCT_KEYWORD_HINT = re.compile(
     r"\b(?:film|movie|song|album|music|television series|tv series|episode|"
     r"video game|esports|election|politician|actor|actress|celebrity|"
     r"nfl|nba|nhl|mlb|ncaa|game ratings?|match ratings?|tv ratings?|"
     r"television ratings?|broadcast ratings?|holiday special|christmas special|"
-    r"thanksgiving special|halloween special|easter special)\b",
+    r"thanksgiving special|halloween special|easter special|nxt|wwe)\b",
     re.IGNORECASE,
 )
 
@@ -97,12 +123,21 @@ def assess_product_eligibility(categories, *, keyword="") -> dict:
     physical = [item for item in normalized if item in _PHYSICAL_PRODUCT_CATEGORIES]
     event_topics = [item for item in normalized if item.split(".", 1)[0] in _REVIEW_REQUIRED_ROOTS]
     safe_keyword = keyword if isinstance(keyword, str) else ""
-    tangible_keyword = bool(_TANGIBLE_KEYWORD.search(safe_keyword))
-    tangible_material = bool(_TANGIBLE_MATERIAL_KEYWORD.fullmatch(safe_keyword))
+    explicit_non_product_title = bool(_EXPLICIT_NON_PRODUCT_TITLE.search(safe_keyword))
+    tangible_keyword = bool(_TANGIBLE_KEYWORD.search(safe_keyword) and not explicit_non_product_title)
+    tangible_material = bool(_MATERIAL_ONLY_KEYWORD.fullmatch(safe_keyword)
+                             and not _INFORMATIONAL_INTENT.search(safe_keyword))
     keyword_names_non_product = bool(_NON_PRODUCT_KEYWORD_HINT.search(safe_keyword))
-    indirect_kind = (None if keyword_names_non_product else next(
-        (kind for kind, pattern in _INDIRECT_OPPORTUNITY_RULES
-         if pattern.search(safe_keyword)), None))
+    indirect_kind = None
+    if not keyword_names_non_product and not explicit_non_product_title:
+        for kind, pattern in _INDIRECT_OPPORTUNITY_RULES:
+            match = pattern.search(safe_keyword)
+            if not match:
+                continue
+            if kind == "SEASONAL_NEED" and safe_keyword.strip().casefold() != match.group(0).casefold():
+                continue
+            indirect_kind = kind
+            break
     if non_product and physical:
         status = "REVIEW_REQUIRED"
         reason = "MIXED_PHYSICAL_AND_NONPHYSICAL_CLASSIFICATION"
@@ -113,7 +148,7 @@ def assess_product_eligibility(categories, *, keyword="") -> dict:
         status = "POTENTIAL_PRODUCT_CATEGORY"
         reason = ("CLASSIFIED_TANGIBLE_PRODUCT_CATEGORY" if physical
                   else "KEYWORD_NAMES_A_TANGIBLE_PRODUCT_TYPE" if tangible_keyword
-                  else "KEYWORD_NAMES_A_TANGIBLE_PRODUCT_MATERIAL")
+                  else "KEYWORD_NAMES_A_PRODUCT_MATERIAL")
     elif indirect_kind:
         status = "POTENTIAL_PRODUCT_CATEGORY"
         reason = ("APPROVED_SEASONAL_OR_EVENT_PRODUCT_LINK" if event_topics
@@ -124,15 +159,21 @@ def assess_product_eligibility(categories, *, keyword="") -> dict:
     else:
         status = "REVIEW_REQUIRED"
         reason = "NO_DIRECT_TANGIBLE_PRODUCT_CLASSIFICATION"
+    if tangible_material and not (physical or tangible_keyword):
+        opportunity_type = "MATERIAL_APPLICATION_HYPOTHESIS"
+    elif physical or tangible_keyword or tangible_material:
+        opportunity_type = "DIRECT_PRODUCT_OPPORTUNITY"
+    elif indirect_kind:
+        opportunity_type = "INDIRECT_PRODUCT_OPPORTUNITY"
+    else:
+        opportunity_type = None
     return {
         "version": ASSESSMENT_VERSION,
         "status": status,
         "reason_code": reason,
         "supporting_categories": normalized,
         "physical_product_categories": physical,
-        "opportunity_type": ("DIRECT_PRODUCT_OPPORTUNITY"
-                             if physical or tangible_keyword or tangible_material
-                             else "INDIRECT_PRODUCT_OPPORTUNITY" if indirect_kind else None),
+        "opportunity_type": opportunity_type,
         "indirect_opportunity_type": indirect_kind,
         "non_product_categories": non_product,
         "ip_trademark_risks": [

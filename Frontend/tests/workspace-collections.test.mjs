@@ -102,6 +102,28 @@ test('AI context refresh includes observations and v5 results committed after th
   assert.deepEqual(state.source_observations.map(item => item.id), ['observation-latest']);
 });
 
+test('AI context scans a large workspace but retains only recent evidence for requested keywords', async () => {
+  const root = new MemoryDirectory();
+  const workspace = await createWorkspace(root);
+  const selected = { type: 'keyword', id: 'keyword-selected', keyword: 'bamboo lamp', source_id: 'google_trends' };
+  const puts = Array.from({ length: 5001 }, (_, index) => ({
+    type: 'source_observation', id: `observation-${String(index).padStart(5, '0')}`,
+    keyword_id: index < 15 ? selected.id : `unrelated-${index}`,
+    observation_date: new Date(Date.UTC(2026, 0, index < 15 ? index + 1 : 1)).toISOString().slice(0, 10),
+  }));
+  for (let offset = 0; offset < puts.length; offset += 500) {
+    await commitWorkspaceRecords(root, {
+      operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts: puts.slice(offset, offset + 500),
+    });
+  }
+  const state = { keywords: [selected], algorithm_results: [], source_observations: [] };
+  await loadWorkspaceAIContext(workspace, state, [selected.id]);
+  assert.equal(state.source_observations.length, 12);
+  assert.ok(state.source_observations.every(item => item.keyword_id === selected.id));
+  assert.equal(state.source_observations[0].observation_date,
+    new Date(Date.UTC(2026, 0, 15)).toISOString().slice(0, 10));
+});
+
 test('workspace Collections create, update, link keywords, and delete without removing source keywords', async () => {
   const root = new MemoryDirectory();
   await createWorkspace(root);

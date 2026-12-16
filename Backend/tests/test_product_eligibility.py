@@ -55,7 +55,8 @@ class ProductEligibilityTests(unittest.TestCase):
             with self.subTest(keyword=keyword):
                 self.assertFalse(assess_product_eligibility([], keyword=keyword)[
                     "recommendation_eligible"])
-        for keyword in ("Christmas Vacation (film)", "Christmas music"):
+        for keyword in ("Christmas Vacation (film)", "Christmas music", "A Christmas Carol",
+                        "The Muppet Christmas Carol"):
             with self.subTest(keyword=keyword):
                 self.assertFalse(assess_product_eligibility([], keyword=keyword)[
                     "recommendation_eligible"])
@@ -74,19 +75,41 @@ class ProductEligibilityTests(unittest.TestCase):
         self.assertEqual(direct["opportunity_type"], "DIRECT_PRODUCT_OPPORTUNITY")
         self.assertTrue(direct["recommendation_eligible"])
 
+    def test_product_word_fragments_do_not_admit_named_entities_or_matchups(self):
+        for keyword in (
+            "The Man with the Bag (film)", "Natalie Wood", "The Family Stone",
+            "Marble racing", "chargers vs raiders", "NXT TLC: Tables, Ladders & Chairs (2026)",
+        ):
+            with self.subTest(keyword=keyword):
+                self.assertFalse(assess_product_eligibility([], keyword=keyword)[
+                    "recommendation_eligible"])
+
     def test_direct_opportunity_is_identified_separately(self):
         result = assess_product_eligibility([], keyword="portable lamp")
         self.assertEqual(result["opportunity_type"], "DIRECT_PRODUCT_OPPORTUNITY")
         self.assertIsNone(result["indirect_opportunity_type"])
 
-    def test_palo_santo_material_can_support_a_qualitative_product_hypothesis(self):
-        result = assess_product_eligibility([], keyword="palo santo")
-        self.assertEqual(result["status"], "POTENTIAL_PRODUCT_CATEGORY")
-        self.assertEqual(result["reason_code"], "KEYWORD_NAMES_A_TANGIBLE_PRODUCT_MATERIAL")
-        self.assertEqual(result["opportunity_type"], "DIRECT_PRODUCT_OPPORTUNITY")
-        self.assertTrue(result["recommendation_eligible"])
-        ambiguous = assess_product_eligibility([], keyword="palo santo meaning")
-        self.assertFalse(ambiguous["recommendation_eligible"])
+    def test_material_families_support_hypotheses_without_keyword_specific_exceptions(self):
+        for keyword in ("palo santo", "bamboo", "rattan", "linen", "ceramic", "coconut oil"):
+            with self.subTest(keyword=keyword):
+                result = assess_product_eligibility([], keyword=keyword)
+                self.assertEqual(result["status"], "POTENTIAL_PRODUCT_CATEGORY")
+                self.assertEqual(result["reason_code"], "KEYWORD_NAMES_A_PRODUCT_MATERIAL")
+                self.assertEqual(result["opportunity_type"], "MATERIAL_APPLICATION_HYPOTHESIS")
+                self.assertTrue(result["recommendation_eligible"])
+        for keyword in ("palo santo meaning", "bamboo definition"):
+            with self.subTest(keyword=keyword):
+                self.assertFalse(assess_product_eligibility([], keyword=keyword)[
+                    "recommendation_eligible"])
+
+    def test_practical_needs_and_activities_are_indirect_hypotheses(self):
+        for keyword in ("travel", "food storage", "home repair", "sleep", "accessibility",
+                        "restaurant"):
+            with self.subTest(keyword=keyword):
+                result = assess_product_eligibility([], keyword=keyword)
+                self.assertEqual(result["status"], "POTENTIAL_PRODUCT_CATEGORY")
+                self.assertEqual(result["opportunity_type"], "INDIRECT_PRODUCT_OPPORTUNITY")
+                self.assertEqual(result["indirect_opportunity_type"], "PRACTICAL_NEED")
 
     def test_people_media_events_and_digital_topics_are_not_product_candidates(self):
         for category in (
