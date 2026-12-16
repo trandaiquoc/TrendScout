@@ -626,15 +626,68 @@ export async function queryWorkspaceRecords(root, { type, limit = 100, after_id 
   const page = operations.slice(0, limit);
   const items = [];
   const prefetched = typeof root.readFiles === 'function'
-    ? await root.readFiles(page.map(operation => operation.path)) : null;
-  for (const operation of page) items.push(await loadRecord(root, operation, cryptoImpl,
-    prefetched?.records?.[operation.path]));
+    ? await root.readFiles(page.map(operation => operation.path), page.map(operation => operation.byte_length)) : null;
+  items.push(...await Promise.all(page.map(operation => loadRecord(root, operation, cryptoImpl,
+    prefetched?.records?.[operation.path]))));
   return {
     items,
     next_after_id: operations.length > limit ? page.at(-1).record_id : null,
     total: latest.size,
     generation_id: state.generation_id,
   };
+}
+
+export async function createWorkspaceRecordReader(root, { cryptoImpl = globalThis.crypto } = {}) {
+  await assertPermission(root, 'read');
+  const state = await inspect(root, cryptoImpl, { createLayout: false });
+  assertRecoverable(state);
+  const index = await readCurrentIndex(state, cryptoImpl);
+  const indexedOperations = index ? index.map(item => ({
+    type: item.type,
+    operation: {
+        record_type: item.type, record_id: item.id, path: item.path,
+        sha256: item.sha256, byte_length: item.byte_length,
+    },
+  })) : null;
+  let latestByType = null;
+  if (!indexedOperations) {
+    latestByType = new Map();
+    for (const generation of await latestChain(state)) {
+      for (const operation of generation.operations) {
+        let latest = latestByType.get(operation.record_type);
+        if (!latest) { latest = new Map(); latestByType.set(operation.record_type, latest); }
+        const key = `${operation.record_type}\u0000${operation.record_id}`;
+        if (operation.action === 'delete') latest.delete(key);
+        else latest.set(key, operation);
+      }
+    }
+  }
+  return {
+    generation_id: state.generation_id,
+    async *iterate(type, { page_size = 100 } = {}) {
+      if (!RECORD_TYPE.test(type || '') || !Number.isInteger(page_size) || page_size < 1 || page_size > 5000) {
+        throw new WorkspaceError('QUERY_INVALID');
+      }
+      const operations = indexedOperations
+        ? indexedOperations.filter(item => item.type === type).map(item => item.operation)
+        : [...(latestByType.get(type)?.values() || [])];
+      operations.sort((a, b) => a.record_id < b.record_id ? -1 : a.record_id > b.record_id ? 1 : 0);
+      for (let offset = 0; offset < operations.length; offset += page_size) {
+        const page = operations.slice(offset, offset + page_size);
+        const prefetched = typeof root.readFiles === 'function'
+          ? await root.readFiles(page.map(operation => operation.path), page.map(operation => operation.byte_length)) : null;
+        const items = await Promise.all(page.map(operation => loadRecord(root, operation, cryptoImpl,
+          prefetched?.records?.[operation.path])));
+        yield { items, total: operations.length, generation_id: state.generation_id };
+      }
+    },
+  };
+}
+
+export async function* iterateWorkspaceRecords(root, { type, page_size = 100,
+  cryptoImpl = globalThis.crypto } = {}) {
+  const reader = await createWorkspaceRecordReader(root, { cryptoImpl });
+  yield* reader.iterate(type, { page_size });
 }
 
 export async function pickWorkspaceDirectory({ mode = 'readwrite', showPicker = globalThis.showDirectoryPicker } = {}) {

@@ -1,23 +1,19 @@
-import { WorkspaceError, queryWorkspaceRecords } from './workspace-storage.js';
+import { createWorkspaceRecordReader } from './workspace-storage.js';
+import { WorkspaceError } from './workspace-storage.js';
 
-const MAX_RECORDS = 5000;
-
-async function all(root, type) {
+async function all(reader, type) {
   const result = [];
-  let after_id = null;
-  do {
-    const page = await queryWorkspaceRecords(root, { type, limit: 500, after_id });
+  for await (const page of reader.iterate(type, { page_size: 1000 })) {
     result.push(...page.items);
-    if (result.length > MAX_RECORDS) throw new WorkspaceError('WORKSPACE_QUERY_LIMIT');
-    after_id = page.next_after_id;
-  } while (after_id !== null);
+  }
   return result;
 }
 
 export async function listWorkspaceRunHistory(root, { query = '', status = '', offset = 0, limit = 20 } = {}) {
   const normalized = String(query).trim().toLocaleLowerCase();
   const wantedStatus = String(status).trim().toUpperCase();
-  let items = (await all(root, 'fetch_run')).filter(run => {
+  const reader = await createWorkspaceRecordReader(root);
+  let items = (await all(reader, 'fetch_run')).filter(run => {
     if (wantedStatus && String(run.outcome_status || run.status || '').toUpperCase() !== wantedStatus) return false;
     const haystack = [run.fetch_id, run.id, run.observation_date, ...(run.sources || [])].join(' ').toLocaleLowerCase();
     return !normalized || haystack.includes(normalized);
@@ -32,11 +28,16 @@ export async function listWorkspaceRunHistory(root, { query = '', status = '', o
 }
 
 export async function readWorkspaceRunDetail(root, fetchId) {
-  const [runs, snapshots, observations] = await Promise.all([
-    all(root, 'fetch_run'), all(root, 'source_snapshot'), all(root, 'source_observation'),
+  const reader = await createWorkspaceRecordReader(root);
+  const [runs, snapshots] = await Promise.all([
+    all(reader, 'fetch_run'), all(reader, 'source_snapshot'),
   ]);
   const run = runs.find(item => (item.fetch_id || item.id) === fetchId);
   if (!run) throw new WorkspaceError('WORKSPACE_FETCH_RUN_NOT_FOUND');
+  const observations = [];
+  for await (const page of reader.iterate('source_observation', { page_size: 1000 })) {
+    observations.push(...page.items.filter(item => item.fetch_id === fetchId));
+  }
   const snapshotIds = new Set(Array.isArray(run.source_snapshot_ids) ? run.source_snapshot_ids : []);
   return {
     ...run,

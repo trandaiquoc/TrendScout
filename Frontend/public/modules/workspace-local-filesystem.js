@@ -80,12 +80,25 @@ class LocalDirectoryHandle {
     if (create) return new LocalFileHandle(path, name);
     return new LocalFileHandle(path, name);
   }
-  async readFiles(paths) {
+  async readFiles(paths, byteLengths = []) {
     const records = {};
-    for (let start = 0; start < paths.length; start += 7) {
-      const result = await request('/records', { method: 'POST', body: { paths: paths.slice(start, start + 7) } });
+    let batch = [];
+    let batchBytes = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const result = await request('/records', { method: 'POST', body: { paths: batch } });
       Object.assign(records, result.records || {});
+      batch = [];
+      batchBytes = 0;
+    };
+    for (let index = 0; index < paths.length; index += 1) {
+      const size = Number.isInteger(byteLengths[index]) && byteLengths[index] >= 0
+        ? byteLengths[index] : 256 * 1024;
+      if (batch.length >= 1000 || (batch.length && batchBytes + size > 6 * 1024 * 1024)) await flush();
+      batch.push(paths[index]);
+      batchBytes += size;
     }
+    await flush();
     return { records };
   }
 }

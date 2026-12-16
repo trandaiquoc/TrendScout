@@ -3770,7 +3770,7 @@ function openSourceDetail(route = state.activeRoute) {
   if (route?.page !== 'sources' || typeof route.itemId !== 'string') return false;
   const card = [...($('#source-registry-list')?.children || [])]
     .find((item) => item.dataset.sourceId === route.itemId);
-  if (!card || !showSourceDetail(route.itemId, t)) return false;
+  if (!card || !showSourceDetail(route.itemId, t, state.workspaceSummary)) return false;
   if (state.sourceDetailPath !== route.pathname) {
     state.sourceDetailPath = route.pathname;
     $('#source-center-detail')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -4481,10 +4481,15 @@ function refreshWorkspaceBoundView() {
     state.workspaceSummary = null;
     state.workspaceSummaryId = '';
     if (state.activeNav === 'collections') void loadCollections();
-    if (state.activeView === 'overview') void loadDashboardView();
+    if (state.activeView === 'overview') {
+      void loadDashboardView();
+      if (state.activeRoute?.tab === 'analysis') void loadAnalytics();
+    }
     if (state.activeNav === 'keywords') void loadKeywords();
     if (state.activeNav === 'products') void loadProductLibrary();
     if (state.activeNav === 'sources') void loadWorkspaceSourceEvidence();
+    if (state.activeNav === 'runs') runHistory.load();
+    if (state.activeNav === 'reports') void reports.load();
   }, 0);
 }
 

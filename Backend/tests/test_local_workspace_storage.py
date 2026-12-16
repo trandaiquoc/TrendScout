@@ -95,9 +95,20 @@ def test_workspace_record_batch_reads_only_workspace_record_paths(monkeypatch, w
     file.parent.mkdir(parents=True)
     file.write_text('{"type":"keyword","id":"kw-1"}', encoding="utf-8")
 
+    original_configured_root = storage._configured_root
+    root_reads = 0
+
+    def count_root_reads(*, create_default=True):
+        nonlocal root_reads
+        root_reads += 1
+        return original_configured_root(create_default=create_default)
+
+    monkeypatch.setattr(storage, "_configured_root", count_root_reads)
+
     result = client.post("/api/v1/local-workspace/storage/records", json={"paths": [record_path]})
     assert result.status_code == 200
     assert result.json()["records"][record_path] == '{"type":"keyword","id":"kw-1"}'
+    assert root_reads == 1
 
     traversal = client.post("/api/v1/local-workspace/storage/records", json={"paths": ["../outside"]})
     assert traversal.status_code == 422

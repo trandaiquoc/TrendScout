@@ -120,3 +120,28 @@ test('workspace observation history keeps different metrics and units in separat
     { source: 'source-a', metric: 'relative_interest', unit: 'index', observation_date: '2026-12-14', observed: 0, unavailable: 1 },
   ]);
 });
+
+test('workspace dashboard includes source observations beyond the former 5000-record scan limit', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root);
+  const total = 5001;
+  for (let start = 0; start < total; start += 900) {
+    const end = Math.min(total, start + 900);
+    const puts = Array.from({ length: end - start }, (_, offset) => ({
+      type: 'source_observation', id: `observation-${String(start + offset).padStart(5, '0')}`,
+      source_id: 'fixture-source', keyword_id: `keyword-${start + offset}`,
+      metric: 'relative_interest', unit: 'index', value: 0,
+      observation_date: '2026-12-15', data_mode: 'SYNTHETIC',
+    }));
+    await commitWorkspaceRecords(root, {
+      operation_id: webcrypto.randomUUID().replaceAll('-', ''), puts,
+    });
+  }
+
+  const summary = await summarizeWorkspace(root);
+  assert.equal(summary.source_observation_count, total);
+  assert.equal(summary.source_observation_counts[0].records, total);
+  assert.equal(summary.metric_profiles[0].observations, total);
+  assert.equal(summary.metric_profiles[0].observed_values, total);
+  assert.equal(summary.multi_source_coverage.sources[0].keywords, total);
+});

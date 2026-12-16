@@ -481,13 +481,13 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
       sourceStatus.textContent = translate(display.statusKey);
       sourceCopy.append(sourceName, sourceStatus);
       sourceButton.append(sourceIcon, sourceCopy);
-      sourceButton.addEventListener('click', () => showSourceDetail(descriptor.source_id, translate));
+      sourceButton.addEventListener('click', () => showSourceDetail(descriptor.source_id, translate, workspaceSummary));
       (ready ? readyList : lockedList)?.append(sourceButton);
     }
     if (descriptors.size) {
       const first = [...descriptors.values()].find(item => readySourceIds.has(item.source_id))
         || descriptors.values().next().value;
-      if (first) showSourceDetail(first.source_id, translate);
+      if (first) showSourceDetail(first.source_id, translate, workspaceSummary);
     }
   }
 
@@ -527,7 +527,7 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
   if (sidebarDot) sidebarDot.className = `status-dot ${!stale && enabledSourceCount > 0 ? 'status-dot--green' : 'status-dot--muted'}`;
 }
 
-export function showSourceDetail(sourceId, translate = (key) => key) {
+export function showSourceDetail(sourceId, translate = (key) => key, workspaceSummary = null) {
   const card = [...(document.querySelector('#source-registry-list')?.children || [])]
     .find((item) => item.dataset.sourceId === sourceId);
   const panel = document.querySelector('#source-center-detail');
@@ -594,6 +594,31 @@ export function showSourceDetail(sourceId, translate = (key) => key) {
   capabilityRow(rows, translate('sources.scope'), descriptor
     ? localizedSourceText(descriptor, 'scope', descriptor.market_scope, translate)
     : translate('common.unavailable'));
+  if (workspaceSummary) {
+    const evidence = workspaceSummary.source_observation_counts?.find(item => item.source_id === sourceId);
+    const number = new Intl.NumberFormat(document.documentElement.lang || 'vi');
+    capabilityRow(rows, translate('sources.workspace-observations'),
+      Number.isInteger(evidence?.records) ? number.format(evidence.records) : translate('common.unavailable'));
+    if (evidence?.records) {
+      capabilityRow(rows, translate('sources.workspace-latest-observation'),
+        evidence.latest_observation_date || translate('common.unavailable'));
+      capabilityRow(rows, translate('sources.workspace-collected-at'),
+        evidence.latest_collected_at || translate('common.unavailable'));
+      capabilityRow(rows, translate('sources.workspace-data-modes'),
+        evidence.data_modes?.length ? evidence.data_modes.join(', ') : translate('common.unavailable'));
+      for (const profile of workspaceSummary.metric_profiles?.filter(item => item.source_id === sourceId) || []) {
+        const label = `${profile.metric} (${profile.unit})`;
+        const geographies = profile.geographies || [];
+        const geographySummary = geographies.length > 5
+          ? `${number.format(geographies.length)} (${geographies.slice(0, 5).join(', ')} +${geographies.length - 5})`
+          : geographies.join(', ');
+        const geography = geographies.length
+          ? `${translate('sources.geography')}: ${geographySummary}`
+          : translate('common.unavailable');
+        capabilityRow(rows, label, `${number.format(profile.observations)} · ${geography} · ${profile.data_modes.join(', ') || translate('common.unavailable')}`);
+      }
+    }
+  }
   if (typeof saved.error_code === 'string' && saved.error_code) {
     const errorKey = `fetch.source-error.${saved.error_code}`;
     const errorLabel = translate(errorKey);

@@ -115,8 +115,9 @@ def _relative_parts(value: str | None) -> tuple[str, ...]:
     return parts
 
 
-def _resolve(relative: str | None, *, allow_missing: bool = False) -> Path:
-    root = _configured_root()
+def _resolve(relative: str | None, *, allow_missing: bool = False,
+             configured_root: Path | None = None) -> Path:
+    root = configured_root if configured_root is not None else _configured_root()
     parts = _relative_parts(relative)
     candidate = root.joinpath(*parts)
     try:
@@ -223,12 +224,13 @@ async def read_workspace_records(request: Request):
     except Exception:
         raise HTTPException(400, {"code": "WORKSPACE_BATCH_INVALID"}) from None
     paths = payload.get("paths") if isinstance(payload, dict) else None
-    if (not isinstance(paths, list) or not 1 <= len(paths) <= 1000
+    if (not isinstance(paths, list) or not 1 <= len(paths) <= 5000
             or any(not isinstance(path, str) for path in paths)
             or len(set(paths)) != len(paths)):
         raise HTTPException(422, {"code": "WORKSPACE_BATCH_INVALID"})
     result = {}
     total = 0
+    configured_root = _configured_root()
     for relative in paths:
         parts = _relative_parts(relative)
         if (len(parts) != 4 or parts[0] != "records"
@@ -236,7 +238,7 @@ async def read_workspace_records(request: Request):
                 or not _DATE_PARTITION.fullmatch(parts[2])
                 or not _RECORD_FILE.fullmatch(parts[3])):
             raise HTTPException(422, {"code": "WORKSPACE_RECORD_PATH_INVALID"})
-        file = _resolve(relative)
+        file = _resolve(relative, configured_root=configured_root)
         if not file.is_file():
             raise HTTPException(404, {"code": "WORKSPACE_ENTRY_NOT_FOUND"})
         try:

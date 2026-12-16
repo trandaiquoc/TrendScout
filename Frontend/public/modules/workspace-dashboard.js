@@ -1,32 +1,35 @@
-import { WorkspaceError, queryWorkspaceRecords } from './workspace-storage.js';
+import { createWorkspaceRecordReader } from './workspace-storage.js';
 
-const MAX_RECORDS = 5000;
+const PAGE_SIZE = 5000;
+const summariesInFlight = new WeakMap();
 
-async function readAll(root, type) {
+async function readAll(reader, type) {
   const items = [];
-  let after_id = null;
-  do {
-    const page = await queryWorkspaceRecords(root, { type, limit: 500, after_id });
+  for await (const page of reader.iterate(type, { page_size: PAGE_SIZE })) {
     items.push(...page.items);
-    if (items.length > MAX_RECORDS) throw new WorkspaceError('WORKSPACE_QUERY_LIMIT');
-    after_id = page.next_after_id;
-  } while (after_id !== null);
+  }
   return items;
 }
 
-export async function summarizeWorkspace(root) {
+async function forEachWorkspaceRecord(reader, type, visit) {
+  for await (const page of reader.iterate(type, { page_size: PAGE_SIZE })) {
+    for (const item of page.items) visit(item);
+  }
+}
+
+async function buildWorkspaceSummary(root) {
+  const reader = await createWorkspaceRecordReader(root);
   const [keywords, collections, memberships, productIdeas, algorithmResults, reports, imports,
-    aiJobs, fetchRuns, sourceObservations] = await Promise.all([
-    readAll(root, 'keyword'),
-    readAll(root, 'collection'),
-    readAll(root, 'collection_membership'),
-    readAll(root, 'product_idea'),
-    readAll(root, 'algorithm_result'),
-    readAll(root, 'report'),
-    readAll(root, 'youtube_import'),
-    readAll(root, 'ai_job'),
-    readAll(root, 'fetch_run'),
-    readAll(root, 'source_observation'),
+    aiJobs, fetchRuns] = await Promise.all([
+    readAll(reader, 'keyword'),
+    readAll(reader, 'collection'),
+    readAll(reader, 'collection_membership'),
+    readAll(reader, 'product_idea'),
+    readAll(reader, 'algorithm_result'),
+    readAll(reader, 'report'),
+    readAll(reader, 'youtube_import'),
+    readAll(reader, 'ai_job'),
+    readAll(reader, 'fetch_run'),
   ]);
   const sourceCounts = new Map();
   for (const record of keywords) {
@@ -36,8 +39,14 @@ export async function summarizeWorkspace(root) {
   }
   const observationsBySource = new Map();
   const latestCollectedAtBySource = new Map();
-  for (const observation of sourceObservations) {
-    if (typeof observation.source_id !== 'string' || !observation.source_id.trim()) continue;
+  const metricProfiles = new Map();
+  const historyBuckets = new Map();
+  const coverageBySource = new Map();
+  let sourceObservationCount = 0;
+  await forEachWorkspaceRecord(reader, 'source_observation', observation => {
+    sourceObservationCount += 1;
+    const source = observation.source_id;
+    if (typeof source !== 'string' || !source.trim()) return;
     const current = observationsBySource.get(observation.source_id) || {
       source_id: observation.source_id, records: 0, latest_observation_date: null,
       latest_collected_at: null, data_modes: [],
@@ -59,17 +68,8 @@ export async function summarizeWorkspace(root) {
       current.data_modes.push(observation.data_mode);
     }
     observationsBySource.set(observation.source_id, current);
-  }
-  const sortedFetchRuns = fetchRuns.sort((a, b) => String(b.run_at || b.completed_at || b.started_at || '')
-    .localeCompare(String(a.run_at || a.completed_at || a.started_at || '')));
-  const recommendationJobs = aiJobs.filter(job => job.task === 'recommendations');
-  const metricProfiles = new Map();
-  const historyBuckets = new Map();
-  for (const observation of sourceObservations) {
-    const source = observation.source_id;
     const metric = typeof observation.metric === 'string' ? observation.metric : 'UNKNOWN_METRIC';
     const unit = typeof observation.unit === 'string' ? observation.unit : 'UNKNOWN_UNIT';
-    if (typeof source !== 'string' || !source.trim()) continue;
     const profileKey = `${source}\u0000${metric}\u0000${unit}`;
     const profile = metricProfiles.get(profileKey) || {
       source_id: source, metric, unit, observations: 0, observed_values: 0,
@@ -81,12 +81,13 @@ export async function summarizeWorkspace(root) {
     else profile.unavailable_values += 1;
     if (typeof observation.keyword_id === 'string') profile.keyword_ids.add(observation.keyword_id);
     if (typeof observation.geography === 'string') profile.geographies.add(observation.geography);
-    if (typeof observation.observation_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(observation.observation_date)) {
-      if (!profile.first_seen || observation.observation_date < profile.first_seen) profile.first_seen = observation.observation_date;
-      if (!profile.last_seen || observation.observation_date > profile.last_seen) profile.last_seen = observation.observation_date;
-      const historyKey = `${source}\u0000${metric}\u0000${unit}\u0000${observation.observation_date}`;
+    const date = observation.observation_date;
+    if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      if (!profile.first_seen || date < profile.first_seen) profile.first_seen = date;
+      if (!profile.last_seen || date > profile.last_seen) profile.last_seen = date;
+      const historyKey = `${source}\u0000${metric}\u0000${unit}\u0000${date}`;
       const history = historyBuckets.get(historyKey) || {
-        source, metric, unit, observation_date: observation.observation_date, observed: 0, unavailable: 0,
+        source, metric, unit, observation_date: date, observed: 0, unavailable: 0,
       };
       if (typeof observation.value === 'number' && Number.isFinite(observation.value)) history.observed += 1;
       else history.unavailable += 1;
@@ -94,7 +95,21 @@ export async function summarizeWorkspace(root) {
     }
     if (typeof observation.data_mode === 'string') profile.data_modes.add(observation.data_mode);
     metricProfiles.set(profileKey, profile);
-  }
+    if (typeof observation.keyword_id === 'string') {
+      const coverage = coverageBySource.get(source) || {
+        source, keywords: 0, first_seen: null, last_seen: null, keyword_ids: new Set(),
+      };
+      coverage.keyword_ids.add(observation.keyword_id);
+      if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        if (!coverage.first_seen || date < coverage.first_seen) coverage.first_seen = date;
+        if (!coverage.last_seen || date > coverage.last_seen) coverage.last_seen = date;
+      }
+      coverageBySource.set(source, coverage);
+    }
+  });
+  const sortedFetchRuns = fetchRuns.sort((a, b) => String(b.run_at || b.completed_at || b.started_at || '')
+    .localeCompare(String(a.run_at || a.completed_at || a.started_at || '')));
+  const recommendationJobs = aiJobs.filter(job => job.task === 'recommendations');
   const algorithmCounts = new Map();
   for (const record of algorithmResults) {
     const algorithmId = typeof record.algorithm_id === 'string' ? record.algorithm_id : 'UNKNOWN_ALGORITHM';
@@ -124,20 +139,6 @@ export async function summarizeWorkspace(root) {
     first_seen: keywordDatesBySource.get(source)?.first_seen || null,
     last_seen: keywordDatesBySource.get(source)?.last_seen || null,
   })).sort((a, b) => a.source.localeCompare(b.source));
-  const coverageBySource = new Map();
-  for (const item of sourceObservations) {
-    if (typeof item.source_id !== 'string' || typeof item.keyword_id !== 'string') continue;
-    const current = coverageBySource.get(item.source_id) || {
-      source: item.source_id, keywords: 0, first_seen: null, last_seen: null, keyword_ids: new Set(),
-    };
-    current.keyword_ids.add(item.keyword_id);
-    const date = item.observation_date;
-    if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      if (!current.first_seen || date < current.first_seen) current.first_seen = date;
-      if (!current.last_seen || date > current.last_seen) current.last_seen = date;
-    }
-    coverageBySource.set(item.source_id, current);
-  }
   const multiSourceCoverage = [...coverageBySource.values()].map(({ keyword_ids, ...item }) => ({
     ...item, keywords: keyword_ids.size,
   }));
@@ -153,7 +154,7 @@ export async function summarizeWorkspace(root) {
     youtube_import_count: imports.length,
     fetch_run_count: fetchRuns.length,
     latest_fetch: sortedFetchRuns[0] || null,
-    source_observation_count: sourceObservations.length,
+    source_observation_count: sourceObservationCount,
     source_observation_counts: [...observationsBySource.values()]
       .map(item => ({ ...item, data_modes: item.data_modes.sort() }))
       .sort((a, b) => a.source_id.localeCompare(b.source_id)),
@@ -164,7 +165,7 @@ export async function summarizeWorkspace(root) {
     source_volume: sourceVolume,
     metric_profiles: [...metricProfiles.values()].map(({ keyword_ids, geographies, data_modes, ...item }) => ({
       ...item, keyword_count: keyword_ids.size, geography_count: geographies.size,
-      data_modes: [...data_modes].sort(),
+      geographies: [...geographies].sort(), data_modes: [...data_modes].sort(),
     })).sort((a, b) => `${a.source_id}\u0000${a.metric}\u0000${a.unit}`
       .localeCompare(`${b.source_id}\u0000${b.metric}\u0000${b.unit}`)),
     observations_over_time: [...historyBuckets.values()].sort((a, b) =>
@@ -186,4 +187,17 @@ export async function summarizeWorkspace(root) {
     product_ideas: productIdeas,
     fetch_runs: sortedFetchRuns,
   };
+}
+
+export function summarizeWorkspace(root) {
+  if (!root || (typeof root !== 'object' && typeof root !== 'function')) {
+    return Promise.reject(new TypeError('Workspace root is required'));
+  }
+  const pending = summariesInFlight.get(root);
+  if (pending) return pending;
+  const request = buildWorkspaceSummary(root).finally(() => {
+    if (summariesInFlight.get(root) === request) summariesInFlight.delete(root);
+  });
+  summariesInFlight.set(root, request);
+  return request;
 }
