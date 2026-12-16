@@ -14,6 +14,7 @@ import {
   loadWorkspaceAIContext,
   mergeWorkspaceAIJobProgress,
   rejectWorkspaceCollectionProposal,
+  recommendationValidationMessage,
   readWorkspaceCollections,
   setWorkspaceMembership,
   setWorkspaceMemberships,
@@ -81,6 +82,17 @@ test('AI recommendation job progress stores the completed result summary for Rep
   const resumed = mergeWorkspaceAIJobProgress(job, { status: 'COMPLETED', processed: 1,
     recommendations: [{ product_name: 'Mug' }], lineage: { prompt_version: 'recommend-v1' } });
   assert.equal(resumed.recommendation_count, 1);
+});
+
+test('recommendation output rejection explains the validator field without exposing provider content', () => {
+  const message = recommendationValidationMessage({
+    reason_code: 'NONPHYSICAL_PRODUCT_CONCEPT', field_path: 'recommendations[0].product_name',
+    provider_text: 'untrusted provider payload',
+  });
+  assert.match(message, /NONPHYSICAL_PRODUCT_CONCEPT/);
+  assert.match(message, /recommendations\[0\]\.product_name/);
+  assert.doesNotMatch(message, /untrusted provider payload/);
+  assert.equal(recommendationValidationMessage(null), '');
 });
 
 test('AI context refresh includes observations and v5 results committed after the initial load', async () => {

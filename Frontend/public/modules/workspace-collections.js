@@ -113,6 +113,18 @@ function recommendationAbstentionMessage(assessments = []) {
     'No product candidate was sent to AI; eligibility reason')}: ${reason}` : '';
 }
 
+export function recommendationValidationMessage(diagnostics) {
+  if (!diagnostics || typeof diagnostics !== 'object' || Array.isArray(diagnostics)) return '';
+  const reason = typeof diagnostics.reason_code === 'string' ? diagnostics.reason_code : 'INVALID_OUTPUT';
+  const field = typeof diagnostics.field_path === 'string' ? diagnostics.field_path : '';
+  if (!field) return `AI output rejected: ${reason}. No Product Idea was saved.`;
+  const key = 'workspace.collections.ai-output-rejected';
+  const message = t(key, { reason, field });
+  return message === key
+    ? `AI output rejected: ${reason} at ${field}. No Product Idea was saved.`
+    : message;
+}
+
 async function write(root, { puts = [], deletes = [] }) {
   const operation_id = globalThis.crypto?.randomUUID?.().replaceAll('-', '');
   if (!operation_id) throw new WorkspaceError('CRYPTO_UNAVAILABLE');
@@ -951,6 +963,15 @@ export function initializeWorkspaceCollections(rootElement, getWorkspace) {
           });
           const latest = mergeWorkspaceAIJobProgress(job, detail);
           await write(workspace.root, { puts: [latest] });
+          item.querySelector('[data-ai-output-error]')?.remove();
+          const validationMessage = recommendationValidationMessage(
+            detail.validation_diagnostics || detail.report_result?.validation_diagnostics,
+          );
+          if (validationMessage) {
+            const diagnostic = node('p', validationMessage, 'notice notice--error');
+            diagnostic.dataset.aiOutputError = 'true';
+            item.append(diagnostic);
+          }
           if (job.task === 'recommendations') {
             item.querySelectorAll('[data-save-idea]').forEach(button => button.remove());
             const recommendations = Array.isArray(detail.report_result?.recommendations)
