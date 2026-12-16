@@ -2092,6 +2092,7 @@ export const vi = {
   "ai.products.marketplace-links": "Liên kết nghiên cứu sàn thương mại",
   "ai.products.links-not-visited": "Đây là liên kết để nghiên cứu; TrendScout chưa truy cập hoặc xác minh tin đăng trên sàn.",
   "ai.products.no-recommendations": "Không có đề xuất nào vượt qua kiểm tra xác thực.",
+  "ai.products.show-remaining-items": "Xem thêm {count} mục",
 
   "product-library.kicker": "CƠ HỘI ĐÃ LƯU",
   "product-library.title": "Thư viện sản phẩm",

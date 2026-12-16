@@ -29,6 +29,8 @@ from app.ai.schemas import (
     InvalidAIOutput,
     classification_schema_for,
     compact_classification_schema_for,
+    parse_json,
+    provider_json_schema,
     recommendation_schema_for,
     validate_classification,
     validate_compact_classification,
@@ -391,7 +393,9 @@ class OutputContractTests(unittest.TestCase):
         self.assertIn("Every recommendation must name a target consumer hypothesis", prompt[0]["content"])
         self.assertIn("consumer_segment; prefix it", prompt[0]["content"])
         self.assertIn("ip_risks must independently contain", prompt[0]["content"])
-        self.assertIn("each require one or two concise string items", prompt[0]["content"])
+        self.assertIn("all seven recommendation list fields allow up to 24 string items each as a resource safety limit",
+                      prompt[0]["content"])
+        self.assertIn("output and saved Product Ideas preserve all validated items", prompt[0]["content"])
         self.assertIn("a distinct commercial_opportunity_hypothesis", prompt[0]["content"])
         self.assertIn("make each item an actual question ending in '?'", prompt[0]["content"])
         self.assertIn(
@@ -656,11 +660,14 @@ class OutputContractTests(unittest.TestCase):
                 validate_recommendations(candidate, keyword_ids={"keyword-1"},
                                          evidence_ids={"evidence-1"})
             self.assertEqual(wrong_type.exception.diagnostics["reason_code"], "INVALID_LIST_TYPE")
-            candidate["recommendations"][0][field] = ["x"] * 3
+            candidate["recommendations"][0][field] = ["x"] * 25
             with self.subTest(field=field), self.assertRaises(InvalidAIOutput) as too_many:
                 validate_recommendations(candidate, keyword_ids={"keyword-1"},
                                          evidence_ids={"evidence-1"})
-            self.assertEqual(too_many.exception.diagnostics["reason_code"], "LIST_TOO_LONG")
+            self.assertEqual(too_many.exception.diagnostics["reason_code"],
+                             "OUTPUT_RESOURCE_LIMIT_EXCEEDED")
+            self.assertEqual(too_many.exception.diagnostics["expected_constraint"],
+                             "at_most_24_items_per_list")
         candidate = self.recommendation()
         candidate["recommendations"][0]["possible_materials"] = ["x" * 121]
         with self.assertRaises(InvalidAIOutput) as overlong:
@@ -677,10 +684,49 @@ class OutputContractTests(unittest.TestCase):
         self.assertEqual(invalid_item_type.exception.diagnostics["reason_code"],
                          "INVALID_LIST_ITEM_TYPE")
 
+    def test_recommendation_accepts_more_than_two_items_in_all_list_fields(self):
+        fields = (
+            "possible_materials", "manufacturing_considerations", "export_considerations",
+            "competition_risks", "ip_risks", "regulatory_risks", "research_steps",
+        )
+        candidate = self.recommendation()
+        for field in fields:
+            candidate["recommendations"][0][field] = [
+                "First supported consideration", "Second supported consideration",
+                "Third supported consideration",
+            ]
+        candidate["recommendations"][0]["research_steps"] = [
+            "Which comparable listing should be reviewed?",
+            "Which material requirements should be checked?",
+            "Which customer use cases need validation?",
+        ]
+        validated = validate_recommendations(
+            candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+        )
+        for field in fields:
+            self.assertEqual(validated["recommendations"][0][field],
+                             candidate["recommendations"][0][field])
+
+    def test_recommendation_accepts_one_or_two_possible_materials(self):
+        for materials in (["Cotton canvas"], ["Cotton canvas", "Linen"]):
+            candidate = self.recommendation()
+            candidate["recommendations"][0]["possible_materials"] = materials
+            with self.subTest(material_count=len(materials)):
+                validated = validate_recommendations(
+                    candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+                )
+            self.assertEqual(validated["recommendations"][0]["possible_materials"],
+                             materials)
+
+    def test_parse_json_rejects_payload_over_resource_limit(self):
+        with self.assertRaises(InvalidAIOutput) as too_large:
+            parse_json(" " * 1_000_001)
+        self.assertEqual(too_large.exception.diagnostics["reason_code"], "OUTPUT_TOO_LARGE")
+
     def test_recommendation_application_validation_uses_one_bounded_correction(self):
         def invalid_materials(messages):
             output = json.loads(recommendation_response(messages))
-            output["recommendations"][0]["possible_materials"] = ["cotton", "linen", "wool"]
+            output["recommendations"][0]["possible_materials"] = ["material"] * 25
             return json.dumps(output)
 
         provider = FakeProvider([invalid_materials, recommendation_response])
@@ -691,12 +737,13 @@ class OutputContractTests(unittest.TestCase):
                                    idempotency_key="recommend-correction-bounded")
         self.assertEqual(result["status"], "COMPLETED")
         self.assertEqual(len(provider.calls), 2)
-        self.assertIn("LIST_TOO_LONG", provider.calls[1]["messages"][-1]["content"])
+        self.assertIn("OUTPUT_RESOURCE_LIMIT_EXCEEDED",
+                      provider.calls[1]["messages"][-1]["content"])
 
     def test_recommendation_stops_after_one_invalid_correction(self):
         def invalid_materials(messages):
             output = json.loads(recommendation_response(messages))
-            output["recommendations"][0]["possible_materials"] = ["cotton", "linen", "wool"]
+            output["recommendations"][0]["possible_materials"] = ["material"] * 25
             return json.dumps(output)
 
         provider = FakeProvider([invalid_materials, invalid_materials])
@@ -790,10 +837,18 @@ class OutputContractTests(unittest.TestCase):
                       "export_considerations", "competition_risks", "ip_risks",
                       "regulatory_risks", "research_steps"):
             with self.subTest(recommendation_list=field):
-                self.assertEqual(rec_props[field]["maxItems"], 2)
+                self.assertEqual(rec_props[field]["maxItems"], 24)
         self.assertEqual(rec_props["related_keyword_ids"]["items"]["enum"], ["keyword-a"])
         self.assertEqual(rec_props["supporting_evidence_ids"]["items"]["enum"], ["evidence-a"])
         self.assertTrue(rec_props["supporting_evidence_ids"]["uniqueItems"])
+        provider_recommendation = provider_json_schema(recommendation_schema_for(
+            keyword_ids={"keyword-a"}, evidence_ids={"evidence-a"},
+        ))["properties"]["recommendations"]["items"]["properties"]
+        for field in ("possible_materials", "manufacturing_considerations",
+                      "export_considerations", "competition_risks", "ip_risks",
+                      "regulatory_risks", "research_steps"):
+            with self.subTest(provider_recommendation_list=field):
+                self.assertEqual(provider_recommendation[field]["maxItems"], 24)
         self.assertEqual(validate_recommendations(
             {"recommendations": []}, keyword_ids={"keyword-a"},
             evidence_ids={"evidence-a"}, evidence_by_keyword={"keyword-a": {"evidence-a"}},
@@ -987,6 +1042,34 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(len(provider.calls), 1)
         self.assertGreater(provider.calls[0]["max_tokens"], 0)
         self.assertLess(provider.calls[0]["max_tokens"], 300)
+
+    def test_call_json_reserves_output_tokens_from_recent_provider_reported_tpm(self):
+        atomic = MemoryAtomicState()
+        atomic._states["trendscout-ai-engine-v1"] = {"attempts": [{
+            "id": "attempt-rate-limit", "at": NOW.isoformat(),
+            "provider_diagnostics": {"provider_attempts": [{
+                "provider": "groq", "model": MODEL_ID,
+                "provider_error_type": "tokens",
+                "provider_error_code": "rate_limit_exceeded",
+                "rate_limit_headers": {"x-ratelimit-limit-tokens": "8000"},
+            }]},
+        }]}
+        provider = FakeProvider(['{"ok":true}'])
+        service = AIService(atomic, config=config(), provider=provider,
+                            utcnow=lambda: NOW)
+        verified = VerifiedModel(
+            model_id=MODEL_ID, provider_id="groq", provider_name="GroqCloud",
+            provider_tag="groqcloud", context_tokens=131_072,
+            max_output_tokens=65_536, supports_json_schema=True,
+        )
+        service._call_json(
+            job_id="provider-tpm-budget", task="recommendations", model_id=MODEL_ID,
+            messages=[{"role": "user", "content": "test"}], schema=None,
+            output_cap=65_536, verified=verified, attempt_id="attempt-tpm-budget",
+        )
+        self.assertEqual(len(provider.calls), 1)
+        self.assertGreater(provider.calls[0]["max_tokens"], 0)
+        self.assertLessEqual(provider.calls[0]["max_tokens"], 8_000)
 
     def test_public_live_transfer_gate_exposes_classifiable_sources_to_orchestrator(self):
         service, _provider, _store, _atomic = self.build(cfg=public_data_config())
@@ -2615,7 +2698,25 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(result["recommendations"][0]["product_name"], "Handwoven market tote")
 
     def test_product_library_saves_verified_job_result_without_inference_and_keeps_edits_separate(self):
-        service, provider, store, _atomic = self.build(responses=[recommendation_response])
+        list_fields = (
+            "possible_materials", "manufacturing_considerations", "export_considerations",
+            "competition_risks", "ip_risks", "regulatory_risks", "research_steps",
+        )
+
+        def three_item_recommendation(messages):
+            output = json.loads(recommendation_response(messages))
+            row = output["recommendations"][0]
+            for field in list_fields:
+                row[field] = ["First supported option", "Second supported option",
+                              "Third supported option"]
+            row["research_steps"] = [
+                "Which comparable listings should be reviewed?",
+                "Which product requirements need confirmation?",
+                "Which consumer use cases need validation?",
+            ]
+            return json.dumps(output)
+
+        service, provider, store, _atomic = self.build(responses=[three_item_recommendation])
         store.keywords["keyword-1"]["categories"] = ["fashion.clothing"]
         result = service.recommend(store, ["keyword-1"], idempotency_key="library-seed")
         self.assertEqual(result["status"], "COMPLETED")
@@ -2630,6 +2731,9 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(saved["id"], repeated["id"])
         self.assertEqual(saved["recommendation"], result["recommendations"][0])
         self.assertEqual(saved["lineage"], result["lineage"])
+        readback = service.list_product_ideas(query="handwoven", category="textile")["items"][0]
+        for field in list_fields:
+            self.assertEqual(len(readback["recommendation"][field]), 3)
 
         page = service.list_product_ideas(query="handwoven", category="textile")
         self.assertEqual(page["total"], 1)

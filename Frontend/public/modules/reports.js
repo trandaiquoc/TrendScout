@@ -107,11 +107,22 @@ export function initializeReports() {
     const section = element('section', null, 'report-field');
     section.append(element('h4', label));
     const ul = element('ul');
-    values.forEach((value) => {
+    const rows = values.filter((value) => typeof value === 'string' && value.trim());
+    rows.slice(0, 5).forEach((value) => {
       if (typeof value === 'string' && value.trim()) ul.append(element('li', value));
     });
     if (ul.childElementCount) {
       section.append(ul);
+      if (rows.length > 5) {
+        const more = element('details');
+        more.append(element('summary', t('ai.products.show-remaining-items', {
+          count: rows.length - 5,
+        })));
+        const remaining = element('ul');
+        rows.slice(5).forEach((value) => remaining.append(element('li', value)));
+        more.append(remaining);
+        section.append(more);
+      }
       parent.append(section);
     }
   }

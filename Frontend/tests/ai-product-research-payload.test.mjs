@@ -25,6 +25,9 @@ test('product recommendations use selected saved signals and expose supporting e
   assert.match(ai, /Related keywords/);
   assert.match(ai, /ai\.products\.evidence/);
   assert.match(ai, /addSaveToLibraryAction/);
+  assert.match(ai, /const visible = rows\.slice\(0, 5\)/);
+  assert.match(ai, /rows\.slice\(visible\.length\)/);
+  assert.match(ai, /ai\.products\.show-remaining-items/);
   assert.match(html, /data-view="products"/);
   assert.doesNotMatch(html, /data-view="research"|id="research-form"/);
   assert.doesNotMatch(ai, /buildResearchPayload|saveResearchRecord|\/api\/v1\/research/);
@@ -66,4 +69,8 @@ test('product recommendations use selected saved signals and expose supporting e
   assert.match(reports, /assessment\.commercial_opportunity_hypothesis/);
   assert.match(reports, /reports\.trend-results/);
   assert.match(reports, /reports\.ip-trademark-risks/);
+  assert.match(reports, /rows\.slice\(0, 5\)/);
+  assert.match(reports, /rows\.slice\(5\)/);
+  assert.match(english, /"ai\.products\.show-remaining-items": "Show \{count\} more items"/);
+  assert.match(vietnamese, /"ai\.products\.show-remaining-items": "Xem thêm \{count\} mục"/);
 });

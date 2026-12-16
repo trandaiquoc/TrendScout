@@ -52,8 +52,8 @@ STATE_KEY = "trendscout-ai-engine-v1"
 PRIMARY_MODEL_ID = "openai/gpt-oss-20b"
 FALLBACK_MODEL_ID = "@cf/openai/gpt-oss-20b"
 PROMPT_VERSION = "trendscout-semantic-v11-location-evidence"
-RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v16-list-contract"
-RECOMMENDATION_SCHEMA_VERSION = "trendscout-product-schema-v2-two-items"
+RECOMMENDATION_PROMPT_VERSION = "trendscout-product-hypothesis-v17-complete-lists"
+RECOMMENDATION_SCHEMA_VERSION = "trendscout-product-schema-v3-resource-capped-lists"
 SCHEMA_VERSION = "trendscout-ai-json-v4-compact-classification"
 POLICY_VERSION = "free-source-transfer-public-data-v1"
 STRICT_PRIVATE = "STRICT_PRIVATE"
@@ -1135,6 +1135,41 @@ class AIService:
             raise
         return attempt_id, verified
 
+    def _observed_provider_token_rate_limit(self, verified):
+        """Reuse a recent provider-reported TPM ceiling after a rejected request."""
+        if getattr(verified, "provider_id", None) != "groq":
+            return None
+        state = self._read_state()
+        now = self._now()
+        for attempt in reversed(state.get("attempts", [])):
+            if not isinstance(attempt, dict):
+                continue
+            observed_at = _parse_time(attempt.get("at"))
+            if observed_at is None or now - observed_at > timedelta(days=1):
+                continue
+            diagnostics = attempt.get("provider_diagnostics")
+            if not isinstance(diagnostics, dict):
+                continue
+            provider_attempts = diagnostics.get("provider_attempts")
+            candidates = provider_attempts if isinstance(provider_attempts, list) else [diagnostics]
+            for item in candidates:
+                if (not isinstance(item, dict) or item.get("provider") != "groq"
+                        or item.get("model") != verified.model_id
+                        or item.get("provider_error_type") != "tokens"
+                        or item.get("provider_error_code") != "rate_limit_exceeded"):
+                    continue
+                headers = item.get("rate_limit_headers")
+                if not isinstance(headers, dict):
+                    headers = diagnostics.get("rate_limit_headers", {})
+                raw_limit = headers.get("x-ratelimit-limit-tokens") if isinstance(headers, dict) else None
+                try:
+                    limit = int(raw_limit)
+                except (TypeError, ValueError):
+                    continue
+                if 1 <= limit <= 1_000_000:
+                    return limit
+        return None
+
     def _call_json(self, *, job_id, task, model_id, messages, schema, output_cap,
                    verified=None, attempt_id=None):
         if not self.config.enabled:
@@ -1173,6 +1208,12 @@ class AIService:
         estimated_input = _estimated_input_tokens(messages, schema)
         available_for_completion = max(0, verified.context_tokens - estimated_input)
         max_tokens = min(output_cap, verified.max_output_tokens, available_for_completion)
+        observed_token_rate_limit = self._observed_provider_token_rate_limit(verified)
+        if observed_token_rate_limit is not None:
+            # Groq counts the reserved completion budget against its reported
+            # tokens-per-minute ceiling. Reserve the existing input estimate
+            # (which includes a 256-token margin) before selecting output room.
+            max_tokens = min(max_tokens, observed_token_rate_limit - estimated_input)
         if max_tokens < 1:
             self._finish_attempt(
                 attempt_id, outcome="FAILED", error_code="AI_MODEL_UNAVAILABLE",
@@ -2463,10 +2504,14 @@ class AIService:
             "item an actual question ending in '?'. Keep each narrative sentence under 120 characters. "
             "Follow these exact field rules: recommendations is an array with zero through one item per eligible input keyword; "
             "related_keyword_ids and supporting_evidence_ids are non-empty arrays of unique supplied IDs; "
-            "possible_materials, manufacturing_considerations, export_considerations, ip_risks, and research_steps "
-            "each require one or two concise string items; competition_risks and regulatory_risks each allow zero, "
-            "one, or two string items. Each possible_materials item is at most 120 characters; each item in the "
-            "other listed arrays is at most 300 characters. Do not return these required arrays empty or replace "
+            "all seven recommendation list fields allow up to 24 string items each as a resource safety limit. "
+            "Include every distinct, relevant, supportable material, manufacturing/export consideration, risk, "
+            "and research question within that limit; do not omit valid items to keep the UI brief or merge "
+            "distinct items into one. possible_materials requires at least one item, each at most 120 characters; "
+            "manufacturing_considerations, export_considerations, ip_risks, and research_steps require at least "
+            "one item each; competition_risks and regulatory_risks may be empty. Items in those six arrays are "
+            "at most 300 characters. UI may collapse long lists, but output and saved Product Ideas preserve all "
+            "validated items. Do not return required arrays empty or replace "
             "an unknown fact with invented content; if the opportunity cannot be supported without invention, "
             "return an empty recommendations array. consumer_segment must independently state a labeled, "
             "unvalidated target-consumer hypothesis. ip_risks must independently contain a product-specific "

@@ -2092,6 +2092,7 @@ export const en = {
   "ai.products.marketplace-links": "Marketplace research links",
   "ai.products.links-not-visited": "These are research links; TrendScout has not visited or verified marketplace listings.",
   "ai.products.no-recommendations": "No validated recommendations were returned.",
+  "ai.products.show-remaining-items": "Show {count} more items",
 
   "product-library.kicker": "SAVED OPPORTUNITIES",
   "product-library.title": "Product library",

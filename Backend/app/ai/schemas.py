@@ -7,6 +7,8 @@ import math
 import re
 from copy import deepcopy
 
+MAX_RECOMMENDATION_LIST_ITEMS = 24
+
 CLASSIFICATION_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -107,20 +109,27 @@ RECOMMENDATION_SCHEMA = {
                     "consumer_use_case_hypothesis": {"type": "string", "minLength": 1, "maxLength": 300},
                     "commercial_opportunity_hypothesis": {"type": "string", "minLength": 1, "maxLength": 300},
                     "seasonality": {"type": "string", "maxLength": 300},
-                    "possible_materials": {"type": "array", "minItems": 1, "maxItems": 2,
+                    "possible_materials": {"type": "array", "minItems": 1,
+                                            "maxItems": MAX_RECOMMENDATION_LIST_ITEMS,
                                             "items": {"type": "string", "maxLength": 120}},
-                    "manufacturing_considerations": {"type": "array", "minItems": 1, "maxItems": 2,
+                    "manufacturing_considerations": {"type": "array", "minItems": 1,
+                                                      "maxItems": MAX_RECOMMENDATION_LIST_ITEMS,
                                                       "items": {"type": "string", "maxLength": 300}},
-                    "export_considerations": {"type": "array", "minItems": 1, "maxItems": 2,
+                    "export_considerations": {"type": "array", "minItems": 1,
+                                              "maxItems": MAX_RECOMMENDATION_LIST_ITEMS,
                                               "items": {"type": "string", "maxLength": 300}},
-                    "competition_risks": {"type": "array", "maxItems": 2,
+                    "competition_risks": {"type": "array",
+                                          "maxItems": MAX_RECOMMENDATION_LIST_ITEMS,
                                           "items": {"type": "string", "maxLength": 300}},
-                    "ip_risks": {"type": "array", "minItems": 1, "maxItems": 2,
+                    "ip_risks": {"type": "array", "minItems": 1,
+                                 "maxItems": MAX_RECOMMENDATION_LIST_ITEMS,
                                  "items": {"type": "string", "maxLength": 300}},
-                    "regulatory_risks": {"type": "array", "maxItems": 2,
+                    "regulatory_risks": {"type": "array",
+                                          "maxItems": MAX_RECOMMENDATION_LIST_ITEMS,
                                           "items": {"type": "string", "maxLength": 300}},
                     "uncertainty": {"type": "string", "minLength": 1, "maxLength": 500},
-                    "research_steps": {"type": "array", "minItems": 1, "maxItems": 2,
+                    "research_steps": {"type": "array", "minItems": 1,
+                                       "maxItems": MAX_RECOMMENDATION_LIST_ITEMS,
                                        "items": {"type": "string", "maxLength": 300,
                                                   "pattern": r"^.+\?\s*$"}},
                 },
@@ -246,16 +255,26 @@ def compact_classification_schema_for(*, keyword_ids, collection_ids):
 def provider_json_schema(value):
     """Project the schema to provider-supported JSON Schema keywords.
 
-    Application validators enforce uniqueness, cardinality, and full coverage
-    after parsing. Provider structured-output subsets do not consistently accept
-    `uniqueItems` or array-size bounds, so those constraints stay local.
+    Recommendation cardinality is part of the provider output contract and is
+    retained. `uniqueItems` remains application-enforced for every task.
     """
-    if isinstance(value, dict):
-        return {key: provider_json_schema(item) for key, item in value.items()
-                if key not in {"uniqueItems", "minItems", "maxItems"}}
-    if isinstance(value, list):
-        return [provider_json_schema(item) for item in value]
-    return value
+    preserve_array_bounds = (
+        isinstance(value, dict)
+        and value.get("required") == ["recommendations"]
+        and isinstance(value.get("properties"), dict)
+        and set(value["properties"]) == {"recommendations"}
+    )
+
+    def project(item):
+        if isinstance(item, dict):
+            return {key: project(child) for key, child in item.items()
+                    if key != "uniqueItems"
+                    and (preserve_array_bounds or key not in {"minItems", "maxItems"})}
+        if isinstance(item, list):
+            return [project(child) for child in item]
+        return item
+
+    return project(value)
 
 
 def recommendation_schema_for(*, keyword_ids, evidence_ids):
@@ -599,9 +618,13 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
             if not isinstance(values, list):
                 raise InvalidAIOutput("INVALID_LIST_TYPE", field_path=f"{base_path}.{field}",
                                       expected_constraint="array_of_strings")
-            if len(values) > 2:
-                raise InvalidAIOutput("LIST_TOO_LONG", field_path=f"{base_path}.{field}",
-                                      expected_constraint="at_most_two_items")
+            if len(values) > MAX_RECOMMENDATION_LIST_ITEMS:
+                raise InvalidAIOutput(
+                    "OUTPUT_RESOURCE_LIMIT_EXCEEDED", field_path=f"{base_path}.{field}",
+                    expected_constraint=(
+                        f"at_most_{MAX_RECOMMENDATION_LIST_ITEMS}_items_per_list"
+                    ),
+                )
             if field in {"possible_materials", "manufacturing_considerations",
                          "export_considerations", "ip_risks", "research_steps"} and not values:
                 raise InvalidAIOutput(

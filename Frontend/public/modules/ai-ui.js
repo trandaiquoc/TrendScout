@@ -334,10 +334,18 @@ function appendSection(card, heading, values) {
   if (!rows.length) return;
   const section = make('section', '', 'ai-product-output-section');
   section.append(make('h4', heading));
-  if (rows.length === 1) section.append(make('p', rows[0]));
+  const visible = rows.slice(0, 5);
+  if (visible.length === 1 && rows.length === 1) section.append(make('p', visible[0]));
   else {
-    const list = make('ul'); rows.forEach((value) => list.append(make('li', value)));
+    const list = make('ul'); visible.forEach((value) => list.append(make('li', value)));
     section.append(list);
+  }
+  if (rows.length > visible.length) {
+    const more = make('details');
+    more.append(make('summary', t('ai.products.show-remaining-items', { count: rows.length - visible.length })));
+    const list = make('ul'); rows.slice(visible.length).forEach((value) => list.append(make('li', value)));
+    more.append(list);
+    section.append(more);
   }
   card.append(section);
 }
