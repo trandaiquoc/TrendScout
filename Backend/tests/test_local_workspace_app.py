@@ -117,7 +117,7 @@ def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
                for source in source_capabilities.json()["sources"])
     wikimedia = next(source for source in source_capabilities.json()["sources"]
                      if source["source_id"] == "wikimedia_pageviews_top_per_country")
-    assert wikimedia["local_live_verification_status"] == "NOT_VERIFIED"
+    assert wikimedia["local_live_verification_status"] == "LOCAL_LIVE_VERIFIED"
     assert {source["source_id"] for source in source_capabilities.json()["manual_import_sources"]} >= {
         "google_trends_youtube_search",
     }
@@ -127,6 +127,39 @@ def test_local_workspace_entrypoint_serves_ui_without_composing_legacy_stores():
     assert local_capabilities.headers["x-frame-options"] == "DENY"
     assert local_capabilities.json()["database_dependency"] == "NONE"
     assert local_capabilities.json()["fetch"]["available"] is False
+
+
+def test_local_source_capabilities_reflect_the_guarded_live_composition():
+    app = create_local_workspace_app(settings=Settings.from_environment({}))
+    policy = SimpleNamespace(
+        enabled=True,
+        enabled_sources=frozenset({GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID}),
+    )
+    with TestClient(app, base_url="http://localhost") as client:
+        app.state.distributed_public_fetch = SimpleNamespace(
+            normal_google_live=True,
+            data_mode="LIVE",
+            admission=SimpleNamespace(policy=policy),
+        )
+        response = client.get("/api/v1/capabilities")
+
+    assert response.status_code == 200
+    capabilities = response.json()
+    assert capabilities["fetch_enabled"] is True
+    assert capabilities["data_mode"] == "LIVE"
+    assert capabilities["allowed_operations"]["fetch"] is True
+    assert capabilities["source_selection_supported"] is False
+    assert capabilities["local_live_demo"] is True
+    enabled = {source["source_id"] for source in capabilities["sources"]
+               if source["enabled_for_current_operation"]}
+    assert enabled == {GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID}
+    google = next(source for source in capabilities["sources"]
+                  if source["source_id"] == GOOGLE_SOURCE_ID)
+    assert google["local_live_verification_status"] == "LOCAL_LIVE_VERIFIED"
+    assert capabilities["google_workflow"]["live_verified"] is True
+    assert all(source["operational_readiness"] == "AVAILABLE"
+               for source in capabilities["sources"]
+               if source["source_id"] in enabled)
 
 
 def test_local_workspace_entrypoint_runs_v5_with_database_environment_omitted():

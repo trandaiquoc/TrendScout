@@ -960,6 +960,8 @@ export const en = {
   'source.google-observation-week': 'Latest observation week',
   'source.google-weekly-rows': 'Compacted weekly rows',
   'source.google-bytes-processed': 'BigQuery bytes processed',
+  'source.google-bq-cache-hit': 'BigQuery provider cache hit',
+  'source.status.not_requested': 'Not requested',
   'source.google-rss-status': 'RSS status',
   'source.google-rss-provider-time': 'RSS provider data time',
   'source.google-rss-requests': 'RSS provider requests',

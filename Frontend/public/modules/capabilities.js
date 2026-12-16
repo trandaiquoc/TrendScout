@@ -292,6 +292,59 @@ function savedFetchSummary(activity, translate) {
   return `${status} · ${count} · ${date}`;
 }
 
+export function workspaceSourceFetch(workspaceSummary, sourceId) {
+  const runs = Array.isArray(workspaceSummary?.fetch_runs) ? workspaceSummary.fetch_runs : [];
+  const ordered = [...runs].sort((left, right) => {
+    const leftAt = Date.parse(left?.completed_at || left?.run_at || left?.started_at || '') || 0;
+    const rightAt = Date.parse(right?.completed_at || right?.run_at || right?.started_at || '') || 0;
+    return rightAt - leftAt;
+  });
+  for (const run of ordered) {
+    const source = Array.isArray(run?.source_manifest)
+      ? run.source_manifest.find((item) => item?.source_id === sourceId) : null;
+    if (!source) continue;
+    const coverage = source.coverage && typeof source.coverage === 'object' ? source.coverage : {};
+    const providers = coverage.providers && typeof coverage.providers === 'object'
+      ? coverage.providers : {};
+    const rss = providers.google_trends_rss || {};
+    const bigquery = providers.google_bigquery || {};
+    const cachedDelivery = coverage.cache_freshness === 'CACHED'
+      || (coverage.provider_request_count === 0 && Boolean(coverage.cache_delivery_at));
+    const deliveryState = cachedDelivery ? 'CACHED'
+      : Number.isInteger(coverage.provider_request_count) && coverage.provider_request_count > 0
+        ? 'FRESH' : 'UNKNOWN';
+    const fetchedAt = rss.fetched_at || bigquery.fetched_at || coverage.cache_delivery_at
+      || run.completed_at || run.run_at || run.started_at || null;
+    const status = typeof source.status === 'string' ? source.status.toUpperCase()
+      : typeof run.outcome_status === 'string' ? run.outcome_status.toUpperCase() : null;
+    const result = {
+      status,
+      record_count: Number.isInteger(source.record_count) ? source.record_count : null,
+      fetched_at: fetchedAt,
+      delivery_state: deliveryState,
+      data_mode: run.data_mode || run.mode || null,
+    };
+    if (sourceId === 'google_trends_bulk') {
+      result.google_coverage = {
+        refresh_date: bigquery.refresh_date || null,
+        observation_week: bigquery.observation_week || null,
+        query_rows_received: Number.isInteger(bigquery.query_rows_received)
+          ? bigquery.query_rows_received : null,
+        bytes_processed: Number.isInteger(bigquery.bytes_processed)
+          ? bigquery.bytes_processed : null,
+        cache_hit: typeof bigquery.cache_hit === 'boolean' ? bigquery.cache_hit : null,
+        rss_status: rss.status || 'NOT_REQUESTED',
+        rss_provider_data_at: rss.provider_data_at || null,
+        rss_provider_request_count: Number.isInteger(rss.provider_request_count)
+          ? rss.provider_request_count : null,
+        delivery_state: deliveryState,
+      };
+    }
+    return result;
+  }
+  return null;
+}
+
 function scheduleTimestamp(value, timezone) {
   const timestamp = typeof value === 'string' ? new Date(value) : null;
   return timestamp && !Number.isNaN(timestamp.getTime())
@@ -333,6 +386,8 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
     readyList?.replaceChildren();
     lockedList?.replaceChildren();
     for (const descriptor of descriptors.values()) {
+      const savedFetch = workspaceSourceFetch(workspaceSummary, descriptor.source_id)
+        || descriptor.last_saved_fetch || null;
       const card=document.createElement('article'); card.className='panel source-card';
       card.dataset.sourceId = descriptor.source_id;
       const head=document.createElement('div'); head.className='source-card-head';
@@ -362,12 +417,12 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
         const label=document.createElement('dt'); label.textContent=translate(labelKey);
         const value=document.createElement('dd');
         const status = field === null ? null : currentOrLastKnownStatus(descriptor[field], stale, translate);
-        value.textContent = field === null ? savedFetchSummary(descriptor.last_saved_fetch,translate)
+        value.textContent = field === null ? savedFetchSummary(savedFetch,translate)
           : status;
         const row=document.createElement('div'); row.append(label,value); list.append(row);
       }
       if (descriptor.source_id === 'wikimedia_pageviews_top_per_country') {
-        const saved = descriptor.last_saved_fetch || {};
+        const saved = savedFetch || {};
         const delivered = ['SUCCESS', 'PARTIAL'].includes(saved.status)
           ? saved.delivery_state : null;
         capabilityRow(list, translate('source.latest-delivery'),
@@ -377,7 +432,7 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
         const workflow = capabilities?.google_workflow || {};
         capabilityRow(list, translate('source.google-trends-discovery'), localizedStatus(workflow.trends_discovery, translate));
         capabilityRow(list, translate('source.google-rss-discovery'), localizedStatus(workflow.rss_discovery, translate));
-        const saved = descriptor.last_saved_fetch?.google_coverage;
+        const saved = savedFetch?.google_coverage;
         if (saved && typeof saved === 'object') {
           capabilityRow(list, translate('source.google-refresh-date'),
             saved.refresh_date || translate('common.unavailable'));
@@ -391,6 +446,10 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
             Number.isInteger(saved.bytes_processed)
               ? new Intl.NumberFormat(document.documentElement.lang || 'vi')
                 .format(saved.bytes_processed) : translate('common.unavailable'));
+          if (typeof saved.cache_hit === 'boolean') {
+            capabilityRow(list, translate('source.google-bq-cache-hit'),
+              translate(saved.cache_hit ? 'common.enabled' : 'common.disabled'));
+          }
           const rssRequestCount = saved.rss_provider_request_count;
           capabilityRow(list, translate('source.google-rss-status'),
             localizedStatus(saved.rss_status, translate));
@@ -401,7 +460,7 @@ export function renderSourceCapabilities(capabilities, translate, { stale = fals
               new Intl.NumberFormat(document.documentElement.lang || 'vi')
                 .format(rssRequestCount));
           }
-          const delivered = ['SUCCESS', 'PARTIAL'].includes(descriptor.last_saved_fetch?.status)
+          const delivered = ['SUCCESS', 'PARTIAL'].includes(savedFetch?.status)
             ? saved.delivery_state : null;
           capabilityRow(list, translate('source.google-delivery'),
             delivered ? translate(`fetch.delivery.${delivered}`) : translate('common.unavailable'));
@@ -552,7 +611,8 @@ export function showSourceDetail(sourceId, translate = (key) => key, workspaceSu
   const descriptor = sourceDescriptors.get(sourceId);
   const rows = document.createElement('dl');
   rows.className = 'detail-list';
-  const saved = descriptor?.last_saved_fetch || {};
+  const saved = workspaceSourceFetch(workspaceSummary, sourceId)
+    || descriptor?.last_saved_fetch || {};
   const readiness = descriptor?.operational_readiness || descriptor?.configuration_status
     || descriptor?.adapter_status;
   capabilityRow(rows, translate('sources.connection-status'), readiness
@@ -585,6 +645,30 @@ export function showSourceDetail(sourceId, translate = (key) => key, workspaceSu
     ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(saved.record_count)
     : translate('common.unavailable');
   capabilityRow(rows, translate('sources.data-count'), recordCount);
+  if (sourceId === 'google_trends_bulk' && saved.google_coverage) {
+    const coverage = saved.google_coverage;
+    const number = (value) => Number.isInteger(value)
+      ? new Intl.NumberFormat(document.documentElement.lang || 'vi').format(value)
+      : translate('common.unavailable');
+    capabilityRow(rows, translate('source.google-refresh-date'),
+      coverage.refresh_date || translate('common.unavailable'));
+    capabilityRow(rows, translate('source.google-observation-week'),
+      coverage.observation_week || translate('common.unavailable'));
+    capabilityRow(rows, translate('source.google-weekly-rows'), number(coverage.query_rows_received));
+    capabilityRow(rows, translate('source.google-bytes-processed'), number(coverage.bytes_processed));
+    if (typeof coverage.cache_hit === 'boolean') {
+      capabilityRow(rows, translate('source.google-bq-cache-hit'),
+        translate(coverage.cache_hit ? 'common.enabled' : 'common.disabled'));
+    }
+    capabilityRow(rows, translate('source.google-rss-status'),
+      localizedStatus(coverage.rss_status, translate));
+    capabilityRow(rows, translate('source.google-rss-provider-time'),
+      coverage.rss_provider_data_at || translate('common.unavailable'));
+    if (Number.isInteger(coverage.rss_provider_request_count)) {
+      capabilityRow(rows, translate('source.google-rss-requests'),
+        number(coverage.rss_provider_request_count));
+    }
+  }
   const quotaState = descriptor?.provider_quota_status;
   capabilityRow(rows, translate('sources.quota'), quotaState
     ? localizedStatus(quotaState, translate) : translate('sources.quota-unknown'));

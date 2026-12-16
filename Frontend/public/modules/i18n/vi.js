@@ -960,6 +960,8 @@ export const vi = {
   'source.google-observation-week': 'Tuần quan sát mới nhất',
   'source.google-weekly-rows': 'Dòng tuần đã compact',
   'source.google-bytes-processed': 'Bytes BigQuery đã xử lý',
+  'source.google-bq-cache-hit': 'Kết quả được lấy từ bộ nhớ đệm của BigQuery',
+  'source.status.not_requested': 'Chưa được yêu cầu',
   'source.google-rss-status': 'Trạng thái RSS',
   'source.google-rss-provider-time': 'Thời điểm dữ liệu RSS',
   'source.google-rss-requests': 'Số request RSS',

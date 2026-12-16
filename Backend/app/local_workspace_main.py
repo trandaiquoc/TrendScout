@@ -180,8 +180,22 @@ def create_local_workspace_app(*, settings: Settings | None = None,
     @application.get("/api/v1/capabilities")
     def local_source_capabilities(request: Request):
         validate_public_request_origin(request, request.app.state.settings.environment_profile)
+        distributed = getattr(request.app.state, "distributed_public_fetch", None)
+        admission = getattr(distributed, "admission", None)
+        policy = getattr(admission, "policy", None)
+        expected_sources = frozenset({GOOGLE_SOURCE_ID, WIKIMEDIA_SOURCE_ID})
+        enabled_sources = (
+            frozenset(policy.enabled_sources)
+            if (getattr(distributed, "normal_google_live", False) is True
+                and getattr(distributed, "data_mode", None) == "LIVE"
+                and getattr(policy, "enabled", False) is True
+                and frozenset(getattr(policy, "enabled_sources", ())) == expected_sources)
+            else frozenset()
+        )
+        fetch_available = bool(enabled_sources)
 
         def source_descriptor(source):
+            enabled = source.source_id in enabled_sources
             category = (
                 "relative_search_interest" if source.source_id == GOOGLE_SOURCE_ID
                 else "pageviews" if source.source_id == WIKIMEDIA_SOURCE_ID
@@ -199,11 +213,11 @@ def create_local_workspace_app(*, settings: Settings | None = None,
                 "approval_status": source.approval_status,
                 "configuration_status": source.configuration_status,
                 "live_verification_status": source.live_verification_status,
-                "local_live_verification_status": "NOT_VERIFIED",
+                "local_live_verification_status": source.local_live_verification_status,
                 "production_readiness": source.production_readiness,
-                "operational_readiness": "BLOCKED",
-                "operational_readiness_reason": "LOCAL_WORKSPACE_FETCH_DISABLED",
-                "enabled_for_current_operation": False,
+                "operational_readiness": "AVAILABLE" if enabled else "BLOCKED",
+                "operational_readiness_reason": None if enabled else "LOCAL_WORKSPACE_FETCH_DISABLED",
+                "enabled_for_current_operation": enabled,
                 "supported_data_modes": list(source.supported_data_modes),
                 "query_based": source.query_based,
                 "metric": {
@@ -222,22 +236,27 @@ def create_local_workspace_app(*, settings: Settings | None = None,
             "environment_mode": request.app.state.settings.environment_profile,
             "read_only": False,
             "authentication_required": False,
-            "public_fetch_supported": False,
+            "public_fetch_supported": fetch_available,
             "source_selection_supported": False,
             "google_workflow": {
-                "trends_discovery": "NOT_CONFIGURED",
-                "rss_discovery": "NOT_CONFIGURED",
-                "live_verified": False,
+                "trends_discovery": "AVAILABLE" if GOOGLE_SOURCE_ID in enabled_sources else "NOT_CONFIGURED",
+                "rss_discovery": "AVAILABLE" if GOOGLE_SOURCE_ID in enabled_sources else "NOT_CONFIGURED",
+                "live_verified": any(
+                    source.source_id == GOOGLE_SOURCE_ID
+                    and source.local_live_verification_status == "LOCAL_LIVE_VERIFIED"
+                    for source in SOURCE_CAPABILITIES
+                    if source.source_id in enabled_sources
+                ),
             },
             "refresh_schedule": None,
-            "public_fetch_enabled": False,
-            "fetch_enabled": False,
+            "public_fetch_enabled": fetch_available,
+            "fetch_enabled": fetch_available,
             "cache_only_enabled": False,
             "cache_only_source_ids": [],
-            "fetch_block_reason": "LOCAL_WORKSPACE_FETCH_DISABLED",
-            "allowed_operations": {"fetch": False},
-            "data_mode": None,
-            "local_live_demo": False,
+            "fetch_block_reason": None if fetch_available else "LOCAL_WORKSPACE_FETCH_DISABLED",
+            "allowed_operations": {"fetch": fetch_available},
+            "data_mode": "LIVE" if fetch_available else None,
+            "local_live_demo": fetch_available,
             "vercel_shared_live": False,
             "sources": [source_descriptor(item) for item in SOURCE_CAPABILITIES],
             "manual_import_sources": [
