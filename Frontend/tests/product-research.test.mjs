@@ -8,6 +8,15 @@ test('product research export preserves hypotheses, lineage, unknown scores, and
     recommendation: {
       product_name: 'Unvalidated home storage concept',
       product_category: 'Home organization',
+      material_state: 'SOLID', physical_form_type: 'FINISHED_GOOD',
+      physical_form: 'A formed wood organizer with several compartments.',
+      intended_use: 'Store household items.',
+      assumptions: ['The compartments suit a common storage task.'],
+      unknowns: ['User preferences have not been researched.'],
+      research_requirements: ['Which storage needs should be interviewed?'],
+      business_contract: { idea_type: 'PRODUCT_HYPOTHESIS',
+        physical_product_identity: 'ESTABLISHED', research_candidate: 'READY_FOR_RESEARCH',
+        commercial_opportunity: 'NOT_VALIDATED' },
       related_keyword_ids: ['keyword-live'],
       supporting_evidence_ids: ['obs-live-1'],
       opportunity_assessment: {
@@ -34,6 +43,11 @@ test('product research export preserves hypotheses, lineage, unknown scores, and
   assert.match(brief, /INSUFFICIENT_EVIDENCE/);
   assert.match(brief, /Opportunity score: UNKNOWN/);
   assert.match(brief, /AI-inferred hypotheses/);
+  assert.match(brief, /Product hypothesis: Unvalidated home storage concept \(PRODUCT_HYPOTHESIS\)/);
+  assert.match(brief, /Physical identity: ESTABLISHED; SOLID \/ FINISHED_GOOD/);
+  assert.match(brief, /Commercial status: NOT_VALIDATED/);
+  assert.match(brief, /The compartments suit a common storage task/);
+  assert.match(brief, /Which storage needs should be interviewed/);
   assert.match(brief, /Which manufacturers can verify capability/);
   assert.match(brief, /obs-live-1/);
   assert.match(brief, /prompt-v1 \/  \/ policy-v1|prompt-v1 \/ policy-v1/);

@@ -90,7 +90,9 @@ RECOMMENDATION_SCHEMA = {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["product_name", "product_category", "product_physicality",
-                             "physical_form", "intended_use", "related_keyword_ids",
+                             "material_state", "physical_form_type", "physical_form",
+                             "intended_use", "assumptions", "unknowns", "research_requirements",
+                             "related_keyword_ids",
                              "supporting_evidence_ids", "why_this_product", "consumer_segment",
                              "consumer_use_case_hypothesis", "commercial_opportunity_hypothesis",
                              "seasonality", "possible_materials", "manufacturing_considerations",
@@ -102,8 +104,22 @@ RECOMMENDATION_SCHEMA = {
                     "product_physicality": {"type": "string", "enum": [
                         "PHYSICAL_PRODUCT", "NONPHYSICAL_PRODUCT", "UNKNOWN",
                     ]},
+                    "material_state": {"type": "string", "enum": [
+                        "SOLID", "LIQUID", "POWDER", "GRANULAR", "GEL", "MIXED", "UNKNOWN",
+                    ]},
+                    "physical_form_type": {"type": "string", "enum": [
+                        "FINISHED_GOOD", "COMPONENT", "MATERIAL", "CONSUMABLE",
+                        "PACKAGING", "ASSEMBLY", "UNKNOWN",
+                    ]},
                     "physical_form": {"type": "string", "minLength": 3, "maxLength": 300},
                     "intended_use": {"type": "string", "minLength": 3, "maxLength": 300},
+                    "assumptions": {"type": "array", "maxItems": MAX_RECOMMENDATION_LIST_ITEMS,
+                                    "items": {"type": "string", "maxLength": 300}},
+                    "unknowns": {"type": "array", "maxItems": MAX_RECOMMENDATION_LIST_ITEMS,
+                                 "items": {"type": "string", "maxLength": 300}},
+                    "research_requirements": {"type": "array", "minItems": 1,
+                                               "maxItems": MAX_RECOMMENDATION_LIST_ITEMS,
+                                               "items": {"type": "string", "maxLength": 300}},
                     "related_keyword_ids": {"type": "array", "minItems": 1,
                                              "uniqueItems": True,
                                              "items": {"type": "string"}},
@@ -151,22 +167,11 @@ _UNSUPPORTED_NUMERIC_METRIC = re.compile(
 )
 _NUMERIC_LITERAL = re.compile(r"\b\d{2,}\b")
 _NONPHYSICAL_PRODUCT_CONCEPT = re.compile(
-    r"\b(?:software|mobile application|web application|apps?|online services?|platforms?|"
+    r"\b(?:software|mobile application|web application|apps?|online services?|"
     r"consulting|consultancy|services?|courses?|training programs?|e-books?|ebooks?|"
     r"digital downloads?|digital products?|webinars?|subscriptions?|SaaS|"
     r"streaming content| downloadable templates?)\b",
     re.IGNORECASE,
-)
-_PHYSICAL_FORM_DESCRIPTION_CUE = re.compile(
-    r"\b(?:solid|liquid|powder(?:ed)?|granular|woven|knit(?:ted)?|molded|moulded|"
-    r"machined|assembled|shaped|pressed|cast|extruded|printed|cut|formed|fabricated|"
-    r"handheld|wearable|portable|rigid|flexible|hollow|contoured|edible|consumable|"
-    r"made\s+(?:from|of)|built\s+(?:from|of)|constructed\s+(?:from|of)|"
-    r"manufactured\s+(?:from|of)|composed\s+of|consisting\s+of)\b",
-    re.IGNORECASE,
-)
-_AMBIGUOUS_PRODUCT_CONCEPT = re.compile(
-    r"\b(?:solution|concept|idea|platform|offering|experience)\b", re.IGNORECASE,
 )
 _UNSUPPORTED_COMMERCIAL_ASSERTION = re.compile(
     r"\bguarantee(?:d)?(?:\s+\w+){0,3}\s+(?:sales?|revenue|buyers?|profits?|margins?)\b|"
@@ -180,6 +185,12 @@ _UNSUPPORTED_COMMERCIAL_ASSERTION = re.compile(
     r"\b(?:buyers?|customers?|shoppers?|consumers?)\s+(?:prefer|want|choose|purchase|buy|seek)\b|"
     r"\b(?:peak|high|strong|rising|growing|increased|surging|booming)\s+"
     r"(?:demand|sales?|revenue|buyer interest|purchase intent)\b|"
+    r"\btrending\b|"
+    r"\b(?:consumers?|buyers?|customers?|shoppers?)\s+(?:show|express|demonstrate)\s+"
+    r"(?:interest|demand|preference|intent)\b|"
+    r"\b(?:Vietnam|Vietnamese|United States|U\.?S\.?|US)\b"
+    r"(?:\s+\w+){0,5}\s+\b(?:abundant|skilled|strong|established|robust|growing)\s+"
+    r"(?:\w+\s+){0,4}(?:resources?|workers?|industry|manufacturing|supply chain)\b|"
     r"\b(?:Vietnam|Vietnamese|United States|U\.?S\.?|US)\s+(?:excels?|speciali[sz]es|"
     r"is\s+(?:known|renowned|famous)\s+for|has\s+(?:a\s+)?(?:strong|established|large|growing|robust)\s+"
     r"(?:industry|supply chain|manufacturing base))\b|"
@@ -579,8 +590,9 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                               expected_constraint="between_0_and_keyword_count")
     result = []
     required = {
-        "product_name", "product_category", "product_physicality", "physical_form",
-        "intended_use", "related_keyword_ids", "supporting_evidence_ids",
+        "product_name", "product_category", "product_physicality", "material_state",
+        "physical_form_type", "physical_form", "intended_use", "assumptions", "unknowns",
+        "research_requirements", "related_keyword_ids", "supporting_evidence_ids",
         "why_this_product", "consumer_segment", "consumer_use_case_hypothesis",
         "commercial_opportunity_hypothesis", "seasonality", "possible_materials",
         "manufacturing_considerations", "export_considerations", "competition_risks", "ip_risks",
@@ -590,7 +602,8 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                    "why_this_product", "consumer_segment",
                    "consumer_use_case_hypothesis", "commercial_opportunity_hypothesis",
                    "seasonality", "uncertainty")
-    list_fields = ("possible_materials", "manufacturing_considerations", "export_considerations",
+    list_fields = ("assumptions", "unknowns", "research_requirements", "possible_materials",
+                   "manufacturing_considerations", "export_considerations",
                    "competition_risks", "ip_risks", "regulatory_risks", "research_steps")
     text_limits = {
         "product_name": (120, 2), "product_category": (120, 2),
@@ -602,7 +615,8 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
     }
     item_limits = {"possible_materials": 120, "manufacturing_considerations": 300,
                    "export_considerations": 300, "competition_risks": 300,
-                   "ip_risks": 300, "regulatory_risks": 300, "research_steps": 300}
+                   "ip_risks": 300, "regulatory_risks": 300, "research_steps": 300,
+                   "assumptions": 300, "unknowns": 300, "research_requirements": 300}
     for index, row in enumerate(rows):
         base_path = f"recommendations[{index}]"
         if not isinstance(row, dict) or set(row) != required:
@@ -626,7 +640,8 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                     ),
                 )
             if field in {"possible_materials", "manufacturing_considerations",
-                         "export_considerations", "ip_risks", "research_steps"} and not values:
+                         "export_considerations", "ip_risks", "research_steps",
+                         "research_requirements"} and not values:
                 raise InvalidAIOutput(
                     "MISSING_REQUIRED_CONTENT", field_path=f"{base_path}.{field}",
                     expected_constraint="one_or_more_researchable_items",
@@ -683,32 +698,24 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                 field_path=f"{base_path}.product_physicality",
                 expected_constraint="physical_nonphysical_or_unknown_enum",
             )
-        product_identity = " ".join((row["product_name"], row["product_category"],
-                                      row["physical_form"], row["intended_use"]))
-        if (row["product_physicality"] == "NONPHYSICAL_PRODUCT"
-                or _NONPHYSICAL_PRODUCT_CONCEPT.search(product_identity)):
+        material_states = {"SOLID", "LIQUID", "POWDER", "GRANULAR", "GEL", "MIXED", "UNKNOWN"}
+        form_types = {"FINISHED_GOOD", "COMPONENT", "MATERIAL", "CONSUMABLE",
+                      "PACKAGING", "ASSEMBLY", "UNKNOWN"}
+        if not isinstance(row["material_state"], str) or row["material_state"] not in material_states:
+            raise InvalidAIOutput("INVALID_MATERIAL_STATE", field_path=f"{base_path}.material_state",
+                                  expected_constraint="material_state_enum")
+        if not isinstance(row["physical_form_type"], str) or row["physical_form_type"] not in form_types:
+            raise InvalidAIOutput("INVALID_PHYSICAL_FORM_TYPE",
+                                  field_path=f"{base_path}.physical_form_type",
+                                  expected_constraint="physical_form_type_enum")
+        nonphysical_field = next((field for field in (
+            "product_name", "product_category", "physical_form", "intended_use",
+        ) if _NONPHYSICAL_PRODUCT_CONCEPT.search(row[field])), None)
+        if row["product_physicality"] == "NONPHYSICAL_PRODUCT" or nonphysical_field:
             raise InvalidAIOutput(
                 "NONPHYSICAL_PRODUCT_CONCEPT",
-                field_path=f"{base_path}.product_name",
+                field_path=f"{base_path}.{nonphysical_field or 'product_physicality'}",
                 expected_constraint="physical_good_not_service_software_course_or_digital_product",
-            )
-        if row["product_physicality"] == "UNKNOWN":
-            raise InvalidAIOutput(
-                "PRODUCT_PHYSICALITY_REVIEW_REQUIRED",
-                field_path=f"{base_path}.product_physicality",
-                expected_constraint="resolve_physical_form_before_product_idea_persistence",
-            )
-        if _AMBIGUOUS_PRODUCT_CONCEPT.search(row["product_name"]):
-            raise InvalidAIOutput(
-                "PRODUCT_PHYSICALITY_REVIEW_REQUIRED",
-                field_path=f"{base_path}.product_name",
-                expected_constraint="ambiguous_product_name_requires_review",
-            )
-        if not _PHYSICAL_FORM_DESCRIPTION_CUE.search(row["physical_form"]):
-            raise InvalidAIOutput(
-                "PRODUCT_NAME_NOT_RECOGNIZED",
-                field_path=f"{base_path}.product_name",
-                expected_constraint="physical_form_must_describe_material_state_or_construction",
             )
         if not isinstance(refs, list) or not refs:
             raise InvalidAIOutput("MISSING_REFERENCE",
@@ -743,26 +750,10 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
             if claim_reason:
                 raise InvalidAIOutput(claim_reason, field_path=f"{base_path}.{field}",
                                       expected_constraint="no_unverified_numeric_or_commercial_claim")
-        hypothesis_label = re.compile(
-            r"\b(?:potential|hypothes(?:is|ized)|unvalidated|to be validated|validate through research)\b",
-            re.IGNORECASE,
-        )
-        for field in ("consumer_segment", "consumer_use_case_hypothesis",
-                      "commercial_opportunity_hypothesis"):
-            if not hypothesis_label.search(row[field]):
-                raise InvalidAIOutput(
-                    "UNSUPPORTED_COMMERCIAL_CLAIM",
-                    field_path=f"{base_path}.{field}",
-                    expected_constraint="commercial_hypothesis_must_be_labeled_unvalidated",
-                )
         distinct_fields = ("consumer_segment", "why_this_product",
                            "consumer_use_case_hypothesis", "commercial_opportunity_hypothesis")
         normalized_hypotheses = [row[field].casefold().strip() for field in distinct_fields]
-        if len(set(normalized_hypotheses)) != len(normalized_hypotheses):
-            raise InvalidAIOutput(
-                "DUPLICATE_OPPORTUNITY_HYPOTHESIS", field_path=f"{base_path}.commercial_opportunity_hypothesis",
-                expected_constraint="product_fit_use_case_consumer_and_commercial_fields_are_distinct",
-            )
+        hypotheses_distinct = len(set(normalized_hypotheses)) == len(normalized_hypotheses)
         for field in list_fields:
             for item_index, item in enumerate(row[field]):
                 claim_reason = _unsupported_claim_reason(item)
@@ -777,9 +768,43 @@ def validate_recommendations(value, *, keyword_ids, evidence_ids, evidence_by_ke
                         field_path=f"{base_path}.{field}[{item_index}]",
                         expected_constraint="market_validation_question_ends_with_question_mark",
                     )
-        result.append({key: (list(value) if isinstance(value, list) else value.strip()
-                             if isinstance(value, str) else value)
-                       for key, value in row.items()})
+        normalized = {key: (list(value) if isinstance(value, list) else value.strip()
+                            if isinstance(value, str) else value)
+                      for key, value in row.items()}
+        # Keep an AI-authored rationale from turning unsupported market, demand,
+        # sourcing, or export assertions into persisted business facts. The
+        # linked keyword/evidence IDs carry the actual support; the rationale is
+        # an application-owned hypothesis label rather than provider prose.
+        normalized["why_this_product"] = (
+            "Research hypothesis linked to supplied keyword evidence; source attention alone "
+            "does not verify product fit or commercial opportunity."
+        )
+        identity_resolved = (
+            row["product_physicality"] == "PHYSICAL_PRODUCT"
+            and row["material_state"] != "UNKNOWN"
+            and row["physical_form_type"] != "UNKNOWN"
+            and not re.search(
+                r"\b(?:no|unknown|unspecified|not\s+(?:yet\s+)?(?:known|specified))\s+"
+                r"(?:(?:described|specified|known)\s+)?(?:physical|material)"
+                r"(?:\s+material)?\s+form\b",
+                row["physical_form"], re.IGNORECASE)
+        )
+        review_reasons = []
+        if not identity_resolved:
+            review_reasons.append("PHYSICAL_PRODUCT_IDENTITY_UNRESOLVED")
+        if not hypotheses_distinct:
+            review_reasons.append("RESEARCH_HYPOTHESIS_FIELDS_OVERLAP")
+        normalized["business_contract"] = {
+            "idea_type": "PRODUCT_HYPOTHESIS",
+            "physical_product_identity": "ESTABLISHED" if identity_resolved else "REVIEW_REQUIRED",
+            "research_candidate": ("READY_FOR_RESEARCH"
+                                   if identity_resolved and hypotheses_distinct
+                                   else "REVIEW_REQUIRED"),
+            "commercial_opportunity": "NOT_VALIDATED",
+            "rationale_status": "KEYWORD_LINKED_HYPOTHESIS",
+            "review_reasons": review_reasons,
+        }
+        result.append(normalized)
     return {"recommendations": result}
 
 

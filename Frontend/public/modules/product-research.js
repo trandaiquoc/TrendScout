@@ -34,6 +34,8 @@ export function buildProductResearchMarkdown(idea, generatedAt = new Date().toIS
     ? lineage.model_provider : {};
   const keywords = Array.isArray(recommendation.related_keyword_ids) ? recommendation.related_keyword_ids : [];
   const evidenceIds = Array.isArray(recommendation.supporting_evidence_ids) ? recommendation.supporting_evidence_ids : [];
+  const businessContract = recommendation.business_contract && typeof recommendation.business_contract === 'object'
+    ? recommendation.business_contract : {};
   return [
     `# Product research brief — ${recommendation.product_name || idea?.id || 'Product Idea'}`,
     '',
@@ -46,6 +48,12 @@ export function buildProductResearchMarkdown(idea, generatedAt = new Date().toIS
     '## Scope and conclusion',
     '',
     `- Product category: ${recommendation.product_category || 'UNKNOWN'}`,
+    `- Product hypothesis: ${recommendation.product_name || 'UNKNOWN'} (${businessContract.idea_type || 'PRODUCT_HYPOTHESIS'})`,
+    `- Physical identity: ${businessContract.physical_product_identity || 'REVIEW_REQUIRED'}; ${recommendation.material_state || 'UNKNOWN'} / ${recommendation.physical_form_type || 'UNKNOWN'}. ${recommendation.physical_form || 'Form description unavailable'}`,
+    `- Research candidate: ${businessContract.research_candidate || 'REVIEW_REQUIRED'}`,
+    `- Review reasons: ${(businessContract.review_reasons || []).join(', ') || 'none'}`,
+    `- Commercial status: ${businessContract.commercial_opportunity || 'NOT_VALIDATED'}`,
+    `- Intended use: ${recommendation.intended_use || 'UNKNOWN'}`,
     `- Research route: ${exportResearch.origin_country?.value || 'Vietnam'} to ${exportResearch.destination_country?.value || 'United States'}; both are requested scope, not verified capability.`,
     `- Opportunity score: ${scoring.score ?? 'UNKNOWN'} (${scoring.status || 'INSUFFICIENT_EVIDENCE'}); known evidence weight ${scoring.known_weight_percent ?? 0}/100.`,
     `- Commercial opportunity confirmed: ${exportResearch.commercial_opportunity_confirmed === true ? 'yes' : 'no'}.`,
@@ -62,6 +70,20 @@ export function buildProductResearchMarkdown(idea, generatedAt = new Date().toIS
     '## AI-inferred hypotheses (not verified facts)',
     '',
     hypotheses,
+    '',
+    '## Product research inputs',
+    '',
+    '### Assumptions',
+    '',
+    lines(recommendation.assumptions),
+    '',
+    '### Unknowns',
+    '',
+    lines(recommendation.unknowns),
+    '',
+    '### Research requirements',
+    '',
+    lines(recommendation.research_requirements),
     '',
     '## Evidence scoring',
     '',

@@ -284,7 +284,21 @@ export function initializeProductLibrary() {
     }
     const details = create('details'); details.append(create('summary', label('product-library.open-details', 'Open saved idea')));
     const summary = create('div', '', 'ai-product-output-section');
+    const contract = item.recommendation?.business_contract || {};
     for (const [key, value] of [
+      ['ai.products.business-contract', [
+        `${label('ai.products.physical-identity', 'Physical identity')}: ${contract.physical_product_identity || 'REVIEW_REQUIRED'}`,
+        `${label('ai.products.research-candidate', 'Research candidate')}: ${contract.research_candidate || 'REVIEW_REQUIRED'}`,
+        `${label('ai.products.commercial-status', 'Commercial status')}: ${contract.commercial_opportunity || 'NOT_VALIDATED'}`,
+        ...(Array.isArray(contract.review_reasons) ? contract.review_reasons : []),
+      ]],
+      ['ai.products.physical-form', [
+        `${item.recommendation?.material_state || 'UNKNOWN'} · ${item.recommendation?.physical_form_type || 'UNKNOWN'}`,
+        item.recommendation?.physical_form, item.recommendation?.intended_use,
+      ]],
+      ['ai.products.assumptions', item.recommendation?.assumptions],
+      ['ai.products.unknowns', item.recommendation?.unknowns],
+      ['ai.products.research-requirements', item.recommendation?.research_requirements],
       ['product-library.consumer-segment', display.consumer_segment],
       ['product-library.rationale', display.why_this_product],
       ['ai.products.seasonality', item.recommendation?.seasonality],

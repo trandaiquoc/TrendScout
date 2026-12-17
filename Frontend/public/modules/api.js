@@ -60,6 +60,9 @@ function requestTimeoutMs(path, requestedTimeoutMs) {
       || /^\/api\/v1\/ai\/jobs\/[^/]+\/resume$/.test(pathname)) {
     return COLLECTION_CONTINUATION_TIMEOUT_MS;
   }
+  if (pathname === '/api/v1/local-workspace/storage/records/source-summary') {
+    return FETCH_TIMEOUT_MS;
+  }
   if (path === '/api/v1/fetches') {
     return FETCH_TIMEOUT_MS;
   }

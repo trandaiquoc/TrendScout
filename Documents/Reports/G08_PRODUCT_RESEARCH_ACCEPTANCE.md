@@ -1,10 +1,22 @@
 # G08 — Product Research & Export Opportunity Acceptance
 
 **Checkpoint date:** 2026-12-17
-**Baseline:** `c5364c08aa77bebe43a3fa64d0cf1c9b58e723b3`
+**Baseline:** `1123bd9759d1c201dc56aa880be2a95d7c8e923b` (product business-contract continuation; prior G08 baseline retained in history)
 **Scope:** T28–T32 only. G09 is not started.
 **Acceptance:** **7/10 gates PASS (70%); A01 and A05 are PARTIAL; A04 is BLOCKED.**
 **Task statuses:** T28 `IN_PROGRESS`, T29 `BLOCKED_EXTERNAL`, T30–T32 `IN_PROGRESS`.
+
+## Business contract continuation (2026-12-17)
+
+The original physical-product name/morphology cue validators have been removed in favor of structured category, physicality, material state, physical form, intended use, evidence references, assumptions, unknowns and research requirements. Explicit nonphysical concepts and unresolved physical identity remain fail-closed/review-required. Commercial evidence completeness is not required to create a hypothesis; opportunity status remains `NOT_VALIDATED` and scoring remains `INSUFFICIENT_EVIDENCE` where evidence is absent.
+
+Two application defects were evidenced and fixed: a fixed-word requirement in `consumer_segment` rejected neutral audience text, and the 15-second generic timeout aborted the last of ten bounded source-summary batches over 49,061 observations. The read-only summary route now has a 55-second timeout. Focused tests cover cross-industry physical forms and nonphysical, ambiguous, evidence-reference, unsupported-claim and structured-rationale behavior.
+
+Bounded LIVE UI evidence used only saved LIVE `palo santo` evidence (12 of its indexed observations; existing Fetch `7c66079da276ec7feb0f250ed95ca86f` was not rerun). v21 job `ai_5fa9420bbd8144d2bcd3a68548c31fbe` was rejected by the obsolete consumer-segment cue rule. v22 job `ai_17209d3f0b1046358abd200493a6206b` passed application validation but contained unsupported market/sourcing rationale. The final v23 job `ai_da6eb5dfb6b54515b2a6a63f9d5a4cc0` was also technically `COMPLETED`, but its rationale overclaimed consistent search interest, consumer awareness, and Vietnam sourcing/manufacturing/export capacity. The existing v5 result explicitly remains `INSUFFICIENT_DATA` / `INSUFFICIENT_GEOGRAPHIC_COVERAGE`. These outputs were not saved as Product Ideas. They are recorded as `PROVIDER_OUTPUT_FAILURE` plus an application claim-validation gap, not as acceptable hypotheses solely because provider status was COMPLETED.
+
+The latest local implementation (prompt v24, schema v8, idempotency namespace v9) makes `why_this_product` an application-owned, evidence-bounded hypothesis rationale and retains the model's keyword/evidence references and structured assumptions/unknowns. This final code change passed focused tests but was not sent to a provider after the bounded LIVE attempt. Product Idea count remains 0; no new source or market facts were invented.
+
+Filesystem readback at the latest job checkpoint: manifest ID `c96bc9af2bf6465aa06587c183bb7859`, committed head `2ad32d819c094518b4cc47ea374c43c1`, marker present, 51,204 records (1,796 keywords, 49,061 source observations, 8 Fetch runs, 10 source snapshots, 18 AI jobs, 4 Algorithm v5 results, 6 Collections, 298 memberships, 3 Top Hot reports, 0 Product Ideas). The UI remained on the same workspace and showed the same four uncommitted generations; all four remain preserved. No workspace data were removed or edited apart from persisted AI-job records.
 
 ## Workspace identity and filesystem readback
 
@@ -25,7 +37,7 @@ The latest indexed committed generation is `673ebe0ead4e416cb3e411029a6c7740`; i
 | Collection Top Hot reports | 3 |
 | Product Ideas | 0 |
 
-The four pre-existing uncommitted generations remain present: `0b817da036d141a59f240407b1fdeae2`, `2d433a2ae9c649f88ee3b6efa3763bb3`, `6ff947abcb944f3799a4ae4748da64ad`, and `718bfd4a844548589aaca372830315ca`. The committed head adds the LIVE v5 result and one LIVE AI job record, then enriches that job's readback lineage; the Product Idea count stays zero. The owner-modified `Documents/DEMO_ACCEPTANCE.md` was left untouched and unstaged.
+The four pre-existing uncommitted generations remain present: `0b817da036d141a59f240407b1fdeae2`, `2d433a2ae9c649f88ee3b6efa3763bb3`, `6ff947abcb944f3799a4ae4748da64ad`, and `718bfd4a844548589aaca372830315ca`. This section records the earlier G08 head; the current continuation head and counts are documented above. Product Ideas remain zero. The owner-modified `Documents/DEMO_ACCEPTANCE.md` was left untouched and unstaged.
 
 ## T28 — Trend analysis and candidate screening
 
@@ -58,16 +70,16 @@ Focused verification after these changes: Frontend 56/56 across AI/Product, Repo
 | A01 — Trend candidate analysis | PARTIAL | Generalized screening reviewed all 1,483 LIVE keywords and the scoped LIVE v5 result preserves insufficiency; v5 was not executed for the complete LIVE corpus and most product relevance remains unknown. |
 | A02 — Evidence sufficiency and lineage | PASS | LIVE v5 stores its input digest and insufficiency reason. The LIVE recommendation job and Reports detail retain provider, prompt, policy, diagnostic, metric/unit and 12 observation IDs through filesystem readback/reload. |
 | A03 — Generalized product discovery | PASS | Generalized material, physical-category, indirect-need and seasonal rules screened the entire LIVE keyword set; five hypotheses were found without keyword-specific exceptions. UI uses a 10-keyword cap and current-workspace filtering. |
-| A04 — Valid product hypotheses | BLOCKED | The only new LIVE recommendation job returned `INVALID_OUTPUT` / `PRODUCT_NAME_NOT_RECOGNIZED`. No valid hypothesis was published. G02 T12/A06 remains `BLOCKED_EXTERNAL`; output was not retried or forced. |
-| A05 — Product Idea persistence | PARTIAL | Existing save/idempotency and filesystem persistence contracts pass focused tests; workspace and UI correctly preserve 0 Product Ideas. No valid LIVE recommendation existed to exercise the live save/reload path. |
+| A04 — Valid product hypotheses | BLOCKED | Latest bounded v23 LIVE output described a physical hypothesis but made unsupported trend, consumer-awareness, and Vietnam sourcing/export assertions; Algorithm v5 remains geographically insufficient. The final v24 application-owned rationale fix passes focused tests but has no LIVE verification. Classify the current result as `PROVIDER_OUTPUT_FAILURE`; do not count `COMPLETED` as acceptance. |
+| A05 — Product Idea persistence | PARTIAL | Existing save/idempotency and filesystem persistence contracts pass focused tests; workspace and UI correctly preserve 0 Product Ideas. The LIVE candidates were not saved because their evidence-bounded rationale was not accepted; live Product Idea save/lineage/reload remains unverified. |
 | A06 — Explainable opportunity scoring | PASS | `export-opportunity-evidence-v1` versions weights, evidence citations, unknown handling, minimum evidence threshold and null score semantics; focused tests reject AI hypotheses as scored evidence. |
 | A07 — Export opportunity research | PASS | The research plan separates facts, hypotheses and unknowns and enumerates the required Vietnam-to-US diligence without unsupported commercial claims; export-brief generation has focused tests. No export opportunity is claimed as confirmed. |
 | A08 — UI workflow and research reports | PASS | Product UI and Reports detail were verified against the configured workspace, including empty ideas, search, source lineage, job failure details, VI/EN, mobile width and reload. A downloadable Product Idea brief has unit coverage; no LIVE idea exists to download. |
 | A09 — Independent verification, bounds and regression | PASS | Indexed filesystem/UI identity and counts agree; observation access is keyword-indexed and capped, request projection is 8,578 bytes, and relevant frontend/backend focused tests pass. Remaining platform-scale performance issues are named as pre-production gates. |
-| A10 — Report, tracker and checkpoint | PASS | This report and task tracker are updated; owner `DEMO_ACCEPTANCE.md` and workspace data are excluded. The G08 checkpoint tag is published only after the scoped commit; no branch push or deploy. |
+| A10 — Report, tracker and checkpoint | PASS | Focused tests and diff checks passed; G02/G08 reports and Task Tracker are updated. The scoped commit and tag-only publication are part of this checkpoint. Owner `DEMO_ACCEPTANCE.md` and workspace data are excluded; no branch push or deploy. |
 
 ## Blockers and checkpoint
 
-G02 A06/T12 remains the only blocker to a valid LIVE Product Idea in this G08 path. The invalid result is not accepted as AI success. G07 T27 remains separately `BLOCKED_EXTERNAL` on T21/T22/T23 and was not treated as a reason to stop the independent scoring, research-plan, UI, test or report work. Product Ideas = 0 remains valid. Existing G07 shared-cache and quota-ledger gaps and the measured dashboard/index performance remain pre-production concerns, not fabricated acceptance evidence.
+G02 A06/T12 remains blocked. A provider-completed result with unsupported trend/market/sourcing assertions is not a valid Product Idea. The v24 application-owned rationale change is focused-test verified but not LIVE verified; the current blocker therefore includes the remaining bounded LIVE acceptance evidence, not merely provider status. G07 T27 remains separately `BLOCKED_EXTERNAL` on T21/T22/T23 and was not treated as a reason to stop the independent scoring, research-plan, UI, test or report work. Product Ideas = 0 remains valid. Existing G07 shared-cache and quota-ledger gaps and the measured dashboard/index performance remain pre-production concerns, not fabricated acceptance evidence.
 
-The Task Tracker total remains **22/38 tasks PASS**; G08 adds no task PASS while T28–T32 remain in progress or blocked. G08 is **7/10 gates PASS (70%)**, with A01/A05 partial and A04 blocked. The checkpoint tag is `roadmap-v3-g08-product-research-2026-12-17`. Only this tag is pushed; the branch is not pushed. G09 is not started.
+The Task Tracker total remains **22/38 tasks PASS**; G08 adds no task PASS while T28–T32 remain in progress or blocked. G08 remains **7/10 gates PASS (70%)**, with A01/A05 partial and A04 blocked. This continuation publishes tag `roadmap-v3-product-discovery-business-contract-2026-12-17`; the earlier G08 tag already exists on origin. The branch is not pushed. G09 is not started.

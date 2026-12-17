@@ -498,6 +498,21 @@ function renderRecommendations(result) {
     card.append(make('span', recommendation.label || label('ai.products.hypothesis', 'AI-generated hypothesis'), 'pill pill--amber'));
     card.append(make('h3', recommendation.product_name || label('common.unavailable', 'Unavailable')));
     card.append(make('p', recommendation.product_category || label('common.unavailable', 'Unavailable'), 'fine-print'));
+    const contract = recommendation.business_contract || {};
+    appendSection(card, label('ai.products.business-contract', 'Research status'), [
+      `${label('ai.products.physical-identity', 'Physical identity')}: ${contract.physical_product_identity || 'REVIEW_REQUIRED'}`,
+      `${label('ai.products.research-candidate', 'Research candidate')}: ${contract.research_candidate || 'REVIEW_REQUIRED'}`,
+      `${label('ai.products.commercial-status', 'Commercial status')}: ${contract.commercial_opportunity || 'NOT_VALIDATED'}`,
+      ...(Array.isArray(contract.review_reasons) ? contract.review_reasons : []),
+    ]);
+    appendSection(card, label('ai.products.physical-form', 'Physical product identity'), [
+      `${recommendation.material_state || 'UNKNOWN'} · ${recommendation.physical_form_type || 'UNKNOWN'}`,
+      recommendation.physical_form,
+      recommendation.intended_use,
+    ]);
+    appendSection(card, label('ai.products.assumptions', 'Assumptions'), recommendation.assumptions);
+    appendSection(card, label('ai.products.unknowns', 'Unknowns'), recommendation.unknowns);
+    appendSection(card, label('ai.products.research-requirements', 'Research requirements'), recommendation.research_requirements);
     appendSection(card, label('ai.products.related-keywords', 'Related keywords'),
       (recommendation.related_keyword_ids || []).map((id) => selectedKeywords.get(id)?.name || id));
     appendSection(card, label('ai.products.rationale', 'Why this product'), recommendation.why_this_product);

@@ -329,8 +329,13 @@ def recommendation_response(messages):
         "product_name": "Handwoven market tote",
         "product_category": "Textile accessories",
         "product_physicality": "PHYSICAL_PRODUCT",
+        "material_state": "SOLID",
+        "physical_form_type": "FINISHED_GOOD",
         "physical_form": "A woven textile carrying bag made from flexible fabric.",
         "intended_use": "Carry daily purchases and personal belongings.",
+        "assumptions": ["A durable fabric construction may suit repeated use."],
+        "unknowns": ["Customer preferences have not been researched."],
+        "research_requirements": ["Which fabric and dimensions need testing?"],
         "related_keyword_ids": [keyword["keyword_id"]],
         "supporting_evidence_ids": keyword["evidence_ids"][:1],
         "why_this_product": "The tote is a distinct physical item linked to the supplied carrying concept.",
@@ -387,7 +392,7 @@ class OutputContractTests(unittest.TestCase):
         self.assertIn("Use general knowledge to reason about plausible direct or indirect product", prompt[0]["content"])
         self.assertIn("UNVALIDATED HYPOTHESIS", prompt[0]["content"])
         self.assertIn("Do not invent demand, sales, prices, market share", prompt[0]["content"])
-        self.assertIn("All seven list fields allow up to 24 strings as a resource limit", prompt[0]["content"])
+        self.assertIn("All list fields allow up to 24 strings as a resource limit", prompt[0]["content"])
         self.assertIn("Every research_steps item must be a question ending in '?'", prompt[0]["content"])
         self.assertIn("return an empty recommendations array", prompt[0]["content"])
         self.assertNotIn("must be supported by the supplied keyword and evidence", prompt[0]["content"])
@@ -527,8 +532,13 @@ class OutputContractTests(unittest.TestCase):
             "product_name": "Handwoven tote",
             "product_category": "Textile accessories",
             "product_physicality": "PHYSICAL_PRODUCT",
+            "material_state": "SOLID",
+            "physical_form_type": "FINISHED_GOOD",
             "physical_form": "A woven textile carrying bag made from flexible fabric.",
             "intended_use": "Carry daily purchases and personal belongings.",
+            "assumptions": ["A durable fabric construction may suit repeated use."],
+            "unknowns": ["Customer preferences have not been researched."],
+            "research_requirements": ["Which fabric and dimensions need testing?"],
             "related_keyword_ids": ["keyword-1"],
             "supporting_evidence_ids": ["evidence-1"],
             "why_this_product": "The tote is a physical carrying item linked to the supplied topic.",
@@ -584,31 +594,81 @@ class OutputContractTests(unittest.TestCase):
         self.assertEqual(caught.exception.diagnostics["field_path"],
                          "recommendations[0].seasonality")
 
-    def test_consumer_segment_must_be_a_labeled_research_hypothesis(self):
+    def test_consumer_segment_does_not_require_fixed_hypothesis_words(self):
         candidate = deepcopy(self.recommendation())
         candidate["recommendations"][0]["consumer_segment"] = (
             "Eco-conscious families and gift buyers"
         )
+        candidate["recommendations"][0]["consumer_use_case_hypothesis"] = (
+            "Use a compact tote for carrying small purchases"
+        )
+        candidate["recommendations"][0]["commercial_opportunity_hypothesis"] = (
+            "Research whether reusable shopping accessories merit further study"
+        )
+        validated = validate_recommendations(
+            candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+            evidence_by_keyword={"keyword-1": {"evidence-1"}},
+        )["recommendations"][0]
+        self.assertEqual(validated["business_contract"]["commercial_opportunity"],
+                         "NOT_VALIDATED")
+
+    def test_unsupported_commercial_claim_remains_rejected_without_label_cue(self):
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0]["consumer_segment"] = (
+            "Gift buyers prefer this product"
+        )
         with self.assertRaises(InvalidAIOutput) as caught:
-            validate_recommendations(
-                candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
-                evidence_by_keyword={"keyword-1": {"evidence-1"}},
-            )
+            validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                     evidence_ids={"evidence-1"})
         self.assertEqual(caught.exception.diagnostics["reason_code"],
                          "UNSUPPORTED_COMMERCIAL_CLAIM")
         self.assertEqual(caught.exception.diagnostics["field_path"],
                          "recommendations[0].consumer_segment")
+
+    def test_unverified_market_and_supply_claims_are_rejected_at_exact_field(self):
+        for claim in (
+            "Palo santo is a trending aromatic wood.",
+            "Vietnam has abundant hardwood resources and skilled woodworkers.",
+            "U.S. consumers show interest in natural wellness products.",
+        ):
+            with self.subTest(claim=claim):
+                candidate = deepcopy(self.recommendation())
+                candidate["recommendations"][0]["why_this_product"] = claim
+                with self.assertRaises(InvalidAIOutput) as caught:
+                    validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                             evidence_ids={"evidence-1"})
+                self.assertEqual(caught.exception.diagnostics["reason_code"],
+                                 "UNSUPPORTED_COMMERCIAL_CLAIM")
+                self.assertEqual(caught.exception.diagnostics["field_path"],
+                                 "recommendations[0].why_this_product")
+
+    def test_product_rationale_is_application_owned_and_not_market_evidence(self):
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0]["why_this_product"] = (
+            "The keyword shows consistent search interest, indicating consumer awareness. "
+            "This product can be sourced or manufactured in Vietnam and exported to the U.S."
+        )
+        validated = validate_recommendations(
+            candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+        )["recommendations"][0]
+        self.assertEqual(validated["why_this_product"],
+                         "Research hypothesis linked to supplied keyword evidence; source attention alone "
+                         "does not verify product fit or commercial opportunity.")
+        self.assertEqual(validated["business_contract"]["rationale_status"],
+                         "KEYWORD_LINKED_HYPOTHESIS")
 
     def test_opportunity_fields_are_distinct_and_market_questions_are_questions(self):
         candidate = deepcopy(self.recommendation())
         candidate["recommendations"][0]["commercial_opportunity_hypothesis"] = (
             candidate["recommendations"][0]["consumer_use_case_hypothesis"]
         )
-        with self.assertRaises(InvalidAIOutput) as duplicate:
-            validate_recommendations(candidate, keyword_ids={"keyword-1"},
-                                     evidence_ids={"evidence-1"})
-        self.assertEqual(duplicate.exception.diagnostics["reason_code"],
-                         "DUPLICATE_OPPORTUNITY_HYPOTHESIS")
+        duplicate = validate_recommendations(
+            candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+        )["recommendations"][0]["business_contract"]
+        self.assertEqual(duplicate["physical_product_identity"], "ESTABLISHED")
+        self.assertEqual(duplicate["research_candidate"], "REVIEW_REQUIRED")
+        self.assertEqual(duplicate["commercial_opportunity"], "NOT_VALIDATED")
+        self.assertEqual(duplicate["review_reasons"], ["RESEARCH_HYPOTHESIS_FIELDS_OVERLAP"])
 
         candidate = deepcopy(self.recommendation())
         candidate["recommendations"][0]["research_steps"] = ["Review US listings."]
@@ -766,32 +826,37 @@ class OutputContractTests(unittest.TestCase):
 
         candidate = deepcopy(self.recommendation())
         candidate["recommendations"][0]["product_name"] = "Sustainable lifestyle solution"
-        with self.assertRaises(InvalidAIOutput) as review:
-            validate_recommendations(candidate, keyword_ids={"keyword-1"},
-                                     evidence_ids={"evidence-1"})
-        self.assertEqual(review.exception.diagnostics["reason_code"],
-                         "PRODUCT_PHYSICALITY_REVIEW_REQUIRED")
+        result = validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                          evidence_ids={"evidence-1"})
+        self.assertEqual(result["recommendations"][0]["business_contract"][
+            "physical_product_identity"], "ESTABLISHED")
 
     def test_structured_physicality_accepts_unlisted_products_across_industries(self):
         cases = (
             ("Incense sticks", "Home fragrance materials", "Thin pressed plant-fiber sticks.",
-             "Burn as home fragrance."),
+             "Burn as home fragrance.", "SOLID", "CONSUMABLE"),
             ("Incense holder", "Home accessories", "A small heat-resistant vessel formed from ceramic.",
-             "Hold an incense stick while it burns."),
+             "Hold an incense stick while it burns.", "SOLID", "FINISHED_GOOD"),
             ("Aroma diffuser", "Home fragrance appliances",
-             "A molded plastic housing assembled around a small water reservoir.",
-             "Disperse scented vapor into a room."),
-            ("Wooden cutting board", "Kitchen tools", "A solid wood board with a flat food-safe surface.",
-             "Provide a surface for food preparation."),
+             "A plastic housing around a water reservoir.",
+             "Disperse scented vapor into a room.", "MIXED", "ASSEMBLY"),
+            ("Wooden cutting board", "Kitchen tools", "A wood board with a flat food-safe surface.",
+             "Provide a surface for food preparation.", "SOLID", "FINISHED_GOOD"),
+            ("Linen market tote", "Textile accessories", "A fabric bag with two stitched handles.",
+             "Carry groceries and personal items.", "SOLID", "FINISHED_GOOD"),
             ("Modular acoustic wall tile", "Interior building materials",
-             "A molded fiber panel mounted on a wall.", "Reduce room reverberation."),
+             "A fiber panel mounted on a wall.", "Reduce room reverberation.", "SOLID", "COMPONENT"),
             ("Reusable plant-fiber shipping insert", "Packaging materials",
-             "A shaped pulp insert that cushions goods in a box.", "Protect packaged items in transit."),
+             "A pulp insert that cushions goods in a box.", "Protect packaged items in transit.",
+             "SOLID", "PACKAGING"),
+            ("Stainless kitchen rack", "Housewares", "A rack made from joined metal rods.",
+             "Organize cookware on a counter.", "SOLID", "ASSEMBLY"),
         )
-        for name, category, form, use in cases:
+        for name, category, form, use, material_state, physical_form_type in cases:
             candidate = deepcopy(self.recommendation())
             row = candidate["recommendations"][0]
             row.update(product_name=name, product_category=category,
+                       material_state=material_state, physical_form_type=physical_form_type,
                        physical_form=form, intended_use=use)
             with self.subTest(product_name=name):
                 accepted = validate_recommendations(
@@ -816,23 +881,34 @@ class OutputContractTests(unittest.TestCase):
 
         candidate = deepcopy(self.recommendation())
         candidate["recommendations"][0]["product_physicality"] = "UNKNOWN"
-        with self.assertRaises(InvalidAIOutput) as review:
-            validate_recommendations(candidate, keyword_ids={"keyword-1"},
-                                     evidence_ids={"evidence-1"})
-        self.assertEqual(review.exception.diagnostics["reason_code"],
-                         "PRODUCT_PHYSICALITY_REVIEW_REQUIRED")
+        review = validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                          evidence_ids={"evidence-1"})
+        self.assertEqual(review["recommendations"][0]["business_contract"][
+            "physical_product_identity"], "REVIEW_REQUIRED")
 
         candidate = deepcopy(self.recommendation())
         candidate["recommendations"][0].update(
             product_name="LumaNest", product_category="Lifestyle solutions",
+            material_state="UNKNOWN", physical_form_type="UNKNOWN",
             physical_form="A configurable concept with no described material form.",
             intended_use="Support a possible household activity.",
         )
-        with self.assertRaises(InvalidAIOutput) as unrecognized:
-            validate_recommendations(candidate, keyword_ids={"keyword-1"},
-                                     evidence_ids={"evidence-1"})
-        self.assertEqual(unrecognized.exception.diagnostics["reason_code"],
-                         "PRODUCT_NAME_NOT_RECOGNIZED")
+        reviewed = validate_recommendations(candidate, keyword_ids={"keyword-1"},
+                                            evidence_ids={"evidence-1"})
+        contract = reviewed["recommendations"][0]["business_contract"]
+        self.assertEqual(contract["idea_type"], "PRODUCT_HYPOTHESIS")
+        self.assertEqual(contract["physical_product_identity"], "REVIEW_REQUIRED")
+        self.assertEqual(contract["research_candidate"], "REVIEW_REQUIRED")
+        self.assertEqual(contract["commercial_opportunity"], "NOT_VALIDATED")
+
+        candidate = deepcopy(self.recommendation())
+        candidate["recommendations"][0]["physical_form"] = (
+            "An idea with no specified physical material form."
+        )
+        contradictory = validate_recommendations(
+            candidate, keyword_ids={"keyword-1"}, evidence_ids={"evidence-1"},
+        )["recommendations"][0]["business_contract"]
+        self.assertEqual(contradictory["physical_product_identity"], "REVIEW_REQUIRED")
 
         candidate = deepcopy(self.recommendation())
         del candidate["recommendations"][0]["physical_form"]
@@ -852,7 +928,9 @@ class OutputContractTests(unittest.TestCase):
         self.assertEqual(props["product_physicality"]["enum"], [
             "PHYSICAL_PRODUCT", "NONPHYSICAL_PRODUCT", "UNKNOWN",
         ])
-        for field in ("product_physicality", "physical_form", "intended_use"):
+        for field in ("product_physicality", "material_state", "physical_form_type",
+                      "physical_form", "intended_use", "assumptions", "unknowns",
+                      "research_requirements"):
             self.assertIn(field, schema["required"])
             self.assertIn(field, provider_json_schema({"required": ["recommendations"],
                 "properties": {"recommendations": {"items": schema}}})
@@ -2974,8 +3052,12 @@ class AIServiceTests(unittest.TestCase):
             return json.dumps({"recommendations": [{
             "product_name": "Handwoven market tote", "product_category": "Textile accessories",
             "product_physicality": "PHYSICAL_PRODUCT",
+            "material_state": "SOLID", "physical_form_type": "FINISHED_GOOD",
             "physical_form": "A woven textile carrying bag made from flexible fabric.",
             "intended_use": "Carry daily purchases and personal belongings.",
+            "assumptions": ["A durable fabric construction may suit repeated use."],
+            "unknowns": ["Customer preferences have not been researched."],
+            "research_requirements": ["Which fabric and dimensions need testing?"],
             "related_keyword_ids": [keyword["keyword_id"]], "supporting_evidence_ids": ["invented"],
             "why_this_product": "The tote is a physical product concept linked to the keyword.",
             "consumer_segment": "Unvalidated research hypothesis: Craft shoppers may be a group to interview.",

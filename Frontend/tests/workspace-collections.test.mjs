@@ -96,13 +96,13 @@ test('recommendation output rejection explains the validator field without expos
   assert.equal(recommendationValidationMessage(null), '');
 });
 
-test('structured physicality contract uses a new recommendation idempotency namespace', () => {
+test('structured product business contract uses a new recommendation idempotency namespace', () => {
   const workspaceId = 'w'.repeat(32);
   const fingerprint = 'f'.repeat(64);
   const oldKey = `recommend-${workspaceId}-${fingerprint}`;
   const currentKey = recommendationIdempotencyKey(workspaceId, fingerprint);
   assert.notEqual(currentKey, oldKey);
-  assert.match(currentKey, /^recommend-w{32}-physicality-v4-f{64}$/);
+  assert.match(currentKey, /^recommend-w{32}-business-contract-v9-f{64}$/);
   assert.ok(currentKey.length <= 128);
 });
 

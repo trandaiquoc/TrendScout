@@ -10,7 +10,7 @@ import { getLocale, t } from './i18n.js';
 const PAGE_SIZE = 25;
 const MAX_LOCAL_RECORDS = 5000;
 const MAX_AI_OBSERVATIONS_PER_KEYWORD = 12;
-const RECOMMENDATION_IDEMPOTENCY_VERSION = 'physicality-v4';
+const RECOMMENDATION_IDEMPOTENCY_VERSION = 'business-contract-v9';
 const RESUMABLE_AI_JOB_STATUSES = new Set(['PENDING', 'DEFERRED', 'MODEL_UNAVAILABLE', 'INVALID_OUTPUT']);
 let workspaceAIContextCache = new WeakMap();
 let workspaceRecordReaderCache = new WeakMap();
