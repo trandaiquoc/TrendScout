@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { sourceCapabilityDisplay, workspaceSourceFetch } from '../public/modules/capabilities.js';
+import { localizedStatus, sourceCapabilityDisplay, workspaceSourceFetch } from '../public/modules/capabilities.js';
 import { en } from '../public/modules/i18n/en.js';
 import { vi } from '../public/modules/i18n/vi.js';
 
@@ -28,6 +28,11 @@ test('fresh capability states keep current ready and unavailable labels', () => 
     badgeKey: 'source.disabled',
     active: false,
   });
+});
+
+test('saved provider outcomes use localized fetch status labels', () => {
+  assert.equal(localizedStatus('SUCCESS', key => en[key] ?? key), 'Success');
+  assert.equal(localizedStatus('SUCCESS', key => vi[key] ?? key), 'Thành công');
 });
 
 test('workspace source history supplies source-specific status and cache delivery', () => {
@@ -94,4 +99,6 @@ test('stale source status copy is present in Vietnamese and English', () => {
   assert.equal(typeof vi['source.google-bq-cache-hit'], 'string');
   assert.equal(typeof en['source.status.not_requested'], 'string');
   assert.equal(typeof vi['source.status.not_requested'], 'string');
+  assert.equal(typeof en['fetch.source-status.SUCCESS'], 'string');
+  assert.equal(typeof vi['fetch.source-status.SUCCESS'], 'string');
 });

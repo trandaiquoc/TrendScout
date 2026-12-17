@@ -249,11 +249,16 @@ export function acceptsDiscovery(capabilities, discovery) {
       && ['LIVE', 'MIXED'].includes(discovery?.data_mode));
 }
 
-function localizedStatus(value, translate) {
+export function localizedStatus(value, translate) {
   if (value === true) return translate('common.enabled');
   if (value === false) return translate('common.disabled');
   if (typeof value !== 'string' || !value) return translate('source.status-unknown');
-  return translate('source.status.' + value.toLowerCase());
+  const sourceStatus = 'source.status.' + value.toLowerCase();
+  const localizedSourceStatus = translate(sourceStatus);
+  if (localizedSourceStatus !== sourceStatus) return localizedSourceStatus;
+  const fetchStatus = 'fetch.source-status.' + value.toUpperCase();
+  const localizedFetchStatus = translate(fetchStatus);
+  return localizedFetchStatus === fetchStatus ? localizedSourceStatus : localizedFetchStatus;
 }
 
 function localizedSourceText(descriptor, field, value, translate) {

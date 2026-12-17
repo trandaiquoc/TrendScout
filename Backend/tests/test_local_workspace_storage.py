@@ -70,6 +70,37 @@ def test_workspace_config_and_storage_round_trip_on_real_filesystem(monkeypatch,
                       headers=headers).json()["entries"]
 
 
+def test_derived_index_uses_its_32_mib_bound_while_other_files_remain_8_mib(
+        monkeypatch, workspace_test_root):
+    client, data, _config = _client(monkeypatch, workspace_test_root)
+    workspace = data / "T10"
+    assert client.put("/api/v1/local-workspace/storage/config", json={"path": str(workspace)}).status_code == 200
+    headers = _workspace_headers(workspace)
+    monkeypatch.setattr(storage, "_MAX_FILE_BYTES", 16)
+    monkeypatch.setattr(storage, "_MAX_INDEX_FILE_BYTES", 64)
+    content = b"x" * 17
+
+    index_write = client.put("/api/v1/local-workspace/storage/file",
+                             params={"path": "indexes/current.json"},
+                             content=content, headers=headers)
+    assert index_write.status_code == 200
+    index_read = client.get("/api/v1/local-workspace/storage/file",
+                            params={"path": "indexes/current.json"}, headers=headers)
+    assert index_read.status_code == 200
+    assert index_read.content == content
+
+    oversized_record_write = client.put("/api/v1/local-workspace/storage/file",
+                                        params={"path": "records/keyword/undated/large.json"},
+                                        content=content, headers=headers)
+    assert oversized_record_write.status_code == 413
+
+    oversized_index = b"x" * 65
+    rejected_index = client.put("/api/v1/local-workspace/storage/file",
+                                params={"path": "indexes/current.json"},
+                                content=oversized_index, headers=headers)
+    assert rejected_index.status_code == 413
+
+
 def test_workspace_config_rejects_outside_data_without_creating_it(monkeypatch, workspace_test_root):
     client, _data, _config = _client(monkeypatch, workspace_test_root)
     outside = workspace_test_root / "outside" / "workspace"
@@ -214,6 +245,7 @@ def test_source_summary_reads_are_integrity_checked_and_return_only_summary_fiel
     record = json.dumps({"type": "source_observation", "id": "obs-1", "fetch_id": "private-fetch",
                          "source_id": "wikimedia", "observation_date": "2026-12-15",
                          "collected_at": "2026-12-16T00:00:00Z", "data_mode": "LIVE",
+                         "provider_metric_source": "wikimedia_aqs",
                          "metric": "views_ceil", "unit": "approx_pageviews_upper_bound",
                          "value": 0, "keyword_id": "keyword-1", "geography": "US"}, separators=(",", ":"))
     relative = "records/source_observation/2026-12-15/obs-1." + "a" * 32 + ".json"
@@ -229,7 +261,8 @@ def test_source_summary_reads_are_integrity_checked_and_return_only_summary_fiel
     assert response.json()["records"] == [{
         "id": "obs-1", "source_id": "wikimedia", "observation_date": "2026-12-15",
         "collected_at": "2026-12-16T00:00:00Z", "data_mode": "LIVE", "metric": "views_ceil",
-        "unit": "approx_pageviews_upper_bound", "value": 0, "keyword_id": "keyword-1", "geography": "US",
+        "unit": "approx_pageviews_upper_bound", "value": 0, "keyword_id": "keyword-1",
+        "geography": "US", "provider_metric_source": "wikimedia_aqs",
     }]
     assert "fetch_id" not in response.json()["records"][0]
 

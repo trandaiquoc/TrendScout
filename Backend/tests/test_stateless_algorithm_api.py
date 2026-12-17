@@ -72,10 +72,49 @@ def test_stateless_algorithm_endpoint_rejects_extra_fields_and_oversized_series(
     with TestClient(app) as client:
         extra = client.post("/api/v1/stateless/algorithms/source-trend-state", json={**base, "path": "../outside"})
         oversized = client.post("/api/v1/stateless/algorithms/source-trend-state", json={
-            **base, "observations": _observations([10] * 2049),
+            **base, "observations": _observations([10] * 15_001),
         })
     assert extra.status_code == 422
     assert oversized.status_code == 422
+
+
+def test_stateless_algorithm_endpoint_accepts_live_sized_cohort_rows():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.state.settings = SimpleNamespace(environment_profile="test")
+    cohort = [{
+        "source_id": "google_trends_top_terms", "metric": "relative_search_interest",
+        "unit": "index_0_100", "date": "2026-11-29", "geography": f"DMA-{index}",
+        "keyword": f"term {index}", "value": index % 100,
+    } for index in range(10_550)]
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post("/api/v1/stateless/algorithms/source-trend-state", json={
+            "source_id": "google_trends_top_terms", "keyword": "term 1",
+            "metric": "relative_search_interest", "unit": "index_0_100",
+            "analysis_date": "2026-11-29", "observations": _observations([10] * 8),
+            "cohort_observations": cohort, "top_list_censored": True,
+        })
+    assert response.status_code == 200
+    assert response.json()["algorithm_version"] == "5"
+
+
+def test_stateless_algorithm_endpoint_rejects_cohort_above_bounded_limit():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.state.settings = SimpleNamespace(environment_profile="test")
+    cohort = [{
+        "source_id": "google_trends_top_terms", "metric": "relative_search_interest",
+        "unit": "index_0_100", "date": "2026-11-29", "geography": f"DMA-{index}",
+        "keyword": f"term {index}", "value": index % 100,
+    } for index in range(15_001)]
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post("/api/v1/stateless/algorithms/source-trend-state", json={
+            "source_id": "google_trends_top_terms", "keyword": "term 1",
+            "metric": "relative_search_interest", "unit": "index_0_100",
+            "analysis_date": "2026-11-29", "observations": _observations([10] * 8),
+            "cohort_observations": cohort, "top_list_censored": True,
+        })
+    assert response.status_code == 422
 
 
 def test_stateless_collection_top_hot_reuses_comparable_ranking_without_storage():

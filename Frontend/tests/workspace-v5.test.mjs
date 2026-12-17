@@ -87,6 +87,60 @@ test('workspace v5 replay sends bounded scoped rows to stateless compute and per
   }
 });
 
+test('workspace v5 streams a large source workspace and admits a bounded DMA cohort', async () => {
+  const root = new MemoryDirectory();
+  await createWorkspace(root, options);
+  await commitWorkspaceRecords(root, { puts: [{ type: 'keyword', id: 'keyword-target',
+    keyword: 'term', source_id: 'google_trends_top_terms', data_mode: 'LIVE' }],
+  operation_id: 'a'.repeat(32), ...options });
+
+  const bulkRecords = Array.from({ length: 5001 }, (_, index) => ({
+    type: 'source_observation', id: `irrelevant-${index}`, source_id: 'wikimedia_pageviews_top_per_country',
+    keyword_id: 'keyword-target', data_mode: 'SYNTHETIC', geography: 'US',
+    observation_date: '2026-11-29', collected_at: '2026-11-30T00:00:00.000Z',
+    metric: 'views_ceil', unit: 'approx_pageviews_upper_bound', value: index,
+  }));
+  const v5Rows = Array.from({ length: 10_550 }, (_, index) => ({
+    type: 'observation', id: `peer-${index}`, source_id: 'google_trends_top_terms',
+    metric: 'relative_search_interest', unit: 'index_0_100', date: '2026-11-29',
+    geography: `DMA:${index}`, keyword: `peer ${index}`, value: index % 100, data_mode: 'LIVE',
+  }));
+  v5Rows.push(...Array.from({ length: 8 }, (_, index) => ({
+    type: 'observation', id: `target-${index}`, source_id: 'google_trends_top_terms',
+    metric: 'relative_search_interest', unit: 'index_0_100',
+    date: new Date(Date.parse('2026-11-29T00:00:00.000Z') - (7 * (7 - index) * 86400000))
+      .toISOString().slice(0, 10),
+    geography: 'DMA:602', keyword: 'term', value: 10 + index, data_mode: 'LIVE',
+  })));
+  const rows = [...bulkRecords, ...v5Rows];
+  for (let offset = 0, batch = 0; offset < rows.length; offset += 1000, batch += 1) {
+    await commitWorkspaceRecords(root, {
+      puts: rows.slice(offset, offset + 1000), operation_id: String(batch + 1).padStart(32, '0'), ...options,
+    });
+  }
+
+  const originalFetch = globalThis.fetch;
+  let submitted;
+  globalThis.fetch = async (_url, request) => {
+    submitted = JSON.parse(request.body);
+    return new Response(JSON.stringify({ status: 'COMPLETED', algorithm_id: 'source-trend-state',
+      algorithm_version: '5', storage: 'NONE', result: { status: 'COMPLETED', state: 'INSUFFICIENT_DATA',
+        algorithm_version: '5' } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const result = await replayWorkspaceV5(root, {
+      keyword: 'term', source_id: 'google_trends_top_terms',
+      metric: 'relative_search_interest', unit: 'index_0_100',
+      analysis_date: '2026-11-29', top_list_censored: true,
+    }, options);
+    assert.equal(submitted.observations.length, 8);
+    assert.equal(submitted.cohort_observations.length, 10_551);
+    assert.equal(result.record.data_mode, 'LIVE');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('workspace v5 adapts Fetch source observations to the unchanged source metric profiles', async () => {
   const root = new MemoryDirectory();
   await createWorkspace(root, options);

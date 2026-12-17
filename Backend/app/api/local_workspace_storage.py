@@ -21,6 +21,7 @@ from app.api.fetches import validate_public_request_origin
 router = APIRouter()
 _SEGMENT = re.compile(r"^[A-Za-z0-9._~-]{1,128}$")
 _MAX_FILE_BYTES = 8 * 1024 * 1024
+_MAX_INDEX_FILE_BYTES = 32 * 1024 * 1024
 _MAX_RECORD_FILE_BYTES = 1024 * 1024
 _MAX_RECORD_BATCH_BYTES = 8 * 1024 * 1024
 _MAX_RECORD_LOOKUP_ITEMS = 1000
@@ -266,7 +267,9 @@ def read_workspace_file(request: Request, path: str):
         content = file.read_bytes()
     except OSError:
         raise HTTPException(503, {"code": "WORKSPACE_READ_FAILED"}) from None
-    if len(content) > _MAX_FILE_BYTES:
+    max_bytes = (_MAX_INDEX_FILE_BYTES if path == "indexes/current.json"
+                 else _MAX_FILE_BYTES)
+    if len(content) > max_bytes:
         raise HTTPException(413, {"code": "WORKSPACE_FILE_TOO_LARGE"})
     return Response(content, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
@@ -462,9 +465,12 @@ async def read_workspace_source_observation_summaries(request: Request):
         if (not isinstance(record, dict) or record.get("type") != "source_observation"
                 or record.get("id") != item["id"]):
             raise HTTPException(409, {"code": "WORKSPACE_RECORD_IDENTITY_MISMATCH"})
-        return {"id": item["id"], **{key: record.get(key) for key in (
+        summary = {"id": item["id"], **{key: record.get(key) for key in (
             "source_id", "observation_date", "collected_at", "data_mode", "metric", "unit",
             "value", "keyword_id", "geography")}}
+        if isinstance(record.get("provider_metric_source"), str):
+            summary["provider_metric_source"] = record["provider_metric_source"]
+        return summary
 
     summaries = []
     for offset in range(0, len(records), 32):
@@ -479,11 +485,13 @@ async def write_workspace_file(request: Request, path: str):
     if not _relative_parts(path):
         raise HTTPException(422, {"code": "WORKSPACE_PATH_INVALID"})
     file = _resolve(path, allow_missing=True, configured_root=root)
+    max_bytes = (_MAX_INDEX_FILE_BYTES if path == "indexes/current.json"
+                 else _MAX_FILE_BYTES)
     chunks = []
     size = 0
     async for chunk in request.stream():
         size += len(chunk)
-        if size > _MAX_FILE_BYTES:
+        if size > max_bytes:
             raise HTTPException(413, {"code": "WORKSPACE_FILE_TOO_LARGE"})
         chunks.append(chunk)
     body = b"".join(chunks)

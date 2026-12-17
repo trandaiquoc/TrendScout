@@ -1,8 +1,9 @@
 import { requestJson } from './api.js';
-import { commitWorkspaceRecords, queryWorkspaceRecords, WorkspaceError } from './workspace-storage.js';
+import { commitWorkspaceRecords, createWorkspaceRecordReader, WorkspaceError } from './workspace-storage.js';
 
-const MAX_INPUT_ROWS = 2048;
-const MAX_JOIN_RECORDS = 5000;
+const MAX_INPUT_ROWS = 15_000;
+const MAX_JOIN_RECORDS = 15_000;
+const MAX_PAGE_SIZE = 5_000;
 
 function isCalendarDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -31,16 +32,19 @@ function trendObservation(record) {
   };
 }
 
-async function readAll(root, type, cryptoImpl) {
+async function readAll(reader, type) {
   const items = [];
-  let after_id = null;
-  do {
-    const page = await queryWorkspaceRecords(root, { type, limit: 500, after_id, cryptoImpl });
+  for await (const page of reader.iterate(type, { page_size: MAX_PAGE_SIZE })) {
     items.push(...page.items);
     if (items.length > MAX_JOIN_RECORDS) throw new WorkspaceError('WORKSPACE_V5_INPUT_LIMIT');
-    after_id = page.next_after_id;
-  } while (after_id !== null);
+  }
   return items;
+}
+
+async function forEachSourceObservation(reader, visit) {
+  for await (const page of reader.iterateSourceObservationSummaries({ page_size: MAX_PAGE_SIZE })) {
+    for (const record of page.items) visit(record);
+  }
 }
 
 export async function replayWorkspaceV5(root, scope, {
@@ -55,12 +59,12 @@ export async function replayWorkspaceV5(root, scope, {
     throw new WorkspaceError('WORKSPACE_V5_SCOPE_INVALID');
   }
   const observationRows = [];
-  const keywords = new Map((await readAll(root, 'keyword', cryptoImpl)).map(record => [record.id, record]));
-  const existingV5Rows = await readAll(root, 'observation', cryptoImpl);
-  const sourceObservations = await readAll(root, 'source_observation', cryptoImpl);
-  const sourceSnapshots = await readAll(root, 'source_snapshot', cryptoImpl);
+  const reader = await createWorkspaceRecordReader(root, { cryptoImpl });
+  const keywords = new Map((await readAll(reader, 'keyword')).map(record => [record.id, record]));
+  const existingV5Rows = await readAll(reader, 'observation');
+  const sourceSnapshots = await readAll(reader, 'source_snapshot');
   const snapshotModes = new Map(sourceSnapshots.map(record => [record.fetch_id, record.data_mode]));
-  const youtubeQueries = await readAll(root, 'youtube_query', cryptoImpl);
+  const youtubeQueries = await readAll(reader, 'youtube_query');
   const addObservation = (record) => {
     if (record.source_id === source_id && record.metric === metric && record.unit === unit
         && isCalendarDate(record.date) && record.date <= analysis_date
@@ -77,9 +81,10 @@ export async function replayWorkspaceV5(root, scope, {
     }
   };
   existingV5Rows.forEach(addObservation);
-  for (const record of sourceObservations) {
-    const keyword = keywords.get(record.keyword_id)?.keyword;
-    if (typeof keyword !== 'string') continue;
+  const normalizedKeyword = normalizeComparison(keyword);
+  await forEachSourceObservation(reader, record => {
+    const recordKeyword = keywords.get(record.keyword_id)?.keyword;
+    if (typeof recordKeyword !== 'string') return;
     let mappedSource = record.source_id;
     let mappedMetric = record.metric;
     if (record.source_id === 'google_trends_bulk'
@@ -89,12 +94,17 @@ export async function replayWorkspaceV5(root, scope, {
         && record.metric === 'views_ceil') {
       mappedMetric = 'pageviews';
     }
+    const date = record.observation_date;
+    if (mappedSource !== source_id || mappedMetric !== metric || record.unit !== unit
+        || !isCalendarDate(date) || date > analysis_date
+        || (normalizeComparison(recordKeyword) !== normalizedKeyword && date !== analysis_date)) return;
     addObservation({
       id: record.id, source_id: mappedSource, metric: mappedMetric, unit: record.unit,
-      data_source_id: record.source_id, date: record.observation_date, geography: record.geography,
-      value: record.value, keyword, data_mode: record.data_mode || snapshotModes.get(record.fetch_id),
+      data_source_id: record.source_id, date, geography: record.geography,
+      value: record.value, keyword: recordKeyword,
+      data_mode: record.data_mode || snapshotModes.get(record.fetch_id),
     });
-  }
+  });
   for (const record of youtubeQueries) {
     if (!Number.isFinite(record.top?.relative_search_interest)) continue;
     addObservation({
@@ -103,9 +113,6 @@ export async function replayWorkspaceV5(root, scope, {
       value: record.top.relative_search_interest, keyword: record.keyword, data_mode: record.data_mode,
     });
   }
-  if (observationRows.length > MAX_INPUT_ROWS * 2) throw new WorkspaceError('WORKSPACE_V5_INPUT_LIMIT');
-
-  const normalizedKeyword = normalizeComparison(keyword);
   const matchesMetricProfile = row => row.source_id === source_id
     && row.metric === metric && row.unit === unit;
   const targetRows = observationRows.filter(row => matchesMetricProfile(row)

@@ -64,8 +64,8 @@ class SourceTrendRequest(BaseModel):
     metric: str = Field(min_length=1, max_length=100)
     unit: str = Field(min_length=1, max_length=100)
     analysis_date: date
-    observations: list[ObservationInput] = Field(max_length=2048)
-    cohort_observations: list[CohortObservationInput] = Field(default_factory=list, max_length=2048)
+    observations: list[ObservationInput] = Field(max_length=15_000)
+    cohort_observations: list[CohortObservationInput] = Field(default_factory=list, max_length=15_000)
     top_list_censored: StrictBool = False
     geography_population_size: int | None = Field(default=None, ge=1, le=100_000_000)
 
