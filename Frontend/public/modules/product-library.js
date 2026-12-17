@@ -1,6 +1,7 @@
 import { getJson, requestJson } from './api.js';
 import { formatTimestamp } from './format.js';
 import { getLocale, t } from './i18n.js';
+import { buildProductResearchMarkdown } from './product-research.js';
 import { currentWorkspace } from './workspace-manager.js';
 import {
   addWorkspaceProductReference, createWorkspaceProductIdea, deleteWorkspaceProductIdea, deleteWorkspaceProductReference,
@@ -43,6 +44,20 @@ function appendOpportunityAssessment(parent, assessment) {
   if (trendEvidence.length) {
     section.append(create('h5', label('reports.trend-results')));
     trendEvidence.forEach((value) => section.append(create('p', value)));
+  }
+  const scoring = assessment.opportunity_scoring;
+  if (scoring && typeof scoring === 'object') {
+    section.append(create('h5', label('product-library.opportunity-score', 'Opportunity evidence score')));
+    section.append(create('p', `${scoring.status || 'INSUFFICIENT_EVIDENCE'} · ${scoring.score ?? 'UNKNOWN'} · ${scoring.known_weight_percent ?? 0}/100 evidence weight · ${scoring.version || 'method unavailable'}`));
+    const dimensions = Array.isArray(scoring.dimensions) ? scoring.dimensions : [];
+    dimensions.forEach(item => section.append(create('p', `${item.criterion || 'unknown'} · ${item.weight ?? '—'}% · ${item.score ?? 'UNKNOWN'} · ${item.status || 'UNKNOWN'}`)));
+  }
+  const exportResearch = assessment.export_research;
+  if (exportResearch && typeof exportResearch === 'object') {
+    section.append(create('h5', label('product-library.export-research', 'Export research plan')));
+    section.append(create('p', `${exportResearch.status || 'UNKNOWN'} · ${exportResearch.origin_country?.value || 'Vietnam'} → ${exportResearch.destination_country?.value || 'United States'} · ${exportResearch.version || ''}`));
+    const unknowns = Array.isArray(exportResearch.missing_research) ? exportResearch.missing_research : [];
+    unknowns.forEach(item => section.append(create('p', `${item.field || 'research'} · ${item.status || 'UNKNOWN'} · ${item.question || ''}`)));
   }
   for (const [key, values] of [
     ['reports.manufacturing-hypothesis', assessment.manufacturing_feasibility_hypothesis],
@@ -293,6 +308,19 @@ export function initializeProductLibrary() {
     }
     appendOpportunityAssessment(summary, item.recommendation?.opportunity_assessment);
     details.append(summary); card.append(details);
+    const exportBrief = create('button', label('product-library.export-brief', 'Download research brief'), 'button button-secondary');
+    exportBrief.type = 'button';
+    exportBrief.addEventListener('click', () => {
+      const brief = buildProductResearchMarkdown(item);
+      const url = URL.createObjectURL(new Blob([brief], { type: 'text/markdown;charset=utf-8' }));
+      const anchor = create('a');
+      anchor.href = url;
+      anchor.download = `${String(display.product_name || item.id).normalize('NFKD')
+        .replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 60) || 'product-research'}-brief.md`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    card.append(exportBrief);
     card.append(renderMarketplaceReferences(item));
 
     const related = Array.isArray(item.recommendation?.related_context) ? item.recommendation.related_context : [];

@@ -180,9 +180,18 @@ export function initializeReports() {
       .filter(Boolean).join(' · ');
     addText(detail, t('reports.provider'), attribution || t('reports.provider-unavailable'));
     const lineage = job.lineage || {};
-    const dataMode = classifyEvidenceDataMode(job.report_result?.evidence_scope);
+    const workspaceJob = state.workspaceJobs.get(job.job_id);
+    const evidenceScope = Array.isArray(job.report_result?.evidence_scope)
+      ? job.report_result.evidence_scope : workspaceJob?.evidence_scope;
+    const dataMode = classifyEvidenceDataMode(evidenceScope);
     detail.append(element('p', `${t('reports.data-mode-label')}: ${t(`reports.data-mode-${dataMode.toLocaleLowerCase()}`)}`,
       'notice notice--info'));
+    const validation = job.validation_diagnostics || workspaceJob?.validation_diagnostics;
+    if (validation && typeof validation === 'object') {
+      const diagnostic = [validation.reason_code, validation.field_path, validation.expected_constraint]
+        .filter(value => typeof value === 'string' && value).join(' · ');
+      addText(detail, t('reports.validation-diagnostics'), diagnostic);
+    }
     addText(detail, t('reports.prompt-version'), lineage.prompt_version || '');
     addText(detail, t('reports.policy-version'), lineage.transfer_policy_version || lineage.policy_version || '');
     if (job.result_expires_at) addText(detail, t('reports.expires'), time(job.result_expires_at));
@@ -213,14 +222,17 @@ export function initializeReports() {
       screened.append(list);
       detail.append(screened);
     }
-    const evidenceLineage = (job.report_result?.evidence_scope || []).flatMap((item) =>
+    const evidenceLineage = (evidenceScope || []).flatMap((item) =>
       (item.evidence_context || []).map((reference) =>
-        `${item.keyword_id} · ${reference.source_id} · ${reference.evidence_id}`));
+        `${item.keyword_id} · ${reference.source_id} · ${reference.metric || t('common.unavailable')}`
+          + ` ${reference.unit || ''} · ${reference.evidence_id}`));
     addList(detail, t('reports.evidence-lineage'), [...new Set(evidenceLineage)]);
 
     const recommendations = job.report_result?.recommendations;
     if (!Array.isArray(recommendations)) {
-      detail.append(element('p', t('reports.result-expired'), 'notice notice--info'));
+      const message = job.status === 'INVALID_OUTPUT'
+        ? t('reports.invalid-output-no-result') : t('reports.result-expired');
+      detail.append(element('p', message, 'notice notice--info'));
       return;
     }
     if (!recommendations.length) {

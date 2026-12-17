@@ -66,7 +66,11 @@ test('Reports marks a resumed recommendation job result available from its updat
   const root = new MemoryDirectory();
   await createWorkspace(root);
   const job = { type: 'ai_job', id: 'job-resumed', task: 'recommendations', workspace_id: 'workspace-a',
-    status: 'DEFERRED', created_at: '2026-12-14T00:00:00Z' };
+    status: 'DEFERRED', created_at: '2026-12-14T00:00:00Z',
+    evidence_scope: [{ keyword_id: 'kw-live', data_mode: 'LIVE', evidence_context: [
+      { evidence_id: 'obs-live', source_id: 'google_trends_bulk', metric: 'relative_search_interest', unit: 'index_0_100' },
+    ] }],
+    validation_diagnostics: { reason_code: 'PRODUCT_NAME_NOT_RECOGNIZED', field_path: 'recommendations[0].product_name' } };
   await commitWorkspaceRecords(root, { puts: [job], operation_id: webcrypto.randomUUID().replaceAll('-', '') });
   const completed = mergeWorkspaceAIJobProgress(job, {
     status: 'COMPLETED', processed: 1, recommendations: [{ product_name: 'Travel mug' }],
@@ -78,4 +82,6 @@ test('Reports marks a resumed recommendation job result available from its updat
   assert.equal(page.items[0].result_available, true);
   assert.equal(page.items[0].recommendation_count, 1);
   assert.equal(page.items[0].lineage.prompt_version, 'recommend-v1');
+  assert.equal(page.pointers[0].evidence_scope[0].data_mode, 'LIVE');
+  assert.equal(page.pointers[0].validation_diagnostics.reason_code, 'PRODUCT_NAME_NOT_RECOGNIZED');
 });

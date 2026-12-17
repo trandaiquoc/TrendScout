@@ -2731,7 +2731,7 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(regenerated["lineage"]["model_provider"]["generation_id"], "gen-mock-2")
         self.assertEqual(len(provider.calls), 2)
         assessment = first["recommendations"][0]["opportunity_assessment"]
-        self.assertEqual(assessment["version"], "product-opportunity-v7")
+        self.assertEqual(assessment["version"], "product-opportunity-v8")
         self.assertIn(assessment["trend_attention"]["status"], {
             "MEASURED_TREND_SIGNAL", "SOURCE_ATTENTION_ONLY", "NO_CURRENT_TREND_EVIDENCE",
         })

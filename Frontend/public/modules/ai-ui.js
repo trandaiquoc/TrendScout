@@ -1,6 +1,13 @@
 import { getJson, requestJson } from './api.js';
 import { formatNumber, formatTimestamp } from './format.js';
 import { getLocale, t } from './i18n.js';
+import { currentWorkspace } from './workspace-manager.js';
+import {
+  classificationFingerprint, loadWorkspaceAIContext, readWorkspaceCollections,
+  recommendationIdempotencyKey, workspaceRecommendationBody,
+} from './workspace-collections.js';
+import { commitWorkspaceRecords } from './workspace-storage.js';
+import { saveWorkspaceProductRecommendation } from './workspace-products.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const make = (tag, value = '', className = '') => {
@@ -25,6 +32,75 @@ let productCollectionsLoaded = false;
 let productCollectionsLoading = null;
 let productTopicsLoaded = false;
 let productTopicsLoading = null;
+let productWorkspaceCache = null;
+const MAX_PRODUCT_RECOMMENDATION_BATCH = 10;
+
+async function getProductWorkspaceState({ refresh = false } = {}) {
+  const workspace = currentWorkspace();
+  if (!workspace) throw new Error(label('workspace.disconnected', 'Connect the configured workspace first.'));
+  if (!refresh && productWorkspaceCache?.workspaceId === workspace.workspace_id
+      && productWorkspaceCache?.generationId === workspace.generation_id) {
+    return { workspace, state: productWorkspaceCache.state };
+  }
+  const state = await readWorkspaceCollections(workspace.root);
+  productWorkspaceCache = {
+    workspaceId: workspace.workspace_id, generationId: workspace.generation_id, state,
+  };
+  return { workspace, state };
+}
+
+async function writeWorkspaceRecords(root, puts) {
+  const operation_id = globalThis.crypto?.randomUUID?.().replaceAll('-', '');
+  if (!operation_id) throw new Error('CRYPTO_UNAVAILABLE');
+  const result = await commitWorkspaceRecords(root, { puts, operation_id });
+  if (!result.readback_verified) throw new Error('WORKSPACE_READBACK_FAILED');
+  return result;
+}
+
+async function saveWorkspaceRecommendationJob(workspace, result, keywordIds, fingerprint) {
+  if (typeof result?.job_id !== 'string' || !result.job_id) return;
+  let detail = {};
+  if (!result.lineage || !Object.keys(result.lineage).length) {
+    try {
+      detail = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(result.job_id)}`, { locale: getLocale() });
+    } catch { /* Keep the response summary if job readback is temporarily unavailable. */ }
+  }
+  const job = detail.job && typeof detail.job === 'object' ? detail.job : detail;
+  const lineage = result.lineage && Object.keys(result.lineage).length
+    ? result.lineage : job.lineage && typeof job.lineage === 'object' ? job.lineage : {};
+  const { state } = await getProductWorkspaceState();
+  const evidence_scope = keywordIds.map(keywordId => {
+    const keyword = state.keywords.find(item => item.id === keywordId);
+    const observations = state.source_observations.filter(item => item.keyword_id === keywordId);
+    return {
+      keyword_id: keywordId,
+      keyword: keyword?.keyword || '',
+      data_mode: keyword?.data_mode || 'UNKNOWN',
+      evidence_context: observations.map(item => ({
+        evidence_id: item.id, source_id: item.source_id, metric: item.metric,
+        unit: item.unit, data_mode: item.data_mode, geography: item.geography,
+        observed_at: item.observation_date || item.observed_at,
+        collected_at: item.collected_at,
+      })),
+    };
+  });
+  await writeWorkspaceRecords(workspace.root, [{
+    type: 'ai_job', id: result.job_id, task: 'recommendations',
+    status: job.status || result.status || 'PENDING', mode: 'RECOMMENDATIONS',
+    created_at: new Date().toISOString(), processed: result.processed || 0,
+    workspace_id: workspace.workspace_id, request_fingerprint: fingerprint,
+    recommendation_count: Array.isArray(result.recommendations) ? result.recommendations.length : null,
+    lineage,
+    error_code: result.error_code || job.error_code || null,
+    validation_diagnostics: job.validation_diagnostics || result.validation_diagnostics || null,
+    provider_request_count: job.provider_request_count ?? null,
+    attempt_count: job.attempt_count ?? null,
+    invalid_output_attempt_count: job.invalid_output_attempt_count ?? null,
+    result_expires_at: job.result_expires_at || lineage.result_expires_at || null,
+    evidence_scope,
+    workspace_keyword_ids: keywordIds,
+  }]);
+}
 
 function setStatus(text, error = false) {
   const node = $('#ai-product-status');
@@ -153,7 +229,9 @@ function renderSelectedKeywords() {
       renderSelectedKeywords(); renderSearchResults([]);
     });
     item.append(title, remove);
-    if (keyword.source) item.append(make('small', localeSource(keyword.source)));
+    const metadata = [keyword.source ? localeSource(keyword.source) : '', keyword.data_mode || 'UNKNOWN']
+      .filter(Boolean).join(' · ');
+    if (metadata) item.append(make('small', metadata));
     list.append(item);
   }
   const generate = $('#ai-product-generate');
@@ -179,14 +257,21 @@ function renderSearchResults(items) {
     input.setAttribute('aria-label', t('ai.products.select-keyword-named', { name }));
     input.addEventListener('change', () => {
       if (input.checked) {
-        selectedKeywords.set(id, { name, source: item.source || item.source_id || '' });
+        if (selectedKeywords.size >= MAX_PRODUCT_RECOMMENDATION_BATCH) {
+          input.checked = false;
+          setStatus(t('ai.products.batch-limit', { count: MAX_PRODUCT_RECOMMENDATION_BATCH }), true);
+          return;
+        }
+        selectedKeywords.set(id, { name, source: item.source || item.source_id || '', data_mode: item.data_mode || 'UNKNOWN' });
       } else selectedKeywords.delete(id);
       requestKey = null; activeRecommendationJob = null;
       renderSelectedKeywords();
     });
     choice.append(input, make('span', name));
     const source = item.source || item.source_id;
-    if (source) choice.append(make('small', localeSource(source)));
+    const metadata = [source ? localeSource(source) : '', item.data_mode || 'UNKNOWN',
+      item.observation_date || '', item.geography || ''].filter(Boolean).join(' · ');
+    if (metadata) choice.append(make('small', metadata));
     row.append(choice); list.append(row);
   }
   root.append(list);
@@ -199,12 +284,22 @@ async function searchKeywords() {
   const root = $('#ai-product-search-results');
   root?.replaceChildren(make('p', label('common.loading', 'Loading')));
   try {
-    const params = new URLSearchParams({ limit: '20', offset: '0', include_algorithm_results: 'false' });
-    if (query) params.set('q', query);
-    if (collectionId) params.append('collection_ids', collectionId);
     const topicCategoryId = $('#ai-product-topic-scope')?.value || '';
-    if (topicCategoryId) params.set('topic_category_id', topicCategoryId);
-    const result = await getJson(`/api/v1/datasets/latest/keywords?${params}`, { locale: getLocale() });
+    const { state } = await getProductWorkspaceState();
+    const normalizedQuery = query.toLocaleLowerCase();
+    const membershipIds = collectionId ? new Set(state.memberships
+      .filter(item => item.collection_id === collectionId).map(item => item.keyword_id)) : null;
+    const rows = state.keywords.filter(item => {
+      if (normalizedQuery && !`${item.keyword || ''} ${item.source_id || ''} ${item.provider_id || ''}`
+        .toLocaleLowerCase().includes(normalizedQuery)) return false;
+      if (membershipIds && !membershipIds.has(item.id)) return false;
+      if (topicCategoryId && !(Array.isArray(item.categories) && item.categories.includes(topicCategoryId))) return false;
+      return true;
+    });
+    rows.sort((a, b) => String(b.observation_date || b.observed_at || '').slice(0, 10)
+      .localeCompare(String(a.observation_date || a.observed_at || '').slice(0, 10))
+      || String(a.id).localeCompare(String(b.id)));
+    const result = { items: rows.slice(0, 20), total: rows.length };
     if (sequence !== searchSequence) return;
     const items = Array.isArray(result.items) ? result.items : [];
     renderSearchResults(items);
@@ -224,10 +319,10 @@ async function loadProductCollections() {
   select.setAttribute('aria-busy', 'true');
   productCollectionsLoading = (async () => {
     try {
-      const result = await getJson('/api/v1/collections', { locale: getLocale() });
+      const { state } = await getProductWorkspaceState();
       const current = select.value;
       select.replaceChildren(new Option(label('ai.products.all-saved-signals', 'All saved keyword signals'), ''));
-      for (const item of Array.isArray(result.items) ? result.items : []) {
+      for (const item of Array.isArray(state.collections) ? state.collections : []) {
         if (!item?.id || typeof item.name !== 'string') continue;
         select.add(new Option(item.name, item.id));
       }
@@ -250,14 +345,15 @@ async function loadProductTopics() {
   select.setAttribute('aria-busy', 'true');
   productTopicsLoading = (async () => {
     try {
-      const result = await getJson('/api/v1/taxonomy/categories', { locale: getLocale() });
+      const { state } = await getProductWorkspaceState();
+      const categories = [...new Set((state.keywords || []).flatMap(item =>
+        Array.isArray(item.categories) ? item.categories.filter(value => typeof value === 'string' && value.trim()) : []))]
+        .sort((a, b) => a.localeCompare(b));
       const current = select.value;
       select.replaceChildren(new Option(label('ai.products.all-topics', 'All saved topics'), ''));
-      for (const item of Array.isArray(result.items) ? result.items : []) {
-        if (typeof item?.id !== 'string' || !item.id || typeof item.name !== 'string') continue;
-        const topicKey = `topic.${item.id}`;
-        const name = label(topicKey, item.name);
-        select.add(new Option(item.parent_id ? `↳ ${name}` : name, item.id));
+      for (const id of categories) {
+        const name = label(`topic.${id}`, id);
+        select.add(new Option(name, id));
       }
       if ([...select.options].some((option) => option.value === current)) select.value = current;
       productTopicsLoaded = true;
@@ -312,19 +408,24 @@ async function loadSelectedIdsFromRoute() {
   const ids = [...params.getAll('keyword_id'), ...params.getAll('keyword_ids').flatMap((value) => value.split(','))]
     .map((value) => value.trim()).filter(Boolean);
   const unique = [...new Set(ids)];
-  if (unique.some((id) => id.length > 64)) {
+  if (unique.some((id) => id.length > 64) || unique.length > MAX_PRODUCT_RECOMMENDATION_BATCH) {
     setStatus(t('ai.products.select-keywords'), true);
     return;
   }
-  const resolved = await Promise.all(unique.map(async (id) => {
-    try {
-      const record = await getJson(`/api/v1/collections/keywords/${encodeURIComponent(id)}`, { locale: getLocale() });
-      return [id, { name: record.keyword || record.display_keyword || id, source: record.source || '' }];
-    } catch { return [id, { name: id, source: '' }]; }
-  }));
+  let records = [];
+  try { records = (await getProductWorkspaceState()).state.keywords || []; }
+  catch { records = []; }
+  const byId = new Map(records.map(item => [item.id, item]));
+  const resolved = unique.map(id => {
+    const record = byId.get(id);
+    return [id, record
+      ? { name: record.keyword || id, source: record.source_id || '', data_mode: record.data_mode || 'UNKNOWN' }
+      : null];
+  }).filter(([, value]) => value);
   if (sequence !== selectionHydrationSequence) return;
   if (unique.length) selectedKeywords.clear();
   for (const [id, item] of resolved) selectedKeywords.set(id, item);
+  if (unique.length && !resolved.length) setStatus(label('ai.products.search-failed', 'Selected keywords are not in the configured workspace.'), true);
   renderSelectedKeywords();
 }
 
@@ -350,7 +451,7 @@ function appendSection(card, heading, values) {
   card.append(section);
 }
 
-function addSaveToLibraryAction(card, jobId, recommendationIndex, recommendation) {
+function addSaveToLibraryAction(card, jobId, recommendationIndex, recommendation, lineage = {}) {
   const actions = make('div', '', 'ai-product-card-actions');
   const button = make('button', label('product-library.save', 'Save to Product Library'), 'button button-secondary');
   button.type = 'button';
@@ -362,8 +463,9 @@ function addSaveToLibraryAction(card, jobId, recommendationIndex, recommendation
     button.disabled = true;
     status.textContent = label('product-library.saving', 'Saving…');
     try {
-      await requestJson('/api/v1/ai/product-ideas', {
-        method: 'POST', body: { job_id: jobId, recommendation_index: recommendationIndex }, locale: getLocale(),
+      const { workspace } = await getProductWorkspaceState();
+      await saveWorkspaceProductRecommendation(workspace.root, {
+        recommendation, lineage, source_job_id: jobId, recommendation_index: recommendationIndex,
       });
       button.textContent = label('product-library.saved', 'Saved to Product Library');
       status.replaceChildren();
@@ -424,7 +526,7 @@ function renderRecommendations(result) {
     ].filter(Boolean).join(' · '));
     appendSection(card, label('ai.products.evidence', 'Supporting evidence'), evidenceLines.length ? evidenceLines : [...evidenceIds]);
     if (typeof result.job_id === 'string' && result.job_id) {
-      addSaveToLibraryAction(card, result.job_id, recommendationIndex, recommendation);
+      addSaveToLibraryAction(card, result.job_id, recommendationIndex, recommendation, result.lineage || {});
     }
     root.append(card);
   }
@@ -462,21 +564,34 @@ async function renderJobAction(result) {
 
 async function submitRecommendation({ resume = false } = {}) {
   const ids = [...selectedKeywords.keys()];
-  if (!ids.length) { setStatus(t('ai.products.select-keywords'), true); return; }
+  if (!ids.length || ids.length > MAX_PRODUCT_RECOMMENDATION_BATCH) { setStatus(t('ai.products.select-keywords'), true); return; }
   const formButton = $('#ai-product-generate');
   if (formButton) formButton.disabled = true;
   setStatus(label('ai.products.loading', 'Preparing recommendations…'));
   try {
+    const { workspace, state } = await getProductWorkspaceState();
+    await loadWorkspaceAIContext(workspace, state, ids);
+    if (currentWorkspace()?.workspace_id !== workspace.workspace_id
+        || currentWorkspace()?.generation_id !== workspace.generation_id) throw new Error('AI_INPUT_CHANGED');
+    const body = workspaceRecommendationBody(workspace, ids, state);
+    // The existing system prompt already enforces the G08 hypothesis contract.
+    // Keep PUBLIC_DATA transfer constraints empty; custom text is policy-denied.
+    body.research_constraints = '';
+    body.regenerate = $('#ai-product-regenerate')?.checked === true;
+    const fingerprint = await classificationFingerprint(body);
+    requestKey ||= recommendationIdempotencyKey(workspace.workspace_id, fingerprint);
     let result;
     if (resume && activeRecommendationJob) {
-      result = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(activeRecommendationJob)}/resume`, { method: 'POST', locale: getLocale() });
+      result = await requestJson(`/api/v1/ai/jobs/${encodeURIComponent(activeRecommendationJob)}/resume`, {
+        method: 'POST', body, locale: getLocale(),
+      });
     } else {
-      requestKey ||= `products-${crypto.randomUUID()}`;
       result = await requestJson('/api/v1/ai/recommendations', {
         method: 'POST', locale: getLocale(), headers: { 'Idempotency-Key': requestKey },
-        body: { keyword_ids: ids, regenerate: $('#ai-product-regenerate')?.checked === true },
+        body,
       });
     }
+    await saveWorkspaceRecommendationJob(workspace, result, ids, fingerprint);
     if (result.status === 'COMPLETED') {
       requestKey = null; activeRecommendationJob = null;
       renderRecommendations(result);
@@ -517,6 +632,17 @@ function initializeAiUi() {
       void loadTopicFromRoute();
     }
     if (page === 'products' || page === 'settings') void loadCapabilities();
+  });
+  document.addEventListener('trendscout:workspace', () => {
+    productWorkspaceCache = null;
+    productCollectionsLoaded = false;
+    productTopicsLoaded = false;
+    if (document.querySelector('[data-view="products"]:not([hidden])')) {
+      void loadSelectedIdsFromRoute();
+      void loadProductCollections();
+      void loadProductTopics();
+      void searchKeywords();
+    }
   });
   document.addEventListener('trendscout:locale', () => {
     renderCapabilityPanel(); renderSelectedKeywords();

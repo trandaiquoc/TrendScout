@@ -9,7 +9,20 @@ from __future__ import annotations
 
 import re
 
-ASSESSMENT_VERSION = "product-opportunity-v7"
+ASSESSMENT_VERSION = "product-opportunity-v8"
+OPPORTUNITY_SCORING_VERSION = "export-opportunity-evidence-v1"
+OPPORTUNITY_SCORE_MIN_KNOWN_WEIGHT = 60
+_OPPORTUNITY_SCORE_CRITERIA = (
+    ("trend_evidence_strength", 20, "Compatible, sufficiently supported trend evidence"),
+    ("product_relevance", 15, "Evidence for a physical product link"),
+    ("consumer_use_case", 10, "Evidence for the proposed use case"),
+    ("market_evidence", 15, "Independent commercial market evidence"),
+    ("manufacturing_feasibility", 10, "Verified manufacturing capability and inputs"),
+    ("export_feasibility", 10, "Verified export and import feasibility"),
+    ("competition", 5, "Evidence about competing offers and substitutes"),
+    ("ip_regulatory_readiness", 10, "Documented IP and regulatory review"),
+    ("evidence_consistency", 5, "Coverage, recency and conflict review"),
+)
 
 _NON_PRODUCT_ROOTS = frozenset({
     "celebrity_public_figures", "entertainment", "news_politics",
@@ -200,6 +213,73 @@ def assess_evidence_strength(context: dict) -> str:
     return "INSUFFICIENT_EVIDENCE"
 
 
+def score_product_opportunity(contexts: list[dict]) -> dict:
+    """Score documented evidence only; AI hypotheses and absent evidence stay unknown.
+
+    A future evidence provider may supply `verified_opportunity_ratings` after its
+    provenance and review status have been checked. Each rating must cite evidence
+    IDs and a source ID. No recommendation prose is treated as verified evidence.
+    """
+    ratings = {}
+    for context in contexts:
+        candidates = context.get("verified_opportunity_ratings", [])
+        if not isinstance(candidates, list):
+            continue
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            criterion = candidate.get("criterion")
+            value = candidate.get("score")
+            evidence_ids = candidate.get("evidence_ids")
+            source_id = candidate.get("source_id")
+            if (criterion not in {item[0] for item in _OPPORTUNITY_SCORE_CRITERIA}
+                    or candidate.get("verification_status") != "VERIFIED"
+                    or isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not 0 <= value <= 100 or not isinstance(evidence_ids, list)
+                    or not evidence_ids or any(not isinstance(item, str) or not item for item in evidence_ids)
+                    or not isinstance(source_id, str) or not source_id):
+                continue
+            ratings.setdefault(criterion, []).append({
+                "score": float(value), "source_id": source_id,
+                "evidence_ids": sorted(set(evidence_ids)),
+            })
+
+    dimensions = []
+    weighted_total = 0.0
+    known_weight = 0
+    for criterion, weight, definition in _OPPORTUNITY_SCORE_CRITERIA:
+        evidence = ratings.get(criterion, [])
+        score = round(sum(item["score"] for item in evidence) / len(evidence), 1) if evidence else None
+        if score is not None:
+            known_weight += weight
+            weighted_total += score * weight
+        dimensions.append({
+            "criterion": criterion, "weight": weight, "definition": definition,
+            "status": "EVIDENCE_SCORED" if evidence else "UNKNOWN",
+            "score": score,
+            "source_ids": sorted({item["source_id"] for item in evidence}),
+            "evidence_ids": sorted({identifier for item in evidence for identifier in item["evidence_ids"]}),
+        })
+    by_criterion = {item["criterion"]: item for item in dimensions}
+    sufficient_coverage = (
+        known_weight >= OPPORTUNITY_SCORE_MIN_KNOWN_WEIGHT
+        and by_criterion["market_evidence"]["score"] is not None
+        and by_criterion["export_feasibility"]["score"] is not None
+    )
+    return {
+        "version": OPPORTUNITY_SCORING_VERSION,
+        "status": "PROVISIONAL_EVIDENCE_SCORE" if sufficient_coverage else "INSUFFICIENT_EVIDENCE",
+        "score": round(weighted_total / known_weight, 1) if sufficient_coverage else None,
+        "score_semantics": "Weighted evidence rating; not sales probability, revenue, profit, or guaranteed outcome.",
+        "known_weight": known_weight,
+        "known_weight_percent": known_weight,
+        "minimum_known_weight_percent": OPPORTUNITY_SCORE_MIN_KNOWN_WEIGHT,
+        "unknown_dimensions_excluded_from_numerator_and_denominator": True,
+        "required_dimensions": ["market_evidence", "export_feasibility"],
+        "dimensions": dimensions,
+    }
+
+
 def build_opportunity_assessment(recommendation: dict, contexts: list[dict]) -> dict:
     """Separate measured trend attention from qualitative opportunity hypotheses."""
     trends = []
@@ -231,6 +311,30 @@ def build_opportunity_assessment(recommendation: dict, contexts: list[dict]) -> 
                     } else
                     "VERIFICATION_ONLY" if evidence_roles == {"VERIFICATION"} else
                     "SOURCE_EVIDENCE_ONLY" if sources else "NO_CURRENT_TREND_EVIDENCE")
+    research_questions = [
+        {"field": "product_specification", "status": "UNKNOWN",
+         "question": "What exact product specification, dimensions, and performance requirements should be researched?"},
+        {"field": "target_customer_validation", "status": "UNKNOWN",
+         "question": "Which US customer segment and use case can be validated with independent evidence?"},
+        {"field": "manufacturing_capability", "status": "UNKNOWN",
+         "question": "Which Vietnam manufacturers can demonstrate the required process and quality controls?"},
+        {"field": "materials_and_sourcing", "status": "UNKNOWN",
+         "question": "Can the required materials be sourced with documented origin, quality, and continuity?"},
+        {"field": "packaging", "status": "UNKNOWN",
+         "question": "What packaging protects the product and meets verified destination requirements?"},
+        {"field": "logistics", "status": "UNKNOWN",
+         "question": "What shipping route, lead time, and landed-cost inputs can be supported by current quotes?"},
+        {"field": "market_pricing", "status": "UNKNOWN",
+         "question": "What current, permitted market evidence supports a price range for this specification?"},
+        {"field": "competition", "status": "UNKNOWN",
+         "question": "Which competing products and substitutes are supported by independent market evidence?"},
+        {"field": "import_classification_and_duties", "status": "UNKNOWN",
+         "question": "Which import classification and applicable duties require confirmation by a qualified source?"},
+        {"field": "certification_and_regulation", "status": "UNKNOWN",
+         "question": "Which product-specific US regulations, tests, or certifications apply to the final specification?"},
+        {"field": "intellectual_property", "status": "UNKNOWN",
+         "question": "Which trademarks, patents, designs, copyrights, or other rights need review?"},
+    ]
     return {
         "version": ASSESSMENT_VERSION,
         "trend_attention": {
@@ -253,6 +357,27 @@ def build_opportunity_assessment(recommendation: dict, contexts: list[dict]) -> 
         "evidence_strength": {
             "label": strength,
             "calibrated_probability": None,
+        },
+        "opportunity_scoring": score_product_opportunity(contexts),
+        "export_research": {
+            "version": "export-research-plan-v1",
+            "status": "RESEARCH_PLAN_ONLY",
+            "origin_country": {"value": "Vietnam", "status": "TARGET_SCOPE"},
+            "destination_country": {"value": "United States", "status": "TARGET_SCOPE"},
+            "source_observed_facts": trends,
+            "verified_commercial_evidence": [],
+            "ai_hypotheses": {
+                "product_relevance": recommendation.get("why_this_product", ""),
+                "consumer_use_case": recommendation.get("consumer_use_case_hypothesis", ""),
+                "materials": list(recommendation.get("possible_materials", [])),
+                "manufacturing": list(recommendation.get("manufacturing_considerations", [])),
+                "export": list(recommendation.get("export_considerations", [])),
+            },
+            "assumptions": [
+                "Vietnam-to-US is the requested research route, not verified manufacturing or export capability.",
+            ],
+            "missing_research": research_questions,
+            "commercial_opportunity_confirmed": False,
         },
         "ip_trademark_risks": list(recommendation.get("ip_risks", [])),
     }

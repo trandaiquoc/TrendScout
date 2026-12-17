@@ -3,6 +3,7 @@ import unittest
 from app.ai.product_eligibility import (
     assess_product_eligibility,
     build_opportunity_assessment,
+    score_product_opportunity,
 )
 
 
@@ -207,6 +208,55 @@ class ProductEligibilityTests(unittest.TestCase):
         self.assertEqual(result["trend_attention"]["evidence"][0]["direction"], "INCREASING")
         self.assertEqual(result["trend_attention"]["evidence"][0]["comparison_contract"],
                          ["views", "pageviews", "7d"])
+
+    def test_opportunity_score_keeps_ai_hypotheses_unknown_without_verified_ratings(self):
+        result = build_opportunity_assessment({
+            "why_this_product": "AI hypothesis only",
+            "manufacturing_considerations": ["Investigate capabilities."],
+        }, [{"source_ids": ["wikimedia"], "source_evidence_profile": [
+            {"source_id": "wikimedia", "evidence_role": "OBSERVED_ACTIVITY"},
+        ]}])
+        scoring = result["opportunity_scoring"]
+        self.assertEqual(scoring["version"], "export-opportunity-evidence-v1")
+        self.assertEqual(scoring["status"], "INSUFFICIENT_EVIDENCE")
+        self.assertIsNone(scoring["score"])
+        self.assertEqual(scoring["known_weight_percent"], 0)
+        self.assertTrue(all(item["status"] == "UNKNOWN" and item["score"] is None
+                            for item in scoring["dimensions"]))
+        export = result["export_research"]
+        self.assertEqual(export["status"], "RESEARCH_PLAN_ONLY")
+        self.assertEqual(export["verified_commercial_evidence"], [])
+        self.assertTrue(export["missing_research"])
+        self.assertEqual(export["ai_hypotheses"]["product_relevance"], "AI hypothesis only")
+        self.assertFalse(export["commercial_opportunity_confirmed"])
+
+    def test_opportunity_score_uses_only_cited_verified_ratings_and_requires_market_and_export(self):
+        ratings = [
+            {"criterion": key, "verification_status": "VERIFIED", "score": value,
+             "source_id": "approved-source", "evidence_ids": [f"evidence-{key}"]}
+            for key, value in (("trend_evidence_strength", 80), ("product_relevance", 60),
+                               ("market_evidence", 40), ("export_feasibility", 50))
+        ]
+        scored = score_product_opportunity([{"verified_opportunity_ratings": ratings}])
+        self.assertEqual(scored["known_weight_percent"], 60)
+        self.assertEqual(scored["score"], 60.0)
+        self.assertEqual(scored["status"], "PROVISIONAL_EVIDENCE_SCORE")
+        insufficient = score_product_opportunity([{
+            "verified_opportunity_ratings": [item for item in ratings if item["criterion"] != "export_feasibility"],
+        }])
+        self.assertEqual(insufficient["known_weight_percent"], 50)
+        self.assertIsNone(insufficient["score"])
+
+    def test_opportunity_score_rejects_unverified_or_uncited_ratings(self):
+        scored = score_product_opportunity([{"verified_opportunity_ratings": [
+            {"criterion": "market_evidence", "verification_status": "AI_HYPOTHESIS", "score": 100,
+             "source_id": "model", "evidence_ids": ["not-source-evidence"]},
+            {"criterion": "competition", "verification_status": "VERIFIED", "score": 0,
+             "source_id": "source", "evidence_ids": []},
+        ]}])
+        self.assertEqual(scored["status"], "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(scored["known_weight"], 0)
+        self.assertIsNone(scored["score"])
 
 
 if __name__ == "__main__":

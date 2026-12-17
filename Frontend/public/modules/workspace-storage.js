@@ -4,6 +4,7 @@ const INDEX_SCHEMA = 'trendscout.index.v1';
 const MAX_RECORD_BYTES = 1024 * 1024;
 const MAX_BATCH_BYTES = 8 * 1024 * 1024;
 const MAX_INDEX_BYTES = 32 * 1024 * 1024;
+const MAX_GENERATION_READ_CONCURRENCY = 24;
 const RECORD_TYPE = /^[a-z][a-z0-9_-]{0,47}$/;
 const RECORD_ID = /^[A-Za-z0-9._~-]{1,128}$/;
 const GENERATION_ID = /^[a-f0-9]{32}$/;
@@ -233,14 +234,23 @@ async function readCommittedGeneration(layout, generationId, workspaceId, crypto
 async function listCommitted(layout, workspaceId, cryptoImpl) {
   const committed = new Map();
   const invalid = [];
+  const commitIds = [];
   for await (const [name, entry] of layout.commits.entries()) {
     if (entry.kind !== 'file' || !/^[a-f0-9]{32}\.json$/.test(name)) continue;
-    const id = name.slice(0, -5);
-    try {
-      const generation = await readCommittedGeneration(layout, id, workspaceId, cryptoImpl);
-      if (generation) committed.set(id, generation);
-    } catch (error) {
-      invalid.push({ generation_id: id, code: error instanceof WorkspaceError ? error.code : 'GENERATION_READ_FAILED' });
+    commitIds.push(name.slice(0, -5));
+  }
+  for (let offset = 0; offset < commitIds.length; offset += MAX_GENERATION_READ_CONCURRENCY) {
+    const batch = commitIds.slice(offset, offset + MAX_GENERATION_READ_CONCURRENCY);
+    const results = await Promise.all(batch.map(async id => {
+      try {
+        return { id, generation: await readCommittedGeneration(layout, id, workspaceId, cryptoImpl) };
+      } catch (error) {
+        return { id, error: error instanceof WorkspaceError ? error.code : 'GENERATION_READ_FAILED' };
+      }
+    }));
+    for (const result of results) {
+      if (result.error) invalid.push({ generation_id: result.id, code: result.error });
+      else if (result.generation) committed.set(result.id, result.generation);
     }
   }
   const staged = [];

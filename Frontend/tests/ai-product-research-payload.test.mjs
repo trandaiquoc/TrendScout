@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { workspaceRecommendationBody } from '../public/modules/workspace-collections.js';
 
 const aiUrl = new URL('../public/modules/ai-ui.js', import.meta.url);
 const libraryUrl = new URL('../public/modules/product-library.js', import.meta.url);
@@ -16,7 +17,15 @@ test('product recommendations use selected saved signals and expose supporting e
     readFile(englishUrl, 'utf8'), readFile(vietnameseUrl, 'utf8'),
   ]);
   assert.match(ai, /requestJson\('\/api\/v1\/ai\/recommendations'/);
-  assert.match(ai, /body: \{ keyword_ids: ids, regenerate:/);
+  assert.match(ai, /workspaceRecommendationBody\(workspace, ids, state\)/);
+  assert.match(ai, /const \{ state \} = await getProductWorkspaceState\(\)/);
+  assert.match(ai, /const membershipIds = collectionId \? new Set\(state\.memberships/);
+  assert.doesNotMatch(ai, /queryWorkspaceKeywords\(workspace\.root/);
+  assert.match(ai, /loadWorkspaceAIContext\(workspace, state, ids\)/);
+  assert.match(ai, /saveWorkspaceProductRecommendation\(workspace\.root/);
+  assert.match(ai, /MAX_PRODUCT_RECOMMENDATION_BATCH = 10/);
+  assert.doesNotMatch(ai, /\/api\/v1\/datasets\/latest\/keywords/);
+  assert.doesNotMatch(ai, /getJson\('\/api\/v1\/collections'/);
   assert.match(ai, /recommendation\.supporting_evidence_ids/);
   assert.match(ai, /recommendation\.consumer_use_case_hypothesis/);
   assert.match(ai, /recommendation\.commercial_opportunity_hypothesis/);
@@ -73,4 +82,27 @@ test('product recommendations use selected saved signals and expose supporting e
   assert.match(reports, /rows\.slice\(5\)/);
   assert.match(english, /"ai\.products\.show-remaining-items": "Show \{count\} more items"/);
   assert.match(vietnamese, /"ai\.products\.show-remaining-items": "Xem thêm \{count\} mục"/);
+});
+
+test('product recommendation context projects large source records into a bounded evidence payload', () => {
+  const workspace = { workspace_id: 'w'.repeat(32) };
+  const keyword = { type: 'keyword', id: 'keyword-one', keyword: 'bamboo desk lamp', source_id: 'google_trends_bulk',
+    data_mode: 'LIVE', collected_at: '2026-12-16T00:00:00Z', observation_date: '2026-12-13',
+    geography: 'US', source_snapshot_id: 'snapshot-one', evidence: { provider_record: {
+      fetched_at: '2026-12-16T00:00:00Z', provider_data_at: '2026-12-13T00:00:00Z',
+      google_trends_datasets: { current_dma_observations: Array(210).fill({ dma_name: 'large provider payload' }) },
+    } } };
+  const state = { keywords: [keyword], memberships: [], collections: [], algorithm_results: [],
+    source_observations: [{ type: 'source_observation', id: 'obs-one', keyword_id: keyword.id,
+      source_id: keyword.source_id, data_mode: 'LIVE', collected_at: keyword.collected_at,
+      observation_date: keyword.observation_date, geography: 'US', metric: 'relative_search_interest',
+      unit: 'index_0_100', oversized_provider_payload: 'x'.repeat(120000) }] };
+  const body = workspaceRecommendationBody(workspace, [keyword.id], state);
+  const encoded = JSON.stringify(body);
+  assert.ok(encoded.length < 5000);
+  assert.equal(body.keywords[0].source_observations.length, 1);
+  assert.equal(body.keywords[0].source_observations[0].id, 'obs-one');
+  assert.equal(body.keywords[0].evidence.provider_record.provider_data_at, '2026-12-13T00:00:00Z');
+  assert.equal(body.keywords[0].evidence.provider_record.google_trends_datasets, undefined);
+  assert.equal(encoded.includes('oversized_provider_payload'), false);
 });

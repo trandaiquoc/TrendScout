@@ -1,4 +1,7 @@
-import { WorkspaceError, commitWorkspaceRecords, openWorkspace, queryWorkspaceRecords } from './workspace-storage.js';
+import {
+  WorkspaceError, commitWorkspaceRecords, createWorkspaceRecordReader, openWorkspace,
+  registerWorkspaceCacheInvalidator,
+} from './workspace-storage.js';
 import { importWorkspaceRecords } from './workspace-transfer.js';
 import { requestJson } from './api.js';
 import { saveWorkspaceProductRecommendation } from './workspace-products.js';
@@ -6,10 +9,20 @@ import { getLocale, t } from './i18n.js';
 
 const PAGE_SIZE = 25;
 const MAX_LOCAL_RECORDS = 5000;
-const MAX_AI_CONTEXT_SCAN = 50000;
 const MAX_AI_OBSERVATIONS_PER_KEYWORD = 12;
 const RECOMMENDATION_IDEMPOTENCY_VERSION = 'physicality-v4';
 const RESUMABLE_AI_JOB_STATUSES = new Set(['PENDING', 'DEFERRED', 'MODEL_UNAVAILABLE', 'INVALID_OUTPUT']);
+let workspaceAIContextCache = new WeakMap();
+let workspaceRecordReaderCache = new WeakMap();
+registerWorkspaceCacheInvalidator(root => {
+  if (root) {
+    workspaceAIContextCache.delete(root);
+    workspaceRecordReaderCache.delete(root);
+  } else {
+    workspaceAIContextCache = new WeakMap();
+    workspaceRecordReaderCache = new WeakMap();
+  }
+});
 const $ = (selector, root = document) => root.querySelector(selector);
 const node = (tag, text = '', className = '') => {
   const item = document.createElement(tag);
@@ -63,37 +76,63 @@ export function mergeWorkspaceAIJobProgress(job, result) {
 }
 
 async function allRecords(root, type) {
+  let reader = workspaceRecordReaderCache.get(root);
+  if (!reader) {
+    reader = await createWorkspaceRecordReader(root);
+    workspaceRecordReaderCache.set(root, reader);
+  }
   const items = [];
-  let after_id = null;
-  do {
-    const page = await queryWorkspaceRecords(root, { type, limit: 500, after_id });
+  for await (const page of reader.iterate(type, { page_size: 500 })) {
     items.push(...page.items);
     if (items.length > MAX_LOCAL_RECORDS) throw new WorkspaceError('WORKSPACE_QUERY_LIMIT');
-    after_id = page.next_after_id;
-  } while (after_id !== null);
+  }
   return items;
 }
 
-async function latestObservationsForKeywords(root, keywordIds) {
-  const wanted = new Set(keywordIds);
-  const byKeyword = new Map([...wanted].map(id => [id, []]));
-  let after_id = null;
-  let scanned = 0;
-  do {
-    const page = await queryWorkspaceRecords(root, { type: 'source_observation', limit: 1000, after_id });
-    scanned += page.items.length;
-    if (scanned > MAX_AI_CONTEXT_SCAN) throw new WorkspaceError('WORKSPACE_QUERY_LIMIT');
-    for (const item of page.items) {
-      if (!wanted.has(item.keyword_id)) continue;
-      const records = byKeyword.get(item.keyword_id);
-      records.push(item);
-      records.sort((a, b) => observationTimestamp(b).localeCompare(observationTimestamp(a))
-        || String(a.id).localeCompare(String(b.id)));
-      if (records.length > MAX_AI_OBSERVATIONS_PER_KEYWORD) records.length = MAX_AI_OBSERVATIONS_PER_KEYWORD;
-    }
-    after_id = page.next_after_id;
-  } while (after_id !== null);
-  return [...byKeyword.values()].flat();
+async function workspaceAIContextSnapshot(workspace, keywordIds) {
+  const root = workspace.root;
+  let generations = workspaceAIContextCache.get(root);
+  if (!generations) { generations = new Map(); workspaceAIContextCache.set(root, generations); }
+  const expectedGeneration = workspace.generation_id || '';
+  if (expectedGeneration && generations.has(expectedGeneration)) return generations.get(expectedGeneration);
+  let reader = workspaceRecordReaderCache.get(root);
+  if (!reader) {
+    reader = await createWorkspaceRecordReader(root);
+    workspaceRecordReaderCache.set(root, reader);
+  }
+  const generationId = reader.generation_id || 'unversioned';
+  if (expectedGeneration && generationId !== expectedGeneration) {
+    throw new WorkspaceError('AI_INPUT_CHANGED');
+  }
+  if (generations.has(generationId)) return generations.get(generationId);
+  if (generations.has(generationId)) return generations.get(generationId);
+  const pending = (async () => {
+    const [algorithmResults] = await Promise.all([
+      (async () => {
+        const records = [];
+        for await (const page of reader.iterate('algorithm_result', { page_size: 500 })) {
+          records.push(...page.items);
+          if (records.length > MAX_LOCAL_RECORDS) throw new WorkspaceError('WORKSPACE_QUERY_LIMIT');
+        }
+        return records;
+      })(),
+    ]);
+    return { generationId, algorithmResults, byKeyword: new Map(), reader };
+  })();
+  generations.set(generationId, pending);
+  try {
+    const snapshot = await pending;
+    generations.set(generationId, snapshot);
+    while (generations.size > 2) generations.delete(generations.keys().next().value);
+    return snapshot;
+  } catch (error) {
+    generations.delete(generationId);
+    throw error;
+  }
+}
+
+function latestObservationsForKeywords(keywordIds, snapshot) {
+  return keywordIds.flatMap(id => snapshot.byKeyword.get(id) || []);
 }
 
 function observationTimestamp(item) {
@@ -148,7 +187,7 @@ function aiKeywordContext(keyword, memberships) {
     user_pinned: current_memberships.some(item => item.pinned) };
 }
 
-function workspaceClassificationBody(workspace, keywordIds, state) {
+export function workspaceClassificationBody(workspace, keywordIds, state) {
   const keywords = keywordIds.map(id => state.keywords.find(item => item.id === id)).filter(Boolean);
   if (keywords.length !== keywordIds.length) throw new WorkspaceError('WORKSPACE_KEYWORD_NOT_FOUND');
   const normalize = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase('en-US');
@@ -176,20 +215,93 @@ function workspaceClassificationBody(workspace, keywordIds, state) {
   };
 }
 
-async function classificationFingerprint(body) {
+export function workspaceRecommendationBody(workspace, keywordIds, state) {
+  const keywords = keywordIds.map(id => state.keywords.find(item => item.id === id)).filter(Boolean);
+  if (keywords.length !== keywordIds.length) throw new WorkspaceError('WORKSPACE_KEYWORD_NOT_FOUND');
+  const normalize = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase('en-US');
+  const providerFields = ['fetched_at', 'observation_date', 'observation_week', 'provider_data_at',
+    'project', 'country_scope', 'access', 'data_source', 'source_id', 'provider_id', 'data_mode'];
+  const observationFields = ['id', 'keyword_id', 'source_id', 'provider_id', 'provider_metric_source',
+    'data_mode', 'collected_at', 'observation_date', 'geography', 'metric', 'unit'];
+  return {
+    workspace_id: workspace.workspace_id, keyword_ids: keywordIds,
+    keywords: keywords.map(item => {
+      const context = aiKeywordContext(item, state.memberships);
+      const evidence = item.evidence && typeof item.evidence === 'object' ? item.evidence : {};
+      const sourceRecord = evidence.provider_record && typeof evidence.provider_record === 'object'
+        ? evidence.provider_record : {};
+      const provider_record = Object.fromEntries(providerFields
+        .filter(key => sourceRecord[key] !== undefined && sourceRecord[key] !== null)
+        .map(key => [key, sourceRecord[key]]));
+      return {
+        id: item.id, keyword: item.keyword, normalized: item.normalized || item.keyword,
+        source: item.source || item.source_id, source_id: item.source_id,
+        project: item.project || '', observed_at: item.observed_at || item.observation_date,
+        observation_date: item.observation_date, collected_at: item.collected_at,
+        data_mode: item.data_mode, geography: item.geography,
+        source_snapshot_id: item.source_snapshot_id, fetch_id: item.fetch_id,
+        eligible: item.eligible !== false && item.eligible !== 0,
+        decision: item.decision || 'INCLUDED',
+        classification_status: item.classification_status || 'UNKNOWN',
+        entity_id: item.entity_id || '', categories: Array.isArray(item.categories) ? item.categories : [],
+        user_assigned: context.user_assigned, user_pinned: context.user_pinned,
+        current_memberships: context.current_memberships,
+        removed_collection_ids: Array.isArray(item.removed_collection_ids) ? item.removed_collection_ids : [],
+        override_updated_at: item.override_updated_at || '',
+        evidence: { provider_record },
+        source_observations: state.source_observations
+          .filter(observation => observation.keyword_id === item.id)
+          .map(observation => Object.fromEntries(observationFields
+            .filter(key => observation[key] !== undefined && observation[key] !== null)
+            .map(key => [key, observation[key]]))),
+        algorithm_results: state.algorithm_results
+          .filter(result => (result.source_id === item.source_id || result.data_source_id === item.source_id)
+            && normalize(result.keyword) === normalize(item.keyword))
+          .map(result => ({ algorithm_id: result.algorithm_id, version: result.algorithm_version,
+            status: result.result?.status || 'COMPLETED', reason_code: result.result?.reason_code || '',
+            metric: result.metric, unit: result.unit,
+            value: result.result?.score ?? result.result?.value ?? null,
+            input_digest: result.input_sha256, updated_at: result.completed_at,
+            result_json: result.result })),
+      };
+    }),
+    collections: state.collections.map(({ id, name, description, version, auto_match }) => ({
+      id, name, description, version: Number.isInteger(version) ? version : 1,
+      auto_match: auto_match === true,
+    })),
+    preview: true,
+  };
+}
+
+export async function classificationFingerprint(body) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(body)));
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export async function loadWorkspaceAIContext(workspace, state, keywordIds = []) {
-  // Fetch and Algorithm v5 can add evidence while Collections remains mounted.
-  // Re-read immediately before each AI request so the provider gets the latest
-  // committed workspace context instead of a session-start snapshot.
-  const [algorithmResults, sourceObservations] = await Promise.all([
-    allRecords(workspace.root, 'algorithm_result'), keywordIds.length
-      ? latestObservationsForKeywords(workspace.root, keywordIds)
-      : allRecords(workspace.root, 'source_observation'),
-  ]);
+  if (!Array.isArray(keywordIds) || keywordIds.length > 10
+      || keywordIds.some(id => typeof id !== 'string' || !id)) {
+    throw new WorkspaceError('AI_INPUT_INVALID');
+  }
+  if (!keywordIds.length) {
+    state.algorithm_results = [];
+    state.source_observations = [];
+    return;
+  }
+  // Snapshot once per committed generation. This avoids rescanning a 50k
+  // observation corpus for each selected keyword while still refreshing after
+  // a new generation is committed.
+  const snapshot = await workspaceAIContextSnapshot(workspace, keywordIds);
+  for (const keywordId of keywordIds) {
+    if (snapshot.byKeyword.has(keywordId)) continue;
+    const rows = await snapshot.reader.findSourceObservationsByKeyword(keywordId, { page_size: 1000 });
+    rows.sort((a, b) => observationTimestamp(b).localeCompare(observationTimestamp(a))
+      || String(a.id).localeCompare(String(b.id)));
+    if (rows.length > MAX_AI_OBSERVATIONS_PER_KEYWORD) rows.length = MAX_AI_OBSERVATIONS_PER_KEYWORD;
+    snapshot.byKeyword.set(keywordId, rows);
+  }
+  const algorithmResults = snapshot.algorithmResults;
+  const sourceObservations = latestObservationsForKeywords(keywordIds, snapshot);
   const keywordsById = new Map((state.keywords || []).map(item => [item.id, item]));
   const requested = new Set(keywordIds);
   const selectedKeywords = keywordIds.map(id => keywordsById.get(id)).filter(Boolean);
