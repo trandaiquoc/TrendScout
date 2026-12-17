@@ -311,6 +311,7 @@ export function initializeReports() {
     try {
       const workspace = currentWorkspace();
       let page;
+      let trendSummary = null;
       if (workspace) {
         if (append && state.workspaceId !== workspace.workspace_id) {
           state.items = [];
@@ -321,6 +322,20 @@ export function initializeReports() {
         if (!append) {
           const workspacePage = await listWorkspaceRecommendationJobs(
             workspace.root, workspace.workspace_id, { limit: PAGE_SIZE, offset: 0 });
+          const trendStatuses = [];
+          let afterStatusId = null;
+          do {
+            const result = await queryWorkspaceRecords(workspace.root, { type: 'trend_analysis_status', limit: 500, after_id: afterStatusId });
+            trendStatuses.push(...result.items);
+            afterStatusId = result.next_after_id;
+          } while (afterStatusId !== null && trendStatuses.length <= 5000);
+          if (trendStatuses.length) trendSummary = {
+            scope: trendStatuses.length,
+            completed: trendStatuses.filter(item => item.status === 'COMPLETED').length,
+            insufficient: trendStatuses.filter(item => ['INSUFFICIENT_EVIDENCE', 'INSUFFICIENT_DATA', 'INSUFFICIENT_BASELINE'].includes(item.status)).length,
+            pending: trendStatuses.filter(item => item.status === 'PENDING').length,
+            failed: trendStatuses.filter(item => item.status === 'FAILED').length,
+          };
           state.workspaceId = workspace.workspace_id;
           state.workspaceJobs = new Map(workspacePage.pointers.map(item => [item.id, item]));
           page = workspacePage;
@@ -340,7 +355,8 @@ export function initializeReports() {
       state.items = append ? [...state.items, ...(page.items || [])] : (page.items || []);
       state.offset = state.items.length;
       state.total = page.total || 0;
-      status.textContent = t('reports.count', { count: number(state.total) });
+      status.textContent = [t('reports.count', { count: number(state.total) }), trendSummary
+        ? `${getLocale() === 'vi' ? 'Phân tích xu hướng' : 'Trend analysis'}: ${trendSummary.scope} · ${getLocale() === 'vi' ? 'hoàn tất' : 'completed'} ${trendSummary.completed} · ${getLocale() === 'vi' ? 'thiếu evidence' : 'insufficient'} ${trendSummary.insufficient} · ${getLocale() === 'vi' ? 'đang chờ' : 'pending'} ${trendSummary.pending} · ${getLocale() === 'vi' ? 'lỗi' : 'failed'} ${trendSummary.failed}` : ''].filter(Boolean).join(' · ');
       renderList();
       const jobId = new URLSearchParams(window.location.search).get('job_id');
       if (jobId) await openReport(jobId);

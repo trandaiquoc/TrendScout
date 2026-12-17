@@ -23,6 +23,7 @@ import { summarizeWorkspace } from './modules/workspace-dashboard.js';
 import { queryWorkspaceKeywords } from './modules/workspace-keywords.js';
 import { createWorkspaceRecordReader, queryWorkspaceRecords } from './modules/workspace-storage.js';
 import { replayWorkspaceV5 } from './modules/workspace-v5.js';
+import { continueWorkspaceV5Batch } from './modules/workspace-v5-batch.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -3200,6 +3201,23 @@ function renderWorkspaceAlgorithmResults(container, results) {
   container.append(section);
 }
 
+function renderWorkspaceTrendAnalysisStatuses(container, statuses) {
+  if (!statuses.length) return;
+  const section = element('section', null, 'detail-item detail-item--wide workspace-keyword-v5-results');
+  section.append(element('small', getLocale() === 'vi' ? 'Phân tích xu hướng và trạng thái evidence' : 'Trend analysis and evidence status'));
+  statuses.forEach(item => {
+    const article = element('article', null, 'workspace-keyword-v5-result');
+    article.append(element('strong', `${item.status || 'UNKNOWN'} · ${item.eligibility || '—'} · ${item.reason_code || '—'}`));
+    article.append(element('p', [item.profile?.source_id, item.profile?.metric, item.profile?.unit, item.analysis_date].filter(Boolean).join(' · ')));
+    article.append(element('p', `${getLocale() === 'vi' ? 'Lịch sử' : 'History'} ${item.historical_date_count ?? '—'} · ${getLocale() === 'vi' ? 'địa lý' : 'geographies'} ${item.geography_count ?? '—'} · cohort ${item.cohort_size ?? '—'} (${item.cohort_compatibility ? (getLocale() === 'vi' ? 'tương thích' : 'compatible') : (getLocale() === 'vi' ? 'chưa xác lập' : 'not established')}) · ${getLocale() === 'vi' ? 'tuổi quan sát (ngày)' : 'observation age (days)'} ${item.observation_age_days ?? '—'}`));
+    const current = item.current_observation;
+    if (current) article.append(element('p', `${getLocale() === 'vi' ? 'Quan sát hiện tại' : 'Current observation'}: ${current.date} · ${current.value ?? '—'} · ${current.geography || '—'}`));
+    article.append(element('p', `${getLocale() === 'vi' ? 'Liên quan sản phẩm' : 'Product relevance'}: ${item.product_relevance || 'REVIEW_REQUIRED'}`));
+    section.append(article);
+  });
+  container.append(section);
+}
+
 function renderWorkspaceV5Runner(container, detail) {
   const records = Array.isArray(detail.source_observations) ? detail.source_observations : [];
   const profiles = new Map();
@@ -3307,6 +3325,7 @@ function renderWorkspaceV5Runner(container, detail) {
         analysis_date: dateSelect.value, top_list_censored: censored.checked,
       }, { locale: getLocale() });
       await refreshCurrentWorkspace();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       detail.algorithm_results = [outcome.record,
         ...(detail.algorithm_results || []).filter(item => item.id !== outcome.record.id)];
       status.textContent = t('workspace.v5.complete', {
@@ -3500,6 +3519,7 @@ function renderPersistedKeywordDetail(detail) {
     ? metrics.join(' · ') : t('detail.no-observations'), true);
   const savedAlgorithmResults = Array.isArray(detail.algorithm_results) ? detail.algorithm_results : [];
   renderWorkspaceAlgorithmResults(content, savedAlgorithmResults);
+  renderWorkspaceTrendAnalysisStatuses(content, Array.isArray(detail.trend_analysis_statuses) ? detail.trend_analysis_statuses : []);
   renderWorkspaceV5Runner(content, detail);
   const categories = Array.isArray(detail.classified_topic_categories)
     ? detail.classified_topic_categories.map((item) => item.name || item.id)
@@ -3559,11 +3579,12 @@ async function openDetail(id) {
       } while (after_id !== null && !record);
       if (!record) throw new Error('WORKSPACE_KEYWORD_NOT_FOUND');
       if (sequence !== state.detailSequence || !dialog.open || currentWorkspace()?.root !== workspace.root) return;
-      const [sourceObservations, sourceSnapshots, youtubeQueries, allResults] = await Promise.all([
+      const [sourceObservations, sourceSnapshots, youtubeQueries, allResults, allTrendStatuses] = await Promise.all([
         readWorkspaceKeywordObservations(workspace.root, record.id),
         readWorkspaceType(workspace.root, 'source_snapshot'),
         readWorkspaceType(workspace.root, 'youtube_query'),
         readWorkspaceType(workspace.root, 'algorithm_result'),
+        readWorkspaceType(workspace.root, 'trend_analysis_status'),
       ]);
       const normalizeKeyword = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase('en-US');
       const relatedObservations = sourceObservations.filter(item => item.keyword_id === record.id);
@@ -3596,6 +3617,7 @@ async function openDetail(id) {
         source_snapshots: relatedSnapshots,
         youtube_queries: relatedYoutube,
         algorithm_results: relatedResults,
+        trend_analysis_statuses: allTrendStatuses.filter(item => item.keyword_id === record.id),
         __persistedKeyword: true,
       };
       renderDetail(state.detail);
@@ -3931,6 +3953,7 @@ function closeMobileNav() {
 }
 
 async function loadAlgorithmCatalog() {
+  renderWorkspaceV5Batch();
   const root = $('#algorithm-catalog');
   root.replaceChildren(element('p', t('algorithms.loading-catalog')));
   try {
@@ -3988,6 +4011,43 @@ async function loadAlgorithmCatalog() {
   } catch (error) {
     root.replaceChildren(element('p', getErrorMessage(error, 'error.detail-fetch')));
   }
+}
+
+function renderWorkspaceV5Batch() {
+  const panel = $('#workspace-v5-batch');
+  if (!panel) return;
+  panel.replaceChildren();
+  panel.append(element('h2', t('workspace.v5.batch-title')));
+  panel.append(element('p', t('workspace.v5.batch-description')));
+  const status = element('p', '', 'workspace-v5-batch-status');
+  const button = element('button', t('workspace.v5.batch-continue'), 'button button-primary');
+  button.type = 'button';
+  button.addEventListener('click', async () => {
+    const workspace = currentWorkspace();
+    if (!workspace || button.disabled) return;
+    let exhausted = false;
+    button.disabled = true;
+    status.textContent = getLocale() === 'vi' ? 'Đang đọc và nhóm evidence đã lưu…' : 'Reading and grouping saved evidence…';
+    try {
+      const totals = await continueWorkspaceV5Batch(workspace.root, { locale: getLocale(), maxBatches: 100,
+        onProgress: progress => { status.textContent = `${getLocale() === 'vi' ? 'Đã xử lý' : 'Processed'} ${progress.processed}/${progress.selected} · ${progress.keyword}`; } });
+      exhausted = totals.pending === 0;
+      await refreshCurrentWorkspace();
+      const livePanel = $('#workspace-v5-batch');
+      const liveStatus = livePanel?.querySelector('.workspace-v5-batch-status') || status;
+      const liveButton = livePanel?.querySelector('button') || button;
+      liveStatus.textContent = `${getLocale() === 'vi' ? 'Trong phạm vi' : 'Scope'} ${totals.scope} · ${getLocale() === 'vi' ? 'đã xử lý' : 'processed'} ${totals.processed} · ${getLocale() === 'vi' ? 'đủ evidence' : 'eligible'} ${totals.eligible} · ${getLocale() === 'vi' ? 'thiếu evidence' : 'insufficient'} ${totals.insufficient} · ${getLocale() === 'vi' ? 'cần review' : 'review'} ${totals.review} · ${getLocale() === 'vi' ? 'lỗi' : 'failed'} ${totals.failed} · ${getLocale() === 'vi' ? 'còn chờ' : 'pending'} ${totals.pending}`;
+      liveButton.disabled = exhausted;
+    } catch (error) {
+      status.textContent = error?.code || error?.message || (getLocale() === 'vi' ? 'Batch thất bại.' : 'Batch failed.');
+    } finally {
+      if (currentWorkspace()) {
+        const liveButton = $('#workspace-v5-batch button') || button;
+        liveButton.disabled = exhausted;
+      }
+    }
+  });
+  panel.append(button, status);
 }
 
 function populateAlgorithmFilters(items) {

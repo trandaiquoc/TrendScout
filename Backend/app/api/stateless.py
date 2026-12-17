@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from app.algorithms.trend_state import classify_trend, classify_youtube_search_import
+from app.ai.product_eligibility import ASSESSMENT_VERSION, assess_product_eligibility
 from app.api.fetches import validate_public_request_origin
 from app.collections.top_hot import build_collection_top_hot
 from app.sources.catalog import WIKIMEDIA_SOURCE_ID
@@ -22,6 +23,7 @@ from app.sources.wikimedia.adapter import WikimediaAdapter
 
 router = APIRouter()
 MAX_COLLECTION_TOP_HOT_REQUEST_BYTES = 8 * 1024 * 1024
+MAX_PRODUCT_ELIGIBILITY_ITEMS = 250
 
 
 class ObservationInput(BaseModel):
@@ -68,6 +70,30 @@ class SourceTrendRequest(BaseModel):
     cohort_observations: list[CohortObservationInput] = Field(default_factory=list, max_length=15_000)
     top_list_censored: StrictBool = False
     geography_population_size: int | None = Field(default=None, ge=1, le=100_000_000)
+
+
+class ProductEligibilityItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=160)
+    keyword: str = Field(min_length=1, max_length=256)
+    categories: list[str] = Field(default_factory=list, max_length=40)
+
+
+class ProductEligibilityBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[ProductEligibilityItem] = Field(min_length=1, max_length=MAX_PRODUCT_ELIGIBILITY_ITEMS)
+
+    @model_validator(mode="after")
+    def validate_unique_ids_and_size(self):
+        ids = [item.id for item in self.items]
+        if len(set(ids)) != len(ids):
+            raise ValueError("item IDs must be unique")
+        payload = json.dumps(self.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
+        if len(payload.encode("utf-8")) > 512 * 1024:
+            raise ValueError("product eligibility batch exceeds 512 KiB")
+        return self
 
 
 class YoutubeTrendsCsvImportRequest(BaseModel):
@@ -147,6 +173,15 @@ def replay_source_trend_state(payload: SourceTrendRequest, request: Request) -> 
         "result": result,
         "storage": "NONE",
     }
+
+
+@router.post("/stateless/product-eligibility/batch")
+def assess_product_eligibility_batch(payload: ProductEligibilityBatchRequest, request: Request) -> dict[str, Any]:
+    """Apply the shared generalized product screen to a bounded keyword batch."""
+    validate_public_request_origin(request, request.app.state.settings.environment_profile)
+    return {"status": "COMPLETED", "assessment_version": ASSESSMENT_VERSION,
+            "items": [{"id": item.id, **assess_product_eligibility(item.categories, keyword=item.keyword)}
+                      for item in payload.items]}
 
 
 @router.post("/stateless/collections/top-hot")

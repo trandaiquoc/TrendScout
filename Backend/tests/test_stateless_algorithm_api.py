@@ -147,6 +147,30 @@ def test_stateless_collection_top_hot_reuses_comparable_ranking_without_storage(
     assert not hasattr(app.state, "collection_service")
 
 
+def test_stateless_product_eligibility_batch_reuses_generalized_screen_and_enforces_bounds():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.state.settings = SimpleNamespace(environment_profile="test")
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post("/api/v1/stateless/product-eligibility/batch", json={"items": [
+            {"id": "wood", "keyword": "bamboo", "categories": []},
+            {"id": "event", "keyword": "winter storm", "categories": []},
+            {"id": "movie", "keyword": "popular movie", "categories": ["entertainment.film"]},
+        ]})
+        oversized = client.post("/api/v1/stateless/product-eligibility/batch", json={"items": [
+            {"id": f"kw-{index}", "keyword": f"keyword {index}", "categories": []}
+            for index in range(251)
+        ]})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "COMPLETED"
+    assert payload["items"][0]["status"] == "POTENTIAL_PRODUCT_CATEGORY"
+    assert payload["items"][0]["opportunity_type"] == "MATERIAL_APPLICATION_HYPOTHESIS"
+    assert payload["items"][1]["status"] == "POTENTIAL_PRODUCT_CATEGORY"
+    assert payload["items"][2]["status"] == "NOT_PRODUCT_CANDIDATE"
+    assert oversized.status_code == 422
+
+
 def test_stateless_collection_top_hot_rejects_oversized_nested_evidence(monkeypatch):
     monkeypatch.setattr(stateless_api, "MAX_COLLECTION_TOP_HOT_REQUEST_BYTES", 256)
     app = FastAPI()
